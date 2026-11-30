@@ -131,11 +131,42 @@ class TestCommands:
         sdk.query_host.return_value = {}
         run(["host-posture", "results", "host", "--sid", "s1"])
         sdk.query_host.assert_called_with("s1")
-        sdk.query_standards.return_value = {}
-        run(["host-posture", "results", "standards", "--framework", "cis"])
-        sdk.query_standards.assert_called_with("cis")
         sdk.query_summary.return_value = {}
         assert run(["host-posture", "results", "summary"]).exit_code == 0
+
+    def test_standards_passes_filters_and_paging(self, sdk):
+        sdk.query_standards.return_value = {"standards": []}
+        assert run(["host-posture", "results", "standards"]).exit_code == 0
+        sdk.query_standards.assert_called_with(
+            framework=None, benchmark=None, status=None, search=None, cursor=None, limit=None)
+        assert run(["host-posture", "results", "standards", "--framework", "stig", "--benchmark", "rhel-9",
+                    "--status", "not_assessed", "--search", "ssh", "--cursor", "c", "--limit", "1000"]).exit_code == 0
+        sdk.query_standards.assert_called_with(
+            framework="stig", benchmark="rhel-9", status="not_assessed", search="ssh", cursor="c", limit=1000)
+        sdk.query_all_standards.assert_not_called()
+
+    def test_standards_all_follows_every_page(self, sdk):
+        sdk.query_all_standards.return_value = {"standards": [], "next_cursor": ""}
+        assert run(["host-posture", "results", "standards", "--all", "--framework", "cis", "--limit", "500"]).exit_code == 0
+        sdk.query_all_standards.assert_called_with(
+            framework="cis", benchmark=None, status=None, search=None, limit=500)
+        sdk.query_standards.assert_not_called()
+
+    def test_standard_drilldown(self, sdk):
+        sdk.query_standard.return_value = {"hosts": []}
+        assert run(["host-posture", "results", "standard", "cis//5.2.1"]).exit_code == 0
+        sdk.query_standard.assert_called_with("cis//5.2.1", None, cursor=None, limit=None)
+        assert run(["host-posture", "results", "standard", "stig/rhel-9/RHEL-09-255045",
+                    "--host-status", "pass", "--cursor", "c", "--limit", "500"]).exit_code == 0
+        sdk.query_standard.assert_called_with("stig/rhel-9/RHEL-09-255045", "pass", cursor="c", limit=500)
+
+    def test_standards_filter_values_are_closed_sets(self, sdk):
+        assert run(["host-posture", "results", "standards", "--framework", "cce"]).exit_code != 0
+        assert run(["host-posture", "results", "standards", "--status", "unsupported"]).exit_code != 0
+        assert run(["host-posture", "results", "standards", "--limit", "1001"]).exit_code != 0
+        assert run(["host-posture", "results", "standard", "k", "--host-status", "not_assessed"]).exit_code != 0
+        assert run(["host-posture", "results", "standard", "k", "--limit", "501"]).exit_code != 0
+        assert run(["host-posture", "results", "standard"]).exit_code != 0
 
     def test_filter_values_are_closed_sets(self, sdk):
         assert run(["host-posture", "results", "hosts", "--severity", "bogus"]).exit_code != 0
@@ -150,10 +181,19 @@ class TestHelp:
             "host-posture.sweep", "host-posture.status", "host-posture.results",
             "host-posture.results.summary", "host-posture.results.hosts", "host-posture.results.host",
             "host-posture.results.rules", "host-posture.results.rule-hosts", "host-posture.results.standards",
+            "host-posture.results.standard",
         ):
             assert get_explain(path), path
         for cmd in ("list", "get", "set", "delete", "enable", "disable", "tag.set", "tag.add", "tag.rm"):
             assert get_explain(f"host-posture.rules.{cmd}"), cmd
+
+    def test_standards_explain_texts_define_the_key_and_coverage(self):
+        for path in ("host-posture.results.standards", "host-posture.results.standard"):
+            text = get_explain(path)
+            assert "<framework>/<benchmark>/<control>" in text
+            assert "Coverage is partial" in text
+        assert "{control, hosts, next_cursor}" in get_explain("host-posture.results.standard")
+        assert "cce" in get_explain("host-posture.results.standards").lower()
 
     def test_permissions_are_documented_where_they_bite(self):
         assert "sensor.task" in get_explain("host-posture.rules.set")

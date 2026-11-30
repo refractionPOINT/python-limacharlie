@@ -18,7 +18,9 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..discovery import register_explain
-from ..sdk.host_posture import HostPosture, SEVERITIES, STATUSES
+from ..sdk.host_posture import (
+    HostPosture, SEVERITIES, STANDARD_FRAMEWORKS, STANDARD_HOST_STATUSES, STANDARD_STATUSES, STATUSES,
+)
 from ..sdk.organization import Organization
 from ._hive_shortcut import PAGING_HELP, make_hive_group
 from ._output_helpers import command_output
@@ -37,7 +39,7 @@ group.add_command(rules_group)
 
 @click.group("results")
 def results_group() -> None:
-    """Per-host results: summary, hosts, host, rules, rule-hosts, standards."""
+    """Per-host results: summary, hosts, host, rules, rule-hosts, standards, standard."""
 
 
 group.add_command(results_group)
@@ -81,7 +83,7 @@ equally trusted, whoever wrote it.
   scan              Check one online sensor now.
   sweep             Sweep sensors now (reaches offline sensors later).
   results           Per-host results: summary, hosts, host, rules,
-                    rule-hosts, standards.
+                    rule-hosts, standards (controls), standard (one control).
   status            Extension health: build, pack version, rule counts.
 
 Permissions: host_posture.get reads, host_posture.set writes. Saving,
@@ -256,8 +258,93 @@ register_explain("host-posture.results.rule-hosts", """\
 List the hosts that have a given status for one rule.  """ + _PAGE_HELP)
 
 register_explain("host-posture.results.standards", """\
-How hosts do against each standard control (CIS, STIG, NIST, ...), optionally
-for one framework.
+List the standard controls (CIS, DISA STIG, NIST SP 800-53, PCI DSS) that the
+org's enabled rules check, with a status and exact host counts per control.
+Filtering, sorting and paging are done on the server.
+
+What a control is: rules declare which standard controls they implement
+('standards' on the rule document). A control is identified by a key
+'<framework>/<benchmark>/<control>', e.g. 'cis/ubuntu-22.04/5.2.6',
+'stig/rhel-9/RHEL-09-255045' or 'nist/800-53r5/CM-6'. The benchmark is the
+product and version the control id belongs to, because the same id means
+different things in different benchmarks (CIS 5.2.1 on Linux is not CIS 5.2.1
+on Kubernetes). It is empty ('cis//5.2.1') only when a rule gave a bare id for
+a framework with no default benchmark. Frameworks: cis, stig, nist, pcidss. CCE
+ids are a cross-reference registry, not a standard, and are never listed here.
+
+How the numbers are computed, per control, over hosts that have a current
+result for ANY enabled rule mapped to it (not_applicable and unsupported
+results do not make a host assessed):
+  host status  fail if the host fails any mapped rule; else error if any
+               mapped rule errored; else pass.
+  hosts        assessed = distinct hosts with a pass, fail or error result;
+               failing, error and passing partition assessed exactly. Hosts are
+               counted once, never summed across rules.
+  status       fail if any host fails; else error if any host errored; else
+               pass if any host was assessed; else not_assessed (a rule maps
+               to the control but no host has a result yet).
+  worst_severity  worst severity among the control's FAILING rules, or among
+               all its rules when none fails.
+Rows are sorted fail, error, not_assessed, pass, then by failing hosts
+(descending), worst severity and key.
+
+Coverage is partial. Only controls that at least one enabled rule maps to
+appear; 'pass' means the checks that exist pass, NOT that the host complies
+with the whole benchmark. Per benchmark, 'controls_checked' is how many
+controls are covered and 'controls_total' is the benchmark's size when
+known (null otherwise). Do not report compliance as a percentage of a
+benchmark. Titles are given for STIG and NIST; CIS and PCI DSS carry ids and
+links only.
+
+Output: {summary, benchmarks, standards, next_cursor}.
+  summary     {controls, fail, error, pass, not_assessed} over the whole
+              filtered set, before paging.
+  benchmarks  one entry per benchmark present: name, version, url, platforms,
+              controls_checked, controls_total and its own status summary.
+  standards   the page of controls: key, framework, benchmark, control,
+              benchmark_name, title, url, status, worst_severity, hosts
+              {assessed, failing, error, passing} and rules (each with its own
+              host counts).
+Use 'results standard <key>' for the hosts behind one control.
+
+Paging: a page holds --limit controls (default 200, at most 1000); pass the
+next_cursor of a page as --cursor. --all follows every page and prints all
+controls with the summary and benchmarks of the first page.
+
+--search matches, case-insensitively, a substring of the control id, its
+title, the benchmark name or a mapped rule's id or title.
+
+Examples:
+  limacharlie host-posture results standards --status fail
+  limacharlie host-posture results standards --framework stig --benchmark rhel-9 --all
+  limacharlie host-posture results standards --search ssh
+""")
+
+register_explain("host-posture.results.standard", """\
+One standard control with its rules and the hosts behind its numbers.
+KEY is '<framework>/<benchmark>/<control>' exactly as 'results standards'
+prints it in 'key' (e.g. stig/rhel-9/RHEL-09-255045; for a control with no
+benchmark the middle part is empty: cis//5.2.1). An unknown key fails with
+'control not found'.
+
+Output: {control, hosts, next_cursor}.
+  control  the control row as in 'results standards' (status, worst_severity,
+           exact host counts, rules with their host counts), with 'description'
+           and 'remediation' added on each rule.
+  hosts    one page of {sid, hostname, platform, status, failing_rules,
+           error_rules, last_seen}.
+A host's status for the control is fail if it fails any
+mapped rule, else error if any rule errored, else pass; failing_rules and
+error_rules name the rules responsible.
+
+--host-status chooses which hosts are listed: fail (default), error or pass.
+Coverage is partial: this control is only what the mapped rules check, not
+the whole benchmark requirement.  Paging: --limit (default 100, at most
+500), then pass next_cursor as --cursor.
+
+Examples:
+  limacharlie host-posture results standard stig/rhel-9/RHEL-09-255045
+  limacharlie host-posture results standard cis/ubuntu-22.04/5.2.6 --host-status pass
 """)
 
 
@@ -357,8 +444,37 @@ def results_rule_hosts(ctx, rule_id, status_, cursor, limit) -> None:
 
 
 @results_group.command("standards")
-@click.option("--framework", default=None, help="Only this framework (cis, stig, nist, pcidss, cce).")
+@click.option("--framework", type=click.Choice(STANDARD_FRAMEWORKS), default=None, help="Only this framework.")
+@click.option("--benchmark", default=None, help="Only this benchmark (e.g. rhel-9, ubuntu-22.04, kubernetes).")
+@click.option("--status", "status_", type=click.Choice(STANDARD_STATUSES), default=None,
+              help="Only controls with this status.")
+@click.option("--search", default=None,
+              help="Substring of a control id, title, benchmark name or mapped rule id or title.")
+@click.option("--cursor", default=None, help="next_cursor of the previous page.")
+@click.option("--limit", type=click.IntRange(min=1, max=1000), default=None,
+              help="Page size (default 200, at most 1000).")
+@click.option("--all", "fetch_all", is_flag=True, default=False,
+              help="Follow every page and print all controls (--cursor is ignored; --limit is the page size).")
 @pass_context
-def results_standards(ctx, framework) -> None:
-    """How hosts do against each standard control."""
-    command_output(ctx, _get_hp(ctx).query_standards(framework))
+def results_standards(ctx, framework, benchmark, status_, search, cursor, limit, fetch_all) -> None:
+    """List standard controls with their status and exact host counts."""
+    hp = _get_hp(ctx)
+    if fetch_all:
+        command_output(ctx, hp.query_all_standards(
+            framework=framework, benchmark=benchmark, status=status_, search=search, limit=limit))
+        return
+    command_output(ctx, hp.query_standards(
+        framework=framework, benchmark=benchmark, status=status_, search=search, cursor=cursor, limit=limit))
+
+
+@results_group.command("standard")
+@click.argument("key")
+@click.option("--host-status", type=click.Choice(STANDARD_HOST_STATUSES), default=None,
+              help="Which hosts to list: fail (default), error or pass.")
+@click.option("--cursor", default=None, help="next_cursor of the previous page of hosts.")
+@click.option("--limit", type=click.IntRange(min=1, max=500), default=None,
+              help="Page size (default 100, at most 500).")
+@pass_context
+def results_standard(ctx, key, host_status, cursor, limit) -> None:
+    """One control (KEY is framework/benchmark/control) with its rules and hosts."""
+    command_output(ctx, _get_hp(ctx).query_standard(key, host_status, cursor=cursor, limit=limit))

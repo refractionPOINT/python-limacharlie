@@ -12,7 +12,7 @@ Subscribe first: `limacharlie extension subscribe --name ext-host-posture`.
 | `host-posture rules ...` | The rule hive: `list`, `get`, `set`, `delete`, `enable`, `disable`, `tag`. |
 | `host-posture scan --sid SID` | Check one online sensor now. |
 | `host-posture sweep [--tag TAG]` | Sweep sensors now, including offline ones when they return. |
-| `host-posture results ...` | Per-host results: `summary`, `hosts`, `host`, `rules`, `rule-hosts`, `standards`. |
+| `host-posture results ...` | Per-host results: `summary`, `hosts`, `host`, `rules`, `rule-hosts`, `standards`, `standard`. |
 | `host-posture status` | Extension health: build, pack version, rule counts. |
 
 ## Permissions
@@ -95,9 +95,19 @@ limacharlie host-posture results hosts --severity high --platform windows --limi
 limacharlie host-posture results host --sid 11111111-2222-3333-4444-555555555555
 limacharlie host-posture results rules --severity critical
 limacharlie host-posture results rule-hosts --rule-id lc.windows.network.smb1-server --status fail
-limacharlie host-posture results standards --framework cis
+limacharlie host-posture results standards --status fail
+limacharlie host-posture results standards --framework stig --benchmark rhel-9 --all
+limacharlie host-posture results standard stig/rhel-9/RHEL-09-255045 --host-status fail
 ```
 
 Filtering and paging happen on the server. `--limit` is at most 200 (default 50); pass a page's `next_cursor` as `--cursor` to get the next. Statuses are `pass`, `fail`, `error`, `not_applicable` and `unsupported`; severities are `critical`, `high`, `medium`, `low` and `info`.
+
+### Standards
+
+`results standards` lists the standard controls (CIS, DISA STIG, NIST SP 800-53, PCI DSS) that the org's enabled rules map to. A control is identified by `<framework>/<benchmark>/<control>` (for example `stig/rhel-9/RHEL-09-255045`), because the same control id means different things in different benchmarks. `--framework` (`cis`, `stig`, `nist`, `pcidss`), `--benchmark`, `--status` (`fail`, `error`, `pass`, `not_assessed`) and `--search` filter on the server. Pages hold at most 1000 controls (default 200): pass `next_cursor` as `--cursor`, or use `--all` to follow every page.
+
+The response has a `summary` of the filtered set, one entry per benchmark with `controls_checked` and `controls_total` (null when unknown), and the `standards` themselves. Host counts are exact distinct hosts: a host is `failing` for a control if it fails any mapped rule, else `error` if any rule errored, else `passing`. Coverage is partial: only controls that an enabled rule maps to appear, so `pass` means the checks that exist pass, not that the host complies with the whole benchmark. CCE ids are a cross-reference registry and are never listed.
+
+`results standard <key>` drills into one control and returns `{control, hosts, next_cursor}`: `control` is the row `results standards` lists, with each rule's description and remediation added, and `hosts` is one page of hosts. `--host-status` picks the hosts listed (`fail` by default, `error` or `pass`); `--limit` is at most 500 (default 100). An unknown key fails with `control not found`.
 
 `results summary` reports `cloud_security` as `published`, `not_subscribed` or `error`: organizations also subscribed to Cloud Security additionally get one rolled-up finding per failing rule there.

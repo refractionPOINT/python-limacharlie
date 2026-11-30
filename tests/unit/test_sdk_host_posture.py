@@ -59,6 +59,7 @@ class TestRequests:
         ("scan", ("s1",), "scan", {"sid": "s1"}),
         ("query_standards", (), "query_standards", {}),
         ("query_standards", ("cis",), "query_standards", {"framework": "cis"}),
+        ("query_standard", ("cis//5.2.1",), "query_standard", {"key": "cis//5.2.1"}),
     ])
     def test_action_and_data(self, org, method, args, action, data):
         getattr(HostPosture(org), method)(*args)
@@ -81,6 +82,42 @@ class TestRequests:
         assert _decode(org.client.request.call_args) == ("query_rules", {"severity": "low"})
         HostPosture(org).query_rule_hosts("r1", "fail", limit=3)
         assert _decode(org.client.request.call_args) == ("query_rule_hosts", {"rule_id": "r1", "status": "fail", "limit": 3})
+
+    def test_standards_filters_and_paging_are_sent(self, org):
+        HostPosture(org).query_standards("stig", "rhel-9", "fail", "ssh", cursor="c", limit=1000)
+        assert _decode(org.client.request.call_args) == ("query_standards", {
+            "framework": "stig", "benchmark": "rhel-9", "status": "fail", "search": "ssh",
+            "cursor": "c", "limit": 1000,
+        })
+        HostPosture(org).query_standard("stig/rhel-9/X", "pass", cursor="c", limit=10)
+        assert _decode(org.client.request.call_args) == ("query_standard", {
+            "key": "stig/rhel-9/X", "host_status": "pass", "cursor": "c", "limit": 10,
+        })
+
+    def test_standards_refuse_bad_values(self, org):
+        with pytest.raises(ValidationError):
+            HostPosture(org).query_standards(status="unsupported")
+        with pytest.raises(ValidationError):
+            HostPosture(org).query_standard("k", "not_assessed")
+        with pytest.raises(ValidationError):
+            HostPosture(org).query_standard("")
+        org.client.request.assert_not_called()
+
+    def test_all_standards_follows_cursors_and_merges_pages(self, org):
+        pages = [
+            {"data": {"summary": {"controls": 3}, "benchmarks": [{"benchmark": "b"}],
+                      "standards": [{"key": "a"}, {"key": "b"}], "next_cursor": "p2"}, "error": ""},
+            {"data": {"summary": {"controls": 3}, "benchmarks": [], "standards": [{"key": "c"}],
+                      "next_cursor": ""}, "error": ""},
+        ]
+        org.client.request.side_effect = pages
+        result = HostPosture(org).query_all_standards("cis", limit=2)
+        assert [s["key"] for s in result["standards"]] == ["a", "b", "c"]
+        assert result["summary"] == {"controls": 3} and result["benchmarks"] == [{"benchmark": "b"}]
+        assert result["next_cursor"] == ""
+        assert _decode(org.client.request.call_args_list[0]) == ("query_standards", {"framework": "cis", "limit": 2})
+        assert _decode(org.client.request.call_args_list[1]) == (
+            "query_standards", {"framework": "cis", "cursor": "p2", "limit": 2})
 
     def test_rule_hosts_refuses_unsupported_status(self, org):
         with pytest.raises(ValidationError):

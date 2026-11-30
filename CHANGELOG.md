@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Host Posture: standards by benchmark, with drill-down
+
+- `limacharlie host-posture results standards` now takes `--benchmark`,
+  `--status` (`fail`, `error`, `pass`, `not_assessed`) and `--search` besides
+  `--framework` (now `cis`, `stig`, `nist` or `pcidss`), pages with
+  `--cursor`/`--limit` (at most 1000) and follows every page with `--all`.
+  Controls are keyed `<framework>/<benchmark>/<control>`, host counts are exact
+  distinct hosts, and the response carries a `summary` and per-benchmark
+  coverage. The `--framework cce` value is gone: CCE is not a standard.
+- New `limacharlie host-posture results standard <key> [--host-status
+  fail|error|pass]` shows one control with its rules and the hosts behind it.
+  SDK: `HostPosture.query_standards()` (new filters and paging),
+  `query_all_standards()` and `query_standard()`.
+
 ### Add: `retention_months` org value (data retention in months)
 
 - `retention_months` (`"12"`, `"18"`, `"24"` or `"36"`; unset means `"12"`) is
