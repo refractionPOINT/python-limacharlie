@@ -192,6 +192,8 @@ class TestHelp:
             text = get_explain(path)
             assert "<framework>/<benchmark>/<control>" in text
             assert "Coverage is partial" in text
+        assert "hosts_os_unknown" in get_explain("host-posture.results.standards")
+        assert "Ubuntu 22.04" in get_explain("host-posture.results.standard")
         assert "{control, hosts, next_cursor}" in get_explain("host-posture.results.standard")
         assert "cce" in get_explain("host-posture.results.standards").lower()
 

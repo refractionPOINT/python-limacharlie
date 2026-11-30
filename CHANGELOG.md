@@ -11,6 +11,11 @@
   Controls are keyed `<framework>/<benchmark>/<control>`, host counts are exact
   distinct hosts, and the response carries a `summary` and per-benchmark
   coverage. The `--framework cce` value is gone: CCE is not a standard.
+  OS-specific benchmarks count only hosts running the matching OS, and each
+  benchmark reports `hosts_os_unknown`.
+- Behaviour change for SDK callers: `HostPosture.query_standards()` now returns
+  one page (the server default is 200 controls) with a `next_cursor`. Code that
+  needs every control calls `query_all_standards()`.
 - New `limacharlie host-posture results standard <key> [--host-status
   fail|error|pass]` shows one control with its rules and the hosts behind it.
   SDK: `HostPosture.query_standards()` (new filters and paging),

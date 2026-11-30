@@ -174,7 +174,9 @@ class HostPosture:
         A control is identified by ``<framework>/<benchmark>/<control>``. Filtering,
         sorting and paging are server-side; ``summary`` and ``benchmarks`` describe the
         whole filtered set, not just this page. Coverage is partial: only controls
-        that an enabled rule maps to are listed.
+        that an enabled rule maps to are listed. For OS-specific benchmarks only
+        hosts running a matching OS are counted; each benchmark's
+        ``hosts_os_unknown`` is the number of hosts not yet identified.
 
         Args:
             framework: Only this framework (``cis``, ``stig``, ``nist``, ``pcidss``).
@@ -230,6 +232,7 @@ class HostPosture:
         """
         result: dict[str, Any] | None = None
         cursor: str | None = None
+        seen: set[str] = set()
         while True:
             page = self.query_standards(framework, benchmark, status, search, cursor=cursor, limit=limit)
             if result is None:
@@ -238,8 +241,9 @@ class HostPosture:
             else:
                 result["standards"].extend(page.get("standards") or [])
             next_cursor = page.get("next_cursor") or None
-            if not next_cursor or next_cursor == cursor:
+            if not next_cursor or next_cursor in seen:
                 break
+            seen.add(next_cursor)
             cursor = next_cursor
         result["next_cursor"] = ""
         return result
@@ -266,7 +270,9 @@ class HostPosture:
                 :meth:`query_standards` with ``description`` and ``remediation`` added
                 to each rule; ``hosts`` is one page of host rows (``sid``,
                 ``hostname``, ``platform``, ``status``, ``failing_rules``,
-                ``error_rules``, ``last_seen``).
+                ``error_rules``, ``last_seen``). ``os`` is a display string such as
+                ``Ubuntu 22.04`` ("" when unknown); for an OS-specific benchmark only
+                hosts running a matching OS are listed.
 
         Raises:
             ValidationError: If ``key`` is empty or ``host_status`` is not allowed.

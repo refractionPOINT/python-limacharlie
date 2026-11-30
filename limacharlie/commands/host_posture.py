@@ -280,6 +280,17 @@ results do not make a host assessed):
   hosts        assessed = distinct hosts with a pass, fail or error result;
                failing, error and passing partition assessed exactly. Hosts are
                counted once, never summed across rules.
+  OS-specific benchmarks (e.g. cis/ubuntu-22.04, stig/rhel-9, Windows Server
+               2022) count only hosts whose OS matches the benchmark: an Ubuntu
+               host is never counted under a RHEL 9 control even when the same
+               rule maps to both. The sensor's OS is learned alongside each
+               scan; a host whose OS is not known yet is NOT counted under an
+               OS-specific benchmark, and the benchmark's 'hosts_os_unknown'
+               says how many such hosts run one of its rules ("N hosts not yet
+               identified"). Treat the counts as a lower bound while it is
+               above 0. Benchmarks that are not OS-specific (NIST, PCI DSS,
+               CIS Docker, CIS Kubernetes) count every host running a mapped
+               rule.
   status       fail if any host fails; else error if any host errored; else
                pass if any host was assessed; else not_assessed (a rule maps
                to the control but no host has a result yet).
@@ -300,7 +311,9 @@ Output: {summary, benchmarks, standards, next_cursor}.
   summary     {controls, fail, error, pass, not_assessed} over the whole
               filtered set, before paging.
   benchmarks  one entry per benchmark present: name, version, url, platforms,
-              controls_checked, controls_total and its own status summary.
+              controls_checked, controls_total, hosts_os_unknown (hosts whose
+              OS is not identified yet, so not counted under an OS-specific
+              benchmark) and its own status summary.
   standards   the page of controls: key, framework, benchmark, control,
               benchmark_name, title, url, status, worst_severity, hosts
               {assessed, failing, error, passing} and rules (each with its own
@@ -331,8 +344,10 @@ Output: {control, hosts, next_cursor}.
   control  the control row as in 'results standards' (status, worst_severity,
            exact host counts, rules with their host counts), with 'description'
            and 'remediation' added on each rule.
-  hosts    one page of {sid, hostname, platform, status, failing_rules,
-           error_rules, last_seen}.
+  hosts    one page of {sid, hostname, platform, os, status, failing_rules,
+           error_rules, last_seen}; os is a display string such as
+           "Ubuntu 22.04", empty when the host's OS is not known yet. Only
+           hosts matching an OS-specific benchmark's OS are listed.
 A host's status for the control is fail if it fails any
 mapped rule, else error if any rule errored, else pass; failing_rules and
 error_rules name the rules responsible.

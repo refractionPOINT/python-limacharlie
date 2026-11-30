@@ -119,6 +119,18 @@ class TestRequests:
         assert _decode(org.client.request.call_args_list[1]) == (
             "query_standards", {"framework": "cis", "cursor": "p2", "limit": 2})
 
+    def test_all_standards_stops_on_a_cursor_it_has_seen(self, org):
+        def page(key, nxt):
+            return {"data": {"standards": [{"key": key}], "next_cursor": nxt}, "error": ""}
+        org.client.request.side_effect = [page("a", "A"), page("b", "B"), page("c", "A"), page("never", "")]
+        result = HostPosture(org).query_all_standards()
+        assert org.client.request.call_count == 3
+        assert [s["key"] for s in result["standards"]] == ["a", "b", "c"]
+
+    def test_all_standards_tolerates_a_page_without_standards(self, org):
+        org.client.request.return_value = {"data": {"summary": {}}, "error": ""}
+        assert HostPosture(org).query_all_standards()["standards"] == []
+
     def test_rule_hosts_refuses_unsupported_status(self, org):
         with pytest.raises(ValidationError):
             HostPosture(org).query_rule_hosts("r1", "unsupported")
