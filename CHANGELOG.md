@@ -27,6 +27,19 @@
   The explain text now covers `as_of`, `complete_detail` and `rules_total`
   (rows list at most 25 rules; `results standard <key>` lists them all).
 
+### Cloud Security: list an identity's grants exactly (`--source-urn`)
+
+- `limacharlie cloudsec inventory list` and `cloudsec export inventory` take
+  `--source-urn <urn>`, and `CloudSec.list_inventory()` /
+  `export_inventory_csv()` take `source_urn`. With `--type HasPermission` it
+  returns only the grants that identity holds. `-q` would also return grants
+  that target it and grants of identities whose urn starts with the same text.
+  It also works with `IsMemberOf` and `HasAppAccess`. Any other type is
+  rejected with an error starting `invalid_selector:`.
+- The SDK refuses an answer that does not acknowledge the selector, so a server
+  that predates it can't return every row as if filtered. No new permission:
+  it uses `cloudsec.get`, like the rest of the inventory.
+
 ### Add: `retention_months` org value (data retention in months)
 
 - `retention_months` (`"12"`, `"18"`, `"24"` or `"36"`; unset means `"12"`) is
