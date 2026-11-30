@@ -315,18 +315,37 @@ Output: {summary, benchmarks, standards, next_cursor, complete}.
               controls_checked, controls_total, hosts_os_unknown (hosts whose
               OS is not identified yet, so not counted under an OS-specific
               benchmark) and its own status summary.
+  as_of       when the counts were read (RFC 3339). Every page of one listing
+              reads the counts as of its first page, so they have the same
+              as_of and results landing meanwhile neither skip nor repeat a
+              control.
   complete    false while hosts are still being re-counted after a change to
-              the rules' standards mappings; the counts converge within
-              minutes, so re-run the query before reporting them as final.
+              the rules' standards mappings (a rule enabled, disabled or
+              edited, a control catalog change, an upgrade): until then a
+              control's counts mix hosts counted under the old and the new
+              mapping. Re-counting runs with every scan reply and each
+              30-minute tick; a small change reaches a large fleet in one or
+              two ticks, a full re-count takes hours (days when no sweep
+              runs). Re-run the query before reporting the counts as final.
+              With --all, complete is true only when every page was complete.
+  complete_detail  set when complete is false: what is mixed and how it
+              converges.
   standards   the page of controls: key, framework, benchmark, control,
               benchmark_name, title, url, status, worst_severity, hosts
               {assessed, failing, error, passing} and rules (each with its own
-              host counts).
+              host counts). A row lists at most its first 25 rules, most
+              failing first; rules_total is the number of rules mapped to the
+              control. When rules_total is above 25, 'results standard <key>'
+              lists them all.
 Use 'results standard <key>' for the hosts behind one control.
 
 Paging: a page holds --limit controls (default 200, at most 1000); pass the
-next_cursor of a page as --cursor. --all follows every page and prints all
-controls with the summary and benchmarks of the first page.
+next_cursor of a page as --cursor. A cursor must be used within 50 minutes,
+and the enabled rules must not change after the first page; otherwise the
+request fails with "request the first page again". --all follows every page
+and prints all controls with the summary, benchmarks and as_of of the first
+page; if a cursor expires mid-listing it starts again from the first page
+once, then fails if that happens again.
 
 --search matches, case-insensitively, a substring of the control id, its
 title, the benchmark name or a mapped rule's id or title.

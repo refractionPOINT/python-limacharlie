@@ -198,6 +198,8 @@ class TestHelp:
         assert "Ubuntu 22.04" in get_explain("host-posture.results.standard")
         assert "{control, hosts, next_cursor}" in get_explain("host-posture.results.standard")
         assert "cce" in get_explain("host-posture.results.standards").lower()
+        for term in ("as_of", "complete_detail", "rules_total", "request the first page again"):
+            assert term in standards_text, term
 
     def test_permissions_are_documented_where_they_bite(self):
         assert "sensor.task" in get_explain("host-posture.rules.set")

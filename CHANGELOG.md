@@ -20,6 +20,12 @@
   fail|error|pass]` shows one control with its rules and the hosts behind it.
   SDK: `HostPosture.query_standards()` (new filters and paging),
   `query_all_standards()` and `query_standard()`.
+- `results standards --all` (and `query_all_standards()`) reports `complete` as
+  true only when every page was complete, keeps `as_of` from the first page,
+  and starts again from the first page once if the extension says the paging
+  cursor expired ("request the first page again"); a second expiry is an error.
+  The explain text now covers `as_of`, `complete_detail` and `rules_total`
+  (rows list at most 25 rules; `results standard <key>` lists them all).
 
 ### Add: `retention_months` org value (data retention in months)
 

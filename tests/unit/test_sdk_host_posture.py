@@ -127,6 +127,55 @@ class TestRequests:
         assert org.client.request.call_count == 3
         assert [s["key"] for s in result["standards"]] == ["a", "b", "c"]
 
+    def test_all_standards_complete_is_the_and_of_every_page(self, org):
+        def page(complete, nxt, detail=None, as_of="t1"):
+            d = {"standards": [{"key": nxt or "last"}], "next_cursor": nxt, "complete": complete, "as_of": as_of}
+            if detail:
+                d["complete_detail"] = detail
+            return {"data": d, "error": ""}
+        org.client.request.side_effect = [page(True, "A"), page(False, "B", "mixed 1"), page(True, "")]
+        result = HostPosture(org).query_all_standards()
+        assert result["complete"] is False
+        assert result["complete_detail"] == "mixed 1"
+        assert result["as_of"] == "t1"
+        org.client.request.side_effect = [page(True, "A"), page(True, "")]
+        assert HostPosture(org).query_all_standards()["complete"] is True
+
+    def test_all_standards_incomplete_first_page_stays_incomplete(self, org):
+        def page(complete, nxt):
+            return {"data": {"standards": [], "next_cursor": nxt, "complete": complete}, "error": ""}
+        org.client.request.side_effect = [page(False, "A"), page(True, "")]
+        assert HostPosture(org).query_all_standards()["complete"] is False
+
+    def test_all_standards_restarts_once_when_the_cursor_expired(self, org):
+        expired = ApiError("the cursor is too old (a listing must be paged within 50m0s): request the first page again",
+                           status_code=400)
+        def page(key, nxt, as_of):
+            return {"data": {"standards": [{"key": key}], "next_cursor": nxt, "as_of": as_of, "complete": True},
+                    "error": ""}
+        org.client.request.side_effect = [page("old", "A", "t1"), expired, page("a", "B", "t2"), page("b", "", "t2")]
+        result = HostPosture(org).query_all_standards()
+        # The restart drops what the first attempt collected and starts without a cursor.
+        assert [s["key"] for s in result["standards"]] == ["a", "b"]
+        assert result["as_of"] == "t2"
+        calls = [_decode(c)[1] for c in org.client.request.call_args_list]
+        assert "cursor" not in calls[0] and calls[1]["cursor"] == "A" and "cursor" not in calls[2]
+
+    def test_all_standards_raises_when_the_cursor_expires_twice(self, org):
+        expired = ApiError("the enabled rules changed since the first page: request the first page again",
+                           status_code=400)
+        first = {"data": {"standards": [{"key": "a"}], "next_cursor": "A"}, "error": ""}
+        org.client.request.side_effect = [first, expired, first, expired, first]
+        with pytest.raises(ApiError, match="request the first page again"):
+            HostPosture(org).query_all_standards()
+        assert org.client.request.call_count == 4
+
+    def test_all_standards_does_not_restart_on_other_errors(self, org):
+        org.client.request.side_effect = [ApiError("boom", status_code=500)]
+        with pytest.raises(ApiError, match="boom"):
+            HostPosture(org).query_all_standards()
+        assert org.client.request.call_count == 1
+
     def test_all_standards_tolerates_a_page_without_standards(self, org):
         org.client.request.return_value = {"data": {"summary": {}}, "error": ""}
         assert HostPosture(org).query_all_standards()["standards"] == []

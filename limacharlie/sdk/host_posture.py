@@ -52,6 +52,12 @@ def _is_conflict(exc: Exception) -> bool:
     return isinstance(exc, ApiError) and (exc.status_code == 409 or "ETAG_MISMATCH" in str(exc))
 
 
+def _is_cursor_expired(exc: Exception) -> bool:
+    """True for the extension's "request the first page again" error (stale paging cursor)."""
+    return "request the first page again" in str(exc) or "request the first page again" in str(
+        getattr(exc, "response_body", "") or "")
+
+
 def _paging(data: dict[str, Any], cursor: str | None, limit: int | None) -> None:
     if cursor:
         data["cursor"] = cursor
@@ -218,6 +224,11 @@ class HostPosture:
     ) -> dict[str, Any]:
         """Follow every page of :meth:`query_standards` and return them as one response.
 
+        A paging cursor expires (after 50 minutes, or when the enabled rules change
+        after the first page); the extension then answers "request the first page
+        again". The listing restarts from the first page once; if that happens
+        again the error is raised.
+
         Args:
             framework: Only this framework.
             benchmark: Only this benchmark.
@@ -226,13 +237,32 @@ class HostPosture:
             limit: Page size used for each request.
 
         Returns:
-            dict: ``summary`` and ``benchmarks`` of the first page, every control in
-                ``standards`` and an empty ``next_cursor``.
+            dict: ``summary``, ``benchmarks`` and ``as_of`` of the first page (every
+                page shares them), every control in ``standards``, an empty
+                ``next_cursor``, and ``complete`` true only when every page was
+                complete (``complete_detail`` is kept from the first incomplete page).
 
         Raises:
             ValidationError: If ``status`` is not a standard status.
+            ApiError: If the cursor expires twice in a row, or on any other API error.
         """
+        try:
+            return self._collect_standards(framework, benchmark, status, search, limit)
+        except ApiError as exc:
+            if not _is_cursor_expired(exc):
+                raise
+        return self._collect_standards(framework, benchmark, status, search, limit)
+
+    def _collect_standards(
+        self,
+        framework: str | None,
+        benchmark: str | None,
+        status: str | None,
+        search: str | None,
+        limit: int | None,
+    ) -> dict[str, Any]:
         result: dict[str, Any] | None = None
+        complete = True
         cursor: str | None = None
         seen: set[str] = set()
         while True:
@@ -242,12 +272,19 @@ class HostPosture:
                 result["standards"] = list(page.get("standards") or [])
             else:
                 result["standards"].extend(page.get("standards") or [])
+            # A missing flag counts as complete: only an explicit false marks a page incomplete.
+            if page.get("complete") is False:
+                if complete and page.get("complete_detail"):
+                    result["complete_detail"] = page["complete_detail"]
+                complete = False
             next_cursor = page.get("next_cursor") or None
             if not next_cursor or next_cursor in seen:
                 break
             seen.add(next_cursor)
             cursor = next_cursor
         result["next_cursor"] = ""
+        if "complete" in result or not complete:
+            result["complete"] = complete
         return result
 
     def query_standard(
