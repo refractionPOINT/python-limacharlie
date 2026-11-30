@@ -332,7 +332,7 @@ register_explain("deception.plan", """\
 Read-only. Per policy: sensors, decoys to place and retire, what is
 unavailable and why; the shipped detection rules and their state; the exfil
 watch-rule budget; the sources the org sends; the Lookups reader allowlists
-reference; the configuration's drops; the isolation cap; warnings.
+reference; the configuration's drops; warnings.
 plan.deploy.rollout is the rollout's progress.
 
 --draft-policy FILE plans an unsaved policy (a policy record as the
@@ -358,7 +358,7 @@ to them are replaced).
 
 Examples:
   limacharlie deception deploy
-  limacharlie deception deploy --apply-pack deception-alert --apply-pack deception-respond
+  limacharlie deception deploy --apply-pack deception-alert
 """)
 
 register_explain("deception.rollout-status", """\
@@ -384,10 +384,14 @@ Sensors with decoys, and targeted sensors a rollout visited, with their
 status: protected, partial, pending, failed, skipped, none, no_decoy,
 not_reached or restricted. --sort problems lists the hosts that need
 attention first. --summary counts every matching host by status.
+--file-events-unavailable lists only the targeted hosts whose sensor cannot
+report file reads or changes: they alert on credential use only (exclude them
+from the policy's targeting, or accept that).
 """ + _PAGE_HELP + """
 
 Examples:
   limacharlie deception list-hosts --sort problems --summary
+  limacharlie deception list-hosts --file-events-unavailable
   limacharlie deception list-hosts --status failed
 """)
 
@@ -408,7 +412,8 @@ rotate the whole scope again, its own replacements included.
 """ + _OP_HELP)
 register_explain("deception.remove", """\
 Remove decoys from their hosts after checking each file is still the one
-planted (a file the extension cannot prove is its own is left in place).
+planted (a file the extension cannot prove is its own is left in place). A
+scope by policy, sensor or template takes the scope's test decoys too.
 While a policy still selects the template, the next rollout plants a
 replacement. To remove everything before unsubscribing, use 'uninstall'.
 Requires --confirm.
@@ -425,7 +430,7 @@ alert path counts.
 register_explain("deception.test-fire", """\
 Fire the test-only decoys of the enabled policies (or one --policy), one run
 per alert path, or one active drop (--drop-id, not with --policy). Test hits
-are synthetic: they never open cases or trigger responses. A run is final when
+are synthetic: they never open cases. A run is final when
 its detection comes back, or about an hour after it starts without one: read
 the outcome with 'list-test-runs' and 'list-test-paths'.
 """)
@@ -438,8 +443,13 @@ not_detected. --state pending or finished.
 register_explain("deception.list-test-paths", """\
 Every alert path with its latest test result (passed, failed, untested) or
 why no test proves it (not_testable with its code), plus whether the org is
-'proven' (every testable path passed, the newest within 48 hours).
---state passed, failed, untested, not_testable or testable.
+'proven' (every testable path passed, the oldest pass within 48 hours). A path
+whose alert rule is off reads rule_off, and one whose latest test ran while the
+shipped test rule (deception-test) was off reads test_rule_off: neither proves
+anything. The daily test is a background self-check: it never changes what
+alerts.
+--state passed, rule_off, test_rule_off, failed, untested, not_testable or
+testable.
 """ + _PAGE_HELP)
 
 register_explain("deception.list-hits", """\
@@ -449,8 +459,12 @@ no detection query. Synthetic test hits are left out unless --include-test.
 --group-id lists the hits of one group. --hit-id reads one hit (the other
 filters are then not applied). --since and --until are Unix seconds.
 --event-type (repeatable): deception_hit, deception_drop_hit,
-deception_coverage_warning. --auto-response-outcome (repeatable): done,
-capped, failed, refused, pending, skipped, unreported, not_isolated.
+deception_coverage_warning.
+
+A hit does nothing by itself beyond the alert and the case: to act on one
+(isolate a host, tag it, start a triage), write a detection and response rule
+on the deception_hit event. See "Respond to a hit" in the Deception
+documentation: https://docs.limacharlie.io/5-integrations/extensions/limacharlie/deception/detections/
 """ + _PAGE_HELP + """
 
 Examples:
@@ -472,7 +486,7 @@ the organization's record and enable it (the repair for a shipped rule that is
 disabled, missing, expired or edited). Starts no rollout.
 
 Example:
-  limacharlie deception restore-rules --rule deception-respond
+  limacharlie deception restore-rules --rule deception-alert
 """)
 
 register_explain("deception.uninstall", """\
@@ -660,7 +674,7 @@ def rollout_status(ctx) -> None:
 
 @group.command("restore-rules")
 @click.option("--rule", "rules", multiple=True, required=True,
-              help="Shipped detection rule to restore, for example deception-respond (repeatable).")
+              help="Shipped detection rule to restore, for example deception-alert (repeatable).")
 @pass_context
 def restore_rules(ctx, rules) -> None:
     """Put shipped detection rules back as shipped, enabled, without a rollout."""
@@ -722,16 +736,21 @@ def list_decoys(ctx, policy, sid, states, template, kind, text, cause, include_t
 @click.option("--include-test", is_flag=True, default=False, help="Also count test-fire decoys.")
 @click.option("--include-superseded", is_flag=True, default=False, help="Also count earlier failed attempts.")
 @click.option("--include-deleted", is_flag=True, default=False, help="Also list sensors removed from the platform.")
+@click.option("--file-events-unavailable", is_flag=True, default=False,
+              help="Only the targeted hosts whose sensor cannot report file reads or changes (no kernel "
+                   "monitoring, or an old Windows sensor): they alert on credential use only.")
 @click.option("--summary", is_flag=True, default=False, help="Also count every matching host by status.")
 @_page_options
 @pass_context
 def list_hosts(ctx, policy, template, sid, text, status, states, sort, include_test,
-               include_superseded, include_deleted, summary, page_token, page_size) -> None:
+               include_superseded, include_deleted, file_events_unavailable, summary,
+               page_token, page_size) -> None:
     """List targeted sensors and sensors with decoys, with their status."""
     _out(ctx, "hosts", _get_dec(ctx).list_hosts(
         policy=policy, template=template, text=text, states=list(states), include_test=include_test,
         status=status, include_superseded=include_superseded, sid=sid, summary=summary, sort=sort,
-        include_deleted=include_deleted, page_token=page_token, page_size=page_size,
+        include_deleted=include_deleted, file_events_unavailable=file_events_unavailable,
+        page_token=page_token, page_size=page_size,
     ))
 
 
@@ -784,7 +803,7 @@ def coverage(ctx, policy) -> None:
 @click.option("--drop-id", default=None, help="Fire this active drop instead (not with --policy).")
 @pass_context
 def test_fire(ctx, policy, drop_id) -> None:
-    """Prove each alert path works (synthetic hits, no cases, no responses)."""
+    """Prove each alert path works (synthetic hits, no cases)."""
     _out(ctx, "runs", _get_dec(ctx).test_fire(policy=policy, drop_id=drop_id))
 
 
@@ -806,7 +825,8 @@ def list_test_runs(ctx, policy, template, layer, state, page_token, page_size) -
 @group.command("list-test-paths")
 @click.option("--policy", default=None, help="Only this policy's paths.")
 @click.option("--template", default=None, help="Only this template's paths.")
-@click.option("--state", type=click.Choice(["passed", "failed", "untested", "not_testable", "testable"]),
+@click.option("--state", type=click.Choice(["passed", "rule_off", "test_rule_off", "failed", "untested",
+                                            "not_testable", "testable"]),
               default=None, help="Default: all.")
 @_page_options
 @pass_context
@@ -835,9 +855,6 @@ def list_test_paths(ctx, policy, template, state, page_token, page_size) -> None
               help="Only these event types (repeatable; default every type).")
 @click.option("--drop-id", default=None, help="Only this drop's hits.")
 @click.option("--mode", type=click.Choice(["observe", "live", "context"]), default=None, help="Only this mode.")
-@click.option("--auto-response-outcome", "auto_response_outcomes", multiple=True,
-              help="Only hits whose automatic response had this outcome (repeatable): done, capped, failed, "
-                   "refused, pending, skipped, unreported, not_isolated.")
 @click.option("--case-group-key", default=None, help="Only the hits of this incident (<sid>:<incident id>).")
 @click.option("--group", "group_", is_flag=True, default=False, help="List hit groups instead of hits.")
 @click.option("--group-id", default=None, help="Only the hits of this group.")
@@ -846,8 +863,7 @@ def list_test_paths(ctx, policy, template, state, page_token, page_size) -> None
 @_page_options
 @pass_context
 def list_hits(ctx, since, until, layer, template, policy, sid, classification, event_types, drop_id, mode,
-              auto_response_outcomes, case_group_key, group_, group_id, hit_id, include_test,
-              page_token, page_size) -> None:
+              case_group_key, group_, group_id, hit_id, include_test, page_token, page_size) -> None:
     """Recorded hits (or hit groups), newest first."""
     validate_epoch_seconds(since, "since")
     validate_epoch_seconds(until, "until")
@@ -855,7 +871,7 @@ def list_hits(ctx, since, until, layer, template, policy, sid, classification, e
         since=since, until=until, layer=layer, template=template, policy=policy, sid=sid,
         classification=classification, event_types=list(event_types), drop_id=drop_id,
         include_test=include_test, mode=mode, group=group_, group_id=group_id,
-        auto_response_outcomes=list(auto_response_outcomes), case_group_key=case_group_key,
+        case_group_key=case_group_key,
         hit_id=hit_id, page_token=page_token, page_size=page_size,
     ))
 

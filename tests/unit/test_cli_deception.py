@@ -62,15 +62,21 @@ class TestRequests:
         result = run([
             "deception", "list-hits", "--since", "1764000000", "--layer", "use",
             "--event-type", "deception_hit", "--event-type", "deception_drop_hit",
-            "--auto-response-outcome", "capped", "--auto-response-outcome", "not_isolated",
             "--group", "--page-size", "50",
         ])
         assert result.exit_code == 0, result.output
         assert ext.calls == [("list_hits", {
             "since": 1764000000, "layer": "use", "group": True,
             "event_types": ["deception_hit", "deception_drop_hit"],
-            "auto_response_outcome": "capped,not_isolated", "page_size": 50,
+            "page_size": 50,
         })]
+
+    def test_list_hits_has_no_automatic_response_filter(self, ext):
+        # The extension no longer responds to a hit by itself (a detection and
+        # response rule does), so the filter is gone.
+        result = run(["deception", "list-hits", "--auto-response-outcome", "done"])
+        assert result.exit_code != 0 and "no such option" in result.output.lower()
+        assert ext.calls == []
 
     def test_list_hits_one_event_type_uses_the_single_field(self, ext):
         assert run(["deception", "list-hits", "--event-type", "deception_coverage_warning"]).exit_code == 0
@@ -109,9 +115,9 @@ class TestRequests:
 
     def test_deploy_apply_pack(self, ext):
         result = run(["deception", "deploy", "--apply-pack", "deception-alert",
-                      "--apply-pack", "deception-respond"])
+                      "--apply-pack", "deception-test"])
         assert result.exit_code == 0, result.output
-        assert ext.calls == [("deploy", {"apply_pack": ["deception-alert", "deception-respond"]})]
+        assert ext.calls == [("deploy", {"apply_pack": ["deception-alert", "deception-test"]})]
 
     def test_plan_draft_reads_the_files(self, ext, tmp_path):
         policy = tmp_path / "p.yaml"
@@ -148,11 +154,11 @@ class TestRequests:
     def test_restore_rules_exits_1_when_a_rule_was_not_restored(self, ext):
         ext.answers["restore_rules"] = {"rules": [
             {"name": "deception-alert", "restored": True, "enabled": True},
-            {"name": "deception-respond", "restored": False, "code": "write_failed"},
+            {"name": "deception-test", "restored": False, "code": "write_failed"},
         ]}
-        result = run(["deception", "restore-rules", "--rule", "deception-alert", "--rule", "deception-respond"])
+        result = run(["deception", "restore-rules", "--rule", "deception-alert", "--rule", "deception-test"])
         assert result.exit_code == 1
-        assert ext.calls == [("restore_rules", {"rules": ["deception-alert", "deception-respond"]})]
+        assert ext.calls == [("restore_rules", {"rules": ["deception-alert", "deception-test"]})]
 
 
 class TestDrops:
@@ -347,12 +353,16 @@ class TestMoreRequests:
     @pytest.mark.parametrize("args, action, data", [
         (["list-hosts", "--status", "failed", "--sort", "problems", "--include-deleted", "--summary"],
          "list_hosts", {"status": "failed", "sort": "problems", "include_deleted": True, "summary": True}),
+        (["list-hosts", "--file-events-unavailable", "--policy", "p"],
+         "list_hosts", {"file_events_unavailable": True, "policy": "p"}),
         (["list-readers", "--days", "7", "--platform", "linux", "--template", "kb"],
          "list_readers", {"days": 7, "platform": "linux", "template": "kb"}),
         (["list-test-runs", "--layer", "use", "--state", "pending"],
          "list_test_runs", {"layer": "use", "state": "pending"}),
         (["list-test-paths", "--state", "testable", "--policy", "p"],
          "list_test_paths", {"state": "testable", "policy": "p"}),
+        (["list-test-paths", "--state", "test_rule_off"], "list_test_paths", {"state": "test_rule_off"}),
+        (["list-test-paths", "--state", "rule_off"], "list_test_paths", {"state": "rule_off"}),
         (["coverage", "--policy", "p"], "coverage", {"policy": "p"}),
         (["test-fire", "--drop-id", "d1"], "test_fire", {"drop_id": "d1"}),
         (["kinds"], "list_kinds", {}),
@@ -371,9 +381,9 @@ class TestMoreRequests:
 
     def test_restore_rules_fails_when_the_read_back_failed(self, ext):
         ext.answers["restore_rules"] = {"rules": [
-            {"name": "deception-respond", "restored": True, "enabled": False, "error": "read back failed"},
+            {"name": "deception-alert", "restored": True, "enabled": False, "error": "read back failed"},
         ]}
-        assert run(["deception", "restore-rules", "--rule", "deception-respond"]).exit_code == 1
+        assert run(["deception", "restore-rules", "--rule", "deception-alert"]).exit_code == 1
 
     def test_empty_draft_policy_is_refused(self, ext, tmp_path):
         empty = tmp_path / "empty.yaml"

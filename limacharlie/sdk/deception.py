@@ -208,8 +208,8 @@ class Deception:
 
         Returns:
             dict: ``plan``, ``pack``, ``watch_budget``, ``sources``,
-                ``reader_lookups``, ``warnings``, ``drops``, ``isolation_cap``
-                and, with a draft, ``draft``.
+                ``reader_lookups``, ``warnings``, ``drops`` and, with a draft,
+                ``draft``.
         """
         data: dict[str, Any] = {}
         _put(data, "policy", policy)
@@ -253,7 +253,7 @@ class Deception:
         """Put shipped detection rules back as shipped, enabled, without a rollout.
 
         Args:
-            rules: Shipped rule names, for example ``deception-respond``.
+            rules: Shipped rule names, for example ``deception-alert``.
 
         Returns:
             dict: ``rules``: one result per rule (``name``, ``restored``,
@@ -331,6 +331,7 @@ class Deception:
         summary: bool = False,
         sort: str | None = None,
         include_deleted: bool = False,
+        file_events_unavailable: bool = False,
         page_token: str | None = None,
         page_size: int | None = None,
     ) -> dict[str, Any]:
@@ -349,6 +350,9 @@ class Deception:
             summary: Also count every matching host by status.
             sort: ``sid`` (default) or ``problems``.
             include_deleted: Also list sensors removed from the platform.
+            file_events_unavailable: Only the targeted hosts whose sensor
+                cannot report file reads or changes (no kernel monitoring, or
+                an old Windows sensor): they alert on credential use only.
             page_token: From the previous page.
             page_size: Up to 500 (default 100).
 
@@ -362,6 +366,7 @@ class Deception:
             ("include_test", include_test), ("status", status),
             ("include_superseded", include_superseded), ("sid", sid), ("summary", summary),
             ("sort", sort), ("include_deleted", include_deleted),
+            ("file_events_unavailable", file_events_unavailable),
         ):
             _put(data, key, value)
         _paging(data, page_token, page_size)
@@ -522,7 +527,8 @@ class Deception:
         Args:
             policy: Only this policy's paths.
             template: Only this template's paths.
-            state: passed, failed, untested, not_testable or testable.
+            state: passed, rule_off, test_rule_off, failed, untested,
+                not_testable or testable.
             page_token: From the previous page.
             page_size: Up to 500 (default 100).
 
@@ -556,7 +562,6 @@ class Deception:
         mode: str | None = None,
         group: bool = False,
         group_id: str | None = None,
-        auto_response_outcomes: list[str] | None = None,
         case_group_key: str | None = None,
         hit_id: str | None = None,
         page_token: str | None = None,
@@ -579,9 +584,6 @@ class Deception:
             mode: observe, live or context.
             group: List hit groups instead of hits.
             group_id: Only the hits of this group.
-            auto_response_outcomes: Only hits whose automatic response has one
-                of these outcomes (done, capped, failed, refused, pending,
-                skipped, unreported, not_isolated).
             case_group_key: Only the hits of this incident.
             hit_id: Only this hit (the other filters are not applied).
             page_token: From the previous page.
@@ -605,8 +607,6 @@ class Deception:
                 data["event_type"] = event_types[0]
             else:
                 data["event_types"] = list(event_types)
-        if auto_response_outcomes:
-            data["auto_response_outcome"] = ",".join(auto_response_outcomes)
         _paging(data, page_token, page_size)
         return self._request("list_hits", data)
 
