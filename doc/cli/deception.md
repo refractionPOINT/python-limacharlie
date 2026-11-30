@@ -74,9 +74,9 @@ The record also works with `limacharlie extension config-get` / `config-set`, th
 limacharlie deception plan --policy linux-servers
 limacharlie deception plan --draft-policy policy.yaml --draft-templates templates.yaml
 limacharlie deception deploy
-limacharlie deception deploy --apply-pack deception-alert --apply-pack deception-respond
+limacharlie deception deploy --apply-pack deception-alert
 limacharlie deception rollout-status
-limacharlie deception restore-rules --rule deception-respond
+limacharlie deception restore-rules --rule deception-alert
 ```
 
 `--draft-policy` plans an unsaved policy record instead, with `--draft-templates` (a list of template records the save would add). `deploy` never overwrites a shipped detection rule you edited: `--apply-pack` (repeatable) or `--apply-all-pack` replace them with the current shipped version. The rollout continues after `deploy` returns. `restore-rules` exits 1 unless every rule was restored and reads back enabled.
@@ -87,12 +87,15 @@ limacharlie deception restore-rules --rule deception-respond
 limacharlie deception list --policy linux-servers
 limacharlie deception list --state failed --exclude-skipped --summary
 limacharlie deception list-hosts --sort problems --summary
+limacharlie deception list-hosts --file-events-unavailable
 limacharlie deception verify --sid 11111111-2222-3333-4444-555555555555
 limacharlie deception rotate --template kubeconfig-backup
 limacharlie deception remove --instance-id <id> --confirm
 ```
 
-`verify`, `rotate` and `remove` take `--instance-id` (repeatable), `--sid`, `--policy` and `--template`, combined when several are given. One call handles a bounded batch: `more: true` means run it again. `remove` needs `--confirm`.
+`verify`, `rotate` and `remove` take `--instance-id` (repeatable), `--sid`, `--policy` and `--template`, combined when several are given. One call handles a bounded batch: `more: true` means run it again. `remove` needs `--confirm`, and a removal by policy, sensor or template takes the scope's test decoys too.
+
+`list-hosts --file-events-unavailable` lists the targeted hosts whose sensor cannot report file reads or changes (no kernel monitoring, or an old Windows sensor): they alert on credential use only. Exclude them from the policy's targeting, or accept that.
 
 Lists are filtered and paged on the server. `--page-size` is at most 500 (default 100); pass a page's `next_page_token` as `--page-token` to get the next one.
 
@@ -104,12 +107,19 @@ limacharlie deception test-fire --policy linux-servers
 limacharlie deception test-fire --drop-id <drop id>
 limacharlie deception list-test-runs --state pending
 limacharlie deception list-test-paths --state failed
+limacharlie deception list-test-paths --state test_rule_off
 limacharlie deception list-hits --layer read --mode observe --page-size 50
 limacharlie deception list-hits --group --event-type deception_hit --event-type deception_drop_hit
 limacharlie deception list-readers --days 7 --platform linux
 ```
 
-`list-hits` takes `--since` and `--until` in Unix seconds. `--event-type` and `--auto-response-outcome` are repeatable. `--hit-id` reads one hit and ignores the other filters.
+`list-hits` takes `--since` and `--until` in Unix seconds. `--event-type` is repeatable. `--hit-id` reads one hit and ignores the other filters.
+
+`list-test-paths --state` is `passed`, `rule_off` (the path's alert rule is off), `test_rule_off` (the latest test ran while the shipped test rule was off, so it proves nothing), `failed`, `untested`, `not_testable` or `testable`. The daily test is a background self-check: it never changes what alerts.
+
+### Responding to a hit
+
+The extension raises the alert and the case; it takes no action on a host by itself. To isolate a host, tag it or start a triage when a decoy is touched, write a detection and response rule on the `deception_hit` event. See "Respond to a hit" in the [Deception documentation](https://docs.limacharlie.io/5-integrations/extensions/limacharlie/deception/detections/).
 
 ## Drops
 
