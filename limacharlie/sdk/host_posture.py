@@ -237,9 +237,10 @@ class HostPosture:
                 result["standards"] = list(page.get("standards") or [])
             else:
                 result["standards"].extend(page.get("standards") or [])
-            cursor = page.get("next_cursor") or None
-            if not cursor:
+            next_cursor = page.get("next_cursor") or None
+            if not next_cursor or next_cursor == cursor:
                 break
+            cursor = next_cursor
         result["next_cursor"] = ""
         return result
 
