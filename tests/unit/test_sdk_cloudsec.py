@@ -228,6 +228,61 @@ class TestInventoryAndResources:
         assert url == f"cloudsec/{OID}/inventory"
         assert qp == [("provider", "okta")]
 
+    def test_list_inventory_source_urn_selector(self, cs, mock_org):
+        urn = "lcrn:1:oid:auth0:identity:user/auth0|42"
+        mock_org.client.request.return_value = {"resources": [], "applied_source_urn": urn}
+        cs.list_inventory(resource_type="HasPermission", source_urn=urn, q="bucket")
+        url, qp = _get_call(mock_org)
+        assert url == f"cloudsec/{OID}/inventory"
+        assert qp == [
+            ("type", "HasPermission"), ("q", "bucket"), ("source_urn", urn),
+        ]
+
+    def test_list_inventory_empty_source_urn_reaches_the_wire(self, cs, mock_org):
+        # An empty selector must be sent (and refused by the gateway), never dropped:
+        # dropping it would silently list every grant in the org.
+        mock_org.client.request.return_value = {"resources": [], "applied_source_urn": ""}
+        cs.list_inventory(resource_type="HasPermission", source_urn="")
+        _, qp = _get_call(mock_org)
+        assert ("source_urn", "") in qp
+
+    @pytest.mark.parametrize("response", [
+        {"resources": [{"urn": "every-grant"}]},
+        {"resources": [{"urn": "every-grant"}], "applied_source_urn": "lcrn:1:oid:lc:identity:other"},
+    ])
+    def test_list_inventory_refuses_unacknowledged_source_urn(self, cs, mock_org, response):
+        # A gateway that predates the selector drops it and answers with every row.
+        mock_org.client.request.return_value = response
+        with pytest.raises(RuntimeError, match="source_urn"):
+            cs.list_inventory(resource_type="HasPermission", source_urn="lcrn:1:oid:lc:identity:a")
+
+    def test_export_inventory_source_urn_receipt_checked_and_stripped(self, cs, mock_org):
+        urn = "lcrn:1:oid:auth0:identity:user/auth0|42"
+        token = base64.urlsafe_b64encode(urn.encode()).decode().rstrip("=")
+        mock_org.client.request.return_value = f"# lc_source_urn_v1={token}\nurn\ngrant\n"
+        assert cs.export_inventory_csv(resource_type="HasPermission", source_urn=urn) == "urn\ngrant\n"
+        _, qp = _get_call(mock_org)
+        assert ("source_urn", urn) in qp
+
+    def test_export_inventory_both_receipts(self, cs, mock_org):
+        urn = "lcrn:1:oid:lc:identity:a"
+        iac = base64.urlsafe_b64encode(b'{"has_iac_origin":true}').decode().rstrip("=")
+        src = base64.urlsafe_b64encode(urn.encode()).decode().rstrip("=")
+        mock_org.client.request.return_value = (
+            f"# lc_iac_filters_v1={iac}\n# lc_source_urn_v1={src}\nurn\ngrant\n"
+        )
+        out = cs.export_inventory_csv(resource_type="HasPermission", source_urn=urn, has_iac_origin=True)
+        assert out == "urn\ngrant\n"
+
+    @pytest.mark.parametrize("body", [
+        "urn\nevery-grant\n",
+        "# lc_source_urn_v1=" + base64.urlsafe_b64encode(b"lcrn:1:oid:lc:identity:other").decode().rstrip("=") + "\nurn\nx\n",
+    ])
+    def test_export_inventory_refuses_unacknowledged_source_urn(self, cs, mock_org, body):
+        mock_org.client.request.return_value = body
+        with pytest.raises(RuntimeError, match="source_urn"):
+            cs.export_inventory_csv(resource_type="HasPermission", source_urn="lcrn:1:oid:lc:identity:a")
+
     def test_inventory_facets(self, cs, mock_org):
         mock_org.client.request.return_value = {}
         cs.get_inventory_facets()

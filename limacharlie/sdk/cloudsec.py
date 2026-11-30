@@ -243,6 +243,43 @@ def _require_iac_receipt(response, pairs, raw_response=False):
     return body if raw_response else response
 
 
+_SOURCE_URN_CSV_RECEIPT = "# lc_source_urn_v1="
+
+
+def _require_source_urn_receipt(response, pairs, raw_response=False):
+    """Refuse an inventory answer that does not acknowledge the source_urn sent.
+
+    A gateway that predates the selector drops it and returns every row, which
+    looks just like a filtered answer. JSON pages acknowledge it as
+    ``applied_source_urn``. A CSV export carries a leading
+    ``# lc_source_urn_v1=<base64url(urn)>`` row, which is checked and removed.
+    """
+    expected = None
+    for key, value in pairs or []:
+        if key == "source_urn":
+            expected = value
+    if expected is None:
+        return response
+    try:
+        if raw_response:
+            line, separator, body = response.partition("\n")
+            if not separator or len(line) > 4096 or not line.startswith(_SOURCE_URN_CSV_RECEIPT):
+                raise ValueError("missing receipt")
+            encoded = line[len(_SOURCE_URN_CSV_RECEIPT):].rstrip("\r")
+            applied = base64.b64decode(
+                encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True,
+            ).decode("utf-8")
+        else:
+            applied = response.get("applied_source_urn")
+        if applied != expected:
+            raise ValueError("receipt mismatch")
+    except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
+        raise RuntimeError(
+            "the source_urn filter was not acknowledged by this server version"
+        ) from None
+    return body if raw_response else response
+
+
 def _finding_query_pairs(
     *,
     has_iac_origin: bool | None = None,
@@ -925,7 +962,8 @@ class CloudSec:
             query_params=query_params or None,
             raw_response=raw_response,
         )
-        return _require_iac_receipt(response, query_params, raw_response)
+        response = _require_iac_receipt(response, query_params, raw_response)
+        return _require_source_urn_receipt(response, query_params, raw_response)
 
     def _post(
         self,
@@ -1657,6 +1695,7 @@ class CloudSec:
         account: str | None = None,
         region: str | None = None,
         q: str | None = None,
+        source_urn: str | None = None,
         account_empty: bool | None = None,
         account_unscoped: bool | None = None,
         cursor: str | None = None,
@@ -1671,6 +1710,16 @@ class CloudSec:
                 ``aws``, ``okta``, ``google_workspace``).
             account, region: Scalar filters.
             q: Substring search.
+            source_urn: Exact match on a relationship row's source endpoint.
+                Use it to list one identity's grants: with
+                ``resource_type="HasPermission"`` it returns only the grants
+                that identity holds. ``q`` would also return grants that
+                target it and grants of identities whose urn starts with it.
+                Also works with ``IsMemberOf`` (the member) and
+                ``HasAppAccess`` (the assigned identity). Any other type is
+                rejected with an error starting ``invalid_selector:``.
+                Case-sensitive. A page can hold fewer rows than ``limit``
+                while ``next_cursor`` is still set, so keep following it.
             account_empty: When ``True``, select only resources whose account
                 is empty. Omit this and ``account`` to span the whole estate.
             account_unscoped: Deprecated alias for ``account_empty``. It is
@@ -1684,7 +1733,8 @@ class CloudSec:
         selector = _inventory_account_selector(account_empty, account_unscoped)
         return self._get("inventory", _query_pairs(
             type=resource_type, provider=provider, account=account,
-            region=region, q=q, has_iac_origin=has_iac_origin,
+            region=region, q=q, source_urn=source_urn,
+            has_iac_origin=has_iac_origin,
             **selector,
             cursor=cursor, limit=limit,
         ))
@@ -4416,6 +4466,7 @@ class CloudSec:
         account: str | None = None,
         region: str | None = None,
         q: str | None = None,
+        source_urn: str | None = None,
         account_empty: bool | None = None,
         account_unscoped: bool | None = None,
         max_rows: int | None = None,
@@ -4442,7 +4493,8 @@ class CloudSec:
         selector = _inventory_account_selector(account_empty, account_unscoped)
         pairs = _query_pairs(
             type=resource_type, provider=provider, account=account,
-            region=region, q=q, has_iac_origin=has_iac_origin,
+            region=region, q=q, source_urn=source_urn,
+            has_iac_origin=has_iac_origin,
             **selector,
         )
         _validate_csv_chunk(max_rows, cursor)

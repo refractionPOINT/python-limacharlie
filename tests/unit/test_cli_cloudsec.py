@@ -930,8 +930,43 @@ class TestInventoryProvider:
             inst.list_inventory.assert_called_once_with(
                 has_iac_origin=None,
                 resource_type=None, provider="okta", account=None,
-                region=None, q=None, account_empty=None,
+                region=None, q=None, source_urn=None, account_empty=None,
                 cursor=None, limit=None,
+            )
+
+
+class TestInventorySourceURN:
+    URN = "lcrn:1:oid:aws:identity:arn:aws:iam::111:role/app"
+
+    def test_list_forwards_source_urn_with_type(self):
+        p1, p2, p3 = _patches()
+        with p1, p2, p3 as cls:
+            result, inst = _invoke(
+                ["cloudsec", "inventory", "list", "--type", "HasPermission",
+                 "--source-urn", self.URN], cls,
+                return_value={"resources": []},
+            )
+            assert result.exit_code == 0, result.output
+            inst.list_inventory.assert_called_once_with(
+                has_iac_origin=None,
+                resource_type="HasPermission", provider=None, account=None,
+                region=None, q=None, source_urn=self.URN, account_empty=None,
+                cursor=None, limit=None,
+            )
+
+    def test_export_forwards_source_urn(self):
+        p1, p2, p3 = _patches()
+        with p1, p2, p3 as cls:
+            result, inst = _invoke(
+                ["cloudsec", "export", "inventory", "--type", "IsMemberOf",
+                 "--source-urn", self.URN], cls,
+            )
+            assert result.exit_code == 0, result.output
+            inst.export_inventory_csv.assert_called_once_with(
+                has_iac_origin=None,
+                resource_type="IsMemberOf", provider=None, account=None,
+                region=None, q=None, source_urn=self.URN, account_empty=None,
+                max_rows=None, cursor=None,
             )
 
 
@@ -982,7 +1017,7 @@ class TestExport:
             inst.export_inventory_csv.assert_called_once_with(
                 has_iac_origin=None,
                 resource_type="Bucket", provider="gcp", account=None,
-                region=None, q=None, account_empty=None,
+                region=None, q=None, source_urn=None, account_empty=None,
                 max_rows=None, cursor=None,
             )
 
@@ -1070,7 +1105,7 @@ class TestInventoryAllAccounts:
             inst.list_inventory.assert_called_once_with(
                 has_iac_origin=None,
                 resource_type=None, provider=None, account=None,
-                region=None, q=None, account_empty=None,
+                region=None, q=None, source_urn=None, account_empty=None,
                 cursor=None, limit=None,
             )
 
@@ -1085,7 +1120,7 @@ class TestInventoryAllAccounts:
             inst.list_inventory.assert_called_once_with(
                 has_iac_origin=None,
                 resource_type=None, provider=None, account=None,
-                region=None, q=None, account_empty=True,
+                region=None, q=None, source_urn=None, account_empty=True,
                 cursor=None, limit=None,
             )
 
@@ -1111,7 +1146,7 @@ class TestInventoryAllAccounts:
             inst.export_inventory_csv.assert_called_once_with(
                 has_iac_origin=None,
                 resource_type=None, provider=None, account=None,
-                region=None, q=None, account_empty=None,
+                region=None, q=None, source_urn=None, account_empty=None,
                 max_rows=None, cursor=None,
             )
 
@@ -1125,7 +1160,7 @@ class TestInventoryAllAccounts:
             inst.export_inventory_csv.assert_called_once_with(
                 has_iac_origin=None,
                 resource_type=None, provider=None, account=None,
-                region=None, q=None, account_empty=True,
+                region=None, q=None, source_urn=None, account_empty=True,
                 max_rows=None, cursor=None,
             )
 

@@ -223,9 +223,12 @@ limacharlie cloudsec ciem identity "lcrn:gcp:...:serviceAccount/deploy"   # one 
 
 `data-security facets` and `data-security stores` share their selectors for the same reason (with the same `--unclassified` exception). `--sensitive` / `--public` are tri-state (`--no-sensitive` / `--no-public` pin them false). `--tier` takes the same closed tier vocabulary as `--criticality` above, with `--unclassified` for stores that have none.
 
+`--source-urn` lists one identity's grants exactly. With `--type HasPermission` it returns only the grants that identity holds. `-q` is a substring search, so it would also return grants that target the identity and grants of other identities whose urn starts with the same text. `--source-urn` also takes `--type IsMemberOf` (the member) and `--type HasAppAccess` (the assigned identity); any other type is rejected with an error starting `invalid_selector:`. The match is case-sensitive. A page can hold fewer rows than `--limit` while `next_cursor` is still set, so keep following the cursor. `export inventory` takes the same flag.
+
 ```bash
 limacharlie cloudsec inventory list --type gcp_bucket --region us-central1
 limacharlie cloudsec inventory list --provider okta      # scope to one provider's sweep
+limacharlie cloudsec inventory list --type HasPermission --source-urn "<identity urn>"   # one identity's grants
 limacharlie cloudsec inventory facets
 limacharlie cloudsec data-security facets                # DSPM data-store rollup
 limacharlie cloudsec data-security stores --sensitive --public

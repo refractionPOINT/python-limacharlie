@@ -568,6 +568,17 @@ Examples:
   limacharlie cloudsec inventory list --type gcp_bucket --region us-central1
   limacharlie cloudsec inventory list --provider okta
   limacharlie cloudsec inventory list -q prod --limit 50
+
+--source-urn lists one identity's grants exactly: with --type
+HasPermission it returns only the grants that identity holds. -q is a
+substring search, so it also returns grants that target the identity
+and grants of identities whose urn starts with the same text. It also
+takes --type IsMemberOf (the member) and HasAppAccess (the assigned
+identity); any other type is rejected. A page can hold fewer rows than
+--limit while next_cursor is set, so keep following the cursor.
+
+  limacharlie cloudsec inventory list --type HasPermission \
+    --source-urn "lcrn:1:<oid>:gcp:identity:..."
 """
 
 _EXPLAIN_INVENTORY_FACETS = """\
@@ -866,6 +877,7 @@ Keep filters unchanged; --cursor requires --max-rows.
 Examples:
   limacharlie cloudsec export inventory -o inventory.csv
   limacharlie cloudsec export inventory --provider okta
+  limacharlie cloudsec export inventory --type HasPermission --source-urn <identity urn>
 """
 
 _EXPLAIN_EXPORT_COMPLIANCE = """\
@@ -1452,6 +1464,13 @@ def _inventory_filter_options(f):
         "--all-accounts", "all_accounts", is_flag=True, default=False,
         help="Span the whole estate. This is already the default and the flag is "
              "retained for compatibility.",
+    )(f)
+    f = click.option(
+        "--source-urn", "source_urn", default=None,
+        help="Exact match on a relationship's source endpoint, e.g. the identity "
+             "holding a grant. Requires --type HasPermission, IsMemberOf or "
+             "HasAppAccess. Unlike -q, excludes rows that target the identity and "
+             "identities whose urn shares a prefix.",
     )(f)
     f = click.option(
         "-q", "--search", "q", default=None, help="Substring search.",
@@ -3952,7 +3971,7 @@ def inventory_group() -> None:
 @_paging_options
 @pass_context
 def inventory_list(ctx, has_iac_origin, resource_type, provider, account, region, q,
-                   all_accounts, account_empty, cursor, limit) -> None:
+                   source_urn, all_accounts, account_empty, cursor, limit) -> None:
     """List the cloud resource inventory.
 
     \b
@@ -3962,11 +3981,12 @@ def inventory_list(ctx, has_iac_origin, resource_type, provider, account, region
       limacharlie cloudsec inventory list -q prod --limit 50
       limacharlie cloudsec inventory list --all-accounts
       limacharlie cloudsec inventory list --account-empty
+      limacharlie cloudsec inventory list --type HasPermission --source-urn <identity urn>
     """
     cs = _get_cloudsec(ctx)
     _output(ctx, cs.list_inventory(
         resource_type=resource_type, provider=provider, account=account,
-        region=region, q=q, has_iac_origin=has_iac_origin,
+        region=region, q=q, source_urn=source_urn, has_iac_origin=has_iac_origin,
         account_empty=_inventory_account_empty(
             account, all_accounts, account_empty),
         cursor=cursor, limit=limit,
@@ -5113,7 +5133,8 @@ def export_findings(ctx, has_iac_origin, iac_attributions, severities, finding_c
 @_export_output_option
 @pass_context
 def export_inventory(ctx, has_iac_origin, resource_type, provider, account, region, q,
-                     all_accounts, account_empty, output_path, max_rows, cursor) -> None:
+                     source_urn, all_accounts, account_empty, output_path, max_rows,
+                     cursor) -> None:
     """Export the (filtered) cloud resource inventory as CSV.
 
     \b
@@ -5126,7 +5147,7 @@ def export_inventory(ctx, has_iac_origin, resource_type, provider, account, regi
     cs = _get_cloudsec(ctx)
     _emit_csv(ctx, cs.export_inventory_csv(
         resource_type=resource_type, provider=provider, account=account,
-        region=region, q=q, has_iac_origin=has_iac_origin,
+        region=region, q=q, source_urn=source_urn, has_iac_origin=has_iac_origin,
         max_rows=max_rows, cursor=cursor,
         account_empty=_inventory_account_empty(
             account, all_accounts, account_empty),
