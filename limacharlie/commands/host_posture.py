@@ -307,13 +307,17 @@ known (null otherwise). Do not report compliance as a percentage of a
 benchmark. Titles are given for STIG and NIST; CIS and PCI DSS carry ids and
 links only.
 
-Output: {summary, benchmarks, standards, next_cursor}.
+Output: {summary, benchmarks, standards, next_cursor, complete}.
   summary     {controls, fail, error, pass, not_assessed} over the whole
               filtered set, before paging.
   benchmarks  one entry per benchmark present: name, version, url, platforms,
+              os_specific (true when only hosts running that OS count),
               controls_checked, controls_total, hosts_os_unknown (hosts whose
               OS is not identified yet, so not counted under an OS-specific
               benchmark) and its own status summary.
+  complete    false while hosts are still being re-counted after a change to
+              the rules' standards mappings; the counts converge within
+              minutes, so re-run the query before reporting them as final.
   standards   the page of controls: key, framework, benchmark, control,
               benchmark_name, title, url, status, worst_severity, hosts
               {assessed, failing, error, passing} and rules (each with its own

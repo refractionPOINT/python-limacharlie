@@ -188,7 +188,9 @@ class HostPosture:
             limit: Page size (the server defaults to 200 and allows at most 1000).
 
         Returns:
-            dict: ``{summary, benchmarks, standards, next_cursor}``. Each standard has
+            dict: ``{summary, benchmarks, standards, next_cursor, complete}``;
+                ``complete`` is false while hosts are still being re-counted after a
+                change to the rules' standards mappings. Each standard has
                 ``key``, ``framework``, ``benchmark``, ``control``, ``benchmark_name``,
                 ``title``, ``url``, ``status``, ``worst_severity``, ``hosts``
                 (``assessed``, ``failing``, ``error``, ``passing``) and ``rules``.
