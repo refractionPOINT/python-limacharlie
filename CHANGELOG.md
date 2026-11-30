@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Host Posture: standards by benchmark, with drill-down
+
+- `limacharlie host-posture results standards` now takes `--benchmark`,
+  `--status` (`fail`, `error`, `pass`, `not_assessed`) and `--search` besides
+  `--framework` (now `cis`, `stig`, `nist` or `pcidss`), pages with
+  `--cursor`/`--limit` (at most 1000) and follows every page with `--all`.
+  Controls are keyed `<framework>/<benchmark>/<control>`, host counts are exact
+  distinct hosts, and the response carries a `summary` and per-benchmark
+  coverage. The `--framework cce` value is gone: CCE is not a standard.
+  OS-specific benchmarks count only hosts running the matching OS, and each
+  benchmark reports `hosts_os_unknown`.
+- Behaviour change for SDK callers: `HostPosture.query_standards()` now returns
+  one page (the server default is 200 controls) with a `next_cursor`. Code that
+  needs every control calls `query_all_standards()`.
+- New `limacharlie host-posture results standard <key> [--host-status
+  fail|error|pass]` shows one control with its rules and the hosts behind it.
+  SDK: `HostPosture.query_standards()` (new filters and paging),
+  `query_all_standards()` and `query_standard()`.
+- `results standards --all` (and `query_all_standards()`) reports `complete` as
+  true only when every page was complete, keeps `as_of` from the first page,
+  and starts again from the first page once if the extension says the paging
+  cursor expired ("request the first page again"); a second expiry is an error.
+  The explain text now covers `as_of`, `complete_detail` and `rules_total`
+  (rows list at most 25 rules; `results standard <key>` lists them all).
+
 ### Cloud Security: list an identity's grants exactly (`--source-urn`)
 
 - `limacharlie cloudsec inventory list` and `cloudsec export inventory` take

@@ -59,6 +59,7 @@ class TestRequests:
         ("scan", ("s1",), "scan", {"sid": "s1"}),
         ("query_standards", (), "query_standards", {}),
         ("query_standards", ("cis",), "query_standards", {"framework": "cis"}),
+        ("query_standard", ("cis//5.2.1",), "query_standard", {"key": "cis//5.2.1"}),
     ])
     def test_action_and_data(self, org, method, args, action, data):
         getattr(HostPosture(org), method)(*args)
@@ -81,6 +82,103 @@ class TestRequests:
         assert _decode(org.client.request.call_args) == ("query_rules", {"severity": "low"})
         HostPosture(org).query_rule_hosts("r1", "fail", limit=3)
         assert _decode(org.client.request.call_args) == ("query_rule_hosts", {"rule_id": "r1", "status": "fail", "limit": 3})
+
+    def test_standards_filters_and_paging_are_sent(self, org):
+        HostPosture(org).query_standards("stig", "rhel-9", "fail", "ssh", cursor="c", limit=1000)
+        assert _decode(org.client.request.call_args) == ("query_standards", {
+            "framework": "stig", "benchmark": "rhel-9", "status": "fail", "search": "ssh",
+            "cursor": "c", "limit": 1000,
+        })
+        HostPosture(org).query_standard("stig/rhel-9/X", "pass", cursor="c", limit=10)
+        assert _decode(org.client.request.call_args) == ("query_standard", {
+            "key": "stig/rhel-9/X", "host_status": "pass", "cursor": "c", "limit": 10,
+        })
+
+    def test_standards_refuse_bad_values(self, org):
+        with pytest.raises(ValidationError):
+            HostPosture(org).query_standards(status="unsupported")
+        with pytest.raises(ValidationError):
+            HostPosture(org).query_standard("k", "not_assessed")
+        with pytest.raises(ValidationError):
+            HostPosture(org).query_standard("")
+        org.client.request.assert_not_called()
+
+    def test_all_standards_follows_cursors_and_merges_pages(self, org):
+        pages = [
+            {"data": {"summary": {"controls": 3}, "benchmarks": [{"benchmark": "b"}],
+                      "standards": [{"key": "a"}, {"key": "b"}], "next_cursor": "p2"}, "error": ""},
+            {"data": {"summary": {"controls": 3}, "benchmarks": [], "standards": [{"key": "c"}],
+                      "next_cursor": ""}, "error": ""},
+        ]
+        org.client.request.side_effect = pages
+        result = HostPosture(org).query_all_standards("cis", limit=2)
+        assert [s["key"] for s in result["standards"]] == ["a", "b", "c"]
+        assert result["summary"] == {"controls": 3} and result["benchmarks"] == [{"benchmark": "b"}]
+        assert result["next_cursor"] == ""
+        assert _decode(org.client.request.call_args_list[0]) == ("query_standards", {"framework": "cis", "limit": 2})
+        assert _decode(org.client.request.call_args_list[1]) == (
+            "query_standards", {"framework": "cis", "cursor": "p2", "limit": 2})
+
+    def test_all_standards_stops_on_a_cursor_it_has_seen(self, org):
+        def page(key, nxt):
+            return {"data": {"standards": [{"key": key}], "next_cursor": nxt}, "error": ""}
+        org.client.request.side_effect = [page("a", "A"), page("b", "B"), page("c", "A"), page("never", "")]
+        result = HostPosture(org).query_all_standards()
+        assert org.client.request.call_count == 3
+        assert [s["key"] for s in result["standards"]] == ["a", "b", "c"]
+
+    def test_all_standards_complete_is_the_and_of_every_page(self, org):
+        def page(complete, nxt, detail=None, as_of="t1"):
+            d = {"standards": [{"key": nxt or "last"}], "next_cursor": nxt, "complete": complete, "as_of": as_of}
+            if detail:
+                d["complete_detail"] = detail
+            return {"data": d, "error": ""}
+        org.client.request.side_effect = [page(True, "A"), page(False, "B", "mixed 1"), page(True, "")]
+        result = HostPosture(org).query_all_standards()
+        assert result["complete"] is False
+        assert result["complete_detail"] == "mixed 1"
+        assert result["as_of"] == "t1"
+        org.client.request.side_effect = [page(True, "A"), page(True, "")]
+        assert HostPosture(org).query_all_standards()["complete"] is True
+
+    def test_all_standards_incomplete_first_page_stays_incomplete(self, org):
+        def page(complete, nxt):
+            return {"data": {"standards": [], "next_cursor": nxt, "complete": complete}, "error": ""}
+        org.client.request.side_effect = [page(False, "A"), page(True, "")]
+        assert HostPosture(org).query_all_standards()["complete"] is False
+
+    def test_all_standards_restarts_once_when_the_cursor_expired(self, org):
+        expired = ApiError("the cursor is too old (a listing must be paged within 50m0s): request the first page again",
+                           status_code=400)
+        def page(key, nxt, as_of):
+            return {"data": {"standards": [{"key": key}], "next_cursor": nxt, "as_of": as_of, "complete": True},
+                    "error": ""}
+        org.client.request.side_effect = [page("old", "A", "t1"), expired, page("a", "B", "t2"), page("b", "", "t2")]
+        result = HostPosture(org).query_all_standards()
+        # The restart drops what the first attempt collected and starts without a cursor.
+        assert [s["key"] for s in result["standards"]] == ["a", "b"]
+        assert result["as_of"] == "t2"
+        calls = [_decode(c)[1] for c in org.client.request.call_args_list]
+        assert "cursor" not in calls[0] and calls[1]["cursor"] == "A" and "cursor" not in calls[2]
+
+    def test_all_standards_raises_when_the_cursor_expires_twice(self, org):
+        expired = ApiError("the enabled rules changed since the first page: request the first page again",
+                           status_code=400)
+        first = {"data": {"standards": [{"key": "a"}], "next_cursor": "A"}, "error": ""}
+        org.client.request.side_effect = [first, expired, first, expired, first]
+        with pytest.raises(ApiError, match="request the first page again"):
+            HostPosture(org).query_all_standards()
+        assert org.client.request.call_count == 4
+
+    def test_all_standards_does_not_restart_on_other_errors(self, org):
+        org.client.request.side_effect = [ApiError("boom", status_code=500)]
+        with pytest.raises(ApiError, match="boom"):
+            HostPosture(org).query_all_standards()
+        assert org.client.request.call_count == 1
+
+    def test_all_standards_tolerates_a_page_without_standards(self, org):
+        org.client.request.return_value = {"data": {"summary": {}}, "error": ""}
+        assert HostPosture(org).query_all_standards()["standards"] == []
 
     def test_rule_hosts_refuses_unsupported_status(self, org):
         with pytest.raises(ValidationError):
