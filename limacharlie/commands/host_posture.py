@@ -19,7 +19,7 @@ from ..cli import pass_context
 from ..client import Client
 from ..discovery import register_explain
 from ..sdk.host_posture import (
-    HostPosture, SEVERITIES, STANDARD_FRAMEWORKS, STANDARD_HOST_STATUSES, STANDARD_STATUSES, STATUSES,
+    HostPosture, OS_STATES, SEVERITIES, STANDARD_FRAMEWORKS, STANDARD_HOST_STATUSES, STANDARD_STATUSES, STATUSES,
 )
 from ..sdk.organization import Organization
 from ._hive_shortcut import PAGING_HELP, make_hive_group
@@ -39,7 +39,7 @@ group.add_command(rules_group)
 
 @click.group("results")
 def results_group() -> None:
-    """Per-host results: summary, hosts, host, rules, rule-hosts, standards, standard."""
+    """Per-host results: summary, hosts, host, rules, rule-hosts, standards, standard, benchmarks."""
 
 
 group.add_command(results_group)
@@ -83,7 +83,8 @@ equally trusted, whoever wrote it.
   scan              Check one online sensor now.
   sweep             Sweep sensors now (reaches offline sensors later).
   results           Per-host results: summary, hosts, host, rules,
-                    rule-hosts, standards (controls), standard (one control).
+                    rule-hosts, standards (controls), standard (one control),
+                    benchmarks (the catalog).
   status            Extension health: build, pack version, rule counts.
 
 Permissions: host_posture.get reads, host_posture.set writes. Saving,
@@ -237,22 +238,74 @@ not_applicable, unsupported.  Severities: critical, high, medium, low, info.
 """ + _PAGE_HELP)
 
 register_explain("host-posture.results.summary", """\
-Org-wide counts: hosts assessed and failing, results by status, failing hosts by
+Org-wide counts: hosts scanned and failing, results by status, failing hosts by
 severity, enabled rules, the last sweep and cloud_security
 (published | not_subscribed | error).
+
+'hosts_assessed' counts the hosts that hold any current result of any status,
+that is the hosts that answered a scan. Read it as "hosts scanned". It is not
+the 'assessed' of 'results standards' or of 'results rules', which count only
+hosts with a pass, fail or error result.
 """)
 
 register_explain("host-posture.results.hosts", """\
-List hosts with their failing and error counts and worst severity (server-side
-filters).  """ + _PAGE_HELP)
+List hosts with their failing and error counts, worst severity and operating
+system (server-side filters).  Each host has 'os' (a display name such as
+"Ubuntu 22.04", empty when not known) and 'os_state':
+  identified    The OS is known precisely enough to count the host under
+                OS-specific benchmarks (a Windows product, else a version).
+  pending       The host has not answered the OS question yet; its next scan
+                asks, so it is identified after that scan.
+  undetermined  The host answered but its OS cannot be classified (for
+                example a Windows build shared by a client and a server
+                release, or a Linux host whose release files name no
+                distribution). Scans keep asking but another scan rarely
+                changes it: do not expect one to.
+--os-state filters on it; 'unknown' means pending or undetermined. The
+'unknown' list can be longer than the 'hosts_os_unknown' of 'results
+standards': it also holds unidentified hosts that ran no rule of an
+OS-specific benchmark, whose OS changes no count.  """ + _PAGE_HELP)
 
 register_explain("host-posture.results.host", """\
-Every rule result of one host with its evidence and first and last seen times.
+Every rule result of one host with its evidence and first and last seen times,
+and the host's 'os' and 'os_state' (see 'results hosts').
 """)
 
 register_explain("host-posture.results.rules", """\
-List rules with the number of hosts assessed, failing, in error and not
-applicable (server-side filters).  """ + _PAGE_HELP)
+List rules with the number of hosts that evaluated them (server-side filters):
+  evaluated          Hosts with a pass, fail or error result. This is the
+                     number of hosts a rule assessed (the same definition as
+                     'assessed' in 'results standards'). It splits exactly into
+                     failing, errors and passing.
+  subject_not_found  Hosts where a failure closed because its subject is gone.
+  not_applicable     not_applicable and subject_not_found hosts.
+  assessed           pass + fail + subject_not_found. This is Cloud Security's
+                     definition, used to resolve findings; errors are NOT in
+                     it. Prefer 'evaluated'.
+A backend older than 'evaluated' returns only 'assessed'.  """ + _PAGE_HELP)
+
+register_explain("host-posture.results.benchmarks", """\
+The whole benchmark catalog the extension knows, whether an enabled rule uses
+a benchmark or not.  A rule's 'standards' field maps framework ids to refs of
+the form '<benchmark>:<control>' (cis: ['ubuntu-22.04:5.2.6'], stig:
+['rhel-9:RHEL-09-255045']); a benchmark slug missing from this list is
+accepted but has no name, link or OS attribution, so check a rule's refs
+against it.
+
+Output: {frameworks, benchmarks}.
+  frameworks  [{id, name, cross_reference, default_benchmark}] in display
+              order. A cross_reference framework (CCE) is an id registry, never
+              shown as a standard. An unqualified ref belongs to the
+              framework's default_benchmark when it has one.
+  benchmarks  [{framework, benchmark, name, short_name, version, platforms,
+              os_specific, url, controls_total}]: 'benchmark' is the slug used
+              in refs, 'version' the release the catalog targets,
+              'os_specific' is true when only hosts running that OS count,
+              'controls_total' is null when unknown.
+
+Example:
+  limacharlie host-posture results benchmarks
+""")
 
 register_explain("host-posture.results.rule-hosts", """\
 List the hosts that have a given status for one rule.  """ + _PAGE_HELP)
@@ -284,13 +337,19 @@ results do not make a host assessed):
                2022) count only hosts whose OS matches the benchmark: an Ubuntu
                host is never counted under a RHEL 9 control even when the same
                rule maps to both. The sensor's OS is learned alongside each
-               scan; a host whose OS is not known yet is NOT counted under an
+               scan; a host whose OS is not identified is NOT counted under an
                OS-specific benchmark, and the benchmark's 'hosts_os_unknown'
                says how many such hosts run one of its rules ("N hosts not yet
                identified"). Treat the counts as a lower bound while it is
-               above 0. Benchmarks that are not OS-specific (NIST, PCI DSS,
-               CIS Docker, CIS Kubernetes) count every host running a mapped
-               rule.
+               above 0. 'results hosts --os-state unknown' lists the hosts
+               whose OS is not identified (a pending host is identified after
+               its next scan; an undetermined one rarely changes). Benchmarks
+               that are not OS-specific (NIST, PCI DSS, CIS Docker, CIS
+               Kubernetes) count every host running a mapped rule.
+  "assessed"   In this command, and in 'results standard', assessed means a
+               pass, fail or error result. 'results rules' shows the same
+               number as 'evaluated'. The summary's 'hosts_assessed' is
+               different: hosts that answered any scan ("hosts scanned").
   status       fail if any host fails; else error if any host errored; else
                pass if any host was assessed; else not_assessed (a rule maps
                to the control but no host has a result yet).
@@ -307,14 +366,34 @@ known (null otherwise). Do not report compliance as a percentage of a
 benchmark. Titles are given for STIG and NIST; CIS and PCI DSS carry ids and
 links only.
 
-Output: {summary, benchmarks, standards, next_cursor, complete}.
+Output: {summary, benchmarks, frameworks, hosts_os_unknown, standards,
+next_cursor, complete}.
   summary     {controls, fail, error, pass, not_assessed} over the whole
               filtered set, before paging.
-  benchmarks  one entry per benchmark present: name, version, url, platforms,
-              os_specific (true when only hosts running that OS count),
-              controls_checked, controls_total, hosts_os_unknown (hosts whose
-              OS is not identified yet, so not counted under an OS-specific
-              benchmark) and its own status summary.
+  benchmarks  one entry per benchmark present: name, short_name (e.g. "RHEL 9
+              STIG"; empty for a benchmark the catalog does not know), version,
+              url, platforms, os_specific (true when only hosts running that
+              OS count), controls_checked, controls_total, hosts_os_unknown
+              (hosts whose OS is not identified, so not counted under an
+              OS-specific benchmark), hosts_in_scope, hosts and its own status
+              summary.
+  hosts_in_scope  how many hosts the benchmark applies to. For an os_specific
+              benchmark: identified hosts whose OS matches, with or without
+              results. Otherwise: hosts with a result on any of its controls.
+              0 means "no hosts on this OS" ONLY when os_specific is true (its
+              not_assessed controls are then not waiting for a scan), and even
+              then it can still change while hosts_os_unknown is above 0 or
+              complete is false. For a benchmark that is not os_specific, 0
+              only means no host has a result on it yet (for example a new
+              org before its first scan), not that it does not apply.
+  hosts       {assessed, failing, error, passing}: distinct hosts with a
+              result on any of the benchmark's controls (failing if they fail
+              any control of it, else error, else passing).
+  frameworks  [{id, name}] of every framework of the enabled rules, ignoring
+              every filter (a custom framework's name is its id).
+  hosts_os_unknown  distinct hosts not identified in at least one benchmark,
+              ignoring the filters. The per-benchmark values overlap: never
+              add them up.
   as_of       when the counts were read (RFC 3339). Every page of one listing
               reads the counts as of its first page, so they have the same
               as_of and results landing meanwhile neither skip nor repeat a
@@ -328,10 +407,13 @@ Output: {summary, benchmarks, standards, next_cursor, complete}.
               two ticks, a full re-count takes hours (days when no sweep
               runs). Re-run the query before reporting the counts as final.
               With --all, complete is true only when every page was complete.
+              It is also false right after an upgrade while hosts recorded by
+              an earlier version are being sorted by OS (until then they are
+              left out of hosts_in_scope).
   complete_detail  set when complete is false: what is mixed and how it
               converges.
   standards   the page of controls: key, framework, benchmark, control,
-              benchmark_name, title, url, status, worst_severity, hosts
+              benchmark_name, benchmark_short_name, title, url, status, worst_severity, hosts
               {assessed, failing, error, passing} and rules (each with its own
               host counts). A row lists at most its first 25 rules, most
               failing first; rules_total is the number of rules mapped to the
@@ -367,10 +449,12 @@ Output: {control, hosts, next_cursor}.
   control  the control row as in 'results standards' (status, worst_severity,
            exact host counts, rules with their host counts), with 'description'
            and 'remediation' added on each rule.
-  hosts    one page of {sid, hostname, platform, os, status, failing_rules,
-           error_rules, last_seen}; os is a display string such as
-           "Ubuntu 22.04", empty when the host's OS is not known yet. Only
-           hosts matching an OS-specific benchmark's OS are listed.
+  hosts    one page of {sid, hostname, platform, os, os_state, status,
+           failing_rules, error_rules, last_seen}; os is a display string
+           such as "Ubuntu 22.04", empty when the host's OS is not known yet;
+           os_state is identified, pending or undetermined (see 'results
+           hosts'). Only hosts matching an OS-specific benchmark's OS are
+           listed.
 A host's status for the control is fail if it fails any
 mapped rule, else error if any rule errored, else pass; failing_rules and
 error_rules name the rules responsible.
@@ -440,12 +524,15 @@ def results_summary(ctx) -> None:
 @click.option("--severity", type=click.Choice(SEVERITIES), default=None, help="Filter by worst severity.")
 @click.option("--status", "status_", type=click.Choice(STATUSES), default=None, help="Filter by result status.")
 @click.option("--search", default=None, help="Search hostnames.")
+@click.option("--os-state", type=click.Choice(OS_STATES), default=None,
+              help="Only hosts whose OS is in this state (unknown = pending + undetermined).")
 @_page_options
 @pass_context
-def results_hosts(ctx, platform, severity, status_, search, cursor, limit) -> None:
+def results_hosts(ctx, platform, severity, status_, search, os_state, cursor, limit) -> None:
     """List hosts with their failing counts."""
     command_output(ctx, _get_hp(ctx).query_hosts(
-        platform=platform, severity=severity, status=status_, search=search, cursor=cursor, limit=limit,
+        platform=platform, severity=severity, status=status_, search=search, os_state=os_state,
+        cursor=cursor, limit=limit,
     ))
 
 
@@ -503,6 +590,13 @@ def results_standards(ctx, framework, benchmark, status_, search, cursor, limit,
         return
     command_output(ctx, hp.query_standards(
         framework=framework, benchmark=benchmark, status=status_, search=search, cursor=cursor, limit=limit))
+
+
+@results_group.command("benchmarks")
+@pass_context
+def results_benchmarks(ctx) -> None:
+    """The benchmark catalog: every framework and benchmark a rule's standards can name."""
+    command_output(ctx, _get_hp(ctx).list_benchmarks())
 
 
 @results_group.command("standard")

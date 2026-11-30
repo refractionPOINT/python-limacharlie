@@ -16,6 +16,22 @@
   `AI.download_session_full_history(session_id, path)`. Both need the
   `ai_agent.get` permission, the same one `ai session history` already uses.
 
+### Host Posture: benchmark catalog, OS state and clearer host counts
+
+- New `limacharlie host-posture results benchmarks` (SDK:
+  `HostPosture.list_benchmarks()`) lists every framework and benchmark the
+  extension knows, used by a rule or not, so a rule's `<benchmark>:<control>`
+  refs can be checked.
+- `results hosts` takes `--os-state` (`unknown`, `identified`, `pending`,
+  `undetermined`); SDK `query_hosts(os_state=...)`. Hosts now carry `os` and
+  `os_state`.
+- `results standards` responses gain `frameworks`, `hosts_os_unknown`, and per
+  benchmark `short_name`, `hosts_in_scope` and `hosts`. `hosts_in_scope` of 0
+  means "no hosts on this OS" only for an OS-specific benchmark.
+- `results rules` gains `evaluated` (pass + fail + error, the number of hosts a
+  rule assessed), `passing` and `subject_not_found`. The summary's
+  `hosts_assessed` counts hosts scanned. The explain texts define each term.
+
 ### Host Posture: standards by benchmark, with drill-down
 
 - `limacharlie host-posture results standards` now takes `--benchmark`,

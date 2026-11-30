@@ -60,6 +60,7 @@ class TestRequests:
         ("query_standards", (), "query_standards", {}),
         ("query_standards", ("cis",), "query_standards", {"framework": "cis"}),
         ("query_standard", ("cis//5.2.1",), "query_standard", {"key": "cis//5.2.1"}),
+        ("list_benchmarks", (), "list_benchmarks", {}),
     ])
     def test_action_and_data(self, org, method, args, action, data):
         getattr(HostPosture(org), method)(*args)
@@ -82,6 +83,17 @@ class TestRequests:
         assert _decode(org.client.request.call_args) == ("query_rules", {"severity": "low"})
         HostPosture(org).query_rule_hosts("r1", "fail", limit=3)
         assert _decode(org.client.request.call_args) == ("query_rule_hosts", {"rule_id": "r1", "status": "fail", "limit": 3})
+
+    def test_hosts_os_state_filter_is_sent_and_validated(self, org):
+        HostPosture(org).query_hosts(os_state="unknown", limit=5)
+        assert _decode(org.client.request.call_args) == ("query_hosts", {"os_state": "unknown", "limit": 5})
+        for state in ("identified", "pending", "undetermined"):
+            HostPosture(org).query_hosts(os_state=state)
+            assert _decode(org.client.request.call_args) == ("query_hosts", {"os_state": state})
+        org.client.request.reset_mock()
+        with pytest.raises(ValidationError):
+            HostPosture(org).query_hosts(os_state="bogus")
+        org.client.request.assert_not_called()
 
     def test_standards_filters_and_paging_are_sent(self, org):
         HostPosture(org).query_standards("stig", "rhel-9", "fail", "ssh", cursor="c", limit=1000)

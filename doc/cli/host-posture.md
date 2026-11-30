@@ -12,7 +12,7 @@ Subscribe first: `limacharlie extension subscribe --name ext-host-posture`.
 | `host-posture rules ...` | The rule hive: `list`, `get`, `set`, `delete`, `enable`, `disable`, `tag`. |
 | `host-posture scan --sid SID` | Check one online sensor now. |
 | `host-posture sweep [--tag TAG]` | Sweep sensors now, including offline ones when they return. |
-| `host-posture results ...` | Per-host results: `summary`, `hosts`, `host`, `rules`, `rule-hosts`, `standards`, `standard`. |
+| `host-posture results ...` | Per-host results: `summary`, `hosts`, `host`, `rules`, `rule-hosts`, `standards`, `standard`, `benchmarks`. |
 | `host-posture status` | Extension health: build, pack version, rule counts. |
 
 ## Permissions
@@ -92,21 +92,43 @@ limacharlie host-posture sweep --tag prod --tag web
 ```bash
 limacharlie host-posture results summary
 limacharlie host-posture results hosts --severity high --platform windows --limit 50
+limacharlie host-posture results hosts --os-state unknown
 limacharlie host-posture results host --sid 11111111-2222-3333-4444-555555555555
 limacharlie host-posture results rules --severity critical
 limacharlie host-posture results rule-hosts --rule-id lc.windows.network.smb1-server --status fail
 limacharlie host-posture results standards --status fail
 limacharlie host-posture results standards --framework stig --benchmark rhel-9 --all
 limacharlie host-posture results standard stig/rhel-9/RHEL-09-255045 --host-status fail
+limacharlie host-posture results benchmarks
 ```
 
 Filtering and paging happen on the server. `--limit` is at most 200 (default 50); pass a page's `next_cursor` as `--cursor` to get the next. Statuses are `pass`, `fail`, `error`, `not_applicable` and `unsupported`; severities are `critical`, `high`, `medium`, `low` and `info`.
+
+### Hosts, rules and the OS state
+
+Each host row of `results hosts` (and `results host`, and the hosts of `results standard`) has `os`, a display name such as `Ubuntu 22.04` (empty when not known), and `os_state`:
+
+| `os_state` | Meaning |
+|---|---|
+| `identified` | The OS is known precisely enough to count the host under OS-specific benchmarks (a Windows product, otherwise a version). |
+| `pending` | The host has not answered the OS question yet. Its next scan asks, so it is identified after that scan. |
+| `undetermined` | The host answered but its OS cannot be classified (for example a Windows build shared by a client and a server release, or a Linux host whose release files name no distribution). Scans keep asking, but another scan rarely changes it. |
+
+`results hosts --os-state` filters on it; `unknown` means `pending` or `undetermined`. A host that is not identified is left out of OS-specific benchmarks. The `unknown` list can be longer than the `hosts_os_unknown` of `results standards`, because it also holds unidentified hosts that ran no rule of an OS-specific benchmark.
+
+`results rules` gives each rule `evaluated`: the hosts with a pass, fail or error result, which is the number of hosts the rule assessed. It splits exactly into `failing`, `errors` and `passing`. `subject_not_found` counts hosts where a failure closed because its subject is gone. `assessed` is pass + fail + `subject_not_found` (Cloud Security's definition, errors are not in it); prefer `evaluated`.
+
+"Assessed" has three meanings: `results standards`, `results standard` and `results rules` (as `evaluated`) count hosts with a pass, fail or error result; `results summary`'s `hosts_assessed` counts hosts that hold a result of any status, that is hosts scanned.
+
+### Benchmarks
+
+`results benchmarks` lists the whole benchmark catalog, whether an enabled rule uses a benchmark or not: `frameworks` (`id`, `name`, `cross_reference`, `default_benchmark`) and `benchmarks` (`framework`, `benchmark` slug, `name`, `short_name`, `version`, `platforms`, `os_specific`, `url`, `controls_total`). A rule's `standards` refs are `<benchmark>:<control>`; a slug missing from this list is accepted but has no name, link or OS attribution, so check refs against it.
 
 ### Standards
 
 `results standards` lists the standard controls (CIS, DISA STIG, NIST SP 800-53, PCI DSS) that the org's enabled rules map to. A control is identified by `<framework>/<benchmark>/<control>` (for example `stig/rhel-9/RHEL-09-255045`), because the same control id means different things in different benchmarks. `--framework` (`cis`, `stig`, `nist`, `pcidss`), `--benchmark`, `--status` (`fail`, `error`, `pass`, `not_assessed`) and `--search` filter on the server. Pages hold at most 1000 controls (default 200): pass `next_cursor` as `--cursor`, or use `--all` to follow every page. A cursor must be used within 50 minutes and the enabled rules must not change after the first page, otherwise the extension answers "request the first page again"; `--all` then restarts from the first page once and fails if it happens again.
 
-The response has a `summary` of the filtered set, one entry per benchmark with `controls_checked` and `controls_total` (null when unknown), and the `standards` themselves. Host counts are exact distinct hosts: a host is `failing` for a control if it fails any mapped rule, else `error` if any rule errored, else `passing`. OS-specific benchmarks (for example `cis/ubuntu-22.04` or `stig/rhel-9`) count only hosts running the matching OS; a host whose OS is not identified yet is not counted, and the benchmark's `os_specific` and `hosts_os_unknown` say which benchmarks are affected and by how many hosts. `as_of` is when the counts were read (all pages of one listing share it). The response's `complete` is false while hosts are still being re-counted after a change to the rules' standards mappings, and `complete_detail` says what is mixed; re-counting takes one to two 30-minute ticks for a small change and hours for a full re-count. With `--all`, `complete` is true only when every page was. Each control row lists at most its first 25 rules; `rules_total` is the full number, and `results standard <key>` lists them all. Coverage is partial: only controls that an enabled rule maps to appear, so `pass` means the checks that exist pass, not that the host complies with the whole benchmark. CCE ids are a cross-reference registry and are never listed.
+The response has a `summary` of the filtered set, `frameworks` (`id` and `name` of every framework of the enabled rules, ignoring the filters), `hosts_os_unknown` (distinct hosts not identified in at least one benchmark, ignoring the filters; the per-benchmark values overlap, so never add them up), one entry per benchmark with `short_name` (such as `RHEL 9 STIG`), `controls_checked`, `controls_total` (null when unknown), `hosts_in_scope` and `hosts` (`assessed`, `failing`, `error`, `passing`: distinct hosts with a result on any of its controls), and the `standards` themselves (each with `benchmark_short_name`). `hosts_in_scope` is how many hosts the benchmark applies to: for an `os_specific` benchmark the identified hosts whose OS matches, with or without results; otherwise the hosts with a result on it. 0 means "no hosts on this OS" only for an `os_specific` benchmark, and even then it can change while `hosts_os_unknown` is above 0 or `complete` is false. For any other benchmark 0 only means no host has a result yet. Host counts are exact distinct hosts: a host is `failing` for a control if it fails any mapped rule, else `error` if any rule errored, else `passing`. OS-specific benchmarks (for example `cis/ubuntu-22.04` or `stig/rhel-9`) count only hosts running the matching OS; a host whose OS is not identified yet is not counted, and the benchmark's `os_specific` and `hosts_os_unknown` say which benchmarks are affected and by how many hosts. `as_of` is when the counts were read (all pages of one listing share it). The response's `complete` is false while hosts are still being re-counted after a change to the rules' standards mappings, and `complete_detail` says what is mixed; re-counting takes one to two 30-minute ticks for a small change and hours for a full re-count. With `--all`, `complete` is true only when every page was. Each control row lists at most its first 25 rules; `rules_total` is the full number, and `results standard <key>` lists them all. Coverage is partial: only controls that an enabled rule maps to appear, so `pass` means the checks that exist pass, not that the host complies with the whole benchmark. CCE ids are a cross-reference registry and are never listed.
 
 `results standard <key>` drills into one control and returns `{control, hosts, next_cursor}`: `control` is the row `results standards` lists, with each rule's description and remediation added, and `hosts` is one page of hosts. `--host-status` picks the hosts listed (`fail` by default, `error` or `pass`); `--limit` is at most 500 (default 100). An unknown key fails with `control not found`.
 

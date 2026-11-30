@@ -121,7 +121,7 @@ class TestCommands:
         run(["host-posture", "results", "hosts", "--platform", "windows", "--severity", "high",
              "--status", "fail", "--search", "srv", "--limit", "10", "--cursor", "c"])
         sdk.query_hosts.assert_called_with(
-            platform="windows", severity="high", status="fail", search="srv", cursor="c", limit=10)
+            platform="windows", severity="high", status="fail", search="srv", os_state=None, cursor="c", limit=10)
         sdk.query_rules.return_value = {"rules": []}
         run(["host-posture", "results", "rules", "--severity", "critical"])
         sdk.query_rules.assert_called_with(severity="critical", platform=None, search=None, cursor=None, limit=None)
@@ -144,6 +144,18 @@ class TestCommands:
         sdk.query_standards.assert_called_with(
             framework="stig", benchmark="rhel-9", status="not_assessed", search="ssh", cursor="c", limit=1000)
         sdk.query_all_standards.assert_not_called()
+
+    def test_hosts_os_state_filter(self, sdk):
+        sdk.query_hosts.return_value = {"hosts": []}
+        assert run(["host-posture", "results", "hosts", "--os-state", "unknown"]).exit_code == 0
+        sdk.query_hosts.assert_called_with(
+            platform=None, severity=None, status=None, search=None, os_state="unknown", cursor=None, limit=None)
+        assert run(["host-posture", "results", "hosts", "--os-state", "bogus"]).exit_code != 0
+
+    def test_benchmarks_lists_the_catalog(self, sdk):
+        sdk.list_benchmarks.return_value = {"frameworks": [], "benchmarks": []}
+        assert run(["host-posture", "results", "benchmarks"]).exit_code == 0
+        sdk.list_benchmarks.assert_called_once_with()
 
     def test_standards_all_follows_every_page(self, sdk):
         sdk.query_all_standards.return_value = {"standards": [], "next_cursor": ""}
@@ -181,7 +193,7 @@ class TestHelp:
             "host-posture.sweep", "host-posture.status", "host-posture.results",
             "host-posture.results.summary", "host-posture.results.hosts", "host-posture.results.host",
             "host-posture.results.rules", "host-posture.results.rule-hosts", "host-posture.results.standards",
-            "host-posture.results.standard",
+            "host-posture.results.standard", "host-posture.results.benchmarks",
         ):
             assert get_explain(path), path
         for cmd in ("list", "get", "set", "delete", "enable", "disable", "tag.set", "tag.add", "tag.rm"):
@@ -200,6 +212,22 @@ class TestHelp:
         assert "cce" in get_explain("host-posture.results.standards").lower()
         for term in ("as_of", "complete_detail", "rules_total", "request the first page again"):
             assert term in standards_text, term
+
+    def test_explain_texts_define_the_wave_one_terms(self):
+        standards = get_explain("host-posture.results.standards")
+        for term in ("hosts_in_scope", "short_name", "frameworks", "benchmark_short_name"):
+            assert term in standards, term
+        assert "ONLY when os_specific is true" in standards
+        assert "pass, fail or error" in standards
+        hosts = get_explain("host-posture.results.hosts")
+        for term in ("identified", "pending", "undetermined", "--os-state"):
+            assert term in hosts, term
+        rules = get_explain("host-posture.results.rules")
+        for term in ("evaluated", "subject_not_found", "pass + fail + subject_not_found"):
+            assert term in rules, term
+        assert "hosts scanned" in get_explain("host-posture.results.summary")
+        assert "os_state" in get_explain("host-posture.results.standard")
+        assert "short_name" in get_explain("host-posture.results.benchmarks")
 
     def test_permissions_are_documented_where_they_bite(self):
         assert "sensor.task" in get_explain("host-posture.rules.set")
