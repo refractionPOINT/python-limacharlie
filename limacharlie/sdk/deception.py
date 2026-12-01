@@ -653,7 +653,6 @@ class Deception:
         format: str | None = None,
         domain: str | None = None,
         mode: str | None = None,
-        observe_until: str | None = None,
         redirect_url: str | None = None,
         document: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -665,8 +664,8 @@ class Deception:
             memo: Notes for the analyst.
             format: Document drops: docx or svg.
             domain: One of the deployment's decoy domains.
-            mode: live (default) or observe.
-            observe_until: RFC 3339 time the drop goes live by itself.
+            mode: live (default) or observe. A drop in observe stays in
+                observe until its mode is set to live.
             redirect_url: url and qr drops: where a visitor is sent after the hit.
             document: Document drops: file_name, title, lines, link_text, author.
 
@@ -677,7 +676,7 @@ class Deception:
         data: dict[str, Any] = {"form": form, "label": label}
         for key, value in (
             ("memo", memo), ("format", format), ("domain", domain), ("mode", mode),
-            ("observe_until", observe_until), ("redirect_url", redirect_url),
+            ("redirect_url", redirect_url),
         ):
             _put(data, key, value)
         if document is not None:
@@ -762,14 +761,13 @@ class Deception:
         memo: str | None = None,
         state: str | None = None,
         mode: str | None = None,
-        observe_until: str | None = None,
         redirect_url: str | None = None,
         document: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Change a drop made with :meth:`create_drop` (compare-and-set on version).
 
-        A field left as None is unchanged. An empty ``observe_until`` clears it
-        and an empty ``redirect_url`` removes the redirect. A ``document``
+        A field left as None is unchanged. An empty ``redirect_url`` removes
+        the redirect. A ``document``
         replaces the content (``{}`` makes it all generated again).
 
         Args:
@@ -780,7 +778,6 @@ class Deception:
             memo: As in :meth:`create_drop`.
             state: active or disabled.
             mode: live or observe.
-            observe_until: RFC 3339 time, or "" to clear it.
             redirect_url: A public https URL, or "" to remove the redirect.
             document: Document drops: the new content.
 
@@ -790,7 +787,7 @@ class Deception:
         data: dict[str, Any] = {"drop_id": drop_id, "version": self._drop_version(drop_id, version)}
         for key, value in (
             ("label", label), ("memo", memo), ("state", state), ("mode", mode),
-            ("observe_until", observe_until), ("redirect_url", redirect_url), ("document", document),
+            ("redirect_url", redirect_url), ("document", document),
         ):
             if value is not None:
                 data[key] = value
