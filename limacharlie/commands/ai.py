@@ -7,6 +7,7 @@ descriptions.
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 import click
@@ -605,12 +606,22 @@ Get the conversation history of an AI session.  Returns the
 message log including user prompts, assistant responses, tool
 calls and results.
 
+By default only the most recent part of a long conversation is
+returned.  When older messages exist the response has
+"truncated": true and a hint is printed on stderr.  Use --full to
+download the complete transcript of an ended session (gzip-compressed
+JSON, {"session_id": ..., "messages": [...]}).  A running session has
+no full transcript yet (the command fails until it ends).
+
 By default, internal system messages (init, config, diagnostics)
 are filtered out.  Use --raw to include everything.
 
 Example:
   limacharlie ai session history --id <SESSION_ID>
   limacharlie ai session history --id <SESSION_ID> --raw
+  limacharlie ai session history --id <SESSION_ID> --full
+  limacharlie ai session history --id <SESSION_ID> --full --output transcript.json.gz
+  limacharlie ai session history --id <SESSION_ID> --full --output - | jq .
 """
 register_explain("ai.session.history", _EXPLAIN_SESSION_HISTORY)
 
@@ -636,14 +647,65 @@ def _filter_history(messages: list[dict]) -> list[dict]:
 @session_group.command("history")
 @click.option("--id", "session_id", required=True, help="Session ID.")
 @click.option("--raw", is_flag=True, default=False, help="Include all messages including internal system init.")
+@click.option("--full", is_flag=True, default=False,
+              help="Download the complete transcript of an ended session "
+                   "(gzip-compressed JSON) instead of the recent window.")
+@click.option("--output", "output_file", default=None,
+              help="With --full: file to write (default ai-session-<id>.json.gz). "
+                   "Use '-' for decompressed JSON on stdout.")
 @pass_context
-def session_history(ctx, session_id, raw) -> None:
+def session_history(ctx, session_id, raw, full, output_file) -> None:
     org = _get_org(ctx)
     sdk = AISDK(org)
+    if output_file is not None and not full:
+        raise click.UsageError("--output requires --full.")
+    if full:
+        _download_full_history(sdk, session_id, output_file)
+        return
     data = sdk.get_session_history(session_id)
     if not raw and "messages" in data:
         data["messages"] = _filter_history(data["messages"])
+    if data.get("truncated"):
+        click.echo(
+            "Showing only the most recent part of this session; older "
+            "messages exist. Use --full to download the complete transcript.",
+            err=True,
+        )
     _output(ctx, data)
+
+
+def _download_full_history(sdk, session_id: str, output_file: str | None) -> None:
+    """Fetch the full transcript to a file, or decompressed to stdout."""
+    import gzip
+    import os
+    import shutil
+    import tempfile
+
+    from ..errors import ApiError
+
+    try:
+        if output_file == "-":
+            fd, tmp = tempfile.mkstemp(prefix="ai-session-", suffix=".json.gz")
+            os.close(fd)
+            try:
+                sdk.download_session_full_history(session_id, tmp)
+                with gzip.open(tmp, "rb") as src:
+                    shutil.copyfileobj(src, sys.stdout.buffer)
+                sys.stdout.buffer.flush()
+            finally:
+                os.unlink(tmp)
+            return
+        path = output_file or f"ai-session-{session_id}.json.gz"
+        info = sdk.download_session_full_history(session_id, path)
+        click.echo(f"Wrote {info.get('bytes_written', 0)} bytes to {path}", err=True)
+    except ApiError as e:
+        body = e.response_body if isinstance(e.response_body, dict) else {}
+        if e.status_code == 409 and body.get("error") == "session_running":
+            raise click.ClickException(
+                f"Session {session_id} is still running; the full transcript "
+                "is available once it has ended."
+            ) from e
+        raise
 
 
 # ---------------------------------------------------------------------------

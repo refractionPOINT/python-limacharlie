@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from typing import Any, Generator, TYPE_CHECKING
+from urllib.error import HTTPError
+from urllib.parse import urlparse
+from urllib.request import urlopen
+
+from ..client import _create_ssl_context
+from ..errors import ApiError
 
 if TYPE_CHECKING:
     from .organization import Organization
@@ -591,6 +599,96 @@ class AI:
             dict with ``messages`` list.
         """
         return self._org_request("GET", f"v1/org/sessions/{session_id}/history")
+
+    def get_session_full_history_url(self, session_id: str) -> dict[str, Any]:
+        """Get a short-lived signed URL for the full transcript of an ended session.
+
+        The plain history endpoint only returns the most recent part of a
+        conversation; this one covers the whole session.
+
+        Args:
+            session_id: The session ID.
+
+        Returns:
+            dict with ``url`` (signed GET URL, valid ~15 minutes),
+            ``expires_at``, ``size_bytes``, ``content_type`` and ``filename``.
+
+        Raises:
+            ApiError: With status 409 (``response_body["error"] ==
+                "session_running"``) while the session is still running.
+            NotFoundError: If the session is unknown or past retention.
+        """
+        return self._org_request(
+            "GET", f"v1/org/sessions/{session_id}/history/full")
+
+    def download_session_full_history(self, session_id: str, path: str) -> dict[str, Any]:
+        """Download the full transcript of an ended session to a local file.
+
+        The file is gzip-compressed JSON (``{"session_id": ..., "messages":
+        [...]}``). The signed URL is fetched with a bare HTTP GET, without
+        LimaCharlie credentials: it is a pre-signed object-storage link.
+
+        Args:
+            session_id: The session ID.
+            path: Local file to write.
+
+        Returns:
+            dict: The signed-URL response (see
+            :meth:`get_session_full_history_url`) with ``path`` and
+            ``bytes_written`` added.
+
+        Raises:
+            ApiError: With status 409 while the session is still running.
+            NotFoundError: If the session is unknown or past retention.
+        """
+        info = self.get_session_full_history_url(session_id)
+        url = info.get("url")
+        if not url:
+            raise ApiError(
+                f"server returned no download URL: {info}",
+                response_body=info,
+            )
+        if urlparse(url).scheme != "https":
+            raise ApiError(
+                "server returned a non-https download URL",
+                response_body=info,
+            )
+        expected = info.get("size_bytes")
+        written = 0
+        # Download beside the target and rename on success so a failed or
+        # cut-off transfer never leaves a partial file or clobbers a good one.
+        fd, tmp = tempfile.mkstemp(
+            prefix=".ai-session-", dir=os.path.dirname(os.path.abspath(path)))
+        try:
+            with os.fdopen(fd, "wb") as out, \
+                    urlopen(url, timeout=300,
+                            context=_create_ssl_context()) as body:
+                while True:
+                    chunk = body.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    written += len(chunk)
+            if expected is not None and written != expected:
+                raise ApiError(
+                    f"full history download incomplete: got {written} of "
+                    f"{expected} bytes",
+                )
+            os.replace(tmp, path)
+        except HTTPError as e:
+            raise ApiError(
+                f"full history download failed: HTTP {e.code}",
+                status_code=e.code,
+            ) from e
+        except ApiError:
+            raise
+        except OSError as e:
+            # URLError, timeouts and SSL errors are all OSError subclasses.
+            raise ApiError(f"full history download failed: {e}") from e
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        return {**info, "path": path, "bytes_written": written}
 
     def attach_session(self, session_id: str, *,
                        read_only: bool = False) -> "SessionAttachment":

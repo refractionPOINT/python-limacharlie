@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### AI sessions: full transcript download
+
+- `limacharlie ai session history --id <ID> --full [--output FILE]` downloads
+  the complete transcript of an ended session (gzip-compressed JSON, default
+  file `ai-session-<ID>.json.gz`; `--output -` writes decompressed JSON to
+  stdout). A running session fails with a clear message until it ends.
+- `limacharlie ai session history` prints a stderr hint pointing at `--full`
+  when the server reports `truncated: true` (only the recent part returned).
+- SDK: `AI.get_session_full_history_url(session_id)` and
+  `AI.download_session_full_history(session_id, path)`. Both need the
+  `ai_agent.get` permission, the same one `ai session history` already uses.
+
 ### Host Posture: standards by benchmark, with drill-down
 
 - `limacharlie host-posture results standards` now takes `--benchmark`,
