@@ -10,7 +10,7 @@ import pytest
 from limacharlie.errors import ApiError, ValidationError
 from limacharlie.sdk import host_posture as hp
 from limacharlie.sdk.hive import HiveRecord
-from limacharlie.sdk.host_posture import DEFAULT_PACK_TAG, PACK_DIGEST_TAG_PREFIX, HostPosture
+from limacharlie.sdk.host_posture import DEFAULT_PACK_TAG, NO_BENCHMARK, PACK_DIGEST_TAG_PREFIX, HostPosture
 
 
 def _decode(call_args):
@@ -105,6 +105,10 @@ class TestRequests:
         assert _decode(org.client.request.call_args) == ("query_standard", {
             "key": "stig/rhel-9/X", "host_status": "pass", "cursor": "c", "limit": 10,
         })
+
+    def test_no_benchmark_filter_is_sent_as_a_dash(self, org):
+        HostPosture(org).query_standards(benchmark=NO_BENCHMARK, framework="cis")
+        assert _decode(org.client.request.call_args) == ("query_standards", {"framework": "cis", "benchmark": "-"})
 
     def test_standards_refuse_bad_values(self, org):
         with pytest.raises(ValidationError):

@@ -152,6 +152,42 @@ class TestCommands:
             platform=None, severity=None, status=None, search=None, os_state="unknown", cursor=None, limit=None)
         assert run(["host-posture", "results", "hosts", "--os-state", "bogus"]).exit_code != 0
 
+    def test_unspecified_selects_the_controls_with_no_benchmark(self, sdk):
+        sdk.query_standards.return_value = {"standards": []}
+        sdk.query_all_standards.return_value = {"standards": [], "next_cursor": ""}
+        for args in (["--unspecified"], ["--benchmark", "-"], ["--unspecified", "--benchmark", "-"]):
+            sdk.query_standards.reset_mock()
+            assert run(["host-posture", "results", "standards", "--framework", "cis"] + args).exit_code == 0
+            sdk.query_standards.assert_called_once_with(
+                framework="cis", benchmark="-", status=None, search=None, cursor=None, limit=None)
+        assert run(["host-posture", "results", "standards", "--unspecified", "--all", "--status", "fail"]).exit_code == 0
+        sdk.query_all_standards.assert_called_with(
+            framework=None, benchmark="-", status="fail", search=None, limit=None)
+        sdk.query_standards.reset_mock()
+        result = run(["host-posture", "results", "standards", "--unspecified", "--benchmark", "rhel-9"])
+        assert result.exit_code != 0 and "--unspecified cannot be combined" in result.output
+        sdk.query_standards.assert_not_called()
+
+    def test_wave_two_and_three_fields_are_printed_untouched(self, sdk):
+        standards = {
+            "hosts_total": 0, "hosts_os_unknown": 3, "hosts_os_pending": 2, "hosts_os_undetermined": 1,
+            "benchmarks": [{"benchmark": "rhel-9", "hosts_os_unknown": 3, "hosts_os_pending": 2,
+                            "hosts_os_undetermined": 1}],
+            "standards": [{"key": "cis//5.2.1", "matched_on": "rule", "matched_rule_id": "lc.a",
+                           "matched_rule_title": "A"}],
+        }
+        sdk.query_standards.return_value = standards
+        out = json.loads(run(["host-posture", "results", "standards", "--search", "lc.a"]).output)
+        assert out == standards
+        control = {"control": {"hosts": {"failing": 8, "error": 0, "error_any": 5}},
+                   "hosts": [{"sid": "s", "os": "Windows", "os_state": "undetermined",
+                              "os_reason": "ambiguous_build"}]}
+        sdk.query_standard.return_value = control
+        assert json.loads(run(["host-posture", "results", "standard", "cis//5.2.1"]).output) == control
+        rule_hosts = {"hosts": [{"sid": "s", "os": "", "os_state": "undetermined", "os_reason": "no_distribution"}]}
+        sdk.query_rule_hosts.return_value = rule_hosts
+        assert json.loads(run(["host-posture", "results", "rule-hosts", "--rule-id", "lc.a"]).output) == rule_hosts
+
     def test_benchmarks_lists_the_catalog(self, sdk):
         sdk.list_benchmarks.return_value = {"frameworks": [], "benchmarks": []}
         assert run(["host-posture", "results", "benchmarks"]).exit_code == 0
@@ -228,6 +264,20 @@ class TestHelp:
         assert "hosts scanned" in get_explain("host-posture.results.summary")
         assert "os_state" in get_explain("host-posture.results.standard")
         assert "short_name" in get_explain("host-posture.results.benchmarks")
+
+    def test_explain_texts_define_the_wave_two_and_three_terms(self):
+        standards = get_explain("host-posture.results.standards")
+        for term in ("hosts_os_pending", "hosts_os_undetermined", "hosts_total", "no hosts scanned yet",
+                     "matched_on", "matched_rule_id", "matched_rule_title", "--unspecified", "--benchmark -"):
+            assert term in standards, term
+        assert "never promise one will" in standards
+        hosts = get_explain("host-posture.results.hosts")
+        for term in ("os_reason", "ambiguous_build", "unrecognized_build", "no_distribution", "no_version"):
+            assert term in hosts, term
+        standard = get_explain("host-posture.results.standard")
+        for term in ("error_any", "ABSENT", "os_reason"):
+            assert term in standard, term
+        assert "os_reason" in get_explain("host-posture.results.rule-hosts")
 
     def test_permissions_are_documented_where_they_bite(self):
         assert "sensor.task" in get_explain("host-posture.rules.set")

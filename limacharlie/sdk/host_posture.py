@@ -48,6 +48,8 @@ STANDARD_STATUSES = ("fail", "error", "pass", "not_assessed")
 STANDARD_HOST_STATUSES = ("fail", "error", "pass")
 #: ``os_state`` filter values of ``query_hosts``. ``unknown`` is ``pending`` plus ``undetermined``.
 OS_STATES = ("unknown", "identified", "pending", "undetermined")
+#: ``benchmark`` value of ``query_standards`` that selects only the controls with no benchmark.
+NO_BENCHMARK = "-"
 
 
 def _is_conflict(exc: Exception) -> bool:
@@ -129,7 +131,15 @@ class HostPosture:
 
         Each host row has ``sid``, ``hostname``, ``platform``, ``failing``, ``errors``,
         ``worst_severity``, ``last_scan_at``, ``os`` (display name such as
-        ``Ubuntu 22.04``, "" when not known) and ``os_state``.
+        ``Ubuntu 22.04``, "" when not known), ``os_state`` and ``os_reason``.
+        ``os_reason`` is "" unless ``os_state`` is ``undetermined``; then it says why:
+        ``ambiguous_build`` (a Windows build shared by a client and a server release,
+        the answer did not say which, so ``os`` is just "Windows"),
+        ``unrecognized_build`` (a Windows build the extension cannot place in one
+        known product), ``no_distribution`` (a Linux host whose release files name no
+        distribution, ``os`` is "") or ``no_version`` (the distribution or macOS is
+        known, its version is not). Another scan is unlikely to change any of them:
+        never promise one will. Show a generic sentence for a value you do not know.
 
         Args:
             platform: Only this platform (``windows``, ``linux``, ``macos``).
@@ -199,7 +209,12 @@ class HostPosture:
         cursor: str | None = None,
         limit: int | None = None,
     ) -> dict[str, Any]:
-        """One page of the hosts that have ``status`` for a rule."""
+        """One page of the hosts that have ``status`` for a rule.
+
+        Each host row has ``sid``, ``hostname``, ``platform``, ``instances``,
+        ``first_seen``, ``last_seen`` and the host's ``os``, ``os_state`` and
+        ``os_reason`` (see :meth:`query_hosts`).
+        """
         if status not in ("fail", "error", "pass", "not_applicable"):
             raise ValidationError("status must be one of fail, error, pass, not_applicable")
         data: dict[str, Any] = {"rule_id": rule_id, "status": status}
@@ -243,16 +258,39 @@ class HostPosture:
 
         Args:
             framework: Only this framework (``cis``, ``stig``, ``nist``, ``pcidss``).
-            benchmark: Only this benchmark (e.g. ``rhel-9``, ``kubernetes``).
+            benchmark: Only this benchmark (e.g. ``rhel-9``, ``kubernetes``), or
+                :data:`NO_BENCHMARK` (``"-"``) for the controls that name no benchmark
+                (keys ``framework//control``). Like any benchmark value it narrows
+                ``standards`` and ``summary``, not ``benchmarks``.
             status: Only controls with this status.
-            search: Case-insensitive substring of a control id, title, benchmark name
-                or the id or title of a mapped rule.
+            search: Case-insensitive substring of a control id (or full key), title,
+                benchmark name, short name or ``framework/benchmark`` slug, or the id
+                or title of a mapped rule. Each row then has ``matched_on``.
             cursor: ``next_cursor`` of the previous page.
             limit: Page size (the server defaults to 200 and allows at most 1000).
 
         Returns:
-            dict: ``{summary, benchmarks, frameworks, hosts_os_unknown, standards,
-                next_cursor, complete}``; ``complete`` is false while hosts are still
+            dict: ``{summary, benchmarks, frameworks, hosts_total, hosts_os_unknown,
+                hosts_os_pending, hosts_os_undetermined, standards, next_cursor,
+                complete}``. ``hosts_total`` is the distinct hosts that answered at
+                least one scan, whatever their OS and the filters (the same number as
+                ``hosts_assessed`` of :meth:`query_summary`); 0 means nothing has been
+                scanned yet, so no benchmark has hosts because nothing was looked at,
+                not because none applies: say "no hosts scanned yet", not "no hosts on
+                this OS". ``hosts_os_pending`` and ``hosts_os_undetermined`` split
+                ``hosts_os_unknown`` exactly (they add up to it), at the top level and
+                per benchmark (never add per-benchmark values across benchmarks):
+                ``pending`` hosts have not answered the OS question yet, so their next
+                scan asks; ``undetermined`` is every other unknown host, whose OS
+                another scan is unlikely to settle, so never promise one will. Only
+                when ``hosts_os_undetermined`` is 0 can you say the unknown hosts will
+                be identified after their next scan. These fields are missing from an
+                older backend. With ``search``, each standard also has ``matched_on``
+                (``control``, ``title``, ``benchmark`` or ``rule``, the first that
+                matches in that order) and, for ``rule``, ``matched_rule_id`` and
+                ``matched_rule_title`` (the first matching rule by id, possibly beyond
+                the 25 ``rules`` on the row; otherwise both are ""); without ``search``
+                the three are absent. ``complete`` is false while hosts are still
                 being re-counted after a change to the rules' standards mappings or
                 sorted by operating system after an upgrade (``complete_detail`` says
                 which). ``frameworks`` is ``[{id, name}]`` for every framework of the
@@ -265,9 +303,9 @@ class HostPosture:
                 with a result on any of its controls). ``hosts_in_scope`` is, for an
                 ``os_specific`` benchmark, the identified hosts whose OS matches it,
                 with or without results; otherwise the hosts with a result on it. 0
-                means "no hosts on this OS" only when ``os_specific`` is true (and
-                even then it can change while ``hosts_os_unknown`` is above 0 or
-                ``complete`` is false); for a benchmark that is not OS-specific it
+                means "no hosts on this OS" only when ``os_specific`` is true and
+                ``hosts_total`` is above 0 (and even then it can change while
+                ``hosts_os_unknown`` is above 0 or ``complete`` is false); for a benchmark that is not OS-specific it
                 means no host has a result yet. Each standard has ``key``,
                 ``framework``, ``benchmark``, ``control``, ``benchmark_name``,
                 ``benchmark_short_name``, ``title``, ``url``, ``status``,
@@ -381,12 +419,22 @@ class HostPosture:
             dict: ``{control, hosts, next_cursor}``. ``control`` is the control row of
                 :meth:`query_standards` with ``description`` and ``remediation`` added
                 to each rule; ``hosts`` is one page of host rows (``sid``,
-                ``hostname``, ``platform``, ``os``, ``os_state``, ``status``,
-                ``failing_rules``, ``error_rules``, ``last_seen``). ``os`` is a display
-                string such as ``Ubuntu 22.04`` ("" when unknown) and ``os_state`` is
-                ``identified``, ``pending`` or ``undetermined`` (see
+                ``hostname``, ``platform``, ``os``, ``os_state``, ``os_reason``,
+                ``status``, ``failing_rules``, ``error_rules``, ``last_seen``). ``os``
+                is a display string such as ``Ubuntu 22.04`` ("" when unknown),
+                ``os_state`` is ``identified``, ``pending`` or ``undetermined`` and
+                ``os_reason`` says why an undetermined OS could not be told (see
                 :meth:`query_hosts`); for an OS-specific benchmark only hosts running a
-                matching OS are listed.
+                matching OS are listed. ``control.hosts`` also has ``error_any``: the
+                distinct hosts with at least one of the control's rules in error,
+                whatever their status. ``hosts.error`` counts only hosts whose worst
+                status is error (no failing rule), so ``error_any >= error`` and
+                ``error_any - error`` is the number of failing hosts that also have
+                errors ("8 failing, 5 of them also with errors"). ``error_any`` is
+                absent while some hosts are still being re-counted under the current
+                rules-to-controls mapping (``complete`` of :meth:`query_standards` is
+                then false): never read a missing ``error_any`` as 0, word it as
+                "errors only". It is not on :meth:`query_standards` rows nor per rule.
 
         Raises:
             ValidationError: If ``key`` is empty or ``host_status`` is not allowed.

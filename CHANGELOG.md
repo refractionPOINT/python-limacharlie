@@ -16,6 +16,21 @@
   `AI.download_session_full_history(session_id, path)`. Both need the
   `ai_agent.get` permission, the same one `ai session history` already uses.
 
+### Host Posture: unspecified benchmark, OS reasons and error counts
+
+- `results standards` takes `--unspecified` (or `--benchmark -`) to list only
+  the controls that name no benchmark. `--search` also matches a benchmark's
+  short name, and each row then carries `matched_on`, `matched_rule_id` and
+  `matched_rule_title`.
+- `results standards` responses gain `hosts_total` (hosts scanned; 0 means
+  nothing was scanned yet) and `hosts_os_pending` / `hosts_os_undetermined`
+  (an exact split of `hosts_os_unknown`, top level and per benchmark).
+- Host rows (`results hosts`, `host`, `standard`, `rule-hosts`) carry
+  `os_reason`, why an undetermined OS could not be told; `rule-hosts` rows also
+  carry `os` and `os_state`. `results standard` controls gain
+  `hosts.error_any`, absent while hosts are still being re-counted. The explain
+  texts define each field.
+
 ### Host Posture: benchmark catalog, OS state and clearer host counts
 
 - New `limacharlie host-posture results benchmarks` (SDK:
