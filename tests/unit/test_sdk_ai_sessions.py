@@ -1791,3 +1791,115 @@ class TestFullHistoryCli:
         result, sdk = self._run(["--id", "s-1", "--output", "x"], lambda sdk: None)
         assert result.exit_code != 0
         sdk.get_session_history.assert_not_called()
+
+
+class TestUserFullHistory:
+    """User-owned sessions: same download, via the JWT-only user route."""
+
+    def test_get_url_uses_user_route_with_jwt_auth(self, ai, mock_org):
+        mock_org.client.request.return_value = dict(_FULL_INFO)
+
+        out = ai.get_user_session_full_history_url("u-1")
+
+        assert out["url"] == _FULL_INFO["url"]
+        args, kwargs = mock_org.client.request.call_args
+        assert args == ("GET", "v1/sessions/u-1/history/full")
+        # _user_request: no raw API key / no-auth bypass.
+        assert "is_no_auth" not in kwargs
+
+    def test_download_writes_file(self, ai, mock_org, tmp_path):
+        mock_org.client.request.return_value = dict(_FULL_INFO)
+        dest = tmp_path / "u.json.gz"
+
+        with patch("limacharlie.sdk.ai.urlopen",
+                   return_value=_FakeBody(b"gzbytes-12345")):
+            out = ai.download_user_session_full_history("u-1", str(dest))
+
+        assert dest.read_bytes() == b"gzbytes-12345"
+        assert out["bytes_written"] == 13
+
+    def test_download_409_propagates_without_fetching(self, ai, mock_org, tmp_path):
+        from limacharlie.errors import error_from_status_code
+        mock_org.client.request.side_effect = error_from_status_code(
+            409, {"error": "session_running"})
+
+        with patch("limacharlie.sdk.ai.urlopen") as uo:
+            with pytest.raises(Exception) as ei:
+                ai.download_user_session_full_history("u-1", str(tmp_path / "x"))
+        assert ei.value.status_code == 409
+        uo.assert_not_called()
+
+
+class TestChatsFullHistoryCli:
+
+    def _invoke(self, args, setup):
+        import click.testing
+        from limacharlie.cli import cli
+
+        with patch("limacharlie.commands.ai._get_org"), \
+             patch("limacharlie.commands.ai.AISDK") as MockSDK:
+            setup(MockSDK.return_value)
+            result = click.testing.CliRunner(mix_stderr=False).invoke(
+                cli, ["--output", "json", "ai", "chats", "history", *args])
+            return result, MockSDK.return_value
+
+    def test_truncated_prints_hint(self):
+        def setup(sdk):
+            sdk.get_user_session_history.return_value = {
+                "messages": [], "truncated": True}
+        result, _ = self._invoke(["--id", "u-1"], setup)
+        assert result.exit_code == 0, result.output
+        assert "--full" in result.stderr
+
+    def test_not_truncated_no_hint(self):
+        def setup(sdk):
+            sdk.get_user_session_history.return_value = {"messages": []}
+        result, _ = self._invoke(["--id", "u-1"], setup)
+        assert result.exit_code == 0, result.output
+        assert result.stderr == ""
+
+    def test_full_uses_user_download_default_name(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+
+        def setup(sdk):
+            sdk.download_user_session_full_history.return_value = {"bytes_written": 3}
+        result, sdk = self._invoke(["--id", "u-1", "--full"], setup)
+        assert result.exit_code == 0, result.output
+        sdk.download_user_session_full_history.assert_called_once_with(
+            "u-1", "ai-session-u-1.json.gz")
+        sdk.download_session_full_history.assert_not_called()
+        sdk.get_user_session_history.assert_not_called()
+
+    def test_full_stdout_decompresses(self):
+        import gzip
+        import click.testing
+        from limacharlie.cli import cli
+        payload = b'{"session_id": "u-1", "messages": []}'
+
+        def dl(sid, path):
+            with open(path, "wb") as f:
+                f.write(gzip.compress(payload))
+            return {"bytes_written": 1}
+
+        with patch("limacharlie.commands.ai._get_org"), \
+             patch("limacharlie.commands.ai.AISDK") as MockSDK:
+            MockSDK.return_value.download_user_session_full_history.side_effect = dl
+            result = click.testing.CliRunner().invoke(
+                cli, ["ai", "chats", "history", "--id", "u-1", "--full", "--output", "-"])
+        assert result.exit_code == 0, result.output
+        assert result.stdout_bytes == payload
+
+    def test_full_running_message(self):
+        from limacharlie.errors import error_from_status_code
+
+        def setup(sdk):
+            sdk.download_user_session_full_history.side_effect = error_from_status_code(
+                409, {"error": "session_running"})
+        result, _ = self._invoke(["--id", "u-1", "--full"], setup)
+        assert result.exit_code != 0
+        assert "still running" in result.stderr
+
+    def test_output_without_full_is_usage_error(self):
+        result, sdk = self._invoke(["--id", "u-1", "--output", "x"], lambda s: None)
+        assert result.exit_code != 0
+        sdk.get_user_session_history.assert_not_called()

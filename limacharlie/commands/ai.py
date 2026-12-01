@@ -660,7 +660,8 @@ def session_history(ctx, session_id, raw, full, output_file) -> None:
     if output_file is not None and not full:
         raise click.UsageError("--output requires --full.")
     if full:
-        _download_full_history(sdk, session_id, output_file)
+        _download_full_history(sdk.download_session_full_history,
+                               session_id, output_file)
         return
     data = sdk.get_session_history(session_id)
     if not raw and "messages" in data:
@@ -674,8 +675,11 @@ def session_history(ctx, session_id, raw, full, output_file) -> None:
     _output(ctx, data)
 
 
-def _download_full_history(sdk, session_id: str, output_file: str | None) -> None:
-    """Fetch the full transcript to a file, or decompressed to stdout."""
+def _download_full_history(download, session_id: str, output_file: str | None) -> None:
+    """Fetch the full transcript to a file, or decompressed to stdout.
+
+    ``download`` is the SDK method taking ``(session_id, path)``.
+    """
     import gzip
     import os
     import shutil
@@ -688,7 +692,7 @@ def _download_full_history(sdk, session_id: str, output_file: str | None) -> Non
             fd, tmp = tempfile.mkstemp(prefix="ai-session-", suffix=".json.gz")
             os.close(fd)
             try:
-                sdk.download_session_full_history(session_id, tmp)
+                download(session_id, tmp)
                 with gzip.open(tmp, "rb") as src:
                     shutil.copyfileobj(src, sys.stdout.buffer)
                 sys.stdout.buffer.flush()
@@ -696,7 +700,7 @@ def _download_full_history(sdk, session_id: str, output_file: str | None) -> Non
                 os.unlink(tmp)
             return
         path = output_file or f"ai-session-{session_id}.json.gz"
-        info = sdk.download_session_full_history(session_id, path)
+        info = download(session_id, path)
         click.echo(f"Wrote {info.get('bytes_written', 0)} bytes to {path}", err=True)
     except ApiError as e:
         body = e.response_body if isinstance(e.response_body, dict) else {}
@@ -1214,12 +1218,35 @@ def chats_terminate(ctx, session_id) -> None:
 @click.option("--id", "session_id", required=True, help="Session ID.")
 @click.option("--raw", is_flag=True, default=False,
               help="Include all messages including internal system init.")
+@click.option("--full", is_flag=True, default=False,
+              help="Download the complete transcript of an ended session "
+                   "(gzip-compressed JSON) instead of the recent window.")
+@click.option("--output", "output_file", default=None,
+              help="With --full: file to write (default ai-session-<id>.json.gz). "
+                   "Use '-' for decompressed JSON on stdout.")
 @pass_context
-def chats_history(ctx, session_id, raw) -> None:
-    """Show the conversation history of one of the user's AI sessions."""
+def chats_history(ctx, session_id, raw, full, output_file) -> None:
+    """Show the conversation history of one of the user's AI sessions.
+
+    Only the most recent part of a long conversation is returned by default;
+    a stderr hint appears when older messages exist. --full downloads the
+    complete transcript of an ended session (gzip-compressed JSON).
+    """
     org = _get_org(ctx)
     sdk = AISDK(org)
+    if output_file is not None and not full:
+        raise click.UsageError("--output requires --full.")
+    if full:
+        _download_full_history(sdk.download_user_session_full_history,
+                               session_id, output_file)
+        return
     data = sdk.get_user_session_history(session_id)
     if not raw and "messages" in data:
         data["messages"] = _filter_history(data["messages"])
+    if data.get("truncated"):
+        click.echo(
+            "Showing only the most recent part of this session; older "
+            "messages exist. Use --full to download the complete transcript.",
+            err=True,
+        )
     _output(ctx, data)
