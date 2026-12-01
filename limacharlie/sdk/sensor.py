@@ -215,11 +215,16 @@ class Sensor:
         return info.get("should_seal", False)
 
     def seal(self) -> dict[str, Any]:
-        """Seal the sensor, preventing uninstallation."""
+        """Seal the sensor (Windows only).
+
+        Local users, administrators included, can no longer stop,
+        replace or uninstall a sealed sensor. The seal is recorded in
+        the cloud and applied again every time the sensor connects.
+        """
         return self.client.request("POST", f"{self.sid}/seal")
 
     def unseal(self) -> dict[str, Any]:
-        """Unseal the sensor, allowing uninstallation."""
+        """Unseal the sensor, so it can be stopped or uninstalled locally again"""
         return self.client.request("DELETE", f"{self.sid}/seal")
 
     # --- Lifecycle ---
