@@ -39,8 +39,8 @@ limacharlie tag mass-remove --selector '`linux` in tags' --tag patch-pending
 limacharlie endpoint-policy status --sid SENSOR_ID
 limacharlie endpoint-policy isolate --sid SENSOR_ID
 limacharlie endpoint-policy rejoin --sid SENSOR_ID
-limacharlie endpoint-policy seal --sid SENSOR_ID
-limacharlie endpoint-policy unseal --sid SENSOR_ID
+limacharlie endpoint-policy seal --sid SENSOR_ID --confirm     # Windows: block local stop/uninstall
+limacharlie endpoint-policy unseal --sid SENSOR_ID --confirm
 ```
 
 ## task

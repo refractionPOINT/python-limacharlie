@@ -1,7 +1,7 @@
 """Endpoint policy commands for LimaCharlie CLI v2.
 
 Commands for isolating sensors from the network, checking isolation
-status, and sealing/unsealing sensor configuration.  Network isolation
+status, and sealing/unsealing sensors against local tampering.  Network isolation
 prevents a compromised endpoint from communicating with anything other
 than the LimaCharlie cloud, cutting off lateral movement and data
 exfiltration.
@@ -43,11 +43,14 @@ def _get_sensor(ctx: click.Context, sid: str) -> Sensor:
 
 @click.group("endpoint-policy")
 def group() -> None:
-    """Manage sensor network isolation.
+    """Manage sensor network isolation and sealing.
 
     Network isolation prevents an endpoint from communicating with
     anything other than the LimaCharlie cloud.  This is a key
     incident-response capability for containing compromised hosts.
+
+    Sealing (Windows) stops local users, administrators included, from
+    stopping, replacing or uninstalling the sensor.
     """
 
 
@@ -142,17 +145,20 @@ def status(ctx: click.Context, sid: str) -> None:
 # ---------------------------------------------------------------------------
 
 _EXPLAIN_SEAL = """\
-Seal a sensor so that its configuration is locked and cannot be changed
-remotely.  This is a protective measure that prevents tampering with
-the sensor configuration on a compromised endpoint.
+Seal a sensor to protect it against local tampering.  Windows only.
 
-While sealed, the sensor continues to operate normally (collecting
-telemetry, executing D&R rules) but rejects configuration changes
-such as tag modifications, exfil rule changes, and FIM updates.
-Tasking commands (os_processes, file_get, etc.) still work.
+Once sealed, local users, administrators included, can no longer stop,
+replace or uninstall the sensor with the usual Windows tools.  This
+makes it harder for an attacker who gains administrator rights on the
+host to switch the sensor off.
 
-Use 'limacharlie endpoint-policy unseal --sid <SID>' to restore the
-ability to modify the sensor configuration.
+The seal is recorded in the cloud and applied again every time the
+sensor connects, so it holds across restarts and reboots.  Sealing
+does not change what the sensor collects or how it responds to tasks.
+
+To remove a sealed sensor, uninstall it from the cloud (the
+'uninstall' sensor command), or unseal it first with
+'limacharlie endpoint-policy unseal --sid <SID> --confirm'.
 
 The --confirm flag is required to proceed.
 """
@@ -185,9 +191,9 @@ def seal(ctx: click.Context, sid: str, confirm: bool) -> None:
 # ---------------------------------------------------------------------------
 
 _EXPLAIN_UNSEAL = """\
-Remove the seal from a sensor, restoring the ability to modify its
-configuration remotely.  This should be done only after the threat
-has been mitigated and the endpoint has been verified as clean.
+Remove the seal from a sensor, so that local administrators can stop
+or uninstall it again.  Windows only.  Unseal a sensor before removing
+it locally, for example when retiring the host.
 
 If the sensor is not currently sealed, this command has no effect.
 The --confirm flag is required to proceed.

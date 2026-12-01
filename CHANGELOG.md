@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Sealing help text
+
+- `limacharlie endpoint-policy seal --ai-help` (and `unseal`) described sealing
+  as locking the sensor's configuration. Sealing protects the installed sensor
+  on Windows: local users, administrators included, can no longer stop,
+  replace or uninstall it. The help, the `endpoint-policy` group help and the `Sensor.seal()` /
+  `Sensor.unseal()` docstrings now say so, and the command reference shows the
+  required `--confirm` flag.
+
 ### AI sessions: full transcript download
 
 - `limacharlie ai session history --id <ID> --full [--output FILE]` downloads
