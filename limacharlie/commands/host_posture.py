@@ -282,6 +282,11 @@ OS-specific benchmark, whose OS changes no count.  """ + _PAGE_HELP)
 register_explain("host-posture.results.host", """\
 Every rule result of one host with its evidence and first and last seen times,
 and the host's 'os', 'os_state' and 'os_reason' (see 'results hosts').
+'found' is false when Host Posture has no record of the sensor id (never tasked
+or scanned by the extension, or removed with its sensor): the call still
+succeeds, every other field is empty and 'results' is []. It is true for a
+known sensor, including one that has not answered a scan yet ('results' [] and
+'last_scan_at' null).
 """)
 
 register_explain("host-posture.results.rules", """\
@@ -295,7 +300,10 @@ List rules with the number of hosts that evaluated them (server-side filters):
   assessed           pass + fail + subject_not_found. This is Cloud Security's
                      definition, used to resolve findings; errors are NOT in
                      it. Prefer 'evaluated'.
-A backend older than 'evaluated' returns only 'assessed'.  """ + _PAGE_HELP)
+A backend older than 'evaluated' returns only 'assessed'.
+'total' is the number of enabled rules matching the filters, whatever the
+cursor and limit (the same on every page): "50 of 110 rules loaded". A backend
+older than 'total' does not return it.  """ + _PAGE_HELP)
 
 register_explain("host-posture.results.benchmarks", """\
 The whole benchmark catalog the extension knows, whether an enabled rule uses

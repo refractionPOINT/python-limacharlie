@@ -172,7 +172,20 @@ class HostPosture:
         return self._request("query_hosts", data)
 
     def query_host(self, sid: str) -> dict[str, Any]:
-        """Every rule result of one host, with evidence, plus its ``os``, ``os_state`` and ``os_reason``."""
+        """Every rule result of one host, with evidence, plus its ``os``, ``os_state`` and ``os_reason``.
+
+        Args:
+            sid: Sensor ID.
+
+        Returns:
+            dict: ``{found, sid, hostname, platform, last_scan_at, os, os_state,
+                os_reason, results}``. ``found`` is false when Host Posture has no
+                record of the sensor (never tasked or scanned by the extension, or
+                removed with its sensor): the call still succeeds, the other fields
+                are empty and ``results`` is ``[]``. ``found`` true with no results
+                is a known sensor that has not answered a scan yet. A backend older
+                than ``found`` does not return it.
+        """
         return self._request("query_host", {"sid": sid})
 
     def query_rules(
@@ -192,7 +205,10 @@ class HostPosture:
         closed because its subject is gone). ``assessed`` is pass + fail +
         ``subject_not_found`` (Cloud Security's definition; errors are not in it).
         Show ``evaluated`` as the number of hosts a rule assessed. A backend older than
-        this field returns no ``evaluated``.
+        this field returns no ``evaluated``. The response also has ``total``, the
+        number of enabled rules matching the filters whatever the cursor and limit
+        (the same on every page), for "50 of 110 rules loaded"; a backend older than
+        that field does not return it.
         """
         data: dict[str, Any] = {}
         for key, value in (("severity", severity), ("platform", platform), ("search", search)):

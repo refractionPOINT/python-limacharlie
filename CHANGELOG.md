@@ -16,6 +16,13 @@
   `AI.download_session_full_history(session_id, path)`. Both need the
   `ai_agent.get` permission, the same one `ai session history` already uses.
 
+### Host Posture: unknown hosts and rule totals
+
+- `results host` returns `found`: `false` when Host Posture has no record of
+  the sensor id (the call still succeeds, with empty fields). `results rules`
+  returns `total`, the number of enabled rules matching the filters whatever
+  the page. Older backends return neither.
+
 ### Host Posture: unspecified benchmark, OS reasons and error counts
 
 - `results standards` takes `--unspecified` (or `--benchmark -`) to list only

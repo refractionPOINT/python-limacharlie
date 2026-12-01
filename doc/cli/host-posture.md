@@ -126,7 +126,9 @@ Each of those host rows, and the host rows of `results rule-hosts` (which also h
 
 `results hosts --os-state` filters on it; `unknown` means `pending` or `undetermined`. A host that is not identified is left out of OS-specific benchmarks. The `unknown` list can be longer than the `hosts_os_unknown` of `results standards`, because it also holds unidentified hosts that ran no rule of an OS-specific benchmark.
 
-`results rules` gives each rule `evaluated`: the hosts with a pass, fail or error result, which is the number of hosts the rule assessed. It splits exactly into `failing`, `errors` and `passing`. `subject_not_found` counts hosts where a failure closed because its subject is gone. `assessed` is pass + fail + `subject_not_found` (Cloud Security's definition, errors are not in it); prefer `evaluated`.
+`results host` also has `found`: `false` means Host Posture has no record of that sensor id (never tasked or scanned by the extension, or removed with its sensor); the command still succeeds, the other fields are empty and `results` is `[]`. `found: true` with no results is a known sensor that has not answered a scan yet.
+
+`results rules` also returns `total`, the number of enabled rules matching the filters whatever the page, so you can say "50 of 110 rules loaded". It gives each rule `evaluated`: the hosts with a pass, fail or error result, which is the number of hosts the rule assessed. It splits exactly into `failing`, `errors` and `passing`. `subject_not_found` counts hosts where a failure closed because its subject is gone. `assessed` is pass + fail + `subject_not_found` (Cloud Security's definition, errors are not in it); prefer `evaluated`.
 
 "Assessed" has three meanings: `results standards`, `results standard` and `results rules` (as `evaluated`) count hosts with a pass, fail or error result; `results summary`'s `hosts_assessed` counts hosts that hold a result of any status, that is hosts scanned.
 
