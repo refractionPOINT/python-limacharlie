@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import json
 from typing import Any, Generator, TYPE_CHECKING
+from urllib.error import HTTPError
+from urllib.request import urlopen
+
+from ..errors import ApiError
 
 if TYPE_CHECKING:
     from .organization import Organization
@@ -591,6 +595,70 @@ class AI:
             dict with ``messages`` list.
         """
         return self._org_request("GET", f"v1/org/sessions/{session_id}/history")
+
+    def get_session_full_history_url(self, session_id: str) -> dict[str, Any]:
+        """Get a short-lived signed URL for the full transcript of an ended session.
+
+        The plain history endpoint only returns the most recent part of a
+        conversation; this one covers the whole session.
+
+        Args:
+            session_id: The session ID.
+
+        Returns:
+            dict with ``url`` (signed GET URL, valid ~15 minutes),
+            ``expires_at``, ``size_bytes``, ``content_type`` and ``filename``.
+
+        Raises:
+            ApiError: With status 409 (``response_body["error"] ==
+                "session_running"``) while the session is still running.
+            NotFoundError: If the session is unknown or past retention.
+        """
+        return self._org_request(
+            "GET", f"v1/org/sessions/{session_id}/history/full")
+
+    def download_session_full_history(self, session_id: str, path: str) -> dict[str, Any]:
+        """Download the full transcript of an ended session to a local file.
+
+        The file is gzip-compressed JSON (``{"session_id": ..., "messages":
+        [...]}``). The signed URL is fetched with a bare HTTP GET, without
+        LimaCharlie credentials: it is a pre-signed object-storage link.
+
+        Args:
+            session_id: The session ID.
+            path: Local file to write.
+
+        Returns:
+            dict: The signed-URL response (see
+            :meth:`get_session_full_history_url`) with ``path`` and
+            ``bytes_written`` added.
+
+        Raises:
+            ApiError: With status 409 while the session is still running.
+            NotFoundError: If the session is unknown or past retention.
+        """
+        info = self.get_session_full_history_url(session_id)
+        url = info.get("url")
+        if not url:
+            raise ApiError(
+                f"server returned no download URL: {info}",
+                response_body=info,
+            )
+        written = 0
+        try:
+            with urlopen(url, timeout=300) as body, open(path, "wb") as out:
+                while True:
+                    chunk = body.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    written += len(chunk)
+        except HTTPError as e:
+            raise ApiError(
+                f"full history download failed: HTTP {e.code}",
+                status_code=e.code,
+            ) from e
+        return {**info, "path": path, "bytes_written": written}
 
     def attach_session(self, session_id: str, *,
                        read_only: bool = False) -> "SessionAttachment":
