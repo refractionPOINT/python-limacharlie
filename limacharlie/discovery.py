@@ -140,7 +140,7 @@ PROFILES = {
             "host-posture install-defaults", "host-posture scan", "host-posture sweep", "host-posture status",
             "host-posture results summary", "host-posture results hosts", "host-posture results host",
             "host-posture results rules", "host-posture results rule-hosts", "host-posture results standards",
-            "host-posture results standard",
+            "host-posture results standard", "host-posture results benchmarks",
             "app list", "app get", "app set", "app delete",
             "app enable", "app disable", "app tag set", "app tag add", "app tag rm",
             "cloud-adapter list", "cloud-adapter get", "cloud-adapter set", "cloud-adapter delete",

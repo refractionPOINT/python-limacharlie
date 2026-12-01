@@ -10,7 +10,7 @@ import pytest
 from limacharlie.errors import ApiError, ValidationError
 from limacharlie.sdk import host_posture as hp
 from limacharlie.sdk.hive import HiveRecord
-from limacharlie.sdk.host_posture import DEFAULT_PACK_TAG, PACK_DIGEST_TAG_PREFIX, HostPosture
+from limacharlie.sdk.host_posture import DEFAULT_PACK_TAG, NO_BENCHMARK, PACK_DIGEST_TAG_PREFIX, HostPosture
 
 
 def _decode(call_args):
@@ -60,6 +60,7 @@ class TestRequests:
         ("query_standards", (), "query_standards", {}),
         ("query_standards", ("cis",), "query_standards", {"framework": "cis"}),
         ("query_standard", ("cis//5.2.1",), "query_standard", {"key": "cis//5.2.1"}),
+        ("list_benchmarks", (), "list_benchmarks", {}),
     ])
     def test_action_and_data(self, org, method, args, action, data):
         getattr(HostPosture(org), method)(*args)
@@ -83,6 +84,17 @@ class TestRequests:
         HostPosture(org).query_rule_hosts("r1", "fail", limit=3)
         assert _decode(org.client.request.call_args) == ("query_rule_hosts", {"rule_id": "r1", "status": "fail", "limit": 3})
 
+    def test_hosts_os_state_filter_is_sent_and_validated(self, org):
+        HostPosture(org).query_hosts(os_state="unknown", limit=5)
+        assert _decode(org.client.request.call_args) == ("query_hosts", {"os_state": "unknown", "limit": 5})
+        for state in ("identified", "pending", "undetermined"):
+            HostPosture(org).query_hosts(os_state=state)
+            assert _decode(org.client.request.call_args) == ("query_hosts", {"os_state": state})
+        org.client.request.reset_mock()
+        with pytest.raises(ValidationError):
+            HostPosture(org).query_hosts(os_state="bogus")
+        org.client.request.assert_not_called()
+
     def test_standards_filters_and_paging_are_sent(self, org):
         HostPosture(org).query_standards("stig", "rhel-9", "fail", "ssh", cursor="c", limit=1000)
         assert _decode(org.client.request.call_args) == ("query_standards", {
@@ -93,6 +105,10 @@ class TestRequests:
         assert _decode(org.client.request.call_args) == ("query_standard", {
             "key": "stig/rhel-9/X", "host_status": "pass", "cursor": "c", "limit": 10,
         })
+
+    def test_no_benchmark_filter_is_sent_as_a_dash(self, org):
+        HostPosture(org).query_standards(benchmark=NO_BENCHMARK, framework="cis")
+        assert _decode(org.client.request.call_args) == ("query_standards", {"framework": "cis", "benchmark": "-"})
 
     def test_standards_refuse_bad_values(self, org):
         with pytest.raises(ValidationError):
