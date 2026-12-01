@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Deception: `--observe-until` removed
+
+- `limacharlie deception drops create` and `drops update` no longer take
+  `--observe-until`, and `create_drop()` / `update_drop()` no longer take
+  `observe_until`. Observe periods are removed from Deception: a drop in
+  observe stays in observe until you set `--mode live`.
+
 ### Sealing help text
 
 - `limacharlie endpoint-policy seal --ai-help` (and `unseal`) described sealing

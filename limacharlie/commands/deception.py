@@ -523,7 +523,7 @@ put (shown as the case's host, never written into the token). Document drops
 take --format docx or svg and optional content (--title, --line, ...; a field
 left out is generated: see 'drops draft-document'). url and qr drops take an
 optional --redirect-url (checked against Google Web Risk). --mode observe
-alerts at medium priority until --observe-until.
+alerts at medium priority until you set --mode live.
 
 Examples:
   limacharlie deception drops create --form url --label "finance wiki: payroll page"
@@ -542,10 +542,10 @@ configuration declares). --save writes its document or QR code to a file.
 """)
 
 register_explain("deception.drops.update", """\
-Change a drop's label, memo, state (active or disabled), mode, observe end,
+Change a drop's label, memo, state (active or disabled), mode,
 redirect or document content. Compare-and-set on the drop's version: pass
---version as read, or leave it out to use the current one. --observe-until ""
-clears it; --redirect-url "" removes the redirect; --reset-document makes the
+--version as read, or leave it out to use the current one.
+--redirect-url "" removes the redirect; --reset-document makes the
 whole document generated again.
 """)
 
@@ -929,12 +929,11 @@ def uninstall_status(ctx) -> None:
               help="Document drops: docx or svg.")
 @click.option("--domain", default=None, help="One of the deployment's decoy domains (default: the first).")
 @click.option("--mode", type=click.Choice(["live", "observe"]), default=None, help="live (default) or observe.")
-@click.option("--observe-until", default=None, help="RFC 3339 time the drop goes live by itself.")
 @click.option("--redirect-url", default=None, help="url and qr drops: where a visitor is sent after the hit.")
 @_document_options
 @_save_option
 @pass_context
-def drops_create(ctx, form, label, memo, format_, domain, mode, observe_until, redirect_url,
+def drops_create(ctx, form, label, memo, format_, domain, mode, redirect_url,
                  file_name, title, lines, link_text, author, document_file, save_path) -> None:
     """Make a drop and print what to paste."""
     if save_path and form in ("url", "hostname"):
@@ -944,7 +943,7 @@ def drops_create(ctx, form, label, memo, format_, domain, mode, observe_until, r
     document = _document(document_file, file_name, title, lines, link_text, author)
     result = _get_dec(ctx).create_drop(
         form, label, memo=memo, format=format_, domain=domain, mode=mode,
-        observe_until=observe_until, redirect_url=redirect_url, document=document,
+        redirect_url=redirect_url, document=document,
     )
     _output_and_save(ctx, result, save_path)
 
@@ -994,13 +993,12 @@ def drops_get(ctx, drop_id, name, save_path) -> None:
 @click.option("--memo", default=None, help="New memo.")
 @click.option("--state", type=click.Choice(["active", "disabled"]), default=None, help="active or disabled.")
 @click.option("--mode", type=click.Choice(["live", "observe"]), default=None, help="live or observe.")
-@click.option("--observe-until", default=None, help='RFC 3339 time; "" clears it.')
 @click.option("--redirect-url", default=None, help='A public https URL; "" removes the redirect.')
 @_document_options
 @click.option("--reset-document", is_flag=True, default=False,
               help="Make the whole document generated again (not with the document fields).")
 @pass_context
-def drops_update(ctx, drop_id, version, label, memo, state, mode, observe_until, redirect_url,
+def drops_update(ctx, drop_id, version, label, memo, state, mode, redirect_url,
                  file_name, title, lines, link_text, author, document_file, reset_document) -> None:
     """Change a drop's label, memo, state, mode, redirect or document."""
     document = _document(document_file, file_name, title, lines, link_text, author)
@@ -1010,7 +1008,7 @@ def drops_update(ctx, drop_id, version, label, memo, state, mode, observe_until,
         document = {}
     _out(ctx, None, _get_dec(ctx).update_drop(
         drop_id, version, label=label, memo=memo, state=state, mode=mode,
-        observe_until=observe_until, redirect_url=redirect_url, document=document,
+        redirect_url=redirect_url, document=document,
     ))
 
 
