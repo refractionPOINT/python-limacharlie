@@ -642,6 +642,50 @@ class AI:
             NotFoundError: If the session is unknown or past retention.
         """
         info = self.get_session_full_history_url(session_id)
+        return self._download_signed(info, path)
+
+    def get_user_session_full_history_url(self, session_id: str) -> dict[str, Any]:
+        """Get a signed URL for the full transcript of an ended user-owned session.
+
+        Args:
+            session_id: The session ID.
+
+        Returns:
+            dict with ``url`` (signed GET URL, valid ~15 minutes),
+            ``expires_at``, ``size_bytes``, ``content_type`` and ``filename``.
+
+        Raises:
+            ApiError: With status 409 (``response_body["error"] ==
+                "session_running"``) while the session is still running.
+            NotFoundError: If the session is unknown or past retention.
+        """
+        return self._user_request(
+            "GET", f"v1/sessions/{session_id}/history/full")
+
+    def download_user_session_full_history(self, session_id: str, path: str) -> dict[str, Any]:
+        """Download the full transcript of an ended user-owned session to a file.
+
+        Same file format and guarantees as
+        :meth:`download_session_full_history`.
+
+        Args:
+            session_id: The session ID.
+            path: Local file to write.
+
+        Returns:
+            dict: The signed-URL response with ``path`` and
+            ``bytes_written`` added.
+
+        Raises:
+            ApiError: With status 409 while the session is still running.
+            NotFoundError: If the session is unknown or past retention.
+        """
+        info = self.get_user_session_full_history_url(session_id)
+        return self._download_signed(info, path)
+
+    @staticmethod
+    def _download_signed(info: dict[str, Any], path: str) -> dict[str, Any]:
+        """Fetch a signed full-history URL from ``info`` into ``path`` atomically."""
         url = info.get("url")
         if not url:
             raise ApiError(
