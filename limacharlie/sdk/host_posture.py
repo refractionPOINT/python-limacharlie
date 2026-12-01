@@ -113,7 +113,7 @@ class HostPosture:
         return self._request("pack_status")
 
     def query_summary(self) -> dict[str, Any]:
-        """Org-wide counts: hosts assessed and failing, results by status, and so on."""
+        """Org-wide counts: hosts scanned (``hosts_assessed``) and failing, results by status, and so on."""
         return self._request("query_summary")
 
     def query_hosts(
@@ -172,7 +172,7 @@ class HostPosture:
         return self._request("query_hosts", data)
 
     def query_host(self, sid: str) -> dict[str, Any]:
-        """Every rule result of one host, with evidence, plus its ``os`` and ``os_state``."""
+        """Every rule result of one host, with evidence, plus its ``os``, ``os_state`` and ``os_reason``."""
         return self._request("query_host", {"sid": sid})
 
     def query_rules(

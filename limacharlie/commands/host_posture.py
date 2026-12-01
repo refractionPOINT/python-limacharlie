@@ -263,7 +263,7 @@ system (server-side filters).  Each host has 'os' (a display name such as
                 changes it: do not expect one to.
 Each host also has 'os_reason': empty unless os_state is undetermined, then
 why. Another scan is unlikely to change any of them, so never promise one will
-(a value this CLI does not know is shown as a generic sentence):
+(for a value not listed here, show a generic sentence):
   ambiguous_build     A Windows build that a client and a server release share
                       (14393 is Windows 10 and Windows Server 2016) and the
                       host did not say which; 'os' reads just "Windows".
@@ -281,7 +281,7 @@ OS-specific benchmark, whose OS changes no count.  """ + _PAGE_HELP)
 
 register_explain("host-posture.results.host", """\
 Every rule result of one host with its evidence and first and last seen times,
-and the host's 'os' and 'os_state' (see 'results hosts').
+and the host's 'os', 'os_state' and 'os_reason' (see 'results hosts').
 """)
 
 register_explain("host-posture.results.rules", """\
