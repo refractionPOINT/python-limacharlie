@@ -1542,7 +1542,7 @@ class TestEffort:
 _FULL_INFO = {
     "url": "https://storage.googleapis.com/bucket/history/s-1/full.json.gz?X-Goog-Signature=abc",
     "expires_at": "2026-12-01T10:15:00Z",
-    "size_bytes": 12,
+    "size_bytes": 13,
     "content_type": "application/gzip",
     "filename": "ai-session-s-1.json.gz",
 }
@@ -1623,6 +1623,56 @@ class TestFullHistorySdk:
             with pytest.raises(ApiError) as ei:
                 ai.download_session_full_history("s-1", str(tmp_path / "x"))
         assert ei.value.status_code == 403
+
+    def test_partial_download_leaves_existing_file_untouched(self, ai, mock_org, tmp_path):
+        from limacharlie.errors import ApiError
+        mock_org.client.request.return_value = dict(_FULL_INFO)
+        dest = tmp_path / "out.json.gz"
+        dest.write_bytes(b"previous-good")
+
+        class _Dying(_FakeBody):
+            def read(self, n=-1):
+                if self._io.tell() > 0:
+                    raise ConnectionResetError("reset")
+                return self._io.read(4)
+
+        with patch("limacharlie.sdk.ai.urlopen", return_value=_Dying(b"gzbytes-12345")):
+            with pytest.raises(ApiError):
+                ai.download_session_full_history("s-1", str(dest))
+
+        assert dest.read_bytes() == b"previous-good"
+        assert [p.name for p in tmp_path.iterdir()] == ["out.json.gz"]
+
+    def test_short_download_is_rejected(self, ai, mock_org, tmp_path):
+        from limacharlie.errors import ApiError
+        mock_org.client.request.return_value = dict(_FULL_INFO)
+        dest = tmp_path / "out.json.gz"
+
+        with patch("limacharlie.sdk.ai.urlopen", return_value=_FakeBody(b"short")):
+            with pytest.raises(ApiError, match="incomplete"):
+                ai.download_session_full_history("s-1", str(dest))
+
+        assert list(tmp_path.iterdir()) == []
+
+    def test_non_https_url_is_rejected(self, ai, mock_org, tmp_path):
+        from limacharlie.errors import ApiError
+        info = dict(_FULL_INFO, url="file:///etc/passwd")
+        mock_org.client.request.return_value = info
+
+        with patch("limacharlie.sdk.ai.urlopen") as uo:
+            with pytest.raises(ApiError):
+                ai.download_session_full_history("s-1", str(tmp_path / "x"))
+        uo.assert_not_called()
+
+    def test_connection_failure_becomes_api_error(self, ai, mock_org, tmp_path):
+        from urllib.error import URLError
+        from limacharlie.errors import ApiError
+        mock_org.client.request.return_value = dict(_FULL_INFO)
+
+        with patch("limacharlie.sdk.ai.urlopen", side_effect=URLError("dns")):
+            with pytest.raises(ApiError):
+                ai.download_session_full_history("s-1", str(tmp_path / "x"))
+        assert list(tmp_path.iterdir()) == []
 
     def test_missing_url_is_an_error(self, ai, mock_org, tmp_path):
         from limacharlie.errors import ApiError

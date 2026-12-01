@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from typing import Any, Generator, TYPE_CHECKING
 from urllib.error import HTTPError
+from urllib.parse import urlparse
 from urllib.request import urlopen
 
+from ..client import _create_ssl_context
 from ..errors import ApiError
 
 if TYPE_CHECKING:
@@ -644,20 +648,46 @@ class AI:
                 f"server returned no download URL: {info}",
                 response_body=info,
             )
+        if urlparse(url).scheme != "https":
+            raise ApiError(
+                "server returned a non-https download URL",
+                response_body=info,
+            )
+        expected = info.get("size_bytes")
         written = 0
+        # Download beside the target and rename on success so a failed or
+        # cut-off transfer never leaves a partial file or clobbers a good one.
+        fd, tmp = tempfile.mkstemp(
+            prefix=".ai-session-", dir=os.path.dirname(os.path.abspath(path)))
         try:
-            with urlopen(url, timeout=300) as body, open(path, "wb") as out:
+            with os.fdopen(fd, "wb") as out, \
+                    urlopen(url, timeout=300,
+                            context=_create_ssl_context()) as body:
                 while True:
                     chunk = body.read(1024 * 1024)
                     if not chunk:
                         break
                     out.write(chunk)
                     written += len(chunk)
+            if expected is not None and written != expected:
+                raise ApiError(
+                    f"full history download incomplete: got {written} of "
+                    f"{expected} bytes",
+                )
+            os.replace(tmp, path)
         except HTTPError as e:
             raise ApiError(
                 f"full history download failed: HTTP {e.code}",
                 status_code=e.code,
             ) from e
+        except ApiError:
+            raise
+        except OSError as e:
+            # URLError, timeouts and SSL errors are all OSError subclasses.
+            raise ApiError(f"full history download failed: {e}") from e
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
         return {**info, "path": path, "bytes_written": written}
 
     def attach_session(self, session_id: str, *,
