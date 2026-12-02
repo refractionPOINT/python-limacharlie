@@ -1203,6 +1203,8 @@ LCQL query format:
     AVG(event/FILE_SIZE) as avg      - average of numeric values
     MIN(event/FILE_SIZE) as lo       - smallest value
     MAX(event/FILE_SIZE) as hi       - largest value
+    SUM_UNIQUE(event/FILE_SIZE) as s - sum of distinct numeric values
+    AVG_UNIQUE(event/FILE_SIZE) as a - average of distinct numeric values
     GROUP BY(field1 field2)          - group results
     ORDER BY(field ASC)              - sort results
     LIMIT n                          - cap results
