@@ -14,6 +14,7 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..sdk.organization import Organization
+from ..sdk.extensions import Extensions
 from ..sdk.sensor import Sensor
 from ..output import format_output, detect_output_format
 from ..discovery import register_explain
@@ -382,9 +383,10 @@ def export_sensors(ctx: click.Context, selector: str | None) -> None:
 # ---------------------------------------------------------------------------
 
 _EXPLAIN_DUMP = """\
-Trigger a full memory dump on a sensor.  This sends a request to the
-LimaCharlie dumper service to collect a full memory image from the
-target endpoint.
+Trigger a full memory dump on a sensor.  This sends a
+'request_dump' request to the ext-dumper extension (subscribe to it first
+with 'limacharlie extension subscribe --name ext-dumper') to collect a full
+memory image from the target Windows endpoint.
 
 The dump is performed asynchronously.  Results are delivered as
 artifacts that can be retrieved via 'limacharlie artifact list'.
@@ -412,7 +414,7 @@ def dump(ctx: click.Context, sid: str, confirm: bool) -> None:
         return
 
     org = _get_org(ctx)
-    data = org.service_request("dumper", {"sid": sid}, is_async=True)
+    data = Extensions(org).request("ext-dumper", "request_dump", data={"sid": sid, "target": "memory"})
     if not ctx.obj.quiet:
         click.echo(f"Memory dump triggered for sensor {sid}.")
     _output(ctx, data)

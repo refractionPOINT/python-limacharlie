@@ -6,7 +6,6 @@ for interacting with a LimaCharlie organization.
 
 from __future__ import annotations
 
-import base64
 import json
 from collections.abc import Generator
 from typing import Any, TYPE_CHECKING
@@ -813,38 +812,6 @@ class Organization:
             qp["is_sleep"] = "true"
         return self._client.request("POST", f"modules/{self.oid}", query_params=qp or None)
 
-    # --- Services ---
-
-    def service_request(self, service_name: str, data: dict[str, Any], is_async: bool = False, is_impersonate: bool = False) -> dict[str, Any]:
-        """Send a request to a service/replicant.
-
-        Args:
-            service_name: Service name.
-            data: Request data dict.
-            is_async: Whether to run asynchronously.
-            is_impersonate: If True, include JWT for impersonation.
-
-        Returns:
-            dict: Service response.
-        """
-        params = {
-            "request_data": base64.b64encode(json.dumps(data).encode()),
-            "is_async": is_async,
-        }
-        if is_impersonate:
-            self._client.refresh_jwt()
-            params["jwt"] = self._client._jwt
-        return self._client.request("POST", f"service/{self.oid}/{service_name}", params=params)
-
-    def get_available_services(self) -> list[str] | dict[str, Any]:
-        """List available services/replicants.
-
-        Returns:
-            list: Service names.
-        """
-        data = self._client.request("GET", f"service/{self.oid}")
-        return data.get("replicants", data)
-
     # --- Groups ---
 
     def get_groups(self) -> list[dict[str, Any]]:
@@ -1101,40 +1068,6 @@ class Organization:
                     return
             if limit is not None and n_returned >= limit:
                 return
-
-    # --- Jobs ---
-
-    def get_jobs(self, start_time: int | None = None, end_time: int | None = None, limit: int | None = None, sid: str | None = None) -> list[dict[str, Any]]:
-        """List service jobs.
-
-        Args:
-            start_time: Start time filter.
-            end_time: End time filter.
-            limit: Max results.
-            sid: Filter by sensor ID.
-
-        Returns:
-            list: Job dicts.
-        """
-        import time as _time
-        qp = {"is_compressed": "true", "with_data": "false"}
-        if start_time is None:
-            start_time = int(_time.time()) - 86400
-        if end_time is None:
-            end_time = int(_time.time())
-        qp["start"] = str(int(start_time))
-        qp["end"] = str(int(end_time))
-        if limit is not None:
-            qp["limit"] = str(limit)
-        if sid is not None:
-            qp["sid"] = str(sid)
-        resp = self._client.request("GET", f"job/{self.oid}", query_params=qp)
-        raw_jobs = resp.get("jobs", "")
-        if not raw_jobs:
-            return []
-        jobs = self._client.unwrap(raw_jobs)
-        return [job for job_id, job in jobs.items()]
-
 
 def oid_from_create_response(resp: Any) -> str | None:
     """Return the new organization's OID from a :meth:`Organization.create_org` response.

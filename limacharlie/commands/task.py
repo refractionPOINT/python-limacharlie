@@ -17,6 +17,7 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..sdk.organization import Organization
+from ..sdk.extensions import Extensions
 from ..sdk.sensor import Sensor
 from ..sdk.spout import Spout
 from ..output import format_output, detect_output_format
@@ -239,9 +240,13 @@ def request(ctx: click.Context, sid: str, task_command: str, timeout: int) -> No
 # reliable-send
 # ---------------------------------------------------------------------------
 
+_RELIABLE_TASKING_EXT = "ext-reliable-tasking"
+
 _EXPLAIN_RELIABLE_SEND = """\
-Send a task command with guaranteed delivery via the reliable-tasking
-service.  Unlike regular tasking, reliable tasks are persisted and
+Send a task command with guaranteed delivery via the
+ext-reliable-tasking extension (subscribe to it first with
+'limacharlie extension subscribe --name ext-reliable-tasking').
+Unlike regular tasking, reliable tasks are persisted and
 will be delivered to the sensor even if it is currently offline.
 
 Tasks are retried until the sensor comes online and acknowledges
@@ -276,16 +281,15 @@ register_explain("task.reliable-send", _EXPLAIN_RELIABLE_SEND)
 @pass_context
 def reliable_send(ctx: click.Context, sid: str, task_command: str, investigation_id: str | None, ttl: int | None) -> None:
     org = _get_org(ctx)
-    req = {
-        "action": "task",
+    req: dict[str, Any] = {
         "task": task_command,
         "sid": sid,
     }
     if investigation_id:
-        req["inv_id"] = investigation_id
+        req["context"] = investigation_id
     if ttl is not None:
         req["ttl"] = ttl
-    data = org.service_request("reliable-tasking", req, is_async=True)
+    data = Extensions(org).request(_RELIABLE_TASKING_EXT, "task", data=req)
     if not ctx.obj.quiet:
         click.echo(f"Reliable task sent to sensor {sid}.", err=True)
     _output(ctx, data)
@@ -311,11 +315,7 @@ register_explain("task.reliable-list", _EXPLAIN_RELIABLE_LIST)
 @pass_context
 def reliable_list(ctx: click.Context, sid: str) -> None:
     org = _get_org(ctx)
-    req = {
-        "action": "list",
-        "sid": sid,
-    }
-    data = org.service_request("reliable-tasking", req, is_async=False)
+    data = Extensions(org).request(_RELIABLE_TASKING_EXT, "list", data={"sid": sid})
     _output(ctx, data)
 
 
@@ -342,12 +342,9 @@ register_explain("task.reliable-delete", _EXPLAIN_RELIABLE_DELETE)
 @pass_context
 def reliable_delete(ctx: click.Context, sid: str, task_id: str) -> None:
     org = _get_org(ctx)
-    req = {
-        "action": "untask",
-        "sid": sid,
-        "task_id": task_id,
-    }
-    data = org.service_request("reliable-tasking", req, is_async=True)
+    data = Extensions(org).request(
+        _RELIABLE_TASKING_EXT, "untask", data={"sid": sid, "task_id": task_id},
+    )
     if not ctx.obj.quiet:
         click.echo(f"Reliable task {task_id} cancelled for sensor {sid}.", err=True)
     _output(ctx, data)
