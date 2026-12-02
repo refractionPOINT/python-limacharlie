@@ -60,9 +60,6 @@ PROFILES = {
             "dr test", "dr replay", "dr validate", "dr export", "dr import",
             "dr convert-rules",
             "fp list", "fp get", "fp set", "fp delete",
-            "exfil list", "exfil create-watch", "exfil create-event", "exfil delete",
-            "integrity list", "integrity get", "integrity create", "integrity delete",
-            "logging list", "logging get", "logging create", "logging delete",
             "schema list", "schema get", "schema reset",
             "usp validate",
             "replay run",
@@ -89,7 +86,6 @@ PROFILES = {
             "stream firehose",
             "artifact list", "artifact upload", "artifact download",
             "payload list", "payload upload", "payload download", "payload delete",
-            "spotcheck run",
         ],
     },
     "threat_response": {
@@ -99,7 +95,6 @@ PROFILES = {
             "tag add", "tag mass-add",
             "task send", "task request",
             "sensor dump", "sensor sweep",
-            "yara scan",
             "case list", "case get", "case update", "case add-note", "case edit-note", "case redact-note",
             "case entity add", "case entity search",
             "mailsec message list", "mailsec message get", "mailsec message action",
@@ -117,7 +112,7 @@ PROFILES = {
         ],
     },
     "platform_admin": {
-        "description": "Organization, users, groups, API and ingestion keys, billing, outputs, adapters, extensions, jobs, and hive records (apps, lookups, notes, playbooks, secrets, SOPs)",
+        "description": "Organization, users, groups, API and ingestion keys, billing, outputs, adapters, extensions, and hive records (apps, lookups, notes, playbooks, secrets, SOPs)",
         "commands": [
             "org info", "org list", "org create", "org delete", "org config-get",
             "org config-set", "org urls", "org stats", "org errors",
@@ -157,7 +152,6 @@ PROFILES = {
             "hive list", "hive get", "hive set", "hive delete", "hive enable", "hive disable",
             "hive validate", "hive schema", "hive rename", "hive list-types", "hive export", "hive import",
             "ingestion-key list", "ingestion-key create", "ingestion-key delete",
-            "job list", "job get", "job delete", "job wait",
             "lookup list", "lookup get", "lookup set", "lookup delete",
             "lookup enable", "lookup disable", "lookup tag set", "lookup tag add", "lookup tag rm",
             "note list", "note get", "note set", "note delete",

@@ -2,7 +2,7 @@
 
 # Infrastructure
 
-Commands for infrastructure-as-code sync, outputs, artifacts, payloads, YARA, integrity rules, logging rules, and exfiltration watches.
+Commands for infrastructure-as-code sync, outputs, artifacts, and payloads.
 
 ## sync
 
@@ -155,32 +155,13 @@ limacharlie payload download --name my-payload
 limacharlie payload delete --name my-payload
 ```
 
-## yara
+## Removed commands
 
-```bash
-limacharlie yara rules-list
-limacharlie yara rule-add --name my-rule --rule-file rule.yar
-limacharlie yara scan --sid SENSOR_ID --source my-rule
-limacharlie yara sources-list
-```
-
-## integrity
-
-```bash
-limacharlie integrity list                     # File integrity rules
-```
-
-## logging
-
-```bash
-limacharlie logging list                       # Logging rules
-```
-
-## exfil
-
-```bash
-limacharlie exfil list                         # Exfiltration watches
-```
+The `yara`, `integrity`, `logging` and `exfil` commands, which called legacy
+services that were retired, are gone. Running one prints a message naming the
+replacement extension (`ext-yara`, `ext-integrity`, `ext-artifact`,
+`ext-exfil`). Rules in those areas can still be managed as code with
+`limacharlie sync`.
 
 ## See Also
 

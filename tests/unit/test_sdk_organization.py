@@ -141,18 +141,9 @@ class TestOrganizationSensors:
         org.get_online_sensors()
         mock_client.request.assert_called_once()
 
-    def test_service_request(self, org, mock_client):
-        import base64
-        import json
-        mock_client.request.return_value = {"result": "ok"}
-        org.service_request("yara", {"action": "list_rules"})
-        call_args = mock_client.request.call_args
-        assert call_args[0][0] == "POST"
-        assert "service/test-oid-123/yara" in call_args[0][1]
-        # Verify request_data is base64-encoded JSON
-        params = call_args[1]["params"]
-        decoded = json.loads(base64.b64decode(params["request_data"]))
-        assert decoded["action"] == "list_rules"
+    def test_legacy_service_and_job_helpers_removed(self, org):
+        for name in ("service_request", "get_available_services", "get_jobs"):
+            assert not hasattr(org, name)
 
 
 class TestOrganizationIngestionKeys:
@@ -738,19 +729,6 @@ class TestSetSensorVersion:
         )
 
 
-class TestAvailableServices:
-    def test_get_available_services_unwraps_replicants(self, org, mock_client):
-        mock_client.request.return_value = {"replicants": ["yara", "responder"]}
-        result = org.get_available_services()
-        mock_client.request.assert_called_once_with("GET", "service/test-oid-123")
-        assert result == ["yara", "responder"]
-
-    def test_get_available_services_no_replicants_key(self, org, mock_client):
-        mock_client.request.return_value = {"other": "data"}
-        result = org.get_available_services()
-        assert result == {"other": "data"}
-
-
 class TestGroups:
     def test_get_groups(self, org, mock_client):
         mock_client.request.return_value = {"groups": []}
@@ -928,26 +906,3 @@ class TestAuditLogs:
         assert len(result) == 1
 
 
-class TestJobs:
-    def test_get_jobs_with_explicit_times(self, org, mock_client):
-        mock_client.request.return_value = {"jobs": {"j1": {"name": "scan"}, "j2": {"name": "resp"}}}
-        mock_client.unwrap.return_value = {"j1": {"name": "scan"}, "j2": {"name": "resp"}}
-        result = org.get_jobs(start_time=1000, end_time=2000)
-        qp = mock_client.request.call_args[1]["query_params"]
-        assert qp["start"] == "1000"
-        assert qp["end"] == "2000"
-        assert qp["is_compressed"] == "true"
-        assert qp["with_data"] == "false"
-        assert len(result) == 2
-
-    def test_get_jobs_empty(self, org, mock_client):
-        mock_client.request.return_value = {"jobs": ""}
-        result = org.get_jobs(start_time=1000, end_time=2000)
-        assert result == []
-
-    def test_get_jobs_with_limit_and_sid(self, org, mock_client):
-        mock_client.request.return_value = {"jobs": ""}
-        org.get_jobs(start_time=1000, end_time=2000, limit=5, sid="sid-1")
-        qp = mock_client.request.call_args[1]["query_params"]
-        assert qp["limit"] == "5"
-        assert qp["sid"] == "sid-1"

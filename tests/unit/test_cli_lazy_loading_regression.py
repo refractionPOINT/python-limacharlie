@@ -47,12 +47,12 @@ del _ctx, _name
 EXPECTED_TOP_LEVEL_COMMANDS = frozenset({
     "ai", "ai-cost-model", "ai-memory", "ai-skill", "api", "api-key", "app", "app-control", "arl", "artifact",
     "audit", "auth", "billing", "case", "cloud-adapter", "cloudsec", "completion", "config",
-    "deception", "detection", "download", "dr", "endpoint-policy", "event", "exfil",
+    "deception", "detection", "download", "dr", "endpoint-policy", "event",
     "extension", "external-adapter", "feedback", "fp", "group", "help", "hive", "host-posture",
-    "ingestion-key", "installation-key", "integrity", "investigate", "ioc", "job", "logging",
+    "ingestion-key", "installation-key", "investigate", "ioc",
     "lookup", "mailsec", "note", "org", "output", "payload", "playbook", "replay",
-    "schema", "search", "secret", "sensor", "sop", "spotcheck", "stream",
-    "sync", "tag", "task", "user", "usp", "vulnerability", "yara",
+    "schema", "search", "secret", "sensor", "sop", "stream",
+    "sync", "tag", "task", "user", "usp", "vulnerability",
 })
 
 # Module filename -> (attribute name, Click command name).
@@ -83,7 +83,6 @@ EXPECTED_MODULE_MAP = {
     "dr": ("group", "dr"),
     "endpoint_policy": ("group", "endpoint-policy"),
     "event": ("group", "event"),
-    "exfil": ("group", "exfil"),
     "extension": ("group", "extension"),
     "feedback": ("group", "feedback"),
     "fp": ("group", "fp"),
@@ -93,11 +92,8 @@ EXPECTED_MODULE_MAP = {
     "host_posture": ("group", "host-posture"),
     "ingestion_key": ("group", "ingestion-key"),
     "installation_key": ("group", "installation-key"),
-    "integrity": ("group", "integrity"),
     "investigate": ("group", "investigate"),
     "ioc": ("group", "ioc"),
-    "job": ("group", "job"),
-    "logging_cmd": ("group", "logging"),
     "mailsec": ("group", "mailsec"),
     "lookup": ("group", "lookup"),
     "note": ("group", "note"),
@@ -111,7 +107,6 @@ EXPECTED_MODULE_MAP = {
     "secret": ("group", "secret"),
     "sensor": ("group", "sensor"),
     "sop": ("group", "sop"),
-    "spotcheck": ("group", "spotcheck"),
     "stream": ("group", "stream"),
     "sync": ("group", "sync"),
     "tag": ("group", "tag"),
@@ -119,7 +114,6 @@ EXPECTED_MODULE_MAP = {
     "user": ("group", "user"),
     "usp": ("group", "usp"),
     "vulnerability": ("group", "vulnerability"),
-    "yara": ("group", "yara"),
 }
 
 # Every (group, subcommand) pair that must exist.
@@ -177,7 +171,6 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
         "children", "get", "list", "overview", "retention",
         "schema", "timeline", "types",
     }),
-    "exfil": frozenset({"create-event", "create-watch", "delete", "list"}),
     "extension": frozenset({
         "config-delete", "config-get", "config-list", "config-set",
         "list", "list-available", "rekey", "request", "schema",
@@ -200,11 +193,8 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
     }),
     "ingestion-key": frozenset({"create", "delete", "list"}),
     "installation-key": frozenset({"create", "delete", "get", "list"}),
-    "integrity": frozenset({"create", "delete", "get", "list"}),
     "investigate": frozenset({"actions", "answer", "kit", "operators", "pack", "packs", "queue", "runs", "settings", "templates", "wave", "stats"}),
     "ioc": frozenset({"batch-enrich", "batch-search", "enrich", "hosts", "search"}),
-    "job": frozenset({"delete", "get", "list", "wait"}),
-    "logging": frozenset({"create", "delete", "get", "list"}),
     "mailsec": frozenset({
         "coverage", "analyze", "onboarding", "message", "campaign", "sender",
         "action", "report", "rule", "banner", "connection", "tenant", "provider-quarantine", "release-request",
@@ -235,7 +225,6 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
         "sweep", "upgrade", "wait-online",
     }),
     "sop": frozenset({"delete", "disable", "enable", "get", "list", "set", "tag"}),
-    "spotcheck": frozenset({"run"}),
     "stream": frozenset({"audit", "detections", "events", "firehose"}),
     "sync": frozenset({"pull", "push"}),
     "tag": frozenset({"add", "find", "list", "mass-add", "mass-remove", "remove"}),
@@ -247,10 +236,6 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "usp": frozenset({"validate"}),
     "vulnerability": frozenset({
         "cve", "dashboard", "finding", "host", "scan", "snapshot",
-    }),
-    "yara": frozenset({
-        "rule-add", "rule-delete", "rules-list", "scan",
-        "source-add", "source-delete", "source-get", "sources-list",
     }),
 }
 
@@ -977,7 +962,6 @@ class TestLazyLoadingBehavior:
             "case": "case_cmd",
             "help": "help_cmd",
             "output": "output_cmd",
-            "logging": "logging_cmd",
             "replay": "replay_cmd",
         }
         for cmd_name, _module_name in cases.items():
