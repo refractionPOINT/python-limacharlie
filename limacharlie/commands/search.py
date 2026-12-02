@@ -1199,6 +1199,12 @@ LCQL query format:
     event/FILE_PATH as path          - rename a field
     COUNT(event) as total            - count events
     COUNT_UNIQUE(routing/sid) as n   - count distinct values
+    SUM(event/FILE_SIZE) as total    - sum numeric values
+    AVG(event/FILE_SIZE) as avg      - average of numeric values
+    MIN(event/FILE_SIZE) as lo       - smallest value
+    MAX(event/FILE_SIZE) as hi       - largest value
+    SUM_UNIQUE(event/FILE_SIZE) as s - sum of distinct numeric values
+    AVG_UNIQUE(event/FILE_SIZE) as a - average of distinct numeric values
     GROUP BY(field1 field2)          - group results
     ORDER BY(field ASC)              - sort results
     LIMIT n                          - cap results
