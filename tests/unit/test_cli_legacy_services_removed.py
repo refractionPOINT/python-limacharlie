@@ -5,6 +5,7 @@ import gzip
 import json
 from unittest.mock import MagicMock, patch
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -93,6 +94,14 @@ def test_removed_commands_explain_the_replacement(name, extension):
 
 @pytest.mark.parametrize("name", ["exfil", "integrity", "logging", "yara", "job", "spotcheck"])
 def test_removed_commands_are_not_listed(name):
+    assert name not in cli.list_commands(click.Context(cli))
     result = CliRunner().invoke(cli, ["--help"])
     assert result.exit_code == 0
     assert f"\n  {name} " not in result.output
+
+
+@pytest.mark.parametrize("name", ["exfil", "yara", "job"])
+def test_removed_command_does_not_break_resilient_parsing(name):
+    # Shell completion parses with resilient_parsing=True and must not fail.
+    ctx = cli.make_context("limacharlie", [name], resilient_parsing=True)
+    assert ctx is not None

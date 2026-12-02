@@ -290,13 +290,23 @@ class _LazyCommandGroup(click.Group):
             return cmd
 
         # Lazy import
-        cmd = self._import_command(cmd_name)
-        if cmd is None and cmd_name in _REMOVED_COMMANDS:
-            raise click.UsageError(
-                f"'{cmd_name}' was removed: {_REMOVED_COMMANDS[cmd_name]}",
-                ctx=ctx,
-            )
-        return cmd
+        return self._import_command(cmd_name)
+
+    def resolve_command(self, ctx: click.Context, args: list[str]):
+        """Explain a removed command instead of click's bare "No such command".
+
+        Done here, not in get_command(), because get_command() also runs
+        during argument pre-scanning and shell completion, which must keep
+        getting None for an unknown name.
+        """
+        name = args[0] if args else None
+        if (
+            name in _REMOVED_COMMANDS
+            and name not in self.commands
+            and not ctx.resilient_parsing
+        ):
+            ctx.fail(f"'{name}' was removed: {_REMOVED_COMMANDS[name]}")
+        return super().resolve_command(ctx, args)
 
     # -- Global option hoisting -----------------------------------------------
 
