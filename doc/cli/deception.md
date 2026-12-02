@@ -139,7 +139,7 @@ limacharlie deception drops draft-document --format docx
 
 A document's content comes from `--title`, `--line` (repeatable, one paragraph each), `--link-text`, `--author`, `--file-name`, or `--document-file` (YAML or JSON with those fields; the flags override it). A field left out is generated.
 
-`update` and `rotate` are compare-and-set on the drop's version: pass `--version` as read, or leave it out to use the current one. On `update`, `--observe-until ""` clears it, `--redirect-url ""` removes the redirect and `--reset-document` makes the whole document generated again. Drops declared in the configuration's `drops` list are changed there: `update` and `delete` refuse them.
+`update` and `rotate` are compare-and-set on the drop's version: pass `--version` as read, or leave it out to use the current one. A drop in `--mode observe` stays in observe until you set `--mode live`. On `update`, `--redirect-url ""` removes the redirect and `--reset-document` makes the whole document generated again. Drops declared in the configuration's `drops` list are changed there: `update` and `delete` refuse them.
 
 ## Uninstall
 
