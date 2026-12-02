@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Legacy services removed (breaking)
+
+The legacy service ("replicant") backends were retired. Commands that used
+them now call the matching extension, or are removed.
+
+- `task reliable-send`, `reliable-list` and `reliable-delete` now call the
+  `ext-reliable-tasking` extension (`task`, `list`, `untask`).
+  `--investigation-id` is sent as the extension's `context`. Subscribe with
+  `limacharlie extension subscribe --name ext-reliable-tasking`.
+- `sensor dump` now calls `ext-dumper` (`request_dump`, target `memory`).
+  Subscribe with `limacharlie extension subscribe --name ext-dumper`.
+- Removed the `job`, `spotcheck`, `exfil`, `integrity`, `logging` and `yara`
+  commands. Running one prints which extension replaces it (`ext-exfil`,
+  `ext-integrity`, `ext-artifact`, `ext-yara`). `sync` still manages those
+  rules as code.
+- SDK: removed `Organization.service_request()`,
+  `Organization.get_available_services()`, `Organization.get_jobs()` and the
+  `Jobs`, `Exfil`, `Integrity`, `LoggingRules` and `Yara` classes. Use
+  `Extensions.request()` instead.
+- No new permissions: extension requests use the permissions the extension
+  already documents.
+
 ### Deception: `--observe-until` removed
 
 - `limacharlie deception drops create` and `drops update` no longer take

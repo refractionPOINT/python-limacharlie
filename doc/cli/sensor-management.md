@@ -18,7 +18,7 @@ limacharlie sensor delete --sid SENSOR_ID --confirm
 limacharlie sensor export                # Full fleet manifest
 limacharlie sensor upgrade               # Trigger version update
 limacharlie sensor set-version --version 4.29.0
-limacharlie sensor dump --sid SENSOR_ID --confirm  # Memory dump
+limacharlie sensor dump --sid SENSOR_ID --confirm  # Memory dump (needs the ext-dumper extension)
 limacharlie sensor sweep --sid SENSOR_ID --config '{"os_processes": true}'
 ```
 
@@ -48,7 +48,7 @@ limacharlie endpoint-policy unseal --sid SENSOR_ID --confirm
 ```bash
 limacharlie task send --sid SENSOR_ID --task os_processes
 limacharlie task request --sid SENSOR_ID --command os_processes  # Wait for response
-limacharlie task reliable-send --sid SENSOR_ID --command os_processes
+limacharlie task reliable-send --sid SENSOR_ID --command os_processes  # needs the ext-reliable-tasking extension
 limacharlie task reliable-list --sid SENSOR_ID
 ```
 

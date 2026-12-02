@@ -138,7 +138,6 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "dr": ("dr", "group"),
     "endpoint-policy": ("endpoint_policy", "group"),
     "event": ("event", "group"),
-    "exfil": ("exfil", "group"),
     "extension": ("extension", "group"),
     "feedback": ("feedback", "group"),
     "external-adapter": ("adapter", "group"),
@@ -150,10 +149,7 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "host-posture": ("host_posture", "group"),
     "installation-key": ("installation_key", "group"),
     "investigate": ("investigate", "group"),
-    "integrity": ("integrity", "group"),
     "ioc": ("ioc", "group"),
-    "job": ("job", "group"),
-    "logging": ("logging_cmd", "group"),
     "lookup": ("lookup", "group"),
     "note": ("note", "group"),
     "mailsec": ("mailsec", "group"),
@@ -167,7 +163,6 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "secret": ("secret", "group"),
     "sensor": ("sensor", "group"),
     "sop": ("sop", "group"),
-    "spotcheck": ("spotcheck", "group"),
     "stream": ("stream", "group"),
     "sync": ("sync", "group"),
     "tag": ("tag", "group"),
@@ -175,7 +170,41 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "user": ("user", "group"),
     "usp": ("usp", "group"),
     "vulnerability": ("vulnerability", "group"),
-    "yara": ("yara", "group"),
+}
+
+# Top-level commands that were removed together with the legacy services
+# ("replicants") they called. They are not registered, so they do not show in
+# help; typing one prints this message instead of click's bare "No such
+# command".
+_REMOVED_COMMANDS: dict[str, str] = {
+    "exfil": (
+        "the legacy exfil service was retired. Use the ext-exfil extension "
+        "('limacharlie extension subscribe --name ext-exfil'), or manage "
+        "exfil rules with 'limacharlie sync'."
+    ),
+    "integrity": (
+        "the legacy integrity service was retired. Use the ext-integrity "
+        "extension ('limacharlie extension subscribe --name ext-integrity'), "
+        "or manage integrity rules with 'limacharlie sync'."
+    ),
+    "logging": (
+        "the legacy logging service was retired. Use the ext-artifact "
+        "extension ('limacharlie extension subscribe --name ext-artifact'), "
+        "or manage artifact collection rules with 'limacharlie sync'."
+    ),
+    "yara": (
+        "the legacy yara service was retired. Use the ext-yara extension "
+        "('limacharlie extension request --name ext-yara --action ...') and "
+        "the yara hive ('limacharlie hive list --hive-name yara')."
+    ),
+    "job": (
+        "legacy service jobs were retired together with the legacy services. "
+        "Extensions (ext-*) return their results in their own responses; see 'limacharlie extension request --help'."
+    ),
+    "spotcheck": (
+        "spotcheck relied on a legacy service that no longer exists. Use "
+        "'limacharlie ioc search' or 'limacharlie ioc batch-search' instead."
+    ),
 }
 
 
@@ -262,6 +291,22 @@ class _LazyCommandGroup(click.Group):
 
         # Lazy import
         return self._import_command(cmd_name)
+
+    def resolve_command(self, ctx: click.Context, args: list[str]):
+        """Explain a removed command instead of click's bare "No such command".
+
+        Done here, not in get_command(), because get_command() also runs
+        during argument pre-scanning and shell completion, which must keep
+        getting None for an unknown name.
+        """
+        name = args[0] if args else None
+        if (
+            name in _REMOVED_COMMANDS
+            and name not in self.commands
+            and not ctx.resilient_parsing
+        ):
+            ctx.fail(f"'{name}' was removed: {_REMOVED_COMMANDS[name]}")
+        return super().resolve_command(ctx, args)
 
     # -- Global option hoisting -----------------------------------------------
 

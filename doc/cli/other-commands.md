@@ -2,7 +2,7 @@
 
 # Other Commands
 
-Miscellaneous commands: raw API access, ARL resolution, USP validation, health checks, jobs, schema introspection, shell completion, and help/discovery.
+Miscellaneous commands: raw API access, ARL resolution, USP validation, schema introspection, shell completion, and help/discovery.
 
 ## api
 
@@ -79,18 +79,10 @@ limacharlie arl get --arl 'lcr://api/...'      # Resolve an ARL
 limacharlie usp validate                       # Test USP adapter parsing
 ```
 
-## spotcheck
+## Removed commands
 
-```bash
-limacharlie spotcheck run                      # Quick health check
-```
-
-## job
-
-```bash
-limacharlie job list
-limacharlie job get --id JOB_ID
-```
+`spotcheck` and `job` called legacy services that were retired and are gone.
+For IOC lookups use `limacharlie ioc search`.
 
 ## schema
 
