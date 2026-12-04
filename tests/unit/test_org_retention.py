@@ -16,9 +16,9 @@ _STATUS = {
     "requested_months": 18,
     "applied_months": 24,
     "pending_months": 18,
-    "pending_until": "2026-12-31T00:00:00Z",
+    "pending_until": 1796342400,
     "extended_bytes": 0,
-    "extended_as_of": None,
+    "extended_as_of": "",
 }
 
 _ESTIMATE = {
