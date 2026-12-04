@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Organization retention
+
+- Added `limacharlie org retention` and `Organization.get_retention()` to
+  read retention status. Use `--include-estimate` or `include_estimate=True`
+  to request live storage usage and monthly upload estimates for the entire
+  storage bucket, including artifacts. Both require `org.conf.get`.
+
 ### Legacy services removed (breaking)
 
 The legacy service ("replicant") backends were retired. Commands that used

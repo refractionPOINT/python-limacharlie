@@ -31,6 +31,22 @@ org.set_config("vt", "my-api-key")
 value = org.get_config("vt")
 ```
 
+## Data Retention
+
+```python
+retention = org.get_retention()
+retention_with_estimate = org.get_retention(include_estimate=True)
+estimate = retention_with_estimate.get("usage_estimate")
+```
+
+`get_retention()` requires `org.conf.get` and returns requested, applied,
+and pending retention settings along with extended storage usage. The
+opt-in `usage_estimate` field, when available, reports `as_of` (RFC3339),
+`live_bytes`, and `monthly` upload estimates for the entire storage bucket,
+including artifacts. Monthly entries contain a UTC `month` (YYYY-MM),
+`upload_bytes_estimate`, and a `partial` flag. Months without samples are
+omitted.
+
 ## Sensors
 
 Sensor listing is available directly from `Organization`:

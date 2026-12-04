@@ -9,6 +9,8 @@ Commands for organization management, users, groups, API keys, ingestion keys, b
 ```bash
 limacharlie org info                     # Name, sensor count, version, quotas
 limacharlie org stats                    # Usage statistics
+limacharlie org retention                # Requested, applied, and pending retention
+limacharlie org retention --include-estimate --output json
 limacharlie org quota-usage              # Enforced sensor quota usage + breakdown
 limacharlie org urls                     # Service URLs (for firewall rules)
 limacharlie org errors                   # Platform errors
@@ -66,6 +68,17 @@ after a delay, and setting the previous value back before then cancels it.
 `limacharlie sync pull|push --org-values` (or `--all`) carries `retention_months`
 under `org-value:` like the other values. Quote it (`retention_months: "24"`).
 `sync push` reports an API refusal in its `Errors:` list and exits non-zero.
+
+Use `org retention` to read the requested, applied, and pending retention
+settings (`requested_months`, `applied_months`, `pending_months`, and
+`pending_until`) and extended storage usage (`extended_bytes` and
+`extended_as_of`). The command requires `org.conf.get`.
+
+With `--include-estimate`, the response may also include `usage_estimate` for
+the entire storage bucket, including artifacts. It reports `as_of` (RFC3339),
+`live_bytes`, and `monthly` upload estimates. Each entry carries a UTC
+`month` (YYYY-MM), `upload_bytes_estimate`, and a `partial` flag. Months
+without samples are omitted.
 
 ## user
 

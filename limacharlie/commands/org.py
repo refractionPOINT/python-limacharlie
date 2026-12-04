@@ -45,8 +45,8 @@ def _get_org(ctx: click.Context) -> Organization:
 def group() -> None:
     """View and manage organization settings.
 
-    Inspect organization details, configuration values, errors, usage
-    statistics, and MITRE ATT&CK coverage.
+    Inspect organization details, configuration values, retention, errors,
+    usage statistics, and MITRE ATT&CK coverage.
     """
 
 
@@ -69,6 +69,35 @@ def info(ctx: click.Context) -> None:
     org = _get_org(ctx)
     data = org.get_info()
     _output(ctx, data)
+
+
+# ---------------------------------------------------------------------------
+# retention
+# ---------------------------------------------------------------------------
+
+_EXPLAIN_RETENTION = """\
+Show requested and applied retention, any pending change, and extended
+storage usage. Requires the org.conf.get permission.
+
+Use --include-estimate to request the optional usage_estimate with the
+sample timestamp, current live bytes, and monthly upload estimates for the
+entire storage bucket, including artifacts. Months use UTC (YYYY-MM).
+Months without samples are omitted and partial months are marked.
+
+Examples:
+  limacharlie org retention
+  limacharlie org retention --include-estimate --output json
+"""
+register_explain("org.retention", _EXPLAIN_RETENTION)
+
+
+@group.command()
+@click.option("--include-estimate", is_flag=True, help="Request a live storage usage estimate for the entire bucket.")
+@pass_context
+def retention(ctx: click.Context, include_estimate: bool) -> None:
+    """Show organization retention status and optional storage estimates."""
+    org = _get_org(ctx)
+    _output(ctx, org.get_retention(include_estimate=include_estimate))
 
 
 # ---------------------------------------------------------------------------

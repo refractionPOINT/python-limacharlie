@@ -115,7 +115,7 @@ PROFILES = {
         "description": "Organization, users, groups, API and ingestion keys, billing, outputs, adapters, extensions, and hive records (apps, lookups, notes, playbooks, secrets, SOPs)",
         "commands": [
             "org info", "org list", "org create", "org delete", "org config-get",
-            "org config-set", "org urls", "org stats", "org errors",
+            "org config-set", "org urls", "org stats", "org retention", "org errors",
             "user list", "user invite", "user remove", "user permissions list",
             "group list", "group create", "group delete",
             "api-key list", "api-key create", "api-key delete",

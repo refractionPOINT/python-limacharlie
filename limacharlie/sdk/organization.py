@@ -92,6 +92,30 @@ class Organization:
         """
         return self._client.request("GET", f"usage/{self.oid}")
 
+    def get_retention(self, include_estimate: bool = False) -> dict[str, Any]:
+        """Get organization retention status and optionally estimate storage usage.
+
+        Requires the ``org.conf.get`` permission.
+
+        Args:
+            include_estimate: Request a live usage estimate for the entire
+                storage bucket, including artifacts.
+
+        Returns:
+            dict: Retention status with ``requested_months``, ``applied_months``,
+                ``pending_months``, ``pending_until``, ``extended_bytes``, and
+                ``extended_as_of``. When available and requested,
+                ``usage_estimate`` contains an RFC3339 ``as_of`` timestamp,
+                integer ``live_bytes``, and ``monthly`` entries with ``month``
+                (UTC YYYY-MM), integer ``upload_bytes_estimate``, and boolean
+                ``partial``. Months without samples are omitted.
+
+        Raises:
+            PermissionDeniedError: If the credentials lack ``org.conf.get``.
+        """
+        query_params = {"include_estimate": "true"} if include_estimate else None
+        return self._client.request("GET", f"orgs/{self.oid}/retention", query_params=query_params)
+
     def get_errors(self) -> dict[str, Any]:
         """Get organization errors.
 
