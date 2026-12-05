@@ -95,7 +95,7 @@ class AI:
     _PROFILE_SCALAR_FIELDS: tuple[str, ...] = (
         "allowed_tools", "denied_tools", "permission_mode",
         "model", "effort", "max_turns", "max_budget_usd", "task_budget_tokens",
-        "ttl_seconds", "one_shot", "plugins",
+        "ttl_seconds", "one_shot", "plugins", "system_prompt_suffix",
     )
 
     # Reasoning effort levels accepted by ai-sessions, lowest to highest.
@@ -119,6 +119,7 @@ class AI:
                       denied_tools: list[str] | None = None,
                       plugins: list[str] | None = None,
                       environment: dict[str, str] | None = None,
+                      system_prompt_suffix: str | None = None,
                       anthropic_key: str | None = None,
                       provider: str | None = None,
                       credentials: dict[str, str] | None = None,
@@ -173,6 +174,14 @@ class AI:
             environment: Env vars merged with the template's environment;
                 override values win on conflicts.  Values may be
                 ``hive://secret/<name>`` references.
+            system_prompt_suffix: Replace the text appended to the end of
+                the session's system prompt.  Use it for fixed
+                instructions: unlike ``prompt`` (the first message, sent
+                with the event data), it is the same in every session
+                of the template, so the AI provider's prompt cache can
+                reuse it.  ``None`` keeps the template's value; ``""``
+                clears it.  Sent as is (not templated); the server caps
+                it at 65536 bytes.
             anthropic_key: Replace the Anthropic API key.  May be a
                 literal key or a ``hive://secret/<name>`` reference.
             provider: Replace the template's LLM provider (e.g.
@@ -310,6 +319,7 @@ class AI:
             "allowed_tools": allowed_tools,
             "denied_tools": denied_tools,
             "plugins": plugins,
+            "system_prompt_suffix": system_prompt_suffix,
         }
         for field, value in scalar_overrides.items():
             if value is not None:
@@ -317,6 +327,9 @@ class AI:
         # An empty effort means the model's own default: send nothing.
         if not profile.get("effort"):
             profile.pop("effort", None)
+        # An empty suffix means none: send nothing.
+        if not profile.get("system_prompt_suffix"):
+            profile.pop("system_prompt_suffix", None)
 
         # Environment: merge template + overrides (override wins on key collision).
         template_env = defn.get("environment") or {}

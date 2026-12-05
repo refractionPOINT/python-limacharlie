@@ -1903,3 +1903,61 @@ class TestChatsFullHistoryCli:
         result, sdk = self._invoke(["--id", "u-1", "--output", "x"], lambda s: None)
         assert result.exit_code != 0
         sdk.get_user_session_history.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# System prompt suffix
+# ---------------------------------------------------------------------------
+
+class TestSystemPromptSuffix:
+    """The record's ``system_prompt_suffix`` goes to the profile unchanged;
+    it never mixes with the prompt or the CLI's event data."""
+
+    SUFFIX = "## Triage rules\n\nFields look like {{ .event.HOST }}.\n"
+
+    def test_copies_template_suffix_to_profile_verbatim(self, ai, mock_org):
+        body = _run_start(ai, mock_org,
+                          _minimal_defn(system_prompt_suffix=self.SUFFIX),
+                          data={"host": "web-1"})
+        assert body["profile"]["system_prompt_suffix"] == self.SUFFIX
+        assert "system_prompt_suffix" not in body
+        assert "Triage rules" not in body["prompt"]
+
+    def test_override_replaces_template_suffix(self, ai, mock_org):
+        body = _run_start(ai, mock_org,
+                          _minimal_defn(system_prompt_suffix="old"),
+                          system_prompt_suffix="new")
+        assert body["profile"]["system_prompt_suffix"] == "new"
+
+    def test_empty_suffix_sends_nothing(self, ai, mock_org):
+        body = _run_start(ai, mock_org,
+                          _minimal_defn(system_prompt_suffix="", model="m1"))
+        assert "system_prompt_suffix" not in body["profile"]
+        body = _run_start(ai, mock_org,
+                          _minimal_defn(system_prompt_suffix="old", model="m1"),
+                          system_prompt_suffix="")
+        assert "system_prompt_suffix" not in body["profile"]
+        assert body["profile"]["model"] == "m1"
+
+    def test_cli_start_session_passes_suffix(self):
+        import click.testing
+        from limacharlie.cli import cli
+
+        runner = click.testing.CliRunner()
+        with patch("limacharlie.commands.ai._get_org"), \
+             patch("limacharlie.commands.ai.AISDK") as MockSDK, \
+             patch("limacharlie.commands.ai._output"):
+            result = runner.invoke(cli, [
+                "ai", "start-session", "--definition", "my-agent",
+                "--system-prompt-suffix", "Fixed rules.",
+            ])
+            assert result.exit_code == 0, result.output
+            kwargs = MockSDK.return_value.start_session.call_args.kwargs
+            assert kwargs["system_prompt_suffix"] == "Fixed rules."
+
+            result = runner.invoke(cli, [
+                "ai", "start-session", "--definition", "my-agent",
+            ])
+            assert result.exit_code == 0, result.output
+            kwargs = MockSDK.return_value.start_session.call_args.kwargs
+            assert kwargs["system_prompt_suffix"] is None
