@@ -14,7 +14,7 @@
 | [Sensor Management](cli/sensor-management.md) | sensor, tag, endpoint-policy, task, download, installation-key |
 | [Detection & Response](cli/detection-response.md) | dr, fp, replay, detection, ai |
 | [Data & Query](cli/data-query.md) | search, ioc, event, stream |
-| [Platform Administration](cli/platform-admin.md) | org, user, group, api-key, ingestion-key, billing, audit |
+| [Platform Administration](cli/platform-admin.md) | org, user, group, api-key, ingestion-key, billing, pricing, audit |
 | [Hive & Data Stores](cli/hive-data.md) | hive, secret, lookup, playbook, note, sop, app-control, adapter, cloud-sensor, extension |
 | [Host Posture](cli/host-posture.md) | host-posture |
 | [Deception](cli/deception.md) | deception (configuration, plan, deploy, decoys, hosts, coverage, test-fire, hits, readers, drops, uninstall) |

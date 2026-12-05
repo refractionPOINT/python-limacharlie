@@ -50,7 +50,7 @@ EXPECTED_TOP_LEVEL_COMMANDS = frozenset({
     "deception", "detection", "download", "dr", "endpoint-policy", "event",
     "extension", "external-adapter", "feedback", "fp", "group", "help", "hive", "host-posture",
     "ingestion-key", "installation-key", "investigate", "ioc",
-    "lookup", "mailsec", "note", "org", "output", "payload", "playbook", "replay",
+    "lookup", "mailsec", "note", "org", "output", "payload", "playbook", "pricing", "replay",
     "schema", "search", "secret", "sensor", "sop", "stream",
     "sync", "tag", "task", "user", "usp", "vulnerability",
 })
@@ -101,6 +101,7 @@ EXPECTED_MODULE_MAP = {
     "output_cmd": ("group", "output"),
     "payload": ("group", "payload"),
     "playbook": ("group", "playbook"),
+    "pricing": ("group", "pricing"),
     "replay_cmd": ("group", "replay"),
     "schema": ("group", "schema"),
     "search": ("group", "search"),
@@ -141,6 +142,7 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
     }),
     "config": frozenset({"migrate", "show-paths"}),
     "billing": frozenset({"details", "invoice", "plans", "status"}),
+    "pricing": frozenset({"estimate", "show"}),
     "case": frozenset({
         "add-note", "artifact", "assignees", "bulk-update",
         "config-get", "config-set", "create", "dashboard", "detection", "edit-note", "redact-note",

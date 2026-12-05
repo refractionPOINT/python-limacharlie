@@ -59,6 +59,7 @@ org = Organization(client)
 | `Investigations` | `limacharlie.sdk.investigations` | Investigation tracking |
 | `AI` | `limacharlie.sdk.ai` | AI-assisted rule/query generation |
 | `Billing` | `limacharlie.sdk.billing` | Billing and usage details |
+| `Pricing` | `limacharlie.sdk.pricing` | Public, user and organization prices; monthly cost estimates |
 | `Cases` | `limacharlie.sdk.cases` | SOC case management, investigation tracking, reporting |
 | `CloudSec` | `limacharlie.sdk.cloudsec` | Cloud and Code Security: posture, findings, repositories, images, and remediation |
 | `Mailsec` | `limacharlie.sdk.mailsec` | Email Security: onboarding, coverage, messages, verdicts, remediation, and reports |

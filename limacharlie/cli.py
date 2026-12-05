@@ -157,6 +157,7 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "output": ("output_cmd", "group"),
     "payload": ("payload", "group"),
     "playbook": ("playbook", "group"),
+    "pricing": ("pricing", "group"),
     "replay": ("replay_cmd", "group"),
     "schema": ("schema", "group"),
     "search": ("search", "group"),

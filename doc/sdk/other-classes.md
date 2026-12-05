@@ -63,6 +63,24 @@ from limacharlie.sdk.billing import Billing
 
 Billing status and detailed usage breakdowns.
 
+## Pricing
+
+```python
+from limacharlie.sdk.pricing import Pricing
+
+# List prices: no credentials needed.
+prices = Pricing.anonymous().get_public(region="europe")
+
+pricing = Pricing(client)                 # or Pricing.from_org(org)
+pricing.get_user()                        # the signed-in user's prices
+pricing.get_org()                         # what the org pays (org.get + billing.ctrl)
+
+quote = pricing.estimate_org({"edr": 500, "telemetry": 200})
+print(quote["total"])                     # decimal string, dollars per month
+```
+
+Wraps the Pricing API: `get_public`, `get_user`, `get_org` and the matching `estimate_*` calls. Money values are decimal strings; use `decimal.Decimal` for arithmetic. An unknown region or product key raises `ValidationError` with the valid values in its message; invalid credentials raise `AuthenticationError`.
+
 ## Users
 
 ```python

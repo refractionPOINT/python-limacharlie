@@ -157,7 +157,7 @@ limacharlie schema dr create
 | [Sensor Management](sensor-management.md) | sensor, tag, endpoint-policy, task, download, installation-key |
 | [Detection & Response](detection-response.md) | dr, fp, replay, detection, ai |
 | [Data & Query](data-query.md) | search, ioc, event, stream |
-| [Platform Administration](platform-admin.md) | org, user, group, api-key, ingestion-key, billing, audit |
+| [Platform Administration](platform-admin.md) | org, user, group, api-key, ingestion-key, billing, pricing, audit |
 | [Hive & Data Stores](hive-data.md) | hive, secret, lookup, playbook, note, sop, app-control, adapter, cloud-sensor, extension |
 | [Host Posture](host-posture.md) | host-posture (rules, default pack, scans and sweeps, per-host results) |
 | [Infrastructure](infrastructure.md) | sync, output, artifact, payload |
