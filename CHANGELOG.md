@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Pricing API
+
+- Added `limacharlie pricing show` and `limacharlie pricing estimate`, and the
+  `Pricing` SDK class (`limacharlie.sdk.pricing`), for the Pricing API.
+  `pricing show --public` and `pricing estimate --public` show list prices
+  and send no credentials, so they work on a machine with none configured.
+  Without a flag, the prices that apply to the signed-in user (a Builder
+  Program tier or a custom plan) are shown, or list prices when no
+  user credentials are configured. `--org` shows or estimates what the selected
+  organization pays, with its discounts. `--region` picks `usa` (default),
+  `europe`, `canada`, `india`, `uk` or `australia`. The table view lists
+  product, unit, price, list price and free allowance; `--output json` has the
+  full response. `--org` needs `org.get` and `billing.ctrl` on the
+  organization; the other views need no permission.
+
 ### AI Sessions — system prompt suffix from `ai_agent` records
 
 - `ai start-session --definition` now sends the record's

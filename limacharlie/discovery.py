@@ -120,6 +120,7 @@ PROFILES = {
             "group list", "group create", "group delete",
             "api-key list", "api-key create", "api-key delete",
             "billing status", "billing details", "billing plans",
+            "pricing show", "pricing estimate",
             "output list", "output create", "output delete",
             "audit list",
             "api",

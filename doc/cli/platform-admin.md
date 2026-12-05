@@ -2,7 +2,7 @@
 
 # Platform Administration
 
-Commands for organization management, users, groups, API keys, ingestion keys, billing, and audit logs.
+Commands for organization management, users, groups, API keys, ingestion keys, billing, pricing, and audit logs.
 
 ## org
 
@@ -120,6 +120,34 @@ limacharlie ingestion-key create --name my-ingest-key
 limacharlie billing status                     # Billing overview
 limacharlie billing details                    # Detailed breakdown
 ```
+
+## pricing
+
+Reads the [Pricing API](https://docs.limacharlie.io/7-administration/billing/pricing-api/): what LimaCharlie costs, straight from the billing system. The public view needs no credentials, so it works on a machine that has never run `auth login`.
+
+```bash
+limacharlie pricing show                       # Your prices (list prices without user credentials)
+limacharlie pricing show --public              # List prices, sends no credentials
+limacharlie pricing show --region europe       # usa (default), europe, canada, india, uk, australia
+limacharlie --oid <OID> pricing show --org     # What the organization pays, plus its active discounts
+limacharlie pricing estimate --quantity edr=500 --quantity telemetry=200
+limacharlie pricing estimate --public --region europe --quantity edr=50
+limacharlie --oid <OID> pricing estimate --org --quantity edr=500 --quantity email_security=300
+```
+
+Which prices you get:
+
+| Flag | Prices | Needs |
+|------|--------|-------|
+| `--public` | List prices. | Nothing. |
+| none | Your own prices (for example a Builder Program tier or a custom plan for your email domain), what a new organization you create would pay. List prices when no user credentials (a login or a user API key) are configured. An organization API key is not a user token, so it gets list prices. | Optional: user credentials. |
+| `--org` | What the selected organization pays today, with its active discounts listed separately (`show`) or applied (`estimate`). | `org.get` and `billing.ctrl` on the organization. |
+
+`--region` does not apply to `show --org`: the organization's own region is used.
+
+The table view of `pricing show` has one row per product: the product key, its unit, the price in this context, the public list price, and the free allowance. `up to N` means free while the total is at or below N and every unit is billed above it (2 EDR endpoints are free, 3 are billed as 3). `first N` means only the units above N are billed. `(free tier only)` means the allowance applies only while the organization's sensor quota is 2 or less. A `note` column appears when a product is `included` in the plan or `not_applicable` to the organization. Use `--output json` for the full response: components and plan ids, product notes and documentation links, Builder Program tiers, discounts and billing notes.
+
+`pricing estimate` takes `--quantity KEY=NUMBER` once per product, with the keys `pricing show` prints. It estimates one month and excludes taxes. An unknown region or product key is refused with the list of valid values. Invalid or expired credentials fail with an authentication error rather than falling back to list prices.
 
 ## audit
 
