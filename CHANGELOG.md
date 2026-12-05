@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### AI Sessions — system prompt suffix from `ai_agent` records
+
+- `ai start-session --definition` now sends the record's
+  `system_prompt_suffix` in the session profile, and takes
+  `--system-prompt-suffix` to replace it (`""` clears it). The SDK's
+  `start_session` takes a `system_prompt_suffix` keyword. The suffix is
+  appended, unchanged, to the end of the system prompt, so fixed
+  instructions kept there are identical in every session and the AI
+  provider's prompt cache can reuse them. Per-run details still belong in
+  `--prompt` or `--data`.
+
 ### Organization retention
 
 - Added `limacharlie org retention` and `Organization.get_retention()` to

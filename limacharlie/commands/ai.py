@@ -313,6 +313,12 @@ Examples:
   # Think longer on a hard investigation (slower, more provider tokens).
   limacharlie ai start-session --definition my-agent --effort high
 
+  # Replace the fixed instructions appended to the system prompt
+  # (kept identical across sessions so the provider's prompt cache
+  # reuses them; put per-run details in --prompt or --data instead).
+  limacharlie ai start-session --definition my-agent \\
+    --system-prompt-suffix "$(cat triage-rules.md)"
+
   # Add an env var on top of the template.
   limacharlie ai start-session --definition my-agent \\
     --env SLACK_WEBHOOK=hive://secret/slack-webhook
@@ -398,6 +404,10 @@ def _parse_env_kv(items: tuple[str, ...]) -> dict[str, str] | None:
 @click.option("--env", "env_pairs", multiple=True,
               help="Repeatable KEY=VALUE pair merged into the template's environment. "
                    "VALUE may be hive://secret/<name>.")
+@click.option("--system-prompt-suffix", default=None,
+              help="Replace the text appended to the end of the system prompt "
+                   "(fixed instructions shared across sessions so the AI provider's "
+                   "prompt cache reuses them). Pass \"\" to clear it. At most 65536 bytes.")
 # Credential overrides.
 @click.option("--anthropic-key", default=None,
               help="Replace anthropic_secret. Literal key or hive://secret/<name>.")
@@ -417,7 +427,7 @@ def start_session(ctx, definition, prompt, name, idempotent_key, data,
                   model, effort, max_turns, max_budget_usd, task_budget_tokens,
                   ttl_seconds, one_shot, permission_mode,
                   allowed_tools, denied_tools, plugins, env_pairs,
-                  anthropic_key, provider, credential_pairs,
+                  system_prompt_suffix, anthropic_key, provider, credential_pairs,
                   lc_api_key, lc_uid) -> None:
     import json as _json
     parsed_data = None
@@ -446,6 +456,7 @@ def start_session(ctx, definition, prompt, name, idempotent_key, data,
         denied_tools=_split_csv(denied_tools),
         plugins=plugins_override,
         environment=environment_override,
+        system_prompt_suffix=system_prompt_suffix,
         anthropic_key=anthropic_key,
         provider=provider,
         credentials=credentials_override,
