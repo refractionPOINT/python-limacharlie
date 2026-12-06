@@ -5,6 +5,7 @@ Commands for listing, inviting, and removing organization users.
 
 from __future__ import annotations
 
+from http.client import HTTPException
 from typing import Any
 
 import click
@@ -170,11 +171,13 @@ def invite(ctx, emails, file_path, role) -> None:
     for i, email in enumerate(targets):
         try:
             results.append(users.invite(email, role=role))
-        except (LimaCharlieError, OSError) as e:
+        except (LimaCharlieError, OSError, HTTPException) as e:
             failed += 1
             created = " An account was created for it and its set-password email sent." if getattr(e, "account_created", False) else ""
             click.echo(f"Error: could not invite '{email}': {e}{created}", err=True)
-            if isinstance(e, (AuthenticationError, PermissionDeniedError, ValidationError)):
+            if isinstance(e, ValidationError) or (
+                isinstance(e, (AuthenticationError, PermissionDeniedError)) and e.status_code in (401, 403)
+            ):
                 # The same refusal would hit every other email, and each one
                 # would still get an account created first.
                 rest = targets[i + 1:]

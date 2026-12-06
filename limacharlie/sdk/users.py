@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import time
+import uuid
+from http.client import HTTPException
+from json import loads as _json_loads
 from typing import Any, Callable, TYPE_CHECKING
 
 from ..errors import ApiError, AuthenticationError, LimaCharlieError, ValidationError
@@ -61,6 +64,7 @@ class Users:
             PermissionDeniedError: If the email domain was registered too
                 recently to be invited.
             OSError: On a network failure (connection error, timeout).
+            http.client.HTTPException: On a truncated or invalid response.
         """
         if self._user_jwt is not None and time.monotonic() - self._user_jwt_at > _USER_JWT_TTL_SECONDS:
             self._user_jwt = None
@@ -70,18 +74,24 @@ class Users:
                 self._user_jwt_at = time.monotonic()
             except LimaCharlieError as e:
                 # Only an answer from the JWT service (a refusal) is final;
-                # a network error or 5xx is retried on the next email.
-                if e.status_code is not None and e.status_code < 500:
+                # a network error, 429 or 5xx is retried on the next email.
+                if e.status_code in (400, 401, 403):
                     self._user_jwt_error = e
                 raise
         if self._user_jwt_error is not None:
             raise self._user_jwt_error
-        return self._org.client.request(
+        text = self._org.client.request(
             "POST", "invite/user", params={"user_email": email},
             is_no_auth=True, extra_headers={"Authorization": f"Bearer {self._user_jwt}"},
             # The email may already be sent when a 504 comes back; do not replay it.
             retry_gateway_timeout=False,
+            # A 200 that is not JSON must not read as the "{}" of a created account.
+            raw_response=True,
         )
+        try:
+            return _json_loads(text)
+        except (TypeError, ValueError):
+            raise ApiError(f"Unexpected answer that is not JSON: {str(text)[:200]!r}")
 
     def invite(self, email: str, role: str | None = None) -> dict[str, Any]:
         """Invite a person to the organization, creating their account if needed.
@@ -112,6 +122,7 @@ class Users:
             ApiError: If adding the user to the organization fails or
                 answers with something other than an object.
             OSError: On a network failure (connection error, timeout).
+            http.client.HTTPException: On a truncated or invalid response.
             A failure of step 2 carries an ``account_created`` attribute
             saying whether step 1 created the account.
         """
@@ -122,9 +133,14 @@ class Users:
                     f"Unknown role '{role}'.", suggestion=f"Use one of: {', '.join(ROLES)}.",
                 )
             role = canonical
-        if not self._org.oid or self._org.oid == "-":
+        oid = self._org.oid
+        try:
+            if not oid or oid == "-":
+                raise ValueError
+            uuid.UUID(str(oid))
+        except ValueError:
             raise ValidationError(
-                "An organization ID is required to invite a user.",
+                f"A valid organization ID is required to invite a user (got {oid!r}).",
                 suggestion="Pass --oid <OID>, set LC_OID, or run 'limacharlie auth use-org <OID>'.",
             )
         return self._invite(email, role, lambda: self._org.add_user(email, role=role, invite_missing=True), "org")
@@ -152,6 +168,7 @@ class Users:
             ApiError: If adding the member fails or answers with something
                 other than an object.
             OSError: On a network failure (connection error, timeout).
+            http.client.HTTPException: On a truncated or invalid response.
             A failure of the add carries an ``account_created`` attribute
             saying whether the account was created.
         """
@@ -173,14 +190,14 @@ class Users:
                 raise ApiError(f"Unexpected answer to the account creation: {created!r}")
             sso_required = bool(created.get("sso_required"))
             account_created = not sso_required and not created.get("exists")
-        except (LimaCharlieError, OSError) as e:
+        except (LimaCharlieError, OSError, HTTPException) as e:
             step1_error = e
 
         try:
             resp = add()
             if not isinstance(resp, dict):
                 raise ApiError(f"Unexpected answer to the add: {resp!r}")
-        except (LimaCharlieError, OSError) as e:
+        except (LimaCharlieError, OSError, HTTPException) as e:
             # Lets the caller say that an account and an email already exist.
             e.account_created = account_created  # type: ignore[attr-defined]
             raise

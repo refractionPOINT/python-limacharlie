@@ -462,7 +462,9 @@ class Organization:
         if invite_missing:
             params["invite_missing"] = "true"
             # The legacy sign-up email may already be sent when a 504 comes back.
-            return self._client.request("POST", f"orgs/{self.oid}/users", params=params, retry_gateway_timeout=False)
+            return _strict_json(self._client.request(
+                "POST", f"orgs/{self.oid}/users", params=params, retry_gateway_timeout=False, raw_response=True,
+            ))
         return self._client.request("POST", f"orgs/{self.oid}/users", params=params)
 
     def remove_user(self, email: str) -> dict[str, Any]:
@@ -937,7 +939,9 @@ class Organization:
         params: dict[str, Any] = {"member_email": email}
         if invite_missing:
             params["invite_missing"] = "true"
-            return self._client.request("POST", f"groups/{group_id}/users", params=params, retry_gateway_timeout=False)
+            return _strict_json(self._client.request(
+                "POST", f"groups/{group_id}/users", params=params, retry_gateway_timeout=False, raw_response=True,
+            ))
         return self._client.request("POST", f"groups/{group_id}/users", params=params)
 
     def remove_group_member(self, group_id: str, email: str) -> dict[str, Any]:
@@ -1116,6 +1120,23 @@ class Organization:
                     return
             if limit is not None and n_returned >= limit:
                 return
+
+def _strict_json(text: str) -> Any:
+    """Parse an API answer, refusing a body that is not JSON.
+
+    The client turns an empty or malformed 200 body into ``{}``; a caller
+    that reads ``{}`` as "nothing to report" (an invite) needs the failure.
+
+    Raises:
+        ApiError: If the body is not JSON.
+    """
+    from ..errors import ApiError
+
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        raise ApiError(f"Unexpected answer that is not JSON: {str(text)[:200]!r}")
+
 
 def oid_from_create_response(resp: Any) -> str | None:
     """Return the new organization's OID from a :meth:`Organization.create_org` response.

@@ -1,6 +1,7 @@
 """``user invite`` and ``group member-add``: account pre-creation, then the org/group add, over mocked HTTP."""
 
 import io
+import http.client
 import json
 from email.message import Message
 from unittest.mock import patch
@@ -41,6 +42,10 @@ class FakeApi:
         status, body = queue.pop(0) if len(queue) > 1 else queue[0]
         if status == "conn":
             raise URLError("connection reset")
+        if status == "trunc":
+            raise http.client.IncompleteRead(b"{")
+        if status == "html":
+            return _Resp(b"<html>proxy page</html>")
         raw = json.dumps(body).encode()
         if status == 200:
             return _Resp(raw)
@@ -229,6 +234,61 @@ class TestUserInvite:
         assert [r["email"] for r in json.loads(result.stdout)] == ["b@example.com"]
         assert "Unexpected answer" in result.stderr
 
+    def test_a_non_json_200_is_not_an_account_creation(self, creds):
+        api = FakeApi({INVITE_PATH: [("html", None)], ADD_PATH: [(200, {"success": True, "role": "Basic"})]})
+        out = json.loads(invite(api, "--email", "a@example.com").stdout)[0]
+        assert out["outcome"] == "added" and out["account_created"] is False
+
+    def test_a_non_json_200_to_the_add_is_an_error(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [("html", None)]})
+        result = invite(api, "--email", "a@example.com")
+        assert result.exit_code == 1 and "not JSON" in result.stderr and json.loads(result.stdout) == []
+
+    def test_a_truncated_response_does_not_abort_the_batch(self, creds):
+        api = FakeApi({INVITE_PATH: [("trunc", None), (200, {}), (200, {})],
+                       ADD_PATH: [(200, {"success": True, "role": "Basic"}), ("trunc", None),
+                                  (200, {"success": True, "role": "Basic"})]})
+        result = invite(api, "--email", "a@example.com,b@example.com,c@example.com")
+        assert result.exit_code == 1
+        assert [r["email"] for r in json.loads(result.stdout)] == ["a@example.com", "c@example.com"]
+        assert len(api.to(ADD_PATH)) == 3
+
+    def test_a_transient_org_token_failure_does_not_stop_the_batch(self, creds, monkeypatch):
+        real = Organization.add_user
+        calls = []
+
+        def add_user(self, *a, **k):
+            calls.append(1)
+            if len(calls) == 1:
+                # What the client raises when the org token cannot be fetched.
+                raise AuthenticationError("Failed to get JWT: timed out")
+            return real(self, *a, **k)
+        monkeypatch.setattr(Organization, "add_user", add_user)
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, {"success": True, "role": "Basic"})]})
+        result = invite(api, "--email", "a@example.com,b@example.com")
+        assert result.exit_code == 1 and "Stopping" not in result.stderr
+        assert [r["email"] for r in json.loads(result.stdout)] == ["b@example.com"]
+
+    def test_a_rate_limited_mint_is_retried_not_cached(self, creds, monkeypatch):
+        calls = []
+
+        def mint(self, **k):
+            calls.append(1)
+            if len(calls) == 1:
+                raise AuthenticationError("Failed to get JWT: slow down", code=429)
+            return "userjwt"
+        monkeypatch.setattr(Client, "mint_jwt", mint)
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, {"success": True, "role": "Basic"}), (200, {"success": True, "role": "Basic"})]})
+        out = json.loads(invite(api, "--email", "a@example.com,b@example.com").stdout)
+        assert [r["account_created"] for r in out] == [False, True]
+
+    def test_a_malformed_org_id_means_no_account_is_created(self, creds, monkeypatch):
+        monkeypatch.setenv("LC_OID", "not-a-uuid")
+        api = FakeApi({})
+        result = invite(api, "--email", "a@example.com,b@example.com")
+        assert result.exit_code == 1 and "valid organization ID" in result.stderr
+        assert api.requests == []
+
     def test_no_organization_means_no_account_is_created(self, creds, monkeypatch):
         monkeypatch.delenv("LC_OID")
         api = FakeApi({})
@@ -318,6 +378,7 @@ class TestGroupMemberAdd:
         result = run(["group", "member-add", "--gid", "gid-1", "--email", "n@example.com"], api)
         assert result.exit_code != 0
         assert len(api.to(GROUP_PATH)) == 1 and "Not in group owners" in str(result.exception)
+        assert "account was created" in result.stderr
 
     def test_a_malformed_email_is_refused_before_any_call(self, creds):
         api = FakeApi({})

@@ -14,6 +14,7 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..sdk.organization import Organization
+from ..errors import LimaCharlieError
 from ..sdk.users import Users
 from ..output import format_output, detect_output_format
 from ..discovery import register_explain
@@ -189,7 +190,12 @@ register_explain("group.member-add", _EXPLAIN_MEMBER_ADD)
 @pass_context
 def member_add(ctx, gid, email) -> None:
     org = _get_org(ctx)
-    data = Users(org).invite_to_group(gid, email)
+    try:
+        data = Users(org).invite_to_group(gid, email)
+    except LimaCharlieError as e:
+        if getattr(e, "account_created", False):
+            click.echo(f"Note: an account was created for '{email}' and its set-password email sent.", err=True)
+        raise
     _output(ctx, data)
 
 

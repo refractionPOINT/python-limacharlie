@@ -461,12 +461,12 @@ class TestUsers:
         )
 
     def test_add_user_sends_role_and_invite_missing(self, org, mock_client):
-        mock_client.request.return_value = {"success": True, "role": "Viewer"}
-        org.add_user("user@example.com", role="Viewer", invite_missing=True)
+        mock_client.request.return_value = '{"success": true, "role": "Viewer"}'
+        assert org.add_user("user@example.com", role="Viewer", invite_missing=True) == {"success": True, "role": "Viewer"}
         mock_client.request.assert_called_once_with(
             "POST", "orgs/test-oid-123/users",
             params={"email": "user@example.com", "role": "Viewer", "invite_missing": "true"},
-            retry_gateway_timeout=False,
+            retry_gateway_timeout=False, raw_response=True,
         )
 
     def test_remove_user(self, org, mock_client):
@@ -788,12 +788,12 @@ class TestGroupMembers:
         )
 
     def test_add_group_member_sends_invite_missing(self, org, mock_client):
-        mock_client.request.return_value = {"success": True}
-        org.add_group_member("g-1", "user@example.com", invite_missing=True)
+        mock_client.request.return_value = '{"success": true}'
+        assert org.add_group_member("g-1", "user@example.com", invite_missing=True) == {"success": True}
         mock_client.request.assert_called_once_with(
             "POST", "groups/g-1/users",
             params={"member_email": "user@example.com", "invite_missing": "true"},
-            retry_gateway_timeout=False,
+            retry_gateway_timeout=False, raw_response=True,
         )
 
     def test_remove_group_member_uses_member_email(self, org, mock_client):

@@ -136,7 +136,9 @@ The output lists, per address, `email`, `outcome`, `account_created`,
   up. Sending this email needs `user.ctrl`.
 
 If adding an address fails, the error goes to stderr, the other addresses are
-still processed, and the exit code is 1.
+still processed, and the exit code is 1. A refusal (401/403: the caller may not
+add users, or no organization is selected) stops the run instead, so no more
+accounts are created; the addresses not processed are listed on stderr.
 
 `group member-add` works the same way (account creation, then the group add).
 Its output has the same fields (the group add never reports a role), and its
