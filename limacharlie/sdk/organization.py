@@ -461,6 +461,8 @@ class Organization:
             params["role"] = role
         if invite_missing:
             params["invite_missing"] = "true"
+            # The legacy sign-up email may already be sent when a 504 comes back.
+            return self._client.request("POST", f"orgs/{self.oid}/users", params=params, retry_gateway_timeout=False)
         return self._client.request("POST", f"orgs/{self.oid}/users", params=params)
 
     def remove_user(self, email: str) -> dict[str, Any]:
@@ -935,6 +937,7 @@ class Organization:
         params: dict[str, Any] = {"member_email": email}
         if invite_missing:
             params["invite_missing"] = "true"
+            return self._client.request("POST", f"groups/{group_id}/users", params=params, retry_gateway_timeout=False)
         return self._client.request("POST", f"groups/{group_id}/users", params=params)
 
     def remove_group_member(self, group_id: str, email: str) -> dict[str, Any]:

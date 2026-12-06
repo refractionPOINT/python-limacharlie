@@ -466,6 +466,7 @@ class TestUsers:
         mock_client.request.assert_called_once_with(
             "POST", "orgs/test-oid-123/users",
             params={"email": "user@example.com", "role": "Viewer", "invite_missing": "true"},
+            retry_gateway_timeout=False,
         )
 
     def test_remove_user(self, org, mock_client):
@@ -792,6 +793,7 @@ class TestGroupMembers:
         mock_client.request.assert_called_once_with(
             "POST", "groups/g-1/users",
             params={"member_email": "user@example.com", "invite_missing": "true"},
+            retry_gateway_timeout=False,
         )
 
     def test_remove_group_member_uses_member_email(self, org, mock_client):

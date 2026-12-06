@@ -4,7 +4,7 @@ import io
 import json
 from email.message import Message
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs
 
 import pytest
@@ -12,7 +12,9 @@ from click.testing import CliRunner
 
 from limacharlie.cli import cli
 from limacharlie.client import Client
-from limacharlie.errors import AuthenticationError
+from limacharlie.errors import AuthenticationError, ValidationError
+from limacharlie.sdk.organization import Organization
+from limacharlie.sdk.users import Users
 
 OID = "11111111-2222-3333-4444-555555555555"
 INVITE_PATH = "/v1/invite/user"
@@ -37,6 +39,8 @@ class FakeApi:
         path = request.full_url.split("api.limacharlie.io", 1)[1].split("?")[0]
         queue = self.routes[path]
         status, body = queue.pop(0) if len(queue) > 1 else queue[0]
+        if status == "conn":
+            raise URLError("connection reset")
         raw = json.dumps(body).encode()
         if status == 200:
             return _Resp(raw)
@@ -152,13 +156,105 @@ class TestUserInvite:
     def test_step2_failure_among_several_is_reported_and_the_rest_go_on(self, creds):
         api = FakeApi({INVITE_PATH: [(200, {})],
                        ADD_PATH: [(200, {"success": True, "role": "Basic"}),
-                                  (403, {"error": "no permission"}),
+                                  (400, {"error": "bad request"}),
                                   (200, {"success": True, "role": "Basic"})]})
         result = invite(api, "--email", "a@example.com,b@example.com", "--email", "c@example.com")
         assert result.exit_code == 1
         assert [r["email"] for r in json.loads(result.stdout)] == ["a@example.com", "c@example.com"]
-        assert "b@example.com" in result.stderr and "no permission" in result.stderr
+        assert "b@example.com" in result.stderr and "bad request" in result.stderr
         assert len(api.to(ADD_PATH)) == 3
+
+    def test_a_refusal_to_add_stops_the_batch_before_more_accounts_are_created(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(403, {"error": "no permission"})]})
+        result = invite(api, "--email", "a@example.com,b@example.com,c@example.com")
+        assert result.exit_code == 1
+        assert json.loads(result.stdout) == []
+        assert len(api.to(INVITE_PATH)) == 1 and len(api.to(ADD_PATH)) == 1
+        assert "account was created" in result.stderr
+        assert "b@example.com, c@example.com" in result.stderr
+
+    def test_a_transient_mint_error_is_retried_on_the_next_email(self, creds, monkeypatch):
+        calls = []
+
+        def flaky(self, **k):
+            calls.append(k)
+            if len(calls) == 1:
+                raise AuthenticationError("Failed to get JWT: timed out")
+            return "userjwt"
+        monkeypatch.setattr(Client, "mint_jwt", flaky)
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, {"success": True, "role": "Basic"})]})
+        out = json.loads(invite(api, "--email", "a@example.com,b@example.com").stdout)
+        assert [(r["email"], r["account_created"]) for r in out] == [("a@example.com", False), ("b@example.com", True)]
+        assert len(api.to(INVITE_PATH)) == 1
+
+    def test_user_token_is_renewed_in_a_long_batch(self, creds, monkeypatch):
+        minted = []
+        monkeypatch.setattr(Client, "mint_jwt", lambda self, **k: minted.append(k) or "userjwt")
+        monkeypatch.setattr("limacharlie.sdk.users._USER_JWT_TTL_SECONDS", -1)
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, {"success": True, "role": "Basic"})]})
+        invite(api, "--email", "a@example.com,b@example.com,c@example.com")
+        assert len(minted) == 3
+
+    def test_all_failing_still_prints_an_empty_list(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(400, {"error": "bad"})]})
+        result = invite(api, "--email", "a@example.com")
+        assert result.exit_code == 1 and json.loads(result.stdout) == []
+
+    def test_network_failure_on_step1_does_not_block_the_add(self, creds):
+        api = FakeApi({INVITE_PATH: [("conn", None)], ADD_PATH: [(200, {"invite_sent": True})]})
+        result = invite(api, "--email", "a@example.com")
+        assert result.exit_code == 0, result.stderr
+        out = json.loads(result.stdout)[0]
+        assert out["outcome"] == "invite_sent" and "connection reset" in out["note"]
+
+    def test_network_failure_on_step2_is_reported_and_keeps_earlier_results(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})],
+                       ADD_PATH: [(200, {"success": True, "role": "Basic"}), ("conn", None),
+                                  (200, {"success": True, "role": "Basic"})]})
+        result = invite(api, "--email", "a@example.com,b@example.com,c@example.com")
+        assert result.exit_code == 1
+        assert [r["email"] for r in json.loads(result.stdout)] == ["a@example.com", "c@example.com"]
+        assert "b@example.com" in result.stderr and "account was created" in result.stderr
+
+    def test_gateway_timeout_is_not_replayed_for_the_account_creation_or_the_add(self, creds):
+        api = FakeApi({INVITE_PATH: [(504, {"error": "timeout"})], ADD_PATH: [(504, {"error": "timeout"})]})
+        result = invite(api, "--email", "a@example.com")
+        assert result.exit_code == 1
+        assert len(api.to(INVITE_PATH)) == 1 and len(api.to(ADD_PATH)) == 1
+
+    def test_a_non_object_answer_to_the_add_is_an_error_for_that_email(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, None), (200, {"success": True, "role": "Basic"})]})
+        result = invite(api, "--email", "a@example.com,b@example.com")
+        assert result.exit_code == 1
+        assert [r["email"] for r in json.loads(result.stdout)] == ["b@example.com"]
+        assert "Unexpected answer" in result.stderr
+
+    def test_no_organization_means_no_account_is_created(self, creds, monkeypatch):
+        monkeypatch.delenv("LC_OID")
+        api = FakeApi({})
+        result = invite(api, "--email", "a@example.com,b@example.com")
+        assert result.exit_code == 1 and "organization ID is required" in result.stderr
+        assert api.requests == []
+
+    def test_file_with_a_bom_is_read(self, creds, tmp_path):
+        f = tmp_path / "emails.txt"
+        f.write_bytes("\ufeff# team\na@example.com\n".encode("utf-8"))
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, {"success": True, "role": "Basic"})]})
+        result = invite(api, "--file", str(f))
+        assert [r["email"] for r in json.loads(result.stdout)] == ["a@example.com"]
+
+    def test_file_that_is_not_utf8_is_a_usage_error(self, creds, tmp_path):
+        f = tmp_path / "emails.txt"
+        f.write_bytes("caf\xe9@example.com\n".encode("latin-1"))
+        api = FakeApi({})
+        result = invite(api, "--file", str(f))
+        assert result.exit_code == 2 and "not UTF-8" in result.stderr and api.requests == []
+
+    @pytest.mark.parametrize("bad", ["a@@example.com", "a@", "@example.com", "a b@example.com", "a\t@example.com"])
+    def test_malformed_addresses_are_refused(self, creds, bad):
+        api = FakeApi({})
+        result = invite(api, "--email", bad)
+        assert result.exit_code == 2 and api.requests == []
 
     def test_user_token_is_minted_once_for_a_batch(self, creds, monkeypatch):
         minted = []
@@ -221,3 +317,25 @@ class TestGroupMemberAdd:
         api = FakeApi({INVITE_PATH: [(200, {})], GROUP_PATH: [(400, {"error": "Not in group owners. "})]})
         result = run(["group", "member-add", "--gid", "gid-1", "--email", "n@example.com"], api)
         assert result.exit_code != 0
+        assert len(api.to(GROUP_PATH)) == 1 and "Not in group owners" in str(result.exception)
+
+    def test_a_malformed_email_is_refused_before_any_call(self, creds):
+        api = FakeApi({})
+        result = run(["group", "member-add", "--gid", "gid-1", "--email", " "], api)
+        assert result.exit_code != 0 and api.requests == []
+
+
+class TestSdkInvite:
+    def test_unknown_role_is_refused_before_the_account_is_created(self, creds):
+        api = FakeApi({})
+        with patch("limacharlie.client.urlopen", api):
+            with pytest.raises(ValidationError, match="Unknown role"):
+                Users(Organization(Client())).invite("a@example.com", role="Superuser")
+        assert api.requests == []
+
+    def test_role_is_matched_case_insensitively(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, {"success": True, "role": "Viewer"})]})
+        with patch("limacharlie.client.urlopen", api):
+            result = Users(Organization(Client())).invite("a@example.com", role="viewer")
+        assert result["role"] == "Viewer"
+        assert FakeApi.form(api.to(ADD_PATH)[0])["role"] == "Viewer"

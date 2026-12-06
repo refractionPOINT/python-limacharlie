@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, Callable, TYPE_CHECKING
 
-from ..errors import AuthenticationError, LimaCharlieError
+from ..errors import ApiError, AuthenticationError, LimaCharlieError, ValidationError
 
 if TYPE_CHECKING:
     from .organization import Organization
 
+# A minted user token lives an hour; renew well before that in a long batch.
+_USER_JWT_TTL_SECONDS = 1800
+
 #: Roles the API accepts when adding a user to an organization.
 ROLES = ("Owner", "Administrator", "Operator", "Viewer", "Basic")
+
+
+def is_email_address(value: str) -> bool:
+    """Return whether a value looks like an email address (one ``@``, text on both sides, no whitespace)."""
+    local, sep, domain = value.partition("@")
+    return bool(sep and local and domain and "@" not in domain and not any(c.isspace() for c in value))
 
 
 class Users:
@@ -18,10 +28,11 @@ class Users:
 
     def __init__(self, org: Organization) -> None:
         self._org = org
-        # One user token (or the reason there is none) is reused for a whole
-        # batch of invites.
+        # One user token is reused for a batch of invites, and so is a
+        # refusal to mint one (the credentials will not change mid-batch).
         self._user_jwt: str | None = None
         self._user_jwt_error: LimaCharlieError | None = None
+        self._user_jwt_at = 0.0
 
     def list(self) -> dict[str, Any]:
         """List all users in the organization."""
@@ -49,24 +60,35 @@ class Users:
             AuthenticationError: If the credentials are not user credentials.
             PermissionDeniedError: If the email domain was registered too
                 recently to be invited.
+            OSError: On a network failure (connection error, timeout).
         """
+        if self._user_jwt is not None and time.monotonic() - self._user_jwt_at > _USER_JWT_TTL_SECONDS:
+            self._user_jwt = None
         if self._user_jwt is None and self._user_jwt_error is None:
             try:
                 self._user_jwt = self._org.client.mint_jwt(oid="-")
+                self._user_jwt_at = time.monotonic()
             except LimaCharlieError as e:
-                self._user_jwt_error = e
+                # Only an answer from the JWT service (a refusal) is final;
+                # a network error or 5xx is retried on the next email.
+                if e.status_code is not None and e.status_code < 500:
+                    self._user_jwt_error = e
+                raise
         if self._user_jwt_error is not None:
             raise self._user_jwt_error
         return self._org.client.request(
             "POST", "invite/user", params={"user_email": email},
             is_no_auth=True, extra_headers={"Authorization": f"Bearer {self._user_jwt}"},
+            # The email may already be sent when a 504 comes back; do not replay it.
+            retry_gateway_timeout=False,
         )
 
     def invite(self, email: str, role: str | None = None) -> dict[str, Any]:
         """Invite a person to the organization, creating their account if needed.
 
         Step 1 creates the LimaCharlie account (``create_account``); a
-        failure there is noted and does not stop step 2. Step 2 adds the
+        failure there does not stop step 2, and shows in the result only
+        as the ``note`` of an ``invite_sent`` outcome. Step 2 adds the
         email to the organization with ``invite_missing`` set, so a person
         whose account could not be created is emailed a sign-up request
         instead of causing an error.
@@ -82,8 +104,29 @@ class Users:
             (the role granted, or ``None``) and, when useful, ``note``.
 
         Raises:
-            ApiError: If adding the user to the organization fails.
+            ValidationError: If the role is unknown or no organization is
+                selected (checked before the account is created).
+            AuthenticationError: If the caller may not add users.
+            PermissionDeniedError: If the caller may not add users.
+            RateLimitError: If the API rate limit is hit.
+            ApiError: If adding the user to the organization fails or
+                answers with something other than an object.
+            OSError: On a network failure (connection error, timeout).
+            A failure of step 2 carries an ``account_created`` attribute
+            saying whether step 1 created the account.
         """
+        if role:
+            canonical = {r.lower(): r for r in ROLES}.get(role.lower())
+            if canonical is None:
+                raise ValidationError(
+                    f"Unknown role '{role}'.", suggestion=f"Use one of: {', '.join(ROLES)}.",
+                )
+            role = canonical
+        if not self._org.oid or self._org.oid == "-":
+            raise ValidationError(
+                "An organization ID is required to invite a user.",
+                suggestion="Pass --oid <OID>, set LC_OID, or run 'limacharlie auth use-org <OID>'.",
+            )
         return self._invite(email, role, lambda: self._org.add_user(email, role=role, invite_missing=True), "org")
 
     def invite_to_group(self, group_id: str, email: str) -> dict[str, Any]:
@@ -101,24 +144,46 @@ class Users:
             dict: Same shape as ``invite``; ``role`` is always ``None``.
 
         Raises:
-            ApiError: If adding the member to the group fails.
+            ValidationError: If the group ID is empty (checked before the
+                account is created).
+            AuthenticationError: If the caller may not add members.
+            PermissionDeniedError: If the caller may not add members.
+            RateLimitError: If the API rate limit is hit.
+            ApiError: If adding the member fails or answers with something
+                other than an object.
+            OSError: On a network failure (connection error, timeout).
+            A failure of the add carries an ``account_created`` attribute
+            saying whether the account was created.
         """
+        if not group_id:
+            raise ValidationError("A group ID is required.")
         return self._invite(
             email, None, lambda: self._org.add_group_member(group_id, email, invite_missing=True), "group",
         )
 
     def _invite(self, email: str, role: str | None, add: Callable[[], dict[str, Any]], kind: str) -> dict[str, Any]:
+        if not is_email_address(email):
+            raise ValidationError(f"Not an email address: {email!r}.")
         account_created = False
         sso_required = False
-        step1_error: LimaCharlieError | None = None
+        step1_error: Exception | None = None
         try:
             created = self.create_account(email)
+            if not isinstance(created, dict):
+                raise ApiError(f"Unexpected answer to the account creation: {created!r}")
             sso_required = bool(created.get("sso_required"))
             account_created = not sso_required and not created.get("exists")
-        except LimaCharlieError as e:
+        except (LimaCharlieError, OSError) as e:
             step1_error = e
 
-        resp = add()
+        try:
+            resp = add()
+            if not isinstance(resp, dict):
+                raise ApiError(f"Unexpected answer to the add: {resp!r}")
+        except (LimaCharlieError, OSError) as e:
+            # Lets the caller say that an account and an email already exist.
+            e.account_created = account_created  # type: ignore[attr-defined]
+            raise
         if isinstance(resp.get("data"), dict):
             resp = {**resp, **resp["data"]}
 
@@ -144,7 +209,7 @@ class Users:
         return result
 
     @staticmethod
-    def _invite_sent_note(sso_required: bool, step1_error: LimaCharlieError | None) -> str:
+    def _invite_sent_note(sso_required: bool, step1_error: Exception | None) -> str:
         if sso_required:
             return (
                 "The email domain requires SSO, so no account was created and the person was emailed to sign up. "
@@ -158,7 +223,7 @@ class Users:
             )
         if step1_error is not None:
             return (
-                f"The account could not be created ({step1_error.raw_message}); "
+                f"The account could not be created ({getattr(step1_error, 'raw_message', step1_error)}); "
                 "the person was emailed a request to sign up. Run the invite again once they have."
             )
         return (

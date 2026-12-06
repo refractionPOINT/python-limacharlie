@@ -12,8 +12,8 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..sdk.organization import Organization
-from ..errors import LimaCharlieError
-from ..sdk.users import ROLES, Users
+from ..errors import AuthenticationError, LimaCharlieError, PermissionDeniedError, ValidationError
+from ..sdk.users import ROLES, Users, is_email_address
 from ..output import format_output, detect_output_format
 from ..discovery import register_explain
 
@@ -95,7 +95,11 @@ Each email is reported with an outcome:
                     accounts).  Run the invite again after they signed in.
 
 An email whose organization add fails is reported on stderr, the
-other emails are still processed, and the exit code is 1.
+other emails are still processed, and the exit code is 1.  The
+exception is a refusal (401/403: you may not add users, or no
+organization is selected): the run
+stops there, since the same refusal would hit every email and each
+would still get an account created first.
 
 Roles: Owner, Administrator, Operator, Viewer, Basic (default Basic).
 Use 'limacharlie user permissions' commands to manage fine-grained
@@ -123,10 +127,12 @@ def parse_emails(emails: tuple[str, ...], file_path: str | None) -> list[str]:
         found.extend(part.strip() for part in value.split(","))
     if file_path:
         try:
-            with open(file_path, encoding="utf-8") as f:
+            with open(file_path, encoding="utf-8-sig") as f:
                 lines = f.read().splitlines()
         except OSError as e:
             raise click.UsageError(f"Cannot read --file {file_path}: {e.strerror or e}")
+        except UnicodeDecodeError:
+            raise click.UsageError(f"Cannot read --file {file_path}: it is not UTF-8 text.")
         for line in lines:
             line = line.strip()
             if line and not line.startswith("#"):
@@ -134,7 +140,7 @@ def parse_emails(emails: tuple[str, ...], file_path: str | None) -> list[str]:
     found = [e for e in found if e]
     if not found:
         raise click.UsageError("Provide at least one email with --email or --file.")
-    bad = [e for e in found if "@" not in e.strip("@") or " " in e]
+    bad = [e for e in found if not is_email_address(e)]
     if bad:
         raise click.UsageError(f"Not an email address: {', '.join(bad)}")
     seen: set[str] = set()
@@ -161,14 +167,24 @@ def invite(ctx, emails, file_path, role) -> None:
     users = Users(org)
     results: list[dict[str, Any]] = []
     failed = 0
-    for email in targets:
+    for i, email in enumerate(targets):
         try:
             results.append(users.invite(email, role=role))
-        except LimaCharlieError as e:
+        except (LimaCharlieError, OSError) as e:
             failed += 1
-            click.echo(f"Error: could not invite '{email}': {e}", err=True)
-    if results:
-        _output(ctx, results)
+            created = " An account was created for it and its set-password email sent." if getattr(e, "account_created", False) else ""
+            click.echo(f"Error: could not invite '{email}': {e}{created}", err=True)
+            if isinstance(e, (AuthenticationError, PermissionDeniedError, ValidationError)):
+                # The same refusal would hit every other email, and each one
+                # would still get an account created first.
+                rest = targets[i + 1:]
+                if rest:
+                    click.echo(
+                        f"Stopping: these were not processed, nothing was created for them: {', '.join(rest)}",
+                        err=True,
+                    )
+                break
+    _output(ctx, results)
     if failed:
         ctx.exit(1)
 

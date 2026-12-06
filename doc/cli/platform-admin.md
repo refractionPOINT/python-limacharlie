@@ -127,17 +127,22 @@ The output lists, per address, `email`, `outcome`, `account_created`,
 - `added`: now a member with `role`.
 - `already_member`: was already a member. The requested role was **not**
   applied; use `limacharlie user permissions set-role`.
-- `invite_sent`: no account could be created, so the person was emailed a
-  request to sign up. The `note` says why: the domain enforces SSO (the person
-  must sign in with their company SSO once, then run the invite again), or the
-  credentials cannot create accounts.
+- `invite_sent`: no account could be linked to the email, so the person was
+  emailed a request to sign up. The `note` says why: the domain enforces SSO
+  (the person must sign in with their company SSO once, then run the invite
+  again), the credentials cannot create accounts, the account creation was
+  refused (for example a recently registered domain), or the account could not
+  be found right after creation. Run the invite again once they have signed
+  up. Sending this email needs `user.ctrl`.
 
 If adding an address fails, the error goes to stderr, the other addresses are
 still processed, and the exit code is 1.
 
 `group member-add` works the same way (account creation, then the group add).
-Its outcome is `added` or `invite_sent`; the API does not report whether the
-person was already in the group.
+Its output has the same fields (the group add never reports a role), and its
+outcome is `added` or `invite_sent`; the API does not report whether the
+person was already in the group. The sign-up email fallback needs user
+credentials that own the group.
 
 ## api-key
 
