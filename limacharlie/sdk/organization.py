@@ -438,16 +438,34 @@ class Organization:
         resp = self._client.request("GET", f"orgs/{self.oid}/users")
         return resp.get("users", resp)
 
-    def add_user(self, email: str) -> dict[str, Any]:
-        """Invite a user to the organization.
+    def add_user(self, email: str, role: str | None = None, invite_missing: bool = False) -> dict[str, Any]:
+        """Add a user to the organization.
 
         Args:
             email: User email address.
+            role: Role to grant (``Owner``, ``Administrator``, ``Operator``,
+                ``Viewer`` or ``Basic``). The API defaults to ``Basic``. It
+                is applied only when the user is newly added; for a user who
+                is already a member it is ignored.
+            invite_missing: When the email has no LimaCharlie account, send
+                the "please sign up" email instead of failing. This never
+                creates an account; use ``Users.invite`` for that.
 
         Returns:
-            dict: API response.
+            dict: API response. ``{"success": True, "role": ...}`` for a new
+            member, ``{"success": True}`` when already a member, and
+            ``{"invite_sent": True}`` when only an email was sent.
         """
-        return self._client.request("POST", f"orgs/{self.oid}/users", params={"email": email})
+        params: dict[str, Any] = {"email": email}
+        if role:
+            params["role"] = role
+        if invite_missing:
+            params["invite_missing"] = "true"
+            # The legacy sign-up email may already be sent when a 504 comes back.
+            return _strict_json(self._client.request(
+                "POST", f"orgs/{self.oid}/users", params=params, retry_gateway_timeout=False, raw_response=True,
+            ))
+        return self._client.request("POST", f"orgs/{self.oid}/users", params=params)
 
     def remove_user(self, email: str) -> dict[str, Any]:
         """Remove a user from the organization.
@@ -904,17 +922,27 @@ class Organization:
         """
         return self._client.request("DELETE", f"groups/{group_id}/owners", params={"member_email": email})
 
-    def add_group_member(self, group_id: str, email: str) -> dict[str, Any]:
+    def add_group_member(self, group_id: str, email: str, invite_missing: bool = False) -> dict[str, Any]:
         """Add a member to a group.
 
         Args:
             group_id: Group ID.
             email: Email address of the user to add.
+            invite_missing: When the email has no LimaCharlie account, send
+                the "please sign up" email instead of failing. This never
+                creates an account; use ``Users.invite_to_group`` for that.
 
         Returns:
-            dict: API response.
+            dict: API response. ``data.invite_sent`` is true when only an
+            email was sent.
         """
-        return self._client.request("POST", f"groups/{group_id}/users", params={"member_email": email})
+        params: dict[str, Any] = {"member_email": email}
+        if invite_missing:
+            params["invite_missing"] = "true"
+            return _strict_json(self._client.request(
+                "POST", f"groups/{group_id}/users", params=params, retry_gateway_timeout=False, raw_response=True,
+            ))
+        return self._client.request("POST", f"groups/{group_id}/users", params=params)
 
     def remove_group_member(self, group_id: str, email: str) -> dict[str, Any]:
         """Remove a member from a group.
@@ -1092,6 +1120,23 @@ class Organization:
                     return
             if limit is not None and n_returned >= limit:
                 return
+
+def _strict_json(text: str) -> Any:
+    """Parse an API answer, refusing a body that is not JSON.
+
+    The client turns an empty or malformed 200 body into ``{}``; a caller
+    that reads ``{}`` as "nothing to report" (an invite) needs the failure.
+
+    Raises:
+        ApiError: If the body is not JSON.
+    """
+    from ..errors import ApiError
+
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        raise ApiError(f"Unexpected answer that is not JSON: {str(text)[:200]!r}")
+
 
 def oid_from_create_response(resp: Any) -> str | None:
     """Return the new organization's OID from a :meth:`Organization.create_org` response.

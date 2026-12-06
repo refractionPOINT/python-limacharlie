@@ -14,6 +14,8 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..sdk.organization import Organization
+from ..errors import LimaCharlieError
+from ..sdk.users import Users
 from ..output import format_output, detect_output_format
 from ..discovery import register_explain
 
@@ -166,6 +168,16 @@ _EXPLAIN_MEMBER_ADD = """\
 Add a user as a member of a group.  Members inherit the group's
 permissions across all organizations associated with the group.
 
+If the person has no LimaCharlie account, one is created and they are
+emailed a link to set their password (this needs user credentials:
+'limacharlie auth login' or a user API key; nothing is created if the
+email domain enforces SSO).  If no account can be created, the person
+is emailed a request to sign up instead, the outcome is 'invite_sent'
+and the note says why; add them again after they signed in.
+
+The output has the outcome ('added' or 'invite_sent'), whether an
+account was created, and whether SSO is required.
+
 Example:
   limacharlie group member-add --gid <group-id> --email user@example.com
 """
@@ -178,9 +190,12 @@ register_explain("group.member-add", _EXPLAIN_MEMBER_ADD)
 @pass_context
 def member_add(ctx, gid, email) -> None:
     org = _get_org(ctx)
-    data = org.add_group_member(gid, email)
-    if not ctx.obj.quiet:
-        click.echo(f"Member '{email}' added to group '{gid}'.")
+    try:
+        data = Users(org).invite_to_group(gid, email)
+    except LimaCharlieError as e:
+        if getattr(e, "account_created", False):
+            click.echo(f"Note: an account was created for '{email}' and its set-password email sent.", err=True)
+        raise
     _output(ctx, data)
 
 

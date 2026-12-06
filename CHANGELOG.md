@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### `user invite` creates the account
+
+- `limacharlie user invite` now does what the web console does. For each
+  email it first creates the LimaCharlie account when the person has none
+  (they get a link to set their password), then adds them to the
+  organization. Before, it only added existing users: an email with no
+  account failed with "user not found", so the person had to register
+  first. It takes several emails (`--email a@x,b@x`, repeated, or `--file`
+  with one per line) and `--role` (`Owner`, `Administrator`, `Operator`,
+  `Viewer`, `Basic`). Output is a list with `outcome` (`added`,
+  `already_member` or `invite_sent`), `account_created`, `sso_required`,
+  `role` and a `note`. The role is not applied to someone who is already a
+  member; use `user permissions set-role`. An email domain that enforces SSO
+  gets no account and a sign-up email instead; the person signs in with SSO
+  once, then you invite again. One failed email no longer stops the others;
+  the command exits 1 and names it on stderr. A refusal (the caller may not
+  add users) stops the run, so no further accounts are created.
+- Creating accounts needs user credentials (`limacharlie auth login` or a
+  user API key). With an organization API key the account step is refused and
+  the add falls back to the sign-up email, which the `note` says. That
+  fallback email needs `user.ctrl`.
+- `limacharlie group member-add` creates the account the same way. Its output
+  changes from the raw API response (`success`, `data`) to the outcome object
+  (`email`, `outcome`, `account_created`, `sso_required`, `role`, `note`), so
+  scripts that read `success` must change. Sending the fallback sign-up email
+  needs user credentials that own the group.
+- SDK: `Users.invite(email, role=None)` now does both steps and returns the
+  per-email result (it used to return the raw API response). New
+  `Users.create_account` and `Users.invite_to_group`; `Organization.add_user`
+  takes `role` and `invite_missing`, and `Organization.add_group_member`
+  takes `invite_missing`. `Groups.add_member` is unchanged and does not
+  create accounts.
+
 ### Pricing API
 
 - Added `limacharlie pricing show` and `limacharlie pricing estimate`, and the

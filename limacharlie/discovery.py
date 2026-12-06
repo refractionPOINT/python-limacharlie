@@ -117,7 +117,7 @@ PROFILES = {
             "org info", "org list", "org create", "org delete", "org config-get",
             "org config-set", "org urls", "org stats", "org retention", "org errors",
             "user list", "user invite", "user remove", "user permissions list",
-            "group list", "group create", "group delete",
+            "group list", "group create", "group delete", "group member-add",
             "api-key list", "api-key create", "api-key delete",
             "billing status", "billing details", "billing plans",
             "pricing show", "pricing estimate",

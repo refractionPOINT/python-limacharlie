@@ -30,11 +30,6 @@ class TestUsers:
         mock_org.get_users.assert_called_once_with()
         assert result == {"users": []}
 
-    def test_invite(self, mock_org):
-        u = Users(mock_org)
-        u.invite("alice@example.com")
-        mock_org.add_user.assert_called_once_with("alice@example.com")
-
     def test_remove(self, mock_org):
         u = Users(mock_org)
         u.remove("alice@example.com")
@@ -65,8 +60,8 @@ class TestUsers:
     def test_return_values_propagate(self, mock_org):
         u = Users(mock_org)
         sentinel = {"result": "ok"}
-        mock_org.add_user.return_value = sentinel
-        assert u.invite("bob@example.com") is sentinel
+        mock_org.remove_user.return_value = sentinel
+        assert u.remove("bob@example.com") is sentinel
 
 
 # ---- Groups ----
