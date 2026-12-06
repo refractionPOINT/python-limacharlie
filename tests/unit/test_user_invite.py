@@ -1,0 +1,223 @@
+"""``user invite`` and ``group member-add``: account pre-creation, then the org/group add, over mocked HTTP."""
+
+import io
+import json
+from email.message import Message
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs
+
+import pytest
+from click.testing import CliRunner
+
+from limacharlie.cli import cli
+from limacharlie.client import Client
+from limacharlie.errors import AuthenticationError
+
+OID = "11111111-2222-3333-4444-555555555555"
+INVITE_PATH = "/v1/invite/user"
+ADD_PATH = f"/v1/orgs/{OID}/users"
+GROUP_PATH = "/v1/groups/gid-1/users"
+
+
+class _Resp(io.BytesIO):
+    def getheaders(self):
+        return []
+
+
+class FakeApi:
+    """Answers by request path; each path has a queue of (status, body)."""
+
+    def __init__(self, routes):
+        self.routes = {k: list(v) for k, v in routes.items()}
+        self.requests = []
+
+    def __call__(self, request, timeout=None, context=None):
+        self.requests.append(request)
+        path = request.full_url.split("api.limacharlie.io", 1)[1].split("?")[0]
+        queue = self.routes[path]
+        status, body = queue.pop(0) if len(queue) > 1 else queue[0]
+        raw = json.dumps(body).encode()
+        if status == 200:
+            return _Resp(raw)
+        raise HTTPError(request.full_url, status, "err", Message(), io.BytesIO(raw))
+
+    def to(self, path):
+        return [r for r in self.requests if r.full_url.split("?")[0].endswith(path)]
+
+    @staticmethod
+    def form(request):
+        return {k: v[0] for k, v in parse_qs(request.data.decode()).items()}
+
+
+@pytest.fixture
+def creds(monkeypatch, tmp_path):
+    for var in ("LC_OID", "LC_API_KEY", "LC_UID", "LC_CURRENT_ENV"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setattr("limacharlie.config._get_config_path", lambda: str(tmp_path / "no-such-config.yaml"))
+    monkeypatch.setattr("limacharlie.config._cached_config", None)
+    monkeypatch.setattr("limacharlie.config._config_loaded", False)
+    monkeypatch.setenv("LC_API_KEY", "key")
+    monkeypatch.setenv("LC_UID", "uid")
+    monkeypatch.setenv("LC_OID", OID)
+    monkeypatch.setattr(Client, "refresh_jwt", lambda self, *a, **k: setattr(self, "_jwt", "orgjwt"))
+    monkeypatch.setattr(Client, "mint_jwt", lambda self, **k: "userjwt")
+
+
+def run(args, api):
+    with patch("limacharlie.client.urlopen", api):
+        return CliRunner(mix_stderr=False).invoke(cli, args)
+
+
+def invite(api, *extra):
+    return run(["--output", "json", "user", "invite", *extra], api)
+
+
+class TestUserInvite:
+    def test_new_account_is_created_then_added_with_role(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, {"success": True, "role": "Operator"})]})
+        result = invite(api, "--email", "new@example.com", "--role", "operator")
+        assert result.exit_code == 0, result.stderr
+        assert json.loads(result.stdout) == [{
+            "email": "new@example.com", "outcome": "added", "account_created": True,
+            "sso_required": False, "role": "Operator",
+        }]
+        step1 = api.to(INVITE_PATH)[0]
+        assert FakeApi.form(step1) == {"user_email": "new@example.com"}
+        # Step 1 uses the minimal user token, step 2 the org token.
+        assert step1.get_header("Authorization") == "Bearer userjwt"
+        step2 = api.to(ADD_PATH)[0]
+        assert FakeApi.form(step2) == {"email": "new@example.com", "invite_missing": "true", "role": "Operator"}
+        assert step2.get_header("Authorization") == "Bearer orgjwt"
+        assert api.requests.index(step1) < api.requests.index(step2)
+
+    def test_role_is_omitted_when_not_given(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, {"success": True, "role": "Basic"})]})
+        result = invite(api, "--email", "new@example.com")
+        assert result.exit_code == 0, result.stderr
+        assert "role" not in FakeApi.form(api.to(ADD_PATH)[0])
+        assert json.loads(result.stdout)[0]["role"] == "Basic"
+
+    def test_existing_account_is_not_reported_as_created(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {"exists": True})], ADD_PATH: [(200, {"success": True, "role": "Basic"})]})
+        out = json.loads(invite(api, "--email", "old@example.com").stdout)[0]
+        assert (out["outcome"], out["account_created"], out["sso_required"]) == ("added", False, False)
+        assert "note" not in out
+
+    def test_sso_domain_gets_the_legacy_email_and_a_note(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {"sso_required": True})], ADD_PATH: [(200, {"invite_sent": True})]})
+        out = json.loads(invite(api, "--email", "p@sso.example").stdout)[0]
+        assert (out["outcome"], out["account_created"], out["sso_required"], out["role"]) == ("invite_sent", False, True, None)
+        assert "SSO" in out["note"] and "invite again" in out["note"]
+
+    def test_non_user_credentials_still_do_the_add_and_explain(self, creds):
+        api = FakeApi({INVITE_PATH: [(401, {"error": "only users can invite users"})],
+                       ADD_PATH: [(200, {"invite_sent": True})]})
+        result = invite(api, "--email", "p@example.com")
+        assert result.exit_code == 0, result.stderr
+        out = json.loads(result.stdout)[0]
+        assert (out["outcome"], out["account_created"], out["sso_required"]) == ("invite_sent", False, False)
+        assert "user credentials" in out["note"] and "auth login" in out["note"]
+        assert len(api.to(ADD_PATH)) == 1
+
+    def test_org_key_that_cannot_mint_a_user_token_falls_back(self, creds, monkeypatch):
+        def refuse(self, **k):
+            raise AuthenticationError("Failed to get JWT: org key cannot mint a user token")
+        monkeypatch.setattr(Client, "mint_jwt", refuse)
+        api = FakeApi({ADD_PATH: [(200, {"invite_sent": True})]})
+        out = json.loads(invite(api, "--email", "p@example.com").stdout)[0]
+        assert out["outcome"] == "invite_sent" and "user credentials" in out["note"]
+        assert api.to(INVITE_PATH) == []
+
+    def test_other_step1_failure_is_noted_and_add_still_runs(self, creds):
+        api = FakeApi({INVITE_PATH: [(403, {"error": "domain registered recently"})],
+                       ADD_PATH: [(200, {"success": True, "role": "Basic"})]})
+        out = json.loads(invite(api, "--email", "p@new-domain.example").stdout)[0]
+        assert (out["outcome"], out["account_created"]) == ("added", False)
+
+    def test_other_step1_failure_with_invite_sent_quotes_the_error(self, creds):
+        api = FakeApi({INVITE_PATH: [(403, {"error": "domain registered recently"})],
+                       ADD_PATH: [(200, {"invite_sent": True})]})
+        out = json.loads(invite(api, "--email", "p@new-domain.example").stdout)[0]
+        assert out["outcome"] == "invite_sent" and "registered recently" in out["note"]
+
+    def test_already_member_says_the_role_was_not_applied(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {"exists": True})], ADD_PATH: [(200, {"success": True})]})
+        out = json.loads(invite(api, "--email", "m@example.com", "--role", "Viewer").stdout)[0]
+        assert (out["outcome"], out["role"]) == ("already_member", None)
+        assert "not applied" in out["note"] and "user permissions set-role" in out["note"]
+
+    def test_step2_failure_among_several_is_reported_and_the_rest_go_on(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})],
+                       ADD_PATH: [(200, {"success": True, "role": "Basic"}),
+                                  (403, {"error": "no permission"}),
+                                  (200, {"success": True, "role": "Basic"})]})
+        result = invite(api, "--email", "a@example.com,b@example.com", "--email", "c@example.com")
+        assert result.exit_code == 1
+        assert [r["email"] for r in json.loads(result.stdout)] == ["a@example.com", "c@example.com"]
+        assert "b@example.com" in result.stderr and "no permission" in result.stderr
+        assert len(api.to(ADD_PATH)) == 3
+
+    def test_user_token_is_minted_once_for_a_batch(self, creds, monkeypatch):
+        minted = []
+        monkeypatch.setattr(Client, "mint_jwt", lambda self, **k: minted.append(k) or "userjwt")
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, {"success": True, "role": "Basic"})]})
+        invite(api, "--email", "a@example.com,b@example.com,c@example.com")
+        assert minted == [{"oid": "-"}]
+
+    def test_file_is_parsed_and_merged_with_email_without_duplicates(self, creds, tmp_path):
+        f = tmp_path / "emails.txt"
+        f.write_text("# team\nfile1@example.com\n\n  file2@example.com  \nA@example.com\n")
+        api = FakeApi({INVITE_PATH: [(200, {})], ADD_PATH: [(200, {"success": True, "role": "Basic"})]})
+        result = invite(api, "--email", "a@example.com", "--file", str(f))
+        assert result.exit_code == 0, result.stderr
+        assert [r["email"] for r in json.loads(result.stdout)] == ["a@example.com", "file1@example.com", "file2@example.com"]
+
+    def test_requires_an_email_or_file(self, creds):
+        api = FakeApi({})
+        result = invite(api)
+        assert result.exit_code != 0 and "at least one email" in result.stderr.lower()
+        assert api.requests == []
+
+    def test_empty_file_is_refused(self, creds, tmp_path):
+        f = tmp_path / "empty.txt"
+        f.write_text("# nobody\n\n")
+        result = invite(FakeApi({}), "--file", str(f))
+        assert result.exit_code != 0 and "at least one email" in result.stderr.lower()
+
+    def test_malformed_email_is_refused_before_any_call(self, creds):
+        api = FakeApi({})
+        result = invite(api, "--email", "ok@example.com,not-an-email")
+        assert result.exit_code != 0 and "not-an-email" in result.stderr
+        assert api.requests == []
+
+    def test_unknown_role_is_refused(self, creds):
+        result = invite(FakeApi({}), "--email", "a@example.com", "--role", "Superuser")
+        assert result.exit_code != 0
+
+
+class TestGroupMemberAdd:
+    def test_account_is_created_then_member_added_with_invite_missing(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})], GROUP_PATH: [(200, {"data": {}, "success": True})]})
+        result = run(["--output", "json", "group", "member-add", "--gid", "gid-1", "--email", "n@example.com"], api)
+        assert result.exit_code == 0, result.stderr
+        assert json.loads(result.stdout) == {
+            "email": "n@example.com", "outcome": "added", "account_created": True,
+            "sso_required": False, "role": None,
+        }
+        assert FakeApi.form(api.to(GROUP_PATH)[0]) == {"member_email": "n@example.com", "invite_missing": "true"}
+
+    def test_invite_sent_is_read_from_the_data_wrapper(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {"sso_required": True})],
+                       GROUP_PATH: [(200, {"data": {"invite_sent": True}, "success": True})]})
+        result = run(["--output", "json", "group", "member-add", "--gid", "gid-1", "--email", "n@sso.example"], api)
+        out = json.loads(result.stdout)
+        assert (out["outcome"], out["sso_required"]) == ("invite_sent", True)
+        assert "SSO" in out["note"]
+
+    def test_group_add_failure_is_an_error(self, creds):
+        api = FakeApi({INVITE_PATH: [(200, {})], GROUP_PATH: [(400, {"error": "Not in group owners. "})]})
+        result = run(["group", "member-add", "--gid", "gid-1", "--email", "n@example.com"], api)
+        assert result.exit_code != 0

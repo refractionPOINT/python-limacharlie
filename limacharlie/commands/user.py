@@ -12,7 +12,8 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..sdk.organization import Organization
-from ..sdk.users import Users
+from ..errors import LimaCharlieError
+from ..sdk.users import ROLES, Users
 from ..output import format_output, detect_output_format
 from ..discovery import register_explain
 
@@ -72,29 +73,104 @@ def list_users(ctx) -> None:
 # ---------------------------------------------------------------------------
 
 _EXPLAIN_INVITE = """\
-Invite a user to the organization by email address.  The user will
-receive an invitation and, once accepted, will have access to the
-organization with the default permission set.
+Invite one or more people to the organization by email.  For each email:
 
+  1. A LimaCharlie account is created if the person has none, and they
+     are emailed a link to set their password.  This needs user
+     credentials ('limacharlie auth login' or a user API key).  Nothing is
+     created or sent if the account exists or if the email domain
+     enforces SSO.
+  2. The email is added to the organization with the given role.
+
+The role is applied only when the person is newly added.  For someone
+already in the organization it is ignored; change it with
+'limacharlie user permissions set-role'.
+
+Each email is reported with an outcome:
+  added           - now a member (the role granted is shown)
+  already_member  - was already a member, nothing changed
+  invite_sent     - no account could be created, so the person was
+                    emailed a request to sign up.  The note says why
+                    (SSO domain, or credentials that cannot create
+                    accounts).  Run the invite again after they signed in.
+
+An email whose organization add fails is reported on stderr, the
+other emails are still processed, and the exit code is 1.
+
+Roles: Owner, Administrator, Operator, Viewer, Basic (default Basic).
 Use 'limacharlie user permissions' commands to manage fine-grained
-permissions after the user has been added.
+permissions afterwards.
 
-Example:
+Examples:
   limacharlie user invite --email user@example.com
+  limacharlie user invite --email a@example.com,b@example.com --role Operator
+  limacharlie user invite --file emails.txt --role Viewer
 """
 register_explain("user.invite", _EXPLAIN_INVITE)
 
 
+def parse_emails(emails: tuple[str, ...], file_path: str | None) -> list[str]:
+    """Collect the emails from ``--email`` values (comma-separated) and ``--file`` (one per line).
+
+    Blank lines and lines starting with ``#`` in the file are ignored, and
+    duplicates (case-insensitive) are dropped, keeping the first.
+
+    Raises:
+        click.UsageError: If there is no email, or an entry is not an email.
+    """
+    found: list[str] = []
+    for value in emails:
+        found.extend(part.strip() for part in value.split(","))
+    if file_path:
+        try:
+            with open(file_path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            raise click.UsageError(f"Cannot read --file {file_path}: {e.strerror or e}")
+        for line in lines:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                found.append(line)
+    found = [e for e in found if e]
+    if not found:
+        raise click.UsageError("Provide at least one email with --email or --file.")
+    bad = [e for e in found if "@" not in e.strip("@") or " " in e]
+    if bad:
+        raise click.UsageError(f"Not an email address: {', '.join(bad)}")
+    seen: set[str] = set()
+    unique: list[str] = []
+    for e in found:
+        if e.lower() not in seen:
+            seen.add(e.lower())
+            unique.append(e)
+    return unique
+
+
 @group.command()
-@click.option("--email", required=True, help="Email address of the user to invite.")
+@click.option("--email", "emails", multiple=True,
+              help="Email address to invite; several can be comma-separated or the option repeated.")
+@click.option("--file", "file_path", type=click.Path(dir_okay=False),
+              help="File with one email address per line.")
+@click.option("--role", type=click.Choice(ROLES, case_sensitive=False),
+              help="Role to grant to newly added users (default Basic).")
 @pass_context
-def invite(ctx, email) -> None:
+def invite(ctx, emails, file_path, role) -> None:
+    targets = parse_emails(emails, file_path)
+    role = next((r for r in ROLES if r.lower() == role.lower()), None) if role else None
     org = _get_org(ctx)
     users = Users(org)
-    data = users.invite(email)
-    if not ctx.obj.quiet:
-        click.echo(f"User '{email}' invited.")
-    _output(ctx, data)
+    results: list[dict[str, Any]] = []
+    failed = 0
+    for email in targets:
+        try:
+            results.append(users.invite(email, role=role))
+        except LimaCharlieError as e:
+            failed += 1
+            click.echo(f"Error: could not invite '{email}': {e}", err=True)
+    if results:
+        _output(ctx, results)
+    if failed:
+        ctx.exit(1)
 
 
 # ---------------------------------------------------------------------------

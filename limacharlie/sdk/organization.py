@@ -438,16 +438,30 @@ class Organization:
         resp = self._client.request("GET", f"orgs/{self.oid}/users")
         return resp.get("users", resp)
 
-    def add_user(self, email: str) -> dict[str, Any]:
-        """Invite a user to the organization.
+    def add_user(self, email: str, role: str | None = None, invite_missing: bool = False) -> dict[str, Any]:
+        """Add a user to the organization.
 
         Args:
             email: User email address.
+            role: Role to grant (``Owner``, ``Administrator``, ``Operator``,
+                ``Viewer`` or ``Basic``). The API defaults to ``Basic``. It
+                is applied only when the user is newly added; for a user who
+                is already a member it is ignored.
+            invite_missing: When the email has no LimaCharlie account, send
+                the "please sign up" email instead of failing. This never
+                creates an account; use ``Users.invite`` for that.
 
         Returns:
-            dict: API response.
+            dict: API response. ``{"success": True, "role": ...}`` for a new
+            member, ``{"success": True}`` when already a member, and
+            ``{"invite_sent": True}`` when only an email was sent.
         """
-        return self._client.request("POST", f"orgs/{self.oid}/users", params={"email": email})
+        params: dict[str, Any] = {"email": email}
+        if role:
+            params["role"] = role
+        if invite_missing:
+            params["invite_missing"] = "true"
+        return self._client.request("POST", f"orgs/{self.oid}/users", params=params)
 
     def remove_user(self, email: str) -> dict[str, Any]:
         """Remove a user from the organization.
@@ -904,17 +918,24 @@ class Organization:
         """
         return self._client.request("DELETE", f"groups/{group_id}/owners", params={"member_email": email})
 
-    def add_group_member(self, group_id: str, email: str) -> dict[str, Any]:
+    def add_group_member(self, group_id: str, email: str, invite_missing: bool = False) -> dict[str, Any]:
         """Add a member to a group.
 
         Args:
             group_id: Group ID.
             email: Email address of the user to add.
+            invite_missing: When the email has no LimaCharlie account, send
+                the "please sign up" email instead of failing. This never
+                creates an account; use ``Users.invite_to_group`` for that.
 
         Returns:
-            dict: API response.
+            dict: API response. ``data.invite_sent`` is true when only an
+            email was sent.
         """
-        return self._client.request("POST", f"groups/{group_id}/users", params={"member_email": email})
+        params: dict[str, Any] = {"member_email": email}
+        if invite_missing:
+            params["invite_missing"] = "true"
+        return self._client.request("POST", f"groups/{group_id}/users", params=params)
 
     def remove_group_member(self, group_id: str, email: str) -> dict[str, Any]:
         """Remove a member from a group.

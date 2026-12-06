@@ -85,6 +85,8 @@ without samples are omitted.
 ```bash
 limacharlie user list
 limacharlie user invite --email user@example.com
+limacharlie user invite --email a@example.com,b@example.com --role Operator
+limacharlie user invite --file emails.txt --role Viewer
 limacharlie user remove --email user@example.com
 limacharlie user permissions list
 limacharlie user permissions add --email user@example.com --permission dr.set
@@ -96,8 +98,46 @@ limacharlie user permissions set-role --email user@example.com --role Administra
 ```bash
 limacharlie group list
 limacharlie group create --name my-group
-limacharlie group member-add --group-id GID --email user@example.com
+limacharlie group member-add --gid GID --email user@example.com
 ```
+
+### Inviting people
+
+`user invite` takes `--email` (one address, several separated by commas, or the
+option repeated), `--file` (one address per line; blank lines and lines
+starting with `#` are ignored) and `--role` (`Owner`, `Administrator`,
+`Operator`, `Viewer` or `Basic`; the default is `Basic`). At least one of
+`--email` or `--file` is required.
+
+For each address the command does what the web console does:
+
+1. It creates the LimaCharlie account if the person has none, and emails them
+   a link to set their password. This is a user-level call, so it needs user
+   credentials (`limacharlie auth login` or a user API key). Nothing is
+   created or sent when the account already exists or when the email domain
+   enforces SSO.
+2. It adds the address to the organization with the role. If step 1 fails
+   (for example with an organization API key, which cannot create accounts),
+   this step still runs.
+
+The output lists, per address, `email`, `outcome`, `account_created`,
+`sso_required`, `role` (the role granted, or `null`) and, when useful, `note`.
+`outcome` is one of:
+
+- `added`: now a member with `role`.
+- `already_member`: was already a member. The requested role was **not**
+  applied; use `limacharlie user permissions set-role`.
+- `invite_sent`: no account could be created, so the person was emailed a
+  request to sign up. The `note` says why: the domain enforces SSO (the person
+  must sign in with their company SSO once, then run the invite again), or the
+  credentials cannot create accounts.
+
+If adding an address fails, the error goes to stderr, the other addresses are
+still processed, and the exit code is 1.
+
+`group member-add` works the same way (account creation, then the group add).
+Its outcome is `added` or `invite_sent`; the API does not report whether the
+person was already in the group.
 
 ## api-key
 
