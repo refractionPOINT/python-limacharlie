@@ -1358,6 +1358,16 @@ def _finding_filter_options(f):
              "with no exploit signal at all.",
     )(f)
     f = click.option(
+        "--resource-type", "resource_types", multiple=True,
+        help="Filter by the resource type of the finding's subject; "
+             "repeatable (OR). Takes the type token of the subject urn: "
+             "compute_instance, container_image, data_store, kube_cluster, "
+             "kube_workload, identity, project, network, dns_zone, "
+             "endpoint, ... plus 'repository' (source-repository "
+             "findings) and 'none' (no type). The vocabulary is open, so "
+             "'cloudsec finding facets' lists the values present.",
+    )(f)
+    f = click.option(
         "--fix-state", "fix_states", multiple=True,
         type=click.Choice(["fix_available", "no_fix", "unknown"]),
         help="Fix availability; repeatable (OR). 'unknown' is a "
@@ -3335,7 +3345,7 @@ def finding_group() -> None:
 @_paging_options
 @pass_context
 def finding_list(ctx, has_iac_origin, iac_attributions, severities, finding_classes, statuses, accounts, repos,
-                 image_urns, fix_states, exploit_bands, grains,
+                 image_urns, fix_states, exploit_bands, resource_types, grains,
                  source, owners, unassigned, sla_states, reachable, kev, q,
                  cause, sort, order, cursor, limit) -> None:
     """List the merged, risk-ranked cloud-security findings.
@@ -3361,6 +3371,7 @@ def finding_list(ctx, has_iac_origin, iac_attributions, severities, finding_clas
         image_urn=list(image_urns) or None,
         fix_state=list(fix_states) or None,
         exploit_band=list(exploit_bands) or None,
+        resource_type=list(resource_types) or None,
         grain=list(grains) or None,
         cause=cause,
         source=source,
@@ -3391,7 +3402,7 @@ def finding_list(ctx, has_iac_origin, iac_attributions, severities, finding_clas
                    "pin can still be dropped.")
 @pass_context
 def finding_facets(ctx, has_iac_origin, iac_attributions, severities, finding_classes, statuses, accounts, repos,
-                   image_urns, fix_states, exploit_bands, grains,
+                   image_urns, fix_states, exploit_bands, resource_types, grains,
                    source, owners, unassigned, sla_states, reachable, kev, q,
                    cause, owner_pins) -> None:
     """Cross-filtered facet counts for the findings worklist.
@@ -3413,6 +3424,7 @@ def finding_facets(ctx, has_iac_origin, iac_attributions, severities, finding_cl
         image_urn=list(image_urns) or None,
         fix_state=list(fix_states) or None,
         exploit_band=list(exploit_bands) or None,
+        resource_type=list(resource_types) or None,
         grain=list(grains) or None,
         cause=cause,
         source=source,
@@ -3436,7 +3448,7 @@ def finding_facets(ctx, has_iac_origin, iac_attributions, severities, finding_cl
                    "rollup is not paginated; 'distinct' reports the tail.")
 @pass_context
 def finding_causes(ctx, has_iac_origin, iac_attributions, severities, finding_classes, statuses, accounts, repos,
-                   image_urns, fix_states, exploit_bands, grains,
+                   image_urns, fix_states, exploit_bands, resource_types, grains,
                    source, owners, unassigned, sla_states, reachable, kev, q,
                    cause, limit) -> None:
     """Findings grouped by CAUSE: one edit that closes N findings.
@@ -3459,6 +3471,7 @@ def finding_causes(ctx, has_iac_origin, iac_attributions, severities, finding_cl
         image_urn=list(image_urns) or None,
         fix_state=list(fix_states) or None,
         exploit_band=list(exploit_bands) or None,
+        resource_type=list(resource_types) or None,
         grain=list(grains) or None,
         source=source,
         owner=_selector_with_empty(owners, unassigned),
@@ -5088,7 +5101,7 @@ def export_group() -> None:
 @_export_output_option
 @pass_context
 def export_findings(ctx, has_iac_origin, iac_attributions, severities, finding_classes, statuses, accounts, repos,
-                    image_urns, fix_states, exploit_bands, grains,
+                    image_urns, fix_states, exploit_bands, resource_types, grains,
                     source, owners, unassigned, sla_states, reachable, kev, q,
                     cause, sort, order, output_path, max_rows, cursor) -> None:
     """Export the (filtered) findings worklist as CSV.
@@ -5113,6 +5126,7 @@ def export_findings(ctx, has_iac_origin, iac_attributions, severities, finding_c
         image_urn=list(image_urns) or None,
         fix_state=list(fix_states) or None,
         exploit_band=list(exploit_bands) or None,
+        resource_type=list(resource_types) or None,
         grain=list(grains) or None,
         cause=cause,
         source=source,

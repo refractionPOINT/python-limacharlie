@@ -121,6 +121,15 @@ limacharlie cloudsec finding list --image-urn "lcrn:...:lc:container-image:sha25
 limacharlie cloudsec finding facets --grain cve --grain package   # the full population
 ```
 
+### Resource-type filter
+
+`--resource-type` narrows findings to the type of the resource they are on. It is repeatable (OR within the flag, AND with every other filter) and works on `finding list`, `finding facets`, `finding causes` and `export findings`. Values are the type token of the subject urn: `compute_instance`, `container_image`, `data_store`, `kube_cluster`, `kube_workload`, `identity`, `project`, `network`, `dns_zone`, `endpoint`, and so on, plus `repository` (source-repository findings) and `none` (no type). The vocabulary is open and not validated client-side; the `resource_type` facet of `finding facets` lists the values present, with counts.
+
+```bash
+limacharlie cloudsec finding list --resource-type compute_instance --resource-type kube_workload
+limacharlie cloudsec finding facets --resource-type data_store   # facet counts under the filter
+```
+
 ```bash
 limacharlie cloudsec finding list --severity CRITICAL --severity HIGH
 limacharlie cloudsec finding list --class public_exposure --kev

@@ -296,6 +296,7 @@ def _finding_query_pairs(
     fix_state: list[str] | None = None,
     exploit_band: list[str] | None = None,
     grain: list[str] | None = None,
+    resource_type: list[str] | None = None,
     cause: str | None = None,
     source: str | None = None,
     reachable: bool | None = None,
@@ -339,7 +340,8 @@ def _finding_query_pairs(
         severity=severity, finding_class=finding_class, status=status,
         account=account, owner=owner, owner_pin=owner_pin, sla=sla,
         repo=repo, image_urn=image_urn, fix_state=fix_state,
-        exploit_band=exploit_band, grain=grain, cause=cause,
+        exploit_band=exploit_band, grain=grain,
+        resource_type=resource_type, cause=cause,
         source=source, reachable=reachable, kev=kev, q=q,
         sort=sort, order=order, cursor=cursor, limit=limit,
     )
@@ -1008,6 +1010,7 @@ class CloudSec:
         fix_state: list[str] | None = None,
         exploit_band: list[str] | None = None,
         grain: list[str] | None = None,
+        resource_type: list[str] | None = None,
         cause: str | None = None,
         source: str | None = None,
         reachable: bool | None = None,
@@ -1102,6 +1105,15 @@ class CloudSec:
                 ``grain`` facet of :meth:`get_finding_facets` always
                 reports the full per-grain population, so you can see what
                 the default is holding back.
+            resource_type: Resource-type filter values, OR'd: the type
+                token of the finding's subject urn, such as
+                ``compute_instance``, ``container_image``, ``data_store``,
+                ``kube_cluster``, ``kube_workload``, ``identity``,
+                ``project``, ``network``, ``dns_zone`` or ``endpoint``,
+                plus the synthetic ``repository`` (source-repository
+                findings) and ``none`` (a subject with no type). The
+                vocabulary is open: the ``resource_type`` facet of
+                :meth:`get_finding_facets` lists the values present.
             cause: Exact shared-fix cause key, as
                 :meth:`list_finding_causes` returns it. A SCALAR, not a
                 list. An unknown key returns no findings.
@@ -1140,7 +1152,8 @@ class CloudSec:
             severity=severity, finding_class=finding_class, status=status,
             account=account, owner=owner, sla=sla, repo=repo,
             image_urn=image_urn, fix_state=fix_state,
-            exploit_band=exploit_band, grain=grain, cause=cause,
+            exploit_band=exploit_band, grain=grain,
+            resource_type=resource_type, cause=cause,
             source=source, reachable=reachable, kev=kev, q=q,
             sort=sort, order=order, cursor=cursor, limit=limit,
         ))
@@ -1162,6 +1175,7 @@ class CloudSec:
         fix_state: list[str] | None = None,
         exploit_band: list[str] | None = None,
         grain: list[str] | None = None,
+        resource_type: list[str] | None = None,
         cause: str | None = None,
         source: str | None = None,
         reachable: bool | None = None,
@@ -1245,7 +1259,8 @@ class CloudSec:
             severity=severity, finding_class=finding_class, status=status,
             account=account, owner=owner, owner_pin=owner_pin, sla=sla,
             repo=repo, image_urn=image_urn, fix_state=fix_state,
-            exploit_band=exploit_band, grain=grain, cause=cause,
+            exploit_band=exploit_band, grain=grain,
+            resource_type=resource_type, cause=cause,
             source=source, reachable=reachable, kev=kev, q=q,
         ))
 
@@ -1266,6 +1281,7 @@ class CloudSec:
         fix_state: list[str] | None = None,
         exploit_band: list[str] | None = None,
         grain: list[str] | None = None,
+        resource_type: list[str] | None = None,
         source: str | None = None,
         reachable: bool | None = None,
         kev: bool | None = None,
@@ -1323,7 +1339,8 @@ class CloudSec:
             severity=severity, finding_class=finding_class, status=status,
             account=account, owner=owner, sla=sla, repo=repo,
             image_urn=image_urn, fix_state=fix_state,
-            exploit_band=exploit_band, grain=grain, cause=cause,
+            exploit_band=exploit_band, grain=grain,
+            resource_type=resource_type, cause=cause,
             source=source, reachable=reachable, kev=kev, q=q,
             limit=limit,
         ))
@@ -4413,6 +4430,7 @@ class CloudSec:
         fix_state: list[str] | None = None,
         exploit_band: list[str] | None = None,
         grain: list[str] | None = None,
+        resource_type: list[str] | None = None,
         cause: str | None = None,
         source: str | None = None,
         reachable: bool | None = None,
@@ -4448,7 +4466,8 @@ class CloudSec:
             severity=severity, finding_class=finding_class, status=status,
             account=account, owner=owner, sla=sla, repo=repo,
             image_urn=image_urn, fix_state=fix_state,
-            exploit_band=exploit_band, grain=grain, cause=cause,
+            exploit_band=exploit_band, grain=grain,
+            resource_type=resource_type, cause=cause,
             source=source, reachable=reachable, kev=kev, q=q,
             sort=sort, order=order,
         )

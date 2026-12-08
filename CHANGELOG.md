@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Cloud Security findings: `--resource-type` filter
+
+- `limacharlie cloudsec finding list|facets|causes` and `export findings` take
+  a repeatable `--resource-type`, and the SDK's `list_findings`,
+  `get_finding_facets`, `list_finding_causes` and `export_findings_csv` take
+  `resource_type=[...]`. Values are the type token of the finding's subject
+  (`compute_instance`, `container_image`, `data_store`, `kube_cluster`,
+  `kube_workload`, `identity`, `project`, `network`, `dns_zone`, `endpoint`,
+  ...) plus `repository` and `none`. The vocabulary is open, so values are
+  not validated client-side; the `resource_type` facet lists those present.
+
 ### `user invite` creates the account
 
 - `limacharlie user invite` now does what the web console does. For each
