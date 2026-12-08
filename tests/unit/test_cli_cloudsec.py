@@ -335,6 +335,7 @@ class TestFindingCommands:
                 image_urn=None,
                 fix_state=None,
                 exploit_band=None,
+                resource_type=None,
                 grain=None,
                 cause=None,
                 source=None,
@@ -990,7 +991,7 @@ class TestExport:
                 has_iac_origin=None, iac_attribution=None,
                 severity=["CRITICAL"], finding_class=None, status=["open"],
                 account=None, repo=None, image_urn=None, fix_state=None,
-                exploit_band=None, grain=None, cause=None,
+                exploit_band=None, resource_type=None, grain=None, cause=None,
                 source=None, owner=None, sla=None,
                 reachable=None, kev=None, q=None, sort=None, order=None,
                 max_rows=None, cursor=None,
@@ -1428,6 +1429,7 @@ class TestFindingCauses:
                 image_urn=None,
                 fix_state=None,
                 exploit_band=None,
+                resource_type=None,
                 grain=None,
                 source=None,
                 owner=None,
@@ -2501,6 +2503,8 @@ class TestFindingVulnerabilitySelectors:
                  "--fix-state", "fix_available",
                  "--exploit-band", "kev_overdue",
                  "--exploit-band", "kev_due",
+                 "--resource-type", "compute_instance",
+                 "--resource-type", "none",
                  "--image-urn", "lcrn:img:a", "--image-urn", "lcrn:img:b",
                  "--cause", "lcrn:fw/allow-all"],
                 cls, return_value={"findings": []},
@@ -2510,6 +2514,7 @@ class TestFindingVulnerabilitySelectors:
             assert kwargs["grain"] == ["cve", "other"]
             assert kwargs["fix_state"] == ["fix_available"]
             assert kwargs["exploit_band"] == ["kev_overdue", "kev_due"]
+            assert kwargs["resource_type"] == ["compute_instance", "none"]
             assert kwargs["image_urn"] == ["lcrn:img:a", "lcrn:img:b"]
             assert kwargs["cause"] == "lcrn:fw/allow-all"
 
@@ -2518,7 +2523,8 @@ class TestFindingVulnerabilitySelectors:
         with p1, p2, p3 as cls:
             result, inst = _invoke(
                 ["cloudsec", "finding", "facets", "--grain", "cve",
-                 "--fix-state", "unknown", "--image-urn", "lcrn:img:a"],
+                 "--fix-state", "unknown", "--image-urn", "lcrn:img:a",
+                 "--resource-type", "repository"],
                 cls, return_value={"facets": {}},
             )
             assert result.exit_code == 0, result.output
@@ -2526,32 +2532,36 @@ class TestFindingVulnerabilitySelectors:
             assert kwargs["grain"] == ["cve"]
             assert kwargs["fix_state"] == ["unknown"]
             assert kwargs["image_urn"] == ["lcrn:img:a"]
+            assert kwargs["resource_type"] == ["repository"]
 
     def test_causes_forwards_vulnerability_selectors(self):
         p1, p2, p3 = _patches()
         with p1, p2, p3 as cls:
             result, inst = _invoke(
                 ["cloudsec", "finding", "causes", "--grain", "package",
-                 "--exploit-band", "none"],
+                 "--exploit-band", "none", "--resource-type", "data_store"],
                 cls, return_value={"causes": [], "distinct": 0},
             )
             assert result.exit_code == 0, result.output
             kwargs = inst.list_finding_causes.call_args.kwargs
             assert kwargs["grain"] == ["package"]
             assert kwargs["exploit_band"] == ["none"]
+            assert kwargs["resource_type"] == ["data_store"]
 
     def test_export_forwards_vulnerability_selectors(self):
         p1, p2, p3 = _patches()
         with p1, p2, p3 as cls:
             result, inst = _invoke(
                 ["cloudsec", "export", "findings", "--grain", "cve",
-                 "--image-urn", "lcrn:img:a"],
+                 "--image-urn", "lcrn:img:a",
+                 "--resource-type", "kube_workload"],
                 cls,
             )
             assert result.exit_code == 0, result.output
             kwargs = inst.export_findings_csv.call_args.kwargs
             assert kwargs["grain"] == ["cve"]
             assert kwargs["image_urn"] == ["lcrn:img:a"]
+            assert kwargs["resource_type"] == ["kube_workload"]
 
     def test_closed_vocabularies_are_validated_client_side(self):
         """A typo must not read as an unfiltered estate.

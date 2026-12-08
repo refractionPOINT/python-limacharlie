@@ -1227,6 +1227,7 @@ class TestFindingVulnerabilitySelectors:
             fix_state=["fix_available"],
             exploit_band=["kev_overdue", "kev_due"],
             image_urn=["lcrn:img:a", "lcrn:img:b"],
+            resource_type=["compute_instance", "none"],
             cause="lcrn:fw/allow-all",
         )
         _url, qp = _get_call(mock_org)
@@ -1237,6 +1238,8 @@ class TestFindingVulnerabilitySelectors:
         assert ("exploit_band", "kev_due") in qp
         assert ("image_urn", "lcrn:img:a") in qp
         assert ("image_urn", "lcrn:img:b") in qp
+        assert ("resource_type", "compute_instance") in qp
+        assert ("resource_type", "none") in qp
         assert ("cause", "lcrn:fw/allow-all") in qp
 
     def test_unset_selectors_are_absent_not_empty(self, cs, mock_org):
@@ -1253,26 +1256,30 @@ class TestFindingVulnerabilitySelectors:
         assert "grain" not in keys
         assert "fix_state" not in keys
         assert "exploit_band" not in keys
+        assert "resource_type" not in keys
         assert "image_urn" not in keys
         assert "cause" not in keys
 
     def test_facets_and_causes_and_export_take_them_too(self, cs, mock_org):
         for call, key in (
-            (lambda: cs.get_finding_facets(grain=["cve"]), "findings/facets"),
-            (lambda: cs.list_finding_causes(grain=["cve"]), "findings/causes"),
+            (lambda: cs.get_finding_facets(grain=["cve"], resource_type=["identity"]), "findings/facets"),
+            (lambda: cs.list_finding_causes(grain=["cve"], resource_type=["identity"]), "findings/causes"),
         ):
             mock_org.client.request.return_value = {}
             call()
             url, qp = _get_call(mock_org)
             assert url.endswith(key)
             assert ("grain", "cve") in qp
+            assert ("resource_type", "identity") in qp
 
         mock_org.client.request.return_value = "a,b\n"
-        cs.export_findings_csv(grain=["cve"], image_urn=["lcrn:img:a"])
+        cs.export_findings_csv(grain=["cve"], image_urn=["lcrn:img:a"],
+                               resource_type=["identity"])
         url, qp = _get_call(mock_org)
         assert url == f"cloudsec/{OID}/findings"
         assert ("grain", "cve") in qp
         assert ("image_urn", "lcrn:img:a") in qp
+        assert ("resource_type", "identity") in qp
         assert ("format", "csv") in qp
 
 
