@@ -525,9 +525,11 @@ class Organization:
         Returns:
             dict: API response with success, role, and permissions list.
         """
+        # The API reads form-encoded fields for this endpoint (like the other
+        # user-permission calls); a JSON body is ignored and fails with
+        # "missing email".
         return self._client.request("PUT", f"orgs/{self.oid}/users/role",
-                                    raw_body=json.dumps({"email": email, "role": role}).encode(),
-                                    content_type="application/json")
+                                    params={"email": email, "role": role})
 
     # --- API Keys ---
 
