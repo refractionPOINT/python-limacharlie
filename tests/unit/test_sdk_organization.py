@@ -502,16 +502,30 @@ class TestUserPermissions:
 
 
 class TestSetUserRole:
-    def test_set_user_role_uses_put_with_json_body(self, org, mock_client):
+    def test_set_user_role_sends_form_fields(self, org, mock_client):
         mock_client.request.return_value = {"success": True, "role": "Administrator"}
-        result = org.set_user_role("user@example.com", "Administrator")
-        call_args = mock_client.request.call_args
-        assert call_args[0][0] == "PUT"
-        assert call_args[0][1] == "orgs/test-oid-123/users/role"
-        body = json.loads(call_args[1]["raw_body"])
-        assert body["email"] == "user@example.com"
-        assert body["role"] == "Administrator"
-        assert call_args[1]["content_type"] == "application/json"
+        org.set_user_role("user@example.com", "Administrator")
+        mock_client.request.assert_called_once_with(
+            "PUT", "orgs/test-oid-123/users/role",
+            params={"email": "user@example.com", "role": "Administrator"},
+        )
+
+    def test_set_user_role_wire_encoding_is_form_urlencoded(self):
+        """The body on the wire is email=...&role=..., not JSON, with no JSON content type."""
+        from urllib.parse import parse_qs
+        from limacharlie.client import Client
+
+        client = Client(oid="test-oid-123", api_key="k", jwt="j")
+        response = MagicMock()
+        response.read.return_value = b'{"success": true}'
+        response.getheaders.return_value = []
+        with patch("limacharlie.client.urlopen", return_value=response) as urlopen:
+            Organization(client).set_user_role("user+tag@example.com", "Basic")
+        request = urlopen.call_args[0][0]
+        assert request.get_method() == "PUT"
+        assert request.full_url.endswith("/orgs/test-oid-123/users/role")
+        assert request.get_header("Content-type") in (None, "application/x-www-form-urlencoded")
+        assert parse_qs(request.data.decode()) == {"email": ["user+tag@example.com"], "role": ["Basic"]}
 
 
 class TestApiKeys:

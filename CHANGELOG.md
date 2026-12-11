@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fix: `user permissions set-role` failed with `missing email`
+
+- `limacharlie user permissions set-role` and the SDK's
+  `Organization.set_user_role` sent the email and role as a JSON body, which
+  the API ignores for this endpoint, so every call failed with
+  `API error (400): missing email`. They now send form-encoded fields, like the
+  other user-permission calls.
+
 ### Cloud Security findings: `--resource-type` filter
 
 - `limacharlie cloudsec finding list|facets|causes` and `export findings` take
