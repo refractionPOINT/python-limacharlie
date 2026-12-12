@@ -80,7 +80,13 @@ def _out(ctx: click.Context, rows: str | None, data: Any) -> None:
         return
     if rows and isinstance(data, dict) and isinstance(data.get(rows), list) and data[rows] \
             and all(isinstance(r, dict) for r in data[rows]):
-        click.echo(format_output(data[rows], "table"))
+        items = data[rows]
+        if rows == "proposals":
+            # The API sends alphabetized keys. At terminal width the first
+            # few fields would hide both the proposal identity and its state.
+            first = ("id", "state", "proposal_id", "enforcement", "hosts", "breakage")
+            items = [{**{k: row[k] for k in first if k in row}, **row} for row in items]
+        click.echo(format_output(items, "table"))
         rest = {k: v for k, v in data.items() if k != rows and v not in (None, "", [], {})}
         if rest:
             click.echo(format_output(rest, "yaml"))

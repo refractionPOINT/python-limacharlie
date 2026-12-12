@@ -282,3 +282,51 @@ class TestExplain:
         assert get_explain("mitigation")
         for name in group.commands:
             assert get_explain(f"mitigation.{name}"), f"no --ai-help for mitigation {name}"
+
+
+def test_proposal_table_shows_identity_state_and_cursor(ext, monkeypatch):
+    monkeypatch.setattr("limacharlie.output._term_width", lambda: 80)
+    proposal = {k: "x" * 40 for k in ("approval_expires_at", "automated", "breakage", "canaries")}
+    proposal.update(id="module-block", proposal_id=PROPOSAL, state="monitoring")
+    ext.answers["proposals"] = {"proposals": [proposal], "cursor": "next", "empty": [], "complete": False}
+    result = CliRunner().invoke(cli, ["--output", "table", "mitigation", "proposals"])
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[0].split()[:3] == ["id", "state", "proposal_id"]
+    assert "cursor: next" in result.output and "empty" not in result.output
+    assert "complete: false" in result.output.lower()
+
+
+def test_catalog_table_and_empty_proposals(ext):
+    ext.answers["catalog_status"] = [{"id": "m1", "state": "new"}]
+    result = CliRunner().invoke(cli, ["--output", "table", "mitigation", "catalog-status"])
+    assert result.exit_code == 0 and result.output.splitlines()[0].split() == ["id", "state"]
+    ext.answers["proposals"] = {"proposals": []}
+    result = CliRunner().invoke(cli, ["--output", "table", "mitigation", "proposals"])
+    assert result.exit_code == 0 and "proposals: []" in result.output
+
+
+def test_invalid_holds_never_promote(ext, tmp_path):
+    path = tmp_path / "holds.json"
+    path.write_text('["invalid"]')
+    args = ["mitigation", "promote", "--proposal-id", PROPOSAL, "--hash", HASH, "--sid", SID1,
+            "--confirm", "--expect-holds-file", str(path)]
+    result = run(args + ["--expect-no-holds"])
+    assert result.exit_code != 0 and "mutually exclusive" in result.output
+    result = run(args)
+    assert result.exit_code != 0 and "list of holds" in result.output
+    assert ext.calls == []
+
+
+def test_audit_rejects_too_many_hosts(ext):
+    result = run(["mitigation", "audit", "--id", "m1"] + ["--sid", SID1] * 51)
+    assert result.exit_code != 0 and "At most 50" in result.output
+    assert ext.calls == []
+
+
+def test_validate_stdin_requires_mapping(ext):
+    args = ["mitigation", "validate"]
+    result = run(args, input="- not-a-record\n")
+    assert result.exit_code != 0 and "mapping" in result.output
+    assert ext.calls == []
+    assert run(args, input="title: example\n").exit_code == 0
+    assert ext.calls == [("validate", {"record": {"title": "example"}})]
