@@ -50,7 +50,7 @@ EXPECTED_TOP_LEVEL_COMMANDS = frozenset({
     "deception", "detection", "download", "dr", "endpoint-policy", "event",
     "extension", "external-adapter", "feedback", "fp", "group", "help", "hive", "host-posture",
     "ingestion-key", "installation-key", "investigate", "ioc",
-    "lookup", "mailsec", "note", "org", "output", "payload", "playbook", "pricing", "replay",
+    "lookup", "mailsec", "mitigation", "note", "org", "output", "payload", "playbook", "pricing", "replay",
     "schema", "search", "secret", "sensor", "sop", "stream",
     "sync", "tag", "task", "user", "usp", "vulnerability", "workflow",
 })
@@ -95,6 +95,7 @@ EXPECTED_MODULE_MAP = {
     "investigate": ("group", "investigate"),
     "ioc": ("group", "ioc"),
     "mailsec": ("group", "mailsec"),
+    "mitigation": ("group", "mitigation"),
     "lookup": ("group", "lookup"),
     "note": ("group", "note"),
     "org": ("group", "org"),
@@ -198,6 +199,11 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "installation-key": frozenset({"create", "delete", "get", "list"}),
     "investigate": frozenset({"actions", "answer", "kit", "operators", "pack", "packs", "queue", "runs", "settings", "templates", "wave", "stats"}),
     "ioc": frozenset({"batch-enrich", "batch-search", "enrich", "hosts", "search"}),
+    "mitigation": frozenset({
+        "approve", "audit", "authoring-kit", "catalog", "catalog-status", "exposure",
+        "exposure-summary", "pipeline", "promote", "proposals", "propose", "reject", "remove",
+        "request-draft", "request-precheck", "status", "test-monitor", "tick", "validate",
+    }),
     "mailsec": frozenset({
         "coverage", "analyze", "onboarding", "message", "campaign", "sender",
         "action", "report", "rule", "banner", "connection", "tenant", "provider-quarantine", "release-request",

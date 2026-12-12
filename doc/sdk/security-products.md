@@ -133,6 +133,27 @@ print(drop["paste"]["url"])
 
 `set_config()` keeps an existing record's metadata unless `enabled` or `usr_mtd` is given, and creates a missing record enabled (conditionally, so a record created meanwhile is not replaced). `update_drop()` and `rotate_drop()` are compare-and-set on the drop's `version`; with `version=None` they read the current one first. Lists return one page: pass `next_page_token` back as `page_token` until it is empty. Requests need `ext.request`; the configuration record needs `ext.conf.get` and `ext.conf.set`. See the [Deception CLI reference](../cli/deception.md).
 
+## Mitigation
+
+`Mitigation` wraps the `ext-mitigation` extension (subscribe with `limacharlie extension subscribe --name ext-mitigation`). Each method sends one impersonated extension request, so it runs with the caller's own `mitigation.*` permissions, and returns its `data`. Arguments left as `None` (or `False`, or an empty list) are left out of the request.
+
+```python
+from limacharlie.sdk.mitigation import Mitigation
+
+mit = Mitigation(org)
+print(mit.pipeline(filter="needs_you"))
+mit.audit("my-mitigation", [sid])
+print(mit.propose("my-mitigation", sids=[sid], enforcement="monitor", dry_run=True))
+mit.propose("my-mitigation", sids=[sid], enforcement="monitor")
+p = mit.proposals(mitigation_id="my-mitigation", state="awaiting_approval")["proposals"][0]
+mit.approve(p["id"], p["hash"], p["digest"])     # the exact hash and digest, or refused
+mit.test_monitor("my-mitigation", [sid])
+mit.promote(p["id"], p["hash"], sids=[sid], expect_holds=[])
+mit.remove("my-mitigation", sids=[sid])
+```
+
+`catalog()` and `catalog_status()` return lists. Paged reads return `cursor` while more match: pass it back until it is absent. See the [Mitigation CLI reference](../cli/mitigation.md) for the permissions each call needs.
+
 ## Pagination and filters
 
 List methods return one page unless documented as iterators. A short page can still have a `next_cursor`; continue until it is empty. Keep the original filters and return cursors verbatim. Boolean selectors are tri-state: omit them for no constraint, use `True` for a positive selection, and `False` for a negative selection. `list_similar_messages()` returns a bounded candidate set and does not support cursor pagination.
