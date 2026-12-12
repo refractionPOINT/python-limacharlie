@@ -96,8 +96,8 @@
   `allow_subflow`: `policy set --connections-json|--connections-file
   --webhook-secret --allow-schedule --allow-subflow`. `policy pin` keeps
   them.
-- `workflow run replay` (`Workflows.replay_run`) re-simulates a run offline
-  with its stored inputs, optionally with a fixed source or other mocks;
+- `workflow run replay` (`Workflows.replay_run`) shows the recorded path
+  on the original plan. The service does not evaluate inputs and
   nothing is sent or stored. `run list --workflow --step` filter the search.
   `run get` returns the per-step `trace` (names only, no values) where the
   service has it.

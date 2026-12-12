@@ -757,9 +757,8 @@ class TestReplayAndSearch:
 
     def test_replay_with_a_source_checks_its_digest(self, wf, mock_org):
         mock_org.client.request.return_value = {"state": "completed", "sha256": SOURCE_SHA}
-        mocks = {"lookup": {"hostname": "h"}}
-        wf.replay_run(RUN_ID, mocks=mocks, source=SOURCE)
-        assert _body(_call(mock_org)[2]) == {"mocks": mocks, "source": SOURCE}
+        wf.replay_run(RUN_ID, source=SOURCE)
+        assert _body(_call(mock_org)[2]) == {"source": SOURCE}
         mock_org.client.request.return_value = {"state": "completed", "sha256": "0" * 64}
         with pytest.raises(WorkflowsError, match="digest"):
             wf.replay_run(RUN_ID, source=SOURCE)
