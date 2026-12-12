@@ -10,13 +10,18 @@ A workflow is two Hive records under the same name, a slug matching
 
 | Record | Hive | Holds | Permissions |
 |---|---|---|---|
-| Source | `workflow` | `{"source": "<definition as JSON text>"}`, stored byte for byte | `workflow.get`, `workflow.set`, `workflow.del` |
-| Policy | `workflow_policy` | `sha256` of the exact source it approves, and `allow_manual`, `dr_rules`, `identity`, `http_hosts`, `extensions` | `workflow_policy.get`, `workflow_policy.set`, `workflow_policy.del` |
+| Source | `workflow` | `{"source": "<definition as JSON text>", "revisions": [...]}`, stored byte for byte | `workflow.get`, `workflow.set`, `workflow.del` |
+| Policy | `workflow_policy` | `sha256` of the exact source it approves, and `allow_manual`, `dr_rules`, `identity`, `http_hosts`, `extensions`, `connections`, `webhook_secret`, `allow_schedule`, `allow_subflow` | `workflow_policy.get`, `workflow_policy.set`, `workflow_policy.del` |
 
 Everything a policy leaves out is denied. The two records have separate
 permissions on purpose: writing a source never changes what it may reach or
 which key it runs with, and a changed source does not run until a policy writer
 pins its new digest. The CLI never writes a policy as a side effect.
+
+The runtime runs exactly the source whose digest is the policy's `sha256`,
+taken from `source` or from `revisions`. Credentials never go in a source:
+HTTP and connector steps name a policy connection, and a source cannot declare
+one.
 
 ## Exact bytes
 
@@ -70,6 +75,15 @@ limacharlie workflow get inventory                               # etag, digest,
 limacharlie workflow save inventory --file wf.json --etag <etag> # replace that revision
 ```
 
+A replace keeps the record's earlier sources in `revisions`, newest first, so
+the approved source keeps running while the new one waits for a policy writer.
+At most 10 earlier sources are kept and every source together is at most
+512 KiB: the oldest go first, and the approved one is never dropped. When one
+has to go, the CLI reads the approved digest from the policy
+(`workflow_policy.get`), or takes it from `--approved-sha256`. `--no-revisions`
+keeps no earlier source, and is refused while the policy approves one of them.
+Replacing reads the record first, so it also needs `workflow.get`.
+
 A policy writer, who has reviewed the exact file, then approves it:
 
 ```sh
@@ -88,8 +102,77 @@ limacharlie workflow policy pin inventory --source-file wf.json
 ```
 
 Pin a digest computed from the file you reviewed (`--source-file`), or give it
-with `--sha256`; with both, they must match. Binding `--identity` also needs
-access to that secret.
+with `--sha256`; with both, they must match. Binding `--identity`, a
+connection's secret or `--webhook-secret` also needs access to that secret.
+
+### Revisions and rollback
+
+```sh
+limacharlie workflow revisions inventory                       # digests kept, current first
+limacharlie workflow get inventory --revision <sha256> --source-out old.json
+limacharlie workflow rollback inventory --sha256 <sha256>      # restore it as the draft
+```
+
+`rollback` makes the earlier source the record's `source`, byte for byte, and
+moves the current one into `revisions`. It never changes the policy: unless the
+restored digest is already the approved one, a policy writer reviews it and pins
+it with `policy pin`. Needs `workflow.get` and `workflow.set`.
+
+### Connections, triggers and subflows
+
+```sh
+limacharlie workflow policy set inventory --source-file wf.json \
+    --http-host inventory.example.org --http-host auth.example.org \
+    --connections-file connections.json \
+    --webhook-secret hive://secret/inventory-hook --allow-schedule --allow-subflow
+```
+
+`connections.json` maps a connection name (a slug) to the credential an HTTP or
+connector step may use by name. At most 16:
+
+```json
+{
+  "inventory": {"host": "inventory.example.org", "secret": "hive://secret/inv-token", "kind": "bearer"},
+  "tickets": {"host": "inventory.example.org", "secret": "hive://secret/tickets", "kind": "api_key", "header": "X-Api-Key"},
+  "crm": {"host": "inventory.example.org", "secret": "hive://secret/crm", "kind": "oauth2",
+          "token_url": "https://auth.example.org/oauth/token"}
+}
+```
+
+| `kind` | The secret holds | Extra field |
+|---|---|---|
+| `bearer` | the raw token | |
+| `basic` | `user:password` | |
+| `api_key` | the raw key | `header` (required) |
+| `oauth2` | JSON `{"client_id", "client_secret", "refresh_token"}` | `token_url` (required, absolute `https`) |
+
+`host` and the `token_url` host must also be `--http-host` entries.
+
+A source may declare `"triggers": {"webhook": true, "schedule": {"cron": "*/5 * * * *",
+"timezone": "America/Vancouver", "missed": "skip", "inputs": {}}}`. The webhook
+starts runs only while the policy names a `--webhook-secret`; the schedule only
+with `--allow-schedule`. `--allow-subflow` lets another workflow start this one
+as a `subflow` step.
+
+### Signed webhooks
+
+A webhook carries no LimaCharlie credential: `POST
+/v1/workflows/<oid>/hooks/<workflow>` with the run inputs as a JSON object
+(at most 64 KiB) and three headers: `X-Workflow-Timestamp` (unix seconds, within
+300 seconds of the service's clock), `X-Workflow-Id` (your id for the delivery,
+1-128 ASCII letters, digits, underscores or hyphens) and `X-Workflow-Signature`, the lowercase hex HMAC-SHA256,
+keyed with the secret's raw content (at least 32 bytes), of
+`timestamp + "." + oid + "." + workflow + "." + id + "." + body`.
+
+```sh
+printf '%s' "$HOOK_SECRET" > hook.key       # no trailing newline: the file is read byte for byte
+limacharlie workflow webhook sign inventory --body-file in.json --secret-file hook.key --id d-42
+limacharlie workflow webhook send inventory --body-file in.json --secret-file hook.key --id d-42
+```
+
+`sign` prints the path and headers and sends nothing; `send` posts once and
+prints the run receipt. Neither prints the secret or the body. Repeat an
+uncertain `send` with the same `--id`.
 
 Both records are created enabled, and an update keeps the record's metadata.
 A disabled source or policy stops new starts and blocks further effects of
@@ -102,8 +185,9 @@ which needs `workflow.set.mtd` (or `workflow_policy.set.mtd`).
 | Command | Permission |
 |---|---|
 | `workflow run start NAME --idempotency-key KEY [--inputs-json ...]` | `workflow.exec` |
-| `workflow run list [--state STATE] [--cursor C] [--all]` | `workflow.run.get` |
+| `workflow run list [--state STATE] [--workflow NAME] [--step STEP] [--cursor C] [--all]` | `workflow.run.get` |
 | `workflow run get RUN_ID` | `workflow.run.get` |
+| `workflow run replay RUN_ID [--file SRC] [--mocks-json ...]` | `workflow.run.get`, `workflow.set` |
 | `workflow run approve RUN_ID --step S --approval-id A` | `workflow.approve`, `workflow.run.get` |
 | `workflow run deny RUN_ID --step S --approval-id A` | `workflow.approve`, `workflow.run.get` |
 | `workflow run cancel RUN_ID` | `workflow.cancel` |
@@ -118,11 +202,21 @@ the remote request cannot be recalled.
 
 `run list --state approval` lists runs waiting for an approval.
 
+`run get` includes, where the service has it, a `trace`: per step its `use`,
+`state`, `reason`, `duration_ms` and the names of its output `fields`, never
+their values.
+
+`run replay` simulates the approved source offline with stored inputs. Use
+`--mocks-json` for external actions. The response omits all step outputs.
+For older runs, supply the exact approved source with `--file`. A different
+digest is refused. A simulation whose state is `invalid` exits with code 4.
+
 ## Sync
 
 `limacharlie sync pull|push` handles the two hives only when named:
 `--hive-workflow` and `--hive-workflow-policy`. `--all` and `--all-available`
-never include them. Sources are applied before policies. See
+never include them. Sources are applied before policies. A source record's
+`revisions` and every policy field are pulled and pushed unchanged. See
 [Infrastructure](infrastructure.md#permissions-each-hive-needs).
 
 ## Errors

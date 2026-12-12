@@ -4,12 +4,21 @@ Wraps the ``/workflows/{oid}/...`` REST routes the API gateway serves for the
 regional Workflows service, and the two Hive types a workflow is made of:
 
 - ``workflow``: one record per workflow, named by its slug, whose data is
-  ``{"source": "<the definition as JSON text>"}``. The text is stored byte for
-  byte, because the policy pins it by its SHA-256.
+  ``{"source": "<the definition as JSON text>", "revisions": [...]}``. The
+  text is stored byte for byte, because the policy pins it by its SHA-256.
+  ``revisions`` (optional) keeps up to :data:`MAX_REVISIONS` earlier exact
+  sources, newest first, so the source the policy approves keeps running
+  while a new draft waits for review, and an earlier source can be restored.
 - ``workflow_policy``: one record per workflow, under the same slug: the
   digest of the source it approves (``sha256``) and what that workflow may do
   (``allow_manual``, ``dr_rules``, ``identity``, ``http_hosts``,
-  ``extensions``). Everything absent is denied.
+  ``extensions``, ``connections``, ``webhook_secret``, ``allow_schedule``,
+  ``allow_subflow``). Everything absent is denied.
+
+The runtime runs exactly the source whose digest is ``policy.sha256``, taken
+from ``source`` or from ``revisions``. Saving a draft never approves it and
+restoring an earlier source (:meth:`Workflows.rollback_workflow`) stores it as
+the draft: a policy writer still decides which digest runs.
 
 The two hives have separate permissions on purpose: whoever writes a source
 does not, by that, decide what it may reach or which key it runs with, and a
@@ -31,11 +40,12 @@ Permissions (explicit grants; no default role has them):
 - ``workflow_policy.get`` / ``.set`` / ``.del``: read / write / delete a
   policy. Binding an ``identity`` also needs access to that secret.
 - ``workflow.exec``: start a run. ``workflow.run.get``: read and list runs.
+- ``workflow.run.get`` + ``workflow.set``: replay a run offline.
 - ``workflow.approve`` + ``workflow.run.get``: decide a pending approval.
 - ``workflow.cancel``: cancel a run.
 
-Retries: reads (catalog, validate, simulate, story import, run reads) may be
-re-sent. Writes (start, decide, cancel, record writes) are sent once: a
+Retries: reads (catalog, validate, simulate, replay, story import, run reads)
+may be re-sent. Writes (start, decide, cancel, record writes) are sent once: a
 gateway timeout or a rate-limit answer is raised to the caller, never retried
 silently. A start carries the caller's own idempotency key, so the caller can
 repeat an uncertain start with the same key and get the same run.
@@ -48,15 +58,17 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import hmac
 from http.client import HTTPException
 import json
 import re
+import time
 import unicodedata
 from typing import Any, Iterator, TYPE_CHECKING
-from urllib.parse import quote as _quote
+from urllib.parse import quote as _quote, urlsplit as _urlsplit
 
 from ..errors import ApiError, LimaCharlieError, ValidationError
-from .hive import Hive, HiveRecord, is_permission_denied
+from .hive import Hive, HiveRecord, is_permission_denied, is_record_not_found
 
 if TYPE_CHECKING:
     from .organization import Organization
@@ -72,6 +84,18 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 #: Limits the service enforces (the catalog reports the live values).
 MAX_SOURCE_BYTES = 128 * 1024
+#: Earlier sources a workflow record keeps in ``revisions``.
+MAX_REVISIONS = 10
+#: The sum of the bytes of ``source`` and every ``revisions`` entry.
+MAX_RECORD_SOURCE_BYTES = 512 * 1024
+#: Named connections a policy may declare.
+MAX_CONNECTIONS = 16
+#: Connection kinds (what the named secret holds).
+CONNECTION_KINDS = ("bearer", "basic", "api_key", "oauth2")
+#: A webhook body: a JSON object of at most this many raw bytes.
+MAX_WEBHOOK_BODY_BYTES = 64 * 1024
+#: How far a webhook's timestamp may be from the service's clock.
+WEBHOOK_TIMESTAMP_SKEW_SECONDS = 300
 MAX_INPUTS_BYTES = 64 * 1024
 #: The gateway refuses a larger request body.
 MAX_REQUEST_BYTES = 1 << 20
@@ -97,7 +121,15 @@ _ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _CREATE_ONLY_ETAG = "create-only: the record must not exist"
 
 _POLICY_LIST_FIELDS = ("dr_rules", "http_hosts", "extensions")
-_POLICY_FIELDS = ("sha256", "allow_manual", "identity") + _POLICY_LIST_FIELDS
+_POLICY_FIELDS = (
+    ("sha256", "allow_manual", "identity") + _POLICY_LIST_FIELDS
+    + ("connections", "webhook_secret", "allow_schedule", "allow_subflow")
+)
+_SECRET_REF_RE = re.compile(r"^hive://secret/[^/\s]+$")
+_CONNECTION_NAME_RE = WORKFLOW_NAME_RE
+_HOST_LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$")
+_WEBHOOK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
 class WorkflowsError(ApiError):
@@ -171,7 +203,8 @@ _SOURCE_RECORD_HINT = (
 
 _POLICY_RECORD_HINT = (
     "Workflow policies are the hive 'workflow_policy': reading needs workflow_policy.get, writing "
-    "workflow_policy.set, deleting workflow_policy.del. Binding an identity also needs access to that secret."
+    "workflow_policy.set, deleting workflow_policy.del. Binding an identity, a connection's secret or a "
+    "webhook_secret also needs access to that secret."
 )
 
 _MEANINGS = {
@@ -435,6 +468,67 @@ def _string_list(field: str, values: Any) -> list[str]:
     return out
 
 
+def _check_secret_ref(field: str, value: Any) -> str:
+    if not isinstance(value, str) or not _SECRET_REF_RE.fullmatch(value):
+        raise ValidationError(f"{field} must be hive://secret/<name>")
+    return value
+
+
+def _check_host(field: str, host: Any) -> str:
+    """Check a literal public DNS name's shape (the Hive checks it in full)."""
+    if not isinstance(host, str) or not host or len(host) > 253 or "." not in host:
+        raise ValidationError(f"{field} must be a fully qualified DNS name (no scheme, port, path or IP)")
+    labels = host.split(".")
+    if not all(_HOST_LABEL_RE.fullmatch(label) for label in labels) or labels[-1].isdigit():
+        raise ValidationError(f"{field} {host!r} must be a lowercase DNS name (no scheme, port, path, IP or wildcard)")
+    return host
+
+
+def _check_connection(name: Any, conn: Any, http_hosts: list[str]) -> dict[str, Any]:
+    if not isinstance(name, str) or not _CONNECTION_NAME_RE.fullmatch(name):
+        raise ValidationError(f"connection name {name!r} must be a slug matching ^[a-z][a-z0-9_-]{{0,63}}$")
+    field = f"connections[{name!r}]"
+    if not isinstance(conn, dict):
+        raise ValidationError(f"{field} must be an object")
+    unknown = sorted(set(conn) - {"host", "secret", "kind", "header", "token_url"})
+    if unknown:
+        raise ValidationError(f"{field}: unknown field(s): {', '.join(unknown)}")
+    out: dict[str, Any] = {
+        "host": _check_host(f"{field}.host", conn.get("host")),
+        "secret": _check_secret_ref(f"{field}.secret", conn.get("secret")),
+    }
+    kind = conn.get("kind")
+    if kind not in CONNECTION_KINDS:
+        raise ValidationError(f"{field}.kind must be one of {', '.join(CONNECTION_KINDS)}")
+    out["kind"] = kind
+    if out["host"] not in http_hosts:
+        raise ValidationError(f"{field}.host {out['host']!r} must also be in http_hosts")
+    header = conn.get("header")
+    if kind == "api_key":
+        if not isinstance(header, str) or not _HEADER_NAME_RE.fullmatch(header):
+            raise ValidationError(f"{field}.header is required for an api_key connection (an HTTP header name)")
+        out["header"] = header
+    elif header is not None:
+        raise ValidationError(f"{field}.header is only for an api_key connection")
+    token_url = conn.get("token_url")
+    if kind == "oauth2":
+        if not isinstance(token_url, str):
+            raise ValidationError(f"{field}.token_url is required for an oauth2 connection (an absolute https URL)")
+        parsed = _urlsplit(token_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password \
+                or parsed.port is not None or parsed.fragment:
+            raise ValidationError(f"{field}.token_url must be an absolute https URL with no port, user or fragment")
+        token_host = _check_host(f"{field}.token_url host", parsed.hostname)
+        if parsed.netloc != token_host:
+            raise ValidationError(f"{field}.token_url host must be a lowercase DNS name")
+        if token_host not in http_hosts:
+            raise ValidationError(f"{field}.token_url host {token_host!r} must also be in http_hosts")
+        out["token_url"] = token_url
+    elif token_url is not None:
+        raise ValidationError(f"{field}.token_url is only for an oauth2 connection")
+    return out
+
+
 def build_policy(
     sha256: str,
     *,
@@ -443,6 +537,10 @@ def build_policy(
     identity: str | None = None,
     http_hosts: list[str] | None = None,
     extensions: list[str] | None = None,
+    connections: dict[str, dict[str, Any]] | None = None,
+    webhook_secret: str | None = None,
+    allow_schedule: bool = False,
+    allow_subflow: bool = False,
 ) -> dict[str, Any]:
     """Build the data of a ``workflow_policy`` record.
 
@@ -457,6 +555,21 @@ def build_policy(
         identity: ``hive://secret/<name>``: the key the workflow runs with.
         http_hosts: Literal DNS host names the workflow may reach.
         extensions: ``<extension>/<action>`` pairs the workflow may call.
+        connections: Connection name -> ``{host, secret, kind, header?,
+            token_url?}``: credentials an HTTP or connector step may use by
+            name (at most :data:`MAX_CONNECTIONS`). ``kind`` is one of
+            :data:`CONNECTION_KINDS`; ``header`` is required for (and only
+            for) ``api_key``, ``token_url`` (absolute https) for ``oauth2``.
+            ``host`` and the ``token_url`` host must be in ``http_hosts``.
+            The secret holds a raw token (bearer), ``user:password``
+            (basic), a raw key (api_key) or JSON ``{client_id,
+            client_secret, refresh_token}`` (oauth2). A source can never
+            declare a connection: only the policy does.
+        webhook_secret: ``hive://secret/<name>``: the HMAC key a signed
+            webhook must use. A source's ``triggers.webhook`` starts runs
+            only with it.
+        allow_schedule: Let the source's ``triggers.schedule`` start runs.
+        allow_subflow: Let another workflow start this one as a subflow.
 
     Returns:
         dict: The record data.
@@ -472,14 +585,173 @@ def build_policy(
     if allow_manual:
         data["allow_manual"] = True
     if identity is not None:
-        if not isinstance(identity, str) or not re.fullmatch(r"hive://secret/[^/\s]+", identity):
-            raise ValidationError("identity must be hive://secret/<name>")
-        data["identity"] = identity
+        data["identity"] = _check_secret_ref("identity", identity)
     for field, values in (("dr_rules", dr_rules), ("http_hosts", http_hosts), ("extensions", extensions)):
         items = _string_list(field, values)
         if items:
             data[field] = items
+    if connections is not None:
+        if not isinstance(connections, dict):
+            raise ValidationError("connections must be an object: connection name -> {host, secret, kind}")
+        if len(connections) > MAX_CONNECTIONS:
+            raise ValidationError(f"connections lists {len(connections)}; the limit is {MAX_CONNECTIONS}")
+        hosts = data.get("http_hosts", [])
+        checked = {name: _check_connection(name, conn, hosts) for name, conn in sorted(connections.items())}
+        if checked:
+            data["connections"] = checked
+    if webhook_secret is not None:
+        data["webhook_secret"] = _check_secret_ref("webhook_secret", webhook_secret)
+    for field, flag in (("allow_schedule", allow_schedule), ("allow_subflow", allow_subflow)):
+        if not isinstance(flag, bool):
+            raise ValidationError(f"{field} must be a boolean")
+        if flag:
+            data[field] = True
     return data
+
+
+def source_revisions(data: Any) -> list[str]:
+    """Read the earlier sources a ``workflow`` record keeps, newest first.
+
+    Args:
+        data: The record data.
+
+    Returns:
+        list: The exact earlier source texts (empty when the record has none).
+
+    Raises:
+        WorkflowsError: If ``revisions`` is present but is not a list of strings.
+    """
+    revisions = data.get("revisions") if isinstance(data, dict) else None
+    if revisions is None:
+        return []
+    if not isinstance(revisions, list) or not all(isinstance(r, str) and r for r in revisions):
+        raise WorkflowsError("the workflow record's revisions are not a list of source texts", status_code=None)
+    return list(revisions)
+
+
+def plan_revisions(
+    new_source: str,
+    previous: list[str],
+    *,
+    approved_sha256: str | None = None,
+) -> tuple[list[str], list[str]]:
+    """Choose the earlier sources a record keeps when ``new_source`` becomes its source.
+
+    ``previous`` is every earlier source, newest first (the record's current
+    source, then its ``revisions``). Entries are deduplicated by digest and the
+    new source is never also kept as a revision. The oldest entries are dropped
+    until at most :data:`MAX_REVISIONS` remain and every source together is at
+    most :data:`MAX_RECORD_SOURCE_BYTES`; the approved source is never dropped.
+
+    Args:
+        new_source: The source being written.
+        previous: Earlier sources, newest first.
+        approved_sha256: The digest the policy approves, if known.
+
+    Returns:
+        tuple: ``(kept, dropped_digests)``.
+
+    Raises:
+        WorkflowsError: If keeping the approved source does not fit.
+    """
+    new_sha = source_sha256(new_source)
+    seen = {new_sha}
+    candidates: list[tuple[str, str, int]] = []
+    for text in previous:
+        sha = source_sha256(text)
+        if sha in seen:
+            continue
+        seen.add(sha)
+        candidates.append((text, sha, len(source_sha256_bytes(text))))
+    budget = MAX_RECORD_SOURCE_BYTES - len(source_sha256_bytes(new_source))
+    dropped: list[str] = []
+    # Drop from the oldest end until the count and the bytes fit.
+    while candidates and (len(candidates) > MAX_REVISIONS or sum(c[2] for c in candidates) > budget):
+        for i in range(len(candidates) - 1, -1, -1):
+            if candidates[i][1] != approved_sha256:
+                dropped.append(candidates.pop(i)[1])
+                break
+        else:
+            raise WorkflowsError(
+                "the approved source does not fit beside the new source", status_code=None,
+                suggestion="Pin the new digest first, or save a smaller source.")
+    return [c[0] for c in candidates], dropped
+
+
+def webhook_signature(secret: str | bytes, timestamp: int | str, oid: str, workflow: str,
+                      delivery_id: str, body: bytes) -> str:
+    """Compute a workflow webhook's ``X-Workflow-Signature``.
+
+    The HMAC-SHA256, keyed with the raw content of the policy's
+    ``webhook_secret``, of ``timestamp.oid.workflow.id.body`` (the exact
+    body bytes).
+
+    Args:
+        secret: The webhook secret's raw content.
+        timestamp: Unix seconds, as sent in ``X-Workflow-Timestamp``.
+        oid: The organization ID.
+        workflow: The workflow slug.
+        delivery_id: ``X-Workflow-Id``: the sender's id for this delivery.
+        body: The exact request body.
+
+    Returns:
+        str: 64 lowercase hex characters.
+    """
+    key = secret.encode("utf-8") if isinstance(secret, str) else secret
+    message = f"{timestamp}.{oid}.{workflow}.{delivery_id}.".encode("utf-8") + body
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+def webhook_headers(secret: str | bytes, oid: str, workflow: str, delivery_id: str, body: bytes,
+                    *, timestamp: int | None = None) -> dict[str, str]:
+    """Build the headers of a signed workflow webhook.
+
+    Args:
+        secret: The webhook secret's raw content.
+        oid: The organization ID.
+        workflow: The workflow slug.
+        delivery_id: The sender's id for this delivery (a slug or UUID,
+            1-128 characters).
+        body: The exact request body: a JSON object of at most
+            :data:`MAX_WEBHOOK_BODY_BYTES`.
+        timestamp: Unix seconds (default: now). The service refuses one more
+            than :data:`WEBHOOK_TIMESTAMP_SKEW_SECONDS` away from its clock.
+
+    Returns:
+        dict: ``Content-Type``, ``X-Workflow-Timestamp``, ``X-Workflow-Id``
+            and ``X-Workflow-Signature``.
+
+    Raises:
+        ValidationError: If an argument has the wrong shape or size.
+    """
+    check_name(workflow)
+    if not isinstance(delivery_id, str) or not _WEBHOOK_ID_RE.fullmatch(delivery_id):
+        raise ValidationError("the delivery id must be 1-128 letters, digits, underscores or hyphens")
+    if not secret:
+        raise ValidationError("the webhook secret is empty")
+    _check_webhook_body(body)
+    ts = int(time.time()) if timestamp is None else timestamp
+    if not isinstance(ts, int) or isinstance(ts, bool) or ts <= 0:
+        raise ValidationError("timestamp must be positive unix seconds")
+    return {
+        "Content-Type": "application/json",
+        "X-Workflow-Timestamp": str(ts),
+        "X-Workflow-Id": delivery_id,
+        "X-Workflow-Signature": webhook_signature(secret, ts, oid, workflow, delivery_id, body),
+    }
+
+
+def _check_webhook_body(body: bytes) -> None:
+    if not isinstance(body, (bytes, bytearray)):
+        raise ValidationError("the webhook body must be bytes")
+    if len(body) > MAX_WEBHOOK_BODY_BYTES:
+        raise ValidationError(f"the webhook body is {len(body)} bytes; the limit is {MAX_WEBHOOK_BODY_BYTES}")
+    try:
+        value = json.loads(bytes(body).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValidationError(f"the webhook body must be a JSON object: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ValidationError("the webhook body must be a JSON object (the run inputs)")
 
 
 class Workflows:
@@ -534,6 +806,8 @@ class Workflows:
             raise WorkflowsError("Invalid workflow response", status_code=200)
         if path in ("validate", "simulate") and body is not None:
             _verify_digest(result, body["source"])
+        if path.endswith("/replay") and body is not None and "source" in body:
+            _verify_digest(result, body["source"])
         if path == "import/tines":
             if result.get("compatible") is False:
                 return {"compatible": False, "issues": result.get("issues", [])}
@@ -553,8 +827,13 @@ class Workflows:
             dict: ``schema``, ``inputs`` (input types), ``actions`` (each with
                 ``use``, ``kind`` ``control``/``read``/``write``,
                 ``description`` and ``fields``), ``limits`` (``steps``,
-                ``source_bytes``, ``inputs_bytes``) and ``example`` (a
-                workflow source as literal JSON text).
+                ``source_bytes``, ``inputs_bytes``), ``example`` (a
+                workflow source as literal JSON text) and, where the service
+                has them, ``connectors`` (each ``action``, ``description``,
+                ``fields``, ``write`` and ``host``) and ``capabilities``
+                (for example ``expressions``, ``revisions``, ``triggers``,
+                ``foreach``, ``subflow``, ``on_error``, ``http_options``,
+                ``connectors``).
 
         Raises:
             WorkflowsError: On any API failure.
@@ -680,19 +959,32 @@ class Workflows:
         Returns:
             dict: ``run_id``, ``workflow``, ``sha256``, ``state``, ``step``,
                 ``seq``, ``reason``, ``created``, ``due`` when set, a pending
-                approval's ``approval_id`` and ``next_action``, and ``events``.
+                approval's ``approval_id`` and ``next_action``, ``events``,
+                and where the service has it ``trace``: one entry per step
+                (``step``, ``use``, ``state`` and optional ``reason``,
+                ``duration_ms`` and ``fields``, the names of the output
+                fields). The trace carries no values.
 
         Raises:
             WorkflowsError: On any API failure.
         """
         return self._call("GET", f"runs/{_quote(_check_id('run_id', run_id), safe='')}")
 
-    def list_runs(self, state: str | None = None, cursor: str | None = None) -> dict[str, Any]:
+    def list_runs(
+        self,
+        state: str | None = None,
+        cursor: str | None = None,
+        *,
+        workflow: str | None = None,
+        step: str | None = None,
+    ) -> dict[str, Any]:
         """List runs, newest first, up to 50 per page. Needs ``workflow.run.get``.
 
         Args:
             state: Only runs in this state (``approval`` lists pending approvals).
             cursor: The ``cursor`` of the previous page.
+            workflow: Only runs of this workflow.
+            step: Only runs whose current step is this step id.
 
         Returns:
             dict: ``runs`` (each ``run_id``, ``state``, ``workflow``,
@@ -706,13 +998,21 @@ class Workflows:
             body["state"] = _check_short("state", state)
         if cursor:
             body["cursor"] = _check_short("cursor", cursor)
+        if workflow:
+            body["workflow"] = check_name(workflow)
+        if step:
+            body["step"] = _check_short("step", step)
         return self._call("POST", "runs/search", body)
 
-    def iter_runs(self, state: str | None = None) -> Iterator[dict[str, Any]]:
+    def iter_runs(
+        self, state: str | None = None, *, workflow: str | None = None, step: str | None = None,
+    ) -> Iterator[dict[str, Any]]:
         """Iterate over every run, following the cursor.
 
         Args:
             state: Only runs in this state.
+            workflow: Only runs of this workflow.
+            step: Only runs whose current step is this step id.
 
         Yields:
             dict: One run row per iteration.
@@ -723,7 +1023,7 @@ class Workflows:
         cursor: str | None = None
         seen: set[str] = set()
         while True:
-            page = self.list_runs(state=state, cursor=cursor)
+            page = self.list_runs(state=state, cursor=cursor, workflow=workflow, step=step)
             yield from page.get("runs") or []
             cursor = page.get("cursor") or None
             if not cursor:
@@ -731,6 +1031,37 @@ class Workflows:
             if cursor in seen:
                 raise WorkflowsError("the service repeated a page cursor", status_code=None)
             seen.add(cursor)
+
+    def replay_run(
+        self, run_id: str, *, mocks: dict[str, Any] | None = None, source: str | None = None,
+    ) -> dict[str, Any]:
+        """Replay a run offline. Needs ``workflow.run.get`` and ``workflow.set``.
+
+        A simulation of the run's stored inputs against the source it ran
+        with caller-supplied mocks. The response omits outputs. No
+        action is sent, no secret is resolved, nothing is stored and no run
+        starts.
+
+        Args:
+            run_id: The run to replay.
+            mocks: Step id -> mocked output, as for :meth:`simulate`.
+            source: The exact approved bytes for a run without a source snapshot.
+
+        Returns:
+            dict: A simulation (as :meth:`simulate` returns), with the
+                trace redacted.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape or size.
+            WorkflowsError: On any API failure, or if the answer's digest is
+                not that of ``source``.
+        """
+        body: dict[str, Any] = {}
+        if mocks is not None:
+            body["mocks"] = _check_mocks(mocks)
+        if source is not None:
+            body["source"] = _check_source(source)
+        return self._call("POST", f"runs/{_quote(_check_id('run_id', run_id), safe='')}/replay", body)
 
     def decide(self, run_id: str, step: str, approval_id: str, decision: str) -> dict[str, Any]:
         """Approve or deny a run's pending approval. Needs ``workflow.approve`` and ``workflow.run.get``.
@@ -830,7 +1161,9 @@ class Workflows:
 
         Returns:
             list: One entry per record: ``name``, ``sha256``, ``bytes``,
-                ``enabled``, ``etag``, ``last_author``, ``last_modified``.
+                ``revisions`` (the digests of the earlier sources kept,
+                newest first), ``enabled``, ``etag``, ``last_author``,
+                ``last_modified``.
 
         Raises:
             WorkflowsError: On any API failure.
@@ -842,6 +1175,9 @@ class Workflows:
             if isinstance(source, str):
                 entry["sha256"] = source_sha256(source)
                 entry["bytes"] = len(source_sha256_bytes(source))
+            revisions = (record.data or {}).get("revisions")
+            if isinstance(revisions, list):
+                entry["revisions"] = [source_sha256(r) for r in revisions if isinstance(r, str)]
             entry.update(self._meta(record))
             out.append(entry)
         return out
@@ -855,8 +1191,10 @@ class Workflows:
 
         Returns:
             dict: ``name``, ``source`` (the exact text), ``sha256`` (its
-                digest, computed here), ``enabled``, ``etag``,
-                ``last_author`` and ``last_modified``.
+                digest, computed here), ``revisions`` (the earlier sources
+                kept, newest first, each ``sha256``, ``bytes`` and the exact
+                ``source``), ``enabled``, ``etag``, ``last_author`` and
+                ``last_modified``.
 
         Raises:
             WorkflowsError: On any API failure.
@@ -865,10 +1203,54 @@ class Workflows:
         source = (record.data or {}).get("source")
         if not isinstance(source, str):
             raise WorkflowsError(f"workflow {name!r} has no source text", status_code=None)
-        return {"name": name, "source": source, "sha256": source_sha256(source), **self._meta(record)}
+        revisions = [
+            {"sha256": source_sha256(r), "bytes": len(source_sha256_bytes(r)), "source": r}
+            for r in source_revisions(record.data)
+        ]
+        return {
+            "name": name, "source": source, "sha256": source_sha256(source),
+            "revisions": revisions, **self._meta(record),
+        }
 
     @_source_errors
-    def save_workflow(self, name: str, source: str, *, etag: str | None = None) -> dict[str, Any]:
+    def get_revision(self, name: str, sha256: str) -> dict[str, Any]:
+        """Read one source a workflow record holds, by its digest. Needs ``workflow.get``.
+
+        Args:
+            name: The workflow name.
+            sha256: The digest of the source (the current one or an earlier one).
+
+        Returns:
+            dict: ``name``, ``sha256``, ``bytes``, ``source`` (the exact
+                text), ``current`` (True when it is the record's source) and
+                ``etag``.
+
+        Raises:
+            ValidationError: If the digest is malformed.
+            WorkflowsError: If the record holds no source with that digest,
+                or on any API failure.
+        """
+        _check_sha(sha256)
+        record = self.get_workflow(name)
+        texts = [(record["source"], True)] + [(r["source"], False) for r in record["revisions"]]
+        for text, current in texts:
+            if source_sha256(text) == sha256:
+                return {
+                    "name": name, "sha256": sha256, "bytes": len(source_sha256_bytes(text)),
+                    "source": text, "current": current, "etag": record["etag"],
+                }
+        raise WorkflowsError(f"workflow {name!r} holds no source with digest {sha256}", status_code=404)
+
+    @_source_errors
+    def save_workflow(
+        self,
+        name: str,
+        source: str,
+        *,
+        etag: str | None = None,
+        keep_revisions: bool = True,
+        approved_sha256: str | None = None,
+    ) -> dict[str, Any]:
         """Create a workflow source, or replace it at a known revision. Needs ``workflow.set``.
 
         The text is stored exactly as given (no reformatting), so its digest
@@ -876,27 +1258,145 @@ class Workflows:
         policy: a new or changed source runs only once a policy writer pins
         its digest. Existing runs keep the definition they compiled.
 
+        On a replace, the record's current source and its earlier sources are
+        kept in ``revisions`` (see :func:`plan_revisions`), so the approved
+        source keeps running until the new digest is pinned. When an earlier
+        source has to be dropped (more than :data:`MAX_REVISIONS`, or over
+        :data:`MAX_RECORD_SOURCE_BYTES`), the approved digest is read from
+        the policy (``workflow_policy.get``) or taken from
+        ``approved_sha256``, and that source is never dropped.
+
         Args:
             name: The workflow name (a slug).
             source: The exact source text.
             etag: The revision to replace (from :meth:`get_workflow`). Omit to
                 create: the write is refused if the record exists.
+            keep_revisions: False writes the source alone and drops every
+                earlier source; refused while the policy approves one of them,
+                since the workflow would stop starting.
+            approved_sha256: The digest the policy approves, when the caller
+                knows it and cannot read the policy.
 
         Returns:
-            dict: ``name``, ``sha256`` and ``bytes`` of what was written, and
-                ``created`` (True when no etag was given).
+            dict: ``name``, ``sha256`` and ``bytes`` of what was written,
+                ``created`` (True when no etag was given), ``revisions`` (the
+                digests kept, newest first) and ``dropped`` (the digests no
+                longer kept).
 
         Raises:
             ValidationError: If the name, source or etag is invalid.
             WorkflowsError: If the record exists (create), the etag is stale,
-                the Hive refuses the source, or on any API failure.
+                the approved source would be dropped, the Hive refuses the
+                source, or on any API failure.
         """
         check_name(name)
         _check_source(source)
         if etag is not None and not etag:
             raise ValidationError("etag must not be empty")
-        self._hive_write(WORKFLOW_HIVE, name, {"source": source}, etag if etag is not None else _CREATE_ONLY_ETAG)
-        return {"name": name, "sha256": source_sha256(source), "bytes": len(source_sha256_bytes(source)), "created": etag is None}
+        if approved_sha256 is not None:
+            _check_sha(approved_sha256)
+        if etag is None:
+            self._hive_write(WORKFLOW_HIVE, name, {"source": source}, _CREATE_ONLY_ETAG)
+            return {**_saved(name, source, []), "created": True, "dropped": []}
+        record = Hive(self._org, WORKFLOW_HIVE).get(name)
+        if etag != record.etag:
+            raise WorkflowsError(
+                f"the workflow {name!r} changed since revision {etag}; read it again", status_code=409,
+                suggestion="Read the record again and repeat with its etag.")
+        data = record.data or {}
+        current = data.get("source")
+        previous = ([current] if isinstance(current, str) and current else []) + source_revisions(data)
+        kept, dropped = self._plan(name, source, previous, keep_revisions, approved_sha256)
+        payload: dict[str, Any] = {"source": source}
+        if kept:
+            payload["revisions"] = kept
+        self._hive_write(WORKFLOW_HIVE, name, payload, etag)
+        return {**_saved(name, source, kept), "created": False, "dropped": dropped}
+
+    def _plan(self, name: str, source: str, previous: list[str], keep_revisions: bool,
+              approved_sha256: str | None) -> tuple[list[str], list[str]]:
+        """Plan the revisions to keep, reading the approved digest only when something would be dropped."""
+        if keep_revisions:
+            kept, dropped = plan_revisions(source, previous, approved_sha256=approved_sha256)
+            if not dropped or approved_sha256 is not None:
+                return kept, dropped
+        else:
+            new_sha = source_sha256(source)
+            dropped = [d for d in dict.fromkeys(source_sha256(p) for p in previous) if d != new_sha]
+            kept = []
+            if not dropped:
+                return kept, dropped
+        approved = approved_sha256 if approved_sha256 is not None else self._approved_sha256(name)
+        if keep_revisions:
+            return plan_revisions(source, previous, approved_sha256=approved)
+        if approved in dropped:
+            raise WorkflowsError(
+                f"saving without revisions would drop the approved source {approved}: the workflow "
+                "would stop starting", status_code=409,
+                suggestion="Keep revisions, or pin the new digest first.")
+        return kept, dropped
+
+    def _approved_sha256(self, name: str) -> str | None:
+        """Read the digest the policy approves (None when there is no policy)."""
+        try:
+            record = Hive(self._org, POLICY_HIVE).get(name)
+        except LimaCharlieError as exc:
+            if is_record_not_found(exc):
+                return None
+            if is_permission_denied(exc):
+                raise WorkflowsError(
+                    "saving would drop an earlier source, and the policy that says which source is "
+                    "approved cannot be read", status_code=403, exit_code=2,
+                    suggestion="Grant workflow_policy.get, or pass the approved digest "
+                               "(--approved-sha256 / approved_sha256).") from exc
+            raise
+        sha = (record.data or {}).get("sha256")
+        return sha if isinstance(sha, str) and sha else None
+
+    @_source_errors
+    def rollback_workflow(self, name: str, sha256: str, *, etag: str | None = None,
+                          approved_sha256: str | None = None) -> dict[str, Any]:
+        """Restore an earlier source as the workflow's draft. Needs ``workflow.get`` and ``workflow.set``.
+
+        The earlier source becomes the record's ``source`` byte for byte and
+        the current one moves into ``revisions``. The policy is not changed:
+        if the restored digest is not the approved one, a policy writer must
+        review it and pin it (:meth:`pin_policy`) before it runs.
+
+        Args:
+            name: The workflow name.
+            sha256: The digest of the earlier source to restore.
+            etag: The record revision the caller reviewed; refused if stale.
+            approved_sha256: As for :meth:`save_workflow`.
+
+        Returns:
+            dict: As :meth:`save_workflow`, plus ``previous_sha256`` (the
+                digest that was the source).
+
+        Raises:
+            ValidationError: If the digest or etag is malformed.
+            WorkflowsError: If the record holds no such source, the etag is
+                stale, or on any API failure.
+        """
+        _check_sha(sha256)
+        if etag is not None and not etag:
+            raise ValidationError("etag must not be empty")
+        record = self.get_workflow(name)
+        if etag is not None and etag != record["etag"]:
+            raise WorkflowsError(
+                f"the workflow {name!r} changed since revision {etag}; read it again", status_code=409,
+                suggestion="Read the record again and repeat with its etag.")
+        if record["sha256"] == sha256:
+            raise WorkflowsError(f"{sha256} is already the source of workflow {name!r}", status_code=409,
+                                 suggestion="Nothing to restore.")
+        restored = next((r["source"] for r in record["revisions"] if r["sha256"] == sha256), None)
+        if restored is None:
+            raise WorkflowsError(f"workflow {name!r} holds no source with digest {sha256}", status_code=404,
+                                 suggestion="List the kept digests with `workflow revisions`.")
+        # save_workflow re-reads the record and refuses the write if it moved past this etag.
+        out = self.save_workflow(name, restored, etag=record["etag"], approved_sha256=approved_sha256)
+        out["previous_sha256"] = record["sha256"]
+        return out
 
     @_source_errors
     def delete_workflow(self, name: str) -> dict[str, Any]:
@@ -980,6 +1480,10 @@ class Workflows:
             identity=policy.get("identity"),
             http_hosts=policy.get("http_hosts"),
             extensions=policy.get("extensions"),
+            connections=policy.get("connections"),
+            webhook_secret=policy.get("webhook_secret"),
+            allow_schedule=policy.get("allow_schedule", False),
+            allow_subflow=policy.get("allow_subflow", False),
         )
         if etag is not None and not etag:
             raise ValidationError("etag must not be empty")
@@ -1008,8 +1512,7 @@ class Workflows:
                 any API failure.
         """
         check_name(name)
-        if not isinstance(sha256, str) or not SHA256_RE.fullmatch(sha256):
-            raise ValidationError("sha256 must be 64 lowercase hex characters (the digest of the exact source)")
+        _check_sha(sha256)
         if etag is not None and not etag:
             raise ValidationError("etag must not be empty")
         record = Hive(self._org, POLICY_HIVE).get(name)
@@ -1042,3 +1545,112 @@ def _check_inputs_size(inputs: dict[str, Any]) -> None:
     size = len(_encode(inputs))
     if size > MAX_INPUTS_BYTES:
         raise ValidationError(f"inputs are {size} bytes; the limit is {MAX_INPUTS_BYTES}")
+
+
+def _check_sha(sha256: Any) -> str:
+    if not isinstance(sha256, str) or not SHA256_RE.fullmatch(sha256):
+        raise ValidationError("sha256 must be 64 lowercase hex characters (the digest of the exact source)")
+    return sha256
+
+
+def _saved(name: str, source: str, kept: list[str]) -> dict[str, Any]:
+    return {
+        "name": name,
+        "sha256": source_sha256(source),
+        "bytes": len(source_sha256_bytes(source)),
+        "revisions": [source_sha256(r) for r in kept],
+    }
+
+
+def send_webhook(
+    oid: str,
+    workflow: str,
+    body: bytes,
+    secret: str | bytes,
+    delivery_id: str,
+    *,
+    timestamp: int | None = None,
+    api_root: str | None = None,
+    timeout: float = 30,
+) -> dict[str, Any]:
+    """Send a signed webhook that starts a workflow run.
+
+    The request carries no LimaCharlie credential: the signature is the only
+    proof. It is sent once and never retried; repeat it with the same
+    ``delivery_id`` to learn the outcome of an uncertain delivery. The body
+    is never logged.
+
+    Args:
+        oid: The organization ID.
+        workflow: The workflow slug (its source must declare
+            ``triggers.webhook`` and its policy a ``webhook_secret``).
+        body: The exact request body: the run inputs as a JSON object.
+        secret: The webhook secret's raw content.
+        delivery_id: The sender's id for this delivery.
+        timestamp: Unix seconds (default: now).
+        api_root: The API root (default: the client's ``LC_API_URL``).
+        timeout: Seconds to wait for the answer.
+
+    Returns:
+        dict: The run receipt: ``run_id``, ``state`` and ``sha256``.
+
+    Raises:
+        ValidationError: If an argument has the wrong shape or size.
+        WorkflowsError: If the service refuses the webhook, or the outcome
+            is unknown.
+    """
+    from urllib.error import HTTPError
+    from urllib.parse import urlsplit
+    from urllib.request import Request, HTTPRedirectHandler, build_opener
+
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    from ..client import API_VERSION, ROOT_URL
+
+    headers = webhook_headers(secret, oid, workflow, delivery_id, body, timestamp=timestamp)
+    root = (api_root or ROOT_URL).rstrip("/")
+    url = f"{root}/{API_VERSION}/workflows/{_quote(oid, safe='')}/hooks/{_quote(workflow, safe='')}"
+    try:
+        target = urlsplit(root)
+        local = target.scheme == "http" and target.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (not target.hostname or target.username is not None or target.query or target.fragment
+                or "?" in root or "#" in root or (target.scheme != "https" and not local)):
+            raise ValueError
+    except ValueError:
+        raise ValidationError("the webhook is sent over https only")
+    request = Request(url, data=bytes(body), headers=headers, method="POST")
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=timeout) as answer:  # noqa: S310 - https enforced above
+            raw = answer.read(65537)
+    except HTTPError as exc:
+        try:
+            parsed = json.loads(exc.read(65537).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError, OSError):
+            parsed = None
+        error = parsed.get("error") if isinstance(parsed, dict) else None
+        code = error if isinstance(error, str) and error in ERROR_CODES else None
+        uncertain = exc.code == 408 or exc.code >= 500
+        raise WorkflowsError(
+            f"{code}: {_MEANINGS[code]}" if code else f"the webhook was refused (HTTP {exc.code})",
+            status_code=exc.code,
+            response_body={"error": code} if code else None,
+            suggestion=("The run may or may not have started. Send it again with the same delivery id."
+                        if uncertain else ""),
+        ) from exc
+    except (OSError, HTTPException) as exc:
+        raise WorkflowsError(
+            "The webhook outcome is unknown", status_code=None,
+            suggestion="Send it again with the same delivery id.") from exc
+    try:
+        result = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise WorkflowsError("The webhook outcome is unknown", status_code=200,
+                             suggestion="Send it again with the same delivery id.") from exc
+    run_id = result.get("run_id") if isinstance(result, dict) else None
+    if not isinstance(run_id, str) or not _ID_RE.fullmatch(run_id) or run_id in (".", "..") \
+            or not isinstance(result.get("state"), str) or not result["state"]:
+        raise WorkflowsError("The webhook outcome is unknown", status_code=200,
+                             suggestion="Send it again with the same delivery id.")
+    return result

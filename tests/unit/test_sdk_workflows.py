@@ -343,9 +343,11 @@ class TestSourceRecords:
         assert "usr_mtd" not in params
         assert kwargs["retry_gateway_timeout"] is False
         assert kwargs["redact_body"] is True
-        assert out == {"name": "inventory", "sha256": SOURCE_SHA, "bytes": len(SOURCE.encode()), "created": True}
+        assert out == {"name": "inventory", "sha256": SOURCE_SHA, "bytes": len(SOURCE.encode()), "created": True,
+                       "revisions": [], "dropped": []}
 
-    def test_save_with_etag_replaces_that_revision_and_keeps_metadata(self, wf, mock_org):
+    def test_save_with_etag_replaces_that_revision_and_keeps_metadata(self, wf, mock_org, hive):
+        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE}, etag="e1")
         wf.save_workflow("inventory", SOURCE, etag="e1")
         params = _call(mock_org)[2]["params"]
         assert params["etag"] == "e1"
@@ -554,3 +556,369 @@ def test_record_failures_are_uncertain_and_not_retried(wf, mock_org, call, err, 
     assert "etag" in info.value.suggestion
     assert "private" not in str(info.value)
     mock_org.client.request.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Revisions, rollback, replay, search filters, policy fields, webhooks
+# ---------------------------------------------------------------------------
+
+def _src(n, pad=0):
+    """A distinct source: CRLF and a final newline so any re-serialization shows."""
+    return '{\r\n"schema": 1, "inputs": {}, "steps": [{"id": "s%d", "use": "transform", "with": {"p": "%s"}}]}\n' % (n, "x" * pad)
+
+
+def _sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _written(mock_org):
+    return json.loads(_call(mock_org)[2]["params"]["data"])
+
+
+class TestRevisions:
+    def test_replace_keeps_the_previous_source_byte_for_byte(self, wf, mock_org, hive):
+        _, h = hive
+        old = _src(1)
+        h.get.return_value = HiveRecord(name="inventory", data={"source": old}, etag="e1")
+        out = wf.save_workflow("inventory", SOURCE, etag="e1")
+        data = _written(mock_org)
+        assert data == {"source": SOURCE, "revisions": [old]}
+        assert data["revisions"][0].encode("utf-8") == old.encode("utf-8")
+        assert _call(mock_org)[2]["params"]["etag"] == "e1"
+        assert out["revisions"] == [_sha(old)] and out["dropped"] == []
+        # Saving never reads or writes the policy while nothing is dropped.
+        assert [c.args[1] for c in hive[0].call_args_list] == ["workflow"]
+        assert all("workflow_policy" not in c.args[1] for c in mock_org.client.request.call_args_list)
+
+    def test_revisions_are_deduplicated_and_never_hold_the_new_source(self, wf, mock_org, hive):
+        _, h = hive
+        a, b = _src(1), _src(2)
+        h.get.return_value = HiveRecord(name="inventory", data={"source": a, "revisions": [SOURCE, b, a]}, etag="e1")
+        wf.save_workflow("inventory", SOURCE, etag="e1")
+        assert _written(mock_org)["revisions"] == [a, b]
+
+    def test_resaving_the_same_source_keeps_the_history(self, wf, mock_org, hive):
+        _, h = hive
+        a = _src(1)
+        h.get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": [a]}, etag="e1")
+        wf.save_workflow("inventory", SOURCE, etag="e1")
+        assert _written(mock_org) == {"source": SOURCE, "revisions": [a]}
+
+    def test_oldest_is_dropped_past_ten_and_the_approved_one_is_kept(self, wf, mock_org, hive):
+        cls, h = hive
+        history = [_src(i) for i in range(1, 12)]  # a full record, newest first; _src(11) is the oldest
+        approved = history[-1]
+        source_record = HiveRecord(name="inventory", data={"source": history[0], "revisions": history[1:]}, etag="e1")
+        policy_record = HiveRecord(name="inventory", data={"sha256": _sha(approved)}, etag="p1")
+        h.get.side_effect = lambda name: source_record if cls.call_args.args[1] == "workflow" else policy_record
+        out = wf.save_workflow("inventory", SOURCE, etag="e1")
+        kept = _written(mock_org)["revisions"]
+        assert len(kept) == wf_mod.MAX_REVISIONS
+        assert approved in kept
+        assert history[-2] not in kept  # the oldest unapproved one went
+        assert out["dropped"] == [_sha(history[-2])]
+        assert [c.args[1] for c in cls.call_args_list] == ["workflow", "workflow_policy"]
+
+    def test_bytes_over_512_kib_drop_the_oldest(self, wf, mock_org, hive):
+        cls, h = hive
+        big = [_src(i, pad=120 * 1024) for i in range(1, 5)]  # 4 x ~120 KiB
+        new = _src(9, pad=100 * 1024)
+        source_record = HiveRecord(name="inventory", data={"source": big[0], "revisions": big[1:]}, etag="e1")
+        h.get.side_effect = lambda name: source_record if cls.call_args.args[1] == "workflow" else HiveRecord(
+            name=name, data={"sha256": _sha(big[0])}, etag="p")
+        wf.save_workflow("inventory", new, etag="e1")
+        data = _written(mock_org)
+        total = sum(len(t.encode("utf-8")) for t in [data["source"]] + data["revisions"])
+        assert total <= wf_mod.MAX_RECORD_SOURCE_BYTES
+        assert data["revisions"] == big[:3]
+
+    def test_dropping_needs_the_approved_digest(self, wf, mock_org, hive):
+        cls, h = hive
+        history = [_src(i) for i in range(1, 12)]
+        source_record = HiveRecord(name="inventory", data={"source": history[0], "revisions": history[1:]}, etag="e1")
+
+        def get(name):
+            if cls.call_args.args[1] == "workflow":
+                return source_record
+            raise error_from_status_code(403, "UNAUTHORIZED")
+        h.get.side_effect = get
+        with pytest.raises(WorkflowsError, match="cannot be read") as exc:
+            wf.save_workflow("inventory", SOURCE, etag="e1")
+        assert "approved" in exc.value.suggestion
+        mock_org.client.request.assert_not_called()
+        # Given explicitly, no policy read is needed.
+        cls.reset_mock()
+        h.get.side_effect = lambda name: source_record
+        wf.save_workflow("inventory", SOURCE, etag="e1", approved_sha256=_sha(history[-1]))
+        assert history[-1] in _written(mock_org)["revisions"]
+        assert [c.args[1] for c in cls.call_args_list] == ["workflow"]
+
+    def test_no_policy_means_nothing_is_approved(self, wf, mock_org, hive):
+        cls, h = hive
+        history = [_src(i) for i in range(1, 12)]
+        source_record = HiveRecord(name="inventory", data={"source": history[0], "revisions": history[1:]}, etag="e1")
+
+        def get(name):
+            if cls.call_args.args[1] == "workflow":
+                return source_record
+            raise error_from_status_code(400, {"error": "lc_error_code:RECORD_NOT_FOUND - no such record"})
+        h.get.side_effect = get
+        out = wf.save_workflow("inventory", SOURCE, etag="e1")
+        assert out["dropped"] == [_sha(history[-1])]
+
+    def test_no_revisions_refuses_to_drop_the_approved_source(self, wf, mock_org, hive):
+        cls, h = hive
+        old = _src(1)
+        source_record = HiveRecord(name="inventory", data={"source": old}, etag="e1")
+        h.get.side_effect = lambda name: source_record if cls.call_args.args[1] == "workflow" else HiveRecord(
+            name=name, data={"sha256": _sha(old)}, etag="p")
+        with pytest.raises(WorkflowsError, match="stop starting"):
+            wf.save_workflow("inventory", SOURCE, etag="e1", keep_revisions=False)
+        mock_org.client.request.assert_not_called()
+
+    def test_no_revisions_writes_the_source_alone(self, wf, mock_org, hive):
+        cls, h = hive
+        old = _src(1)
+        source_record = HiveRecord(name="inventory", data={"source": old, "revisions": [_src(2)]}, etag="e1")
+        h.get.side_effect = lambda name: source_record if cls.call_args.args[1] == "workflow" else HiveRecord(
+            name=name, data={"sha256": SOURCE_SHA}, etag="p")
+        out = wf.save_workflow("inventory", SOURCE, etag="e1", keep_revisions=False)
+        assert _written(mock_org) == {"source": SOURCE}
+        assert out["dropped"] == [_sha(old), _sha(_src(2))]
+
+    def test_stale_etag_is_refused_before_writing(self, wf, mock_org, hive):
+        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": _src(1)}, etag="e2")
+        with pytest.raises(WorkflowsError, match="changed since revision e1"):
+            wf.save_workflow("inventory", SOURCE, etag="e1")
+        mock_org.client.request.assert_not_called()
+
+    def test_malformed_revisions_are_refused(self, wf, mock_org, hive):
+        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": "x"}, etag="e1")
+        with pytest.raises(WorkflowsError, match="not a list"):
+            wf.get_workflow("inventory")
+
+    def test_get_returns_every_kept_source_exactly(self, wf, hive):
+        old = _src(1)
+        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": [old]}, etag="e1")
+        out = wf.get_workflow("inventory")
+        assert out["revisions"] == [{"sha256": _sha(old), "bytes": len(old.encode()), "source": old}]
+
+    def test_get_revision_by_digest(self, wf, hive):
+        old = _src(1)
+        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": [old]}, etag="e1")
+        assert wf.get_revision("inventory", _sha(old))["source"] == old
+        assert wf.get_revision("inventory", SOURCE_SHA)["current"] is True
+        with pytest.raises(WorkflowsError, match="no source with digest"):
+            wf.get_revision("inventory", "0" * 64)
+
+    def test_list_reports_revision_digests(self, wf, hive):
+        old = _src(1)
+        hive[1].list.return_value = {"a": HiveRecord(name="a", data={"source": SOURCE, "revisions": [old]}, etag="e")}
+        assert wf.list_workflows()[0]["revisions"] == [_sha(old)]
+
+
+class TestRollback:
+    def test_restores_the_earlier_source_as_the_draft(self, wf, mock_org, hive):
+        old = _src(1)
+        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": [old]}, etag="e1")
+        out = wf.rollback_workflow("inventory", _sha(old))
+        data = _written(mock_org)
+        assert data == {"source": old, "revisions": [SOURCE]}
+        assert data["source"].encode("utf-8") == old.encode("utf-8")
+        assert out["sha256"] == _sha(old) and out["previous_sha256"] == SOURCE_SHA
+        # The policy is never written.
+        assert all("workflow_policy" not in c.args[1] for c in mock_org.client.request.call_args_list)
+
+    def test_refuses_an_unknown_digest_or_the_current_one(self, wf, mock_org, hive):
+        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE}, etag="e1")
+        with pytest.raises(WorkflowsError, match="no source with digest"):
+            wf.rollback_workflow("inventory", "0" * 64)
+        with pytest.raises(WorkflowsError, match="already the source"):
+            wf.rollback_workflow("inventory", SOURCE_SHA)
+        mock_org.client.request.assert_not_called()
+
+    def test_refuses_a_stale_reviewed_etag(self, wf, mock_org, hive):
+        old = _src(1)
+        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": [old]}, etag="e2")
+        with pytest.raises(WorkflowsError, match="changed since revision e1"):
+            wf.rollback_workflow("inventory", _sha(old), etag="e1")
+        mock_org.client.request.assert_not_called()
+
+
+class TestReplayAndSearch:
+    def test_replay_is_a_read_with_only_given_fields(self, wf, mock_org):
+        mock_org.client.request.return_value = {"state": "completed", "steps": []}
+        wf.replay_run(RUN_ID)
+        verb, path, kwargs = _call(mock_org)
+        assert (verb, path) == ("POST", f"workflows/{OID}/runs/{RUN_ID}/replay")
+        assert _body(kwargs) == {}
+        assert kwargs["redact_body"] is True
+        assert "retry_gateway_timeout" not in kwargs
+
+    def test_replay_with_a_source_checks_its_digest(self, wf, mock_org):
+        mock_org.client.request.return_value = {"state": "completed", "sha256": SOURCE_SHA}
+        mocks = {"lookup": {"hostname": "h"}}
+        wf.replay_run(RUN_ID, mocks=mocks, source=SOURCE)
+        assert _body(_call(mock_org)[2]) == {"mocks": mocks, "source": SOURCE}
+        mock_org.client.request.return_value = {"state": "completed", "sha256": "0" * 64}
+        with pytest.raises(WorkflowsError, match="digest"):
+            wf.replay_run(RUN_ID, source=SOURCE)
+
+    def test_replay_checks_the_run_id(self, wf, mock_org):
+        with pytest.raises(ValidationError):
+            wf.replay_run("../x")
+        mock_org.client.request.assert_not_called()
+
+    def test_search_filters(self, wf, mock_org):
+        mock_org.client.request.return_value = {"runs": [], "cursor": ""}
+        wf.list_runs(workflow="inventory", step="review")
+        assert _body(_call(mock_org)[2]) == {"workflow": "inventory", "step": "review"}
+        with pytest.raises(ValidationError):
+            wf.list_runs(workflow="Not A Slug")
+
+    def test_iter_runs_keeps_the_filters_on_every_page(self, wf, mock_org):
+        mock_org.client.request.side_effect = [{"runs": [{"run_id": "1"}], "cursor": "c"}, {"runs": [], "cursor": ""}]
+        assert list(wf.iter_runs(workflow="inventory")) == [{"run_id": "1"}]
+        assert _body(mock_org.client.request.call_args_list[1].kwargs) == {"cursor": "c", "workflow": "inventory"}
+
+
+HOSTS = ["inventory.example.org", "auth.example.org"]
+
+
+class TestPolicyFields:
+    def test_full_policy(self):
+        connections = {
+            "inv": {"host": "inventory.example.org", "secret": "hive://secret/inv", "kind": "bearer"},
+            "key": {"host": "inventory.example.org", "secret": "hive://secret/k", "kind": "api_key", "header": "X-Api-Key"},
+            "crm": {"host": "inventory.example.org", "secret": "hive://secret/crm", "kind": "oauth2",
+                    "token_url": "https://auth.example.org/oauth/token"},
+        }
+        p = build_policy(SOURCE_SHA, http_hosts=HOSTS, connections=connections,
+                         webhook_secret="hive://secret/hook", allow_schedule=True, allow_subflow=True)
+        assert p["connections"] == connections
+        assert p["webhook_secret"] == "hive://secret/hook"
+        assert p["allow_schedule"] is True and p["allow_subflow"] is True
+
+    def test_absent_is_denied(self):
+        assert build_policy(SOURCE_SHA, connections={}) == {"sha256": SOURCE_SHA}
+
+    @pytest.mark.parametrize("conn", [
+        {"host": "other.example.org", "secret": "hive://secret/a", "kind": "bearer"},
+        {"host": "inventory.example.org", "secret": "secret/a", "kind": "bearer"},
+        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "digest"},
+        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "api_key"},
+        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "bearer", "header": "X"},
+        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "oauth2"},
+        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "oauth2", "token_url": "http://auth.example.org/t"},
+        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "oauth2", "token_url": "https://evil.example.net/t"},
+        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "oauth2", "token_url": "https://auth.example.org:8443/t"},
+        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "bearer", "token_url": "https://auth.example.org/t"},
+        {"host": "https://inventory.example.org", "secret": "hive://secret/a", "kind": "bearer"},
+        {"host": "10.0.0.1", "secret": "hive://secret/a", "kind": "bearer"},
+        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "bearer", "token": "raw"},
+    ])
+    def test_bad_connections_are_refused(self, conn):
+        with pytest.raises(ValidationError):
+            build_policy(SOURCE_SHA, http_hosts=HOSTS + ["10.0.0.1"], connections={"c": conn})
+
+    def test_bad_connection_name_and_count(self):
+        ok = {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "bearer"}
+        with pytest.raises(ValidationError):
+            build_policy(SOURCE_SHA, http_hosts=HOSTS, connections={"Bad Name": ok})
+        many = {f"c{i}": ok for i in range(wf_mod.MAX_CONNECTIONS + 1)}
+        with pytest.raises(ValidationError, match="limit"):
+            build_policy(SOURCE_SHA, http_hosts=HOSTS, connections=many)
+
+    @pytest.mark.parametrize("kwargs", [
+        {"webhook_secret": "hive://secret/a/b"}, {"allow_schedule": "yes"}, {"allow_subflow": 1},
+    ])
+    def test_bad_flags_are_refused(self, kwargs):
+        with pytest.raises(ValidationError):
+            build_policy(SOURCE_SHA, **kwargs)
+
+    def test_set_policy_carries_the_new_fields(self, wf, mock_org):
+        policy = {"sha256": SOURCE_SHA, "http_hosts": HOSTS, "webhook_secret": "hive://secret/hook",
+                  "allow_schedule": True, "allow_subflow": True,
+                  "connections": {"inv": {"host": "inventory.example.org", "secret": "hive://secret/i", "kind": "basic"}}}
+        wf.set_policy("inventory", policy)
+        assert _written(mock_org) == policy
+
+    def test_pin_keeps_the_new_fields(self, wf, mock_org, hive):
+        current = {"sha256": "0" * 64, "http_hosts": HOSTS, "webhook_secret": "hive://secret/hook",
+                   "allow_schedule": True,
+                   "connections": {"inv": {"host": "inventory.example.org", "secret": "hive://secret/i", "kind": "bearer"}}}
+        hive[1].get.return_value = HiveRecord(name="inventory", data=dict(current), etag="e7")
+        wf.pin_policy("inventory", SOURCE_SHA)
+        assert _written(mock_org) == {**current, "sha256": SOURCE_SHA}
+
+
+class TestWebhook:
+    BODY = b'{"sid": "abc",\r\n "n": 1}'
+
+    @pytest.mark.parametrize("root", ["http://localhost.example.org", "http://127.0.0.1@host",
+                                     "https://me@host", "https://host?x=1", "https://host#frag"])
+    def test_webhook_origin(self, root):
+        with pytest.raises(ValidationError):
+            wf_mod.send_webhook(OID, "inventory", b"{}", "k", "_d", api_root=root)
+
+    def test_signature_covers_every_part(self):
+        import hmac as hmac_mod
+        sig = wf_mod.webhook_signature("k3y", 1700000000, OID, "inventory", "d-1", self.BODY)
+        expected = hmac_mod.new(b"k3y", f"1700000000.{OID}.inventory.d-1.".encode() + self.BODY,
+                                hashlib.sha256).hexdigest()
+        assert sig == expected and len(sig) == 64 and sig == sig.lower()
+        assert wf_mod.webhook_signature("k3y", 1700000000, OID, "inventory", "d-2", self.BODY) != sig
+
+    def test_headers(self):
+        h = wf_mod.webhook_headers("k3y", OID, "inventory", "d-1", self.BODY, timestamp=1700000000)
+        assert h["X-Workflow-Timestamp"] == "1700000000"
+        assert h["X-Workflow-Id"] == "d-1"
+        assert h["X-Workflow-Signature"] == wf_mod.webhook_signature("k3y", 1700000000, OID, "inventory", "d-1", self.BODY)
+        assert "k3y" not in json.dumps(h)
+
+    @pytest.mark.parametrize("body", [b"[1]", b"not json", b"\xff", b'{"a": "' + b"x" * (64 * 1024) + b'"}'])
+    def test_body_must_be_a_small_json_object(self, body):
+        with pytest.raises(ValidationError):
+            wf_mod.webhook_headers("k", OID, "inventory", "d", body)
+
+    @pytest.mark.parametrize("delivery_id", ["", "a b", "x" * 129, "é", "a.b", "a:b"])
+    def test_delivery_id_shape(self, delivery_id):
+        with pytest.raises(ValidationError):
+            wf_mod.webhook_headers("k", OID, "inventory", delivery_id, b"{}")
+
+    def test_send_posts_the_exact_body_without_a_credential(self):
+        answer = MagicMock()
+        answer.read.return_value = json.dumps({"run_id": RUN_ID, "state": "ready", "sha256": SOURCE_SHA}).encode()
+        answer.__enter__.return_value = answer
+        with patch("urllib.request.OpenerDirector.open", return_value=answer) as send:
+            out = wf_mod.send_webhook(OID, "inventory", self.BODY, "k3y", "d-1", timestamp=1700000000,
+                                      api_root="https://api.example.org")
+        request = send.call_args.args[0]
+        assert request.full_url == f"https://api.example.org/v1/workflows/{OID}/hooks/inventory"
+        assert request.data == self.BODY
+        assert request.get_method() == "POST"
+        assert "Authorization" not in request.headers
+        assert request.headers["X-workflow-signature"] == wf_mod.webhook_signature(
+            "k3y", 1700000000, OID, "inventory", "d-1", self.BODY)
+        assert out["run_id"] == RUN_ID
+
+    def test_send_refuses_plain_http(self):
+        with pytest.raises(ValidationError, match="https"):
+            wf_mod.send_webhook(OID, "inventory", b"{}", "k", "d", api_root="http://api.example.org")
+
+    def test_send_is_once_and_a_lost_answer_is_uncertain(self):
+        with patch("urllib.request.OpenerDirector.open", side_effect=OSError("reset")) as send:
+            with pytest.raises(WorkflowsError, match="outcome is unknown") as exc:
+                wf_mod.send_webhook(OID, "inventory", b"{}", "k", "d", api_root="https://api.example.org")
+        assert send.call_count == 1
+        assert "same delivery id" in exc.value.suggestion
+
+    def test_send_relays_a_refusal_code_only(self):
+        from urllib.error import HTTPError
+        import io
+        err = HTTPError("u", 403, "Forbidden", {}, io.BytesIO(b'{"error": "forbidden", "message": "echo k3y"}'))
+        with patch("urllib.request.OpenerDirector.open", side_effect=err):
+            with pytest.raises(WorkflowsError) as exc:
+                wf_mod.send_webhook(OID, "inventory", b"{}", "k3y", "d", api_root="https://api.example.org")
+        assert exc.value.error_code == "forbidden"
+        assert "k3y" not in str(exc.value) and "k3y" not in json.dumps(exc.value.to_dict())

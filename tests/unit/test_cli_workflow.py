@@ -79,7 +79,7 @@ class TestExactBytes:
         args, kwargs = sdk.save_workflow.call_args
         assert args[0] == "inventory"
         assert args[1].encode("utf-8") == RAW
-        assert kwargs == {"etag": "e1"}
+        assert kwargs == {"etag": "e1", "keep_revisions": True, "approved_sha256": None}
         sdk.set_policy.assert_not_called()
         sdk.pin_policy.assert_not_called()
 
@@ -265,7 +265,7 @@ class TestRuns:
         sdk.iter_runs.return_value = iter([{"run_id": "1"}, {"run_id": "2"}])
         result = run(["workflow", "run", "list", "--all", "--state", "approval"])
         assert result.exit_code == 0, result.stderr
-        sdk.iter_runs.assert_called_once_with(state="approval")
+        sdk.iter_runs.assert_called_once_with(state="approval", workflow=None, step=None)
         assert json.loads(result.stdout) == [{"run_id": "1"}, {"run_id": "2"}]
 
     def test_list_all_refuses_a_cursor(self, sdk):
@@ -306,3 +306,142 @@ def test_validation_issue_reaches_stderr(sdk, src, fmt):
         assert json.loads(result.stderr)["issues"] == [issue]
     else:
         assert "steps[0].use" in result.stderr and "Unknown step" in result.stderr
+
+
+OLD = '{"schema": 1, "inputs": {}, "steps": [{"id": "a", "use": "transform", "with": {}}]}\r\n'
+OLD_SHA = hashlib.sha256(OLD.encode("utf-8")).hexdigest()
+
+
+class TestRevisions:
+    def test_help_lists_the_new_commands(self):
+        out = CliRunner().invoke(cli, ["workflow", "--help"]).output
+        for name in ("revisions", "rollback", "webhook"):
+            assert name in out
+        assert "replay" in CliRunner().invoke(cli, ["workflow", "run", "--help"]).output
+
+    def test_save_flags(self, sdk, src):
+        sdk.save_workflow.return_value = {}
+        result = run(["workflow", "save", "inventory", "--file", src, "--etag", "e1", "--no-revisions",
+                      "--approved-sha256", SHA])
+        assert result.exit_code == 0, result.stderr
+        assert sdk.save_workflow.call_args.kwargs == {"etag": "e1", "keep_revisions": False, "approved_sha256": SHA}
+
+    def test_no_revisions_needs_a_replace(self, sdk, src):
+        assert run(["workflow", "save", "inventory", "--file", src, "--no-revisions"]).exit_code == 4
+        sdk.save_workflow.assert_not_called()
+
+    def test_revisions_lists_digests_without_sources(self, sdk):
+        sdk.get_workflow.return_value = {
+            "name": "inventory", "source": SOURCE, "sha256": SHA, "etag": "e1",
+            "revisions": [{"sha256": OLD_SHA, "bytes": len(OLD), "source": OLD}],
+        }
+        result = run(["workflow", "revisions", "inventory"])
+        assert result.exit_code == 0, result.stderr
+        assert json.loads(result.stdout) == [
+            {"sha256": SHA, "bytes": len(RAW), "current": True},
+            {"sha256": OLD_SHA, "bytes": len(OLD), "current": False},
+        ]
+
+    def test_get_revision_writes_its_exact_bytes(self, sdk, tmp_path):
+        sdk.get_revision.return_value = {"name": "inventory", "sha256": OLD_SHA, "source": OLD, "current": False}
+        out = tmp_path / "old.json"
+        result = run(["workflow", "get", "inventory", "--revision", OLD_SHA, "--source-out", str(out)])
+        assert result.exit_code == 0, result.stderr
+        assert out.read_bytes() == OLD.encode("utf-8")
+        sdk.get_revision.assert_called_once_with("inventory", OLD_SHA)
+        sdk.get_workflow.assert_not_called()
+
+    def test_rollback(self, sdk):
+        sdk.rollback_workflow.return_value = {"sha256": OLD_SHA, "previous_sha256": SHA}
+        result = run(["workflow", "rollback", "inventory", "--sha256", OLD_SHA, "--etag", "e1"])
+        assert result.exit_code == 0, result.stderr
+        sdk.rollback_workflow.assert_called_once_with("inventory", OLD_SHA, etag="e1", approved_sha256=None)
+        sdk.pin_policy.assert_not_called()
+        sdk.set_policy.assert_not_called()
+
+
+class TestPolicyFields:
+    def test_set_with_connections_and_triggers(self, sdk, tmp_path):
+        sdk.set_policy.return_value = {}
+        conns = {"inv": {"host": "inventory.example.org", "secret": "hive://secret/i", "kind": "api_key",
+                         "header": "X-Api-Key"}}
+        f = tmp_path / "c.json"
+        f.write_text(json.dumps(conns))
+        result = run(["workflow", "policy", "set", "inventory", "--sha256", SHA,
+                      "--http-host", "inventory.example.org", "--connections-file", str(f),
+                      "--webhook-secret", "hive://secret/hook", "--allow-schedule", "--allow-subflow"])
+        assert result.exit_code == 0, result.stderr
+        assert sdk.set_policy.call_args.args[1] == {
+            "sha256": SHA, "http_hosts": ["inventory.example.org"], "connections": conns,
+            "webhook_secret": "hive://secret/hook", "allow_schedule": True, "allow_subflow": True,
+        }
+
+    def test_connection_host_must_be_an_http_host(self, sdk):
+        conns = json.dumps({"inv": {"host": "inventory.example.org", "secret": "hive://secret/i", "kind": "bearer"}})
+        result = run(["workflow", "policy", "set", "inventory", "--sha256", SHA, "--connections-json", conns])
+        assert result.exit_code == 4
+        assert "http_hosts" in result.stderr
+        sdk.set_policy.assert_not_called()
+
+
+class TestReplayAndSearch:
+    def test_list_filters(self, sdk):
+        sdk.list_runs.return_value = {"runs": [], "cursor": ""}
+        result = run(["workflow", "run", "list", "--workflow", "inventory", "--step", "review"])
+        assert result.exit_code == 0, result.stderr
+        sdk.list_runs.assert_called_once_with(state=None, cursor=None, workflow="inventory", step="review")
+
+    def test_replay_with_a_fixed_source(self, sdk, src):
+        sdk.replay_run.return_value = {"state": "completed", "sha256": SHA}
+        result = run(["workflow", "run", "replay", RUN_ID, "--file", src, "--mocks-json", '{"a": {"x": 1}}'])
+        assert result.exit_code == 0, result.stderr
+        args, kwargs = sdk.replay_run.call_args
+        assert args == (RUN_ID,)
+        assert kwargs["source"].encode("utf-8") == RAW
+        assert kwargs["mocks"] == {"a": {"x": 1}}
+
+    def test_replay_invalid_exits_4(self, sdk):
+        sdk.replay_run.return_value = {"state": "invalid", "issues": []}
+        assert run(["workflow", "run", "replay", RUN_ID]).exit_code == 4
+        assert sdk.replay_run.call_args.kwargs == {"mocks": None, "source": None}
+
+
+class TestWebhook:
+    @pytest.fixture
+    def files(self, tmp_path):
+        body = tmp_path / "body.json"
+        body.write_bytes(b'{"sid": "x"}\n')
+        secret = tmp_path / "secret"
+        secret.write_bytes(b"s3cr3t-value")
+        return str(body), str(secret)
+
+    def test_sign_is_local_and_never_prints_the_secret_or_body(self, files):
+        from limacharlie.sdk.workflows import webhook_signature
+        body, secret = files
+        with patch("limacharlie.commands.workflow.Client") as client, \
+                patch("limacharlie.commands.workflow.send_webhook") as send:
+            result = run(["--oid", "org-1", "workflow", "webhook", "sign", "inventory", "--body-file", body,
+                          "--secret-file", secret, "--id", "d-1", "--timestamp", "1700000000"])
+        assert result.exit_code == 0, result.stderr
+        client.assert_not_called()
+        send.assert_not_called()
+        out = json.loads(result.stdout)
+        assert out["path"] == "/v1/workflows/org-1/hooks/inventory"
+        assert out["headers"]["X-Workflow-Signature"] == webhook_signature(
+            b"s3cr3t-value", 1700000000, "org-1", "inventory", "d-1", b'{"sid": "x"}\n')
+        assert "s3cr3t" not in result.stdout + result.stderr
+        assert '"sid"' not in result.stdout
+
+    def test_send_passes_the_exact_bytes(self, files):
+        body, secret = files
+        with patch("limacharlie.commands.workflow.send_webhook") as send:
+            send.return_value = {"run_id": RUN_ID, "state": "ready"}
+            result = run(["--oid", "org-1", "workflow", "webhook", "send", "inventory", "--body-file", body,
+                          "--secret-file", secret, "--id", "d-1"])
+        assert result.exit_code == 0, result.stderr
+        send.assert_called_once_with("org-1", "inventory", b'{"sid": "x"}\n', b"s3cr3t-value", "d-1", timestamp=None)
+
+    def test_one_stdin_only(self):
+        result = run(["--oid", "org-1", "workflow", "webhook", "sign", "inventory", "--body-file", "-",
+                      "--secret-file", "-", "--id", "d"], input=b"{}")
+        assert result.exit_code == 4

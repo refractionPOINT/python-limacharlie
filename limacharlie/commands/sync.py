@@ -291,7 +291,7 @@ Hive flags (for syncing hive-based resources):
   --investigation-plan   Investigation Engine templates
 
 Experimental hives, synced only when named (never by --all or --all-available):
-  --hive-workflow        Workflow sources (each source is kept byte for byte)
+  --hive-workflow        Workflow sources (each source and kept revision byte for byte)
   --hive-workflow-policy  Workflow policies (each pins its source's SHA-256)
 
 Examples:
@@ -445,6 +445,8 @@ sources and --hive-workflow-policy for the policies, which need separate
 permissions (workflow.set; workflow_policy.set). Push the policies only from a
 file whose sources you reviewed: a policy pins the SHA-256 of its source's exact
 text and grants what that workflow may do. Sources are applied before policies.
+A source record's `revisions` (earlier exact sources) are pulled and pushed
+unchanged: keep them, since the approved source may be one of them.
 
 Use --hive-acl to sync ACL scope membership. Writing scope membership or
 adding/removing acl: tags requires acl.set on the syncing identity, in

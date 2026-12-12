@@ -136,3 +136,57 @@ def test_sync_debug_redacts_both_directions(hive, curl):
     assert "[redacted]" in log
     assert "private-" not in log
     assert "gzdata=" not in log
+
+
+def _hives_with_history(source, revisions):
+    """A record keeping earlier sources, and a policy with every optional grant."""
+    hives = _hives(source)
+    hives["workflow"]["inventory"]["data"]["revisions"] = list(revisions)
+    hives["workflow_policy"]["inventory"]["data"].update({
+        "http_hosts": ["inventory.example.org", "auth.example.org"],
+        "connections": {
+            "inv": {"host": "inventory.example.org", "secret": "hive://secret/inv", "kind": "api_key",
+                    "header": "X-Api-Key"},
+            "crm": {"host": "inventory.example.org", "secret": "hive://secret/crm", "kind": "oauth2",
+                    "token_url": "https://auth.example.org/oauth/token"},
+        },
+        "webhook_secret": "hive://secret/hook",
+        "allow_schedule": True,
+        "allow_subflow": True,
+    })
+    return hives
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_pull_push_keeps_revisions_and_policy_grants(tmp_path, sync_transport, source):  # noqa: F811
+    revisions = [s for s in SOURCES if s != source]
+    expected = {"version": 3, "hives": _hives_with_history(source, revisions)}
+
+    def transport(*args, **kwargs):
+        action, payload = decode_request(*args, **kwargs)
+        if action == "fetch":
+            return {"data": {"org": copy.deepcopy(expected)}}
+        pushed = yaml.safe_load(payload["config"])
+        assert pushed == expected
+        kept = pushed["hives"]["workflow"]["inventory"]["data"]["revisions"]
+        assert [r.encode("utf-8") for r in kept] == [r.encode("utf-8") for r in revisions]
+        return {"data": {"ops": []}}
+
+    sync_transport.side_effect = transport
+    destination = tmp_path / "workflows.yaml"
+    for action in ("pull", "push"):
+        result = CliRunner().invoke(cli, ["sync", action, "--config-file", str(destination),
+                                          "--hive-workflow", "--hive-workflow-policy"])
+        assert result.exit_code == 0, result.output
+    stored = _load_config_text(destination.read_text())
+    data = stored["hives"]["workflow"]["inventory"]["data"]
+    assert data["source"].encode("utf-8") == source.encode("utf-8")
+    assert [r.encode("utf-8") for r in data["revisions"]] == [r.encode("utf-8") for r in revisions]
+    assert stored["hives"]["workflow_policy"] == expected["hives"]["workflow_policy"]
+
+
+def test_push_document_quotes_every_revision():
+    doc = _dump_push_config({"version": 3, "hives": _hives_with_history(SOURCES[0], SOURCES[1:])})
+    assert yaml.safe_load(doc)["hives"]["workflow"]["inventory"]["data"]["revisions"] == SOURCES[1:]
+    plain = {e.value for e in yaml.parse(doc) if isinstance(e, yaml.ScalarEvent) and e.style is None}
+    assert plain <= {"3", "true"}
