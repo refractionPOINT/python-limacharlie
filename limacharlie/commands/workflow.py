@@ -22,6 +22,7 @@ import click
 
 from ..cli import pass_context
 from ..client import Client
+from ..config import resolve_credentials
 from ..discovery import register_explain
 from ..errors import LimaCharlieError, ValidationError
 from ..output import detect_output_format, format_output
@@ -31,7 +32,9 @@ from ..sdk.workflows import (
     WorkflowsError,
     build_policy,
     decode_source,
+    send_webhook,
     source_sha256,
+    webhook_headers,
 )
 from ._output_helpers import command_output
 
@@ -53,15 +56,20 @@ commands answer "not enabled" elsewhere).
 A workflow is two records under the same slug (^[a-z][a-z0-9_-]{0,63}$):
 
   - the source, hive `workflow`: the definition as JSON text, stored byte for
-    byte (workflow save / get / list / delete);
+    byte, with up to 10 earlier exact sources kept as `revisions` (workflow
+    save / get / list / revisions / rollback / delete);
   - the policy, hive `workflow_policy`: the SHA-256 of the exact source it
     approves and what the workflow may do (allow_manual, dr_rules, identity,
-    http_hosts, extensions). Everything absent is denied.
+    http_hosts, extensions, connections, webhook_secret, allow_schedule,
+    allow_subflow). Everything absent is denied.
 
 The two have separate permissions on purpose. Saving a source never touches the
 policy, and a changed source does not run until a policy writer pins its new
-digest. The digest covers the file's exact bytes, final newline included:
-reformatting the JSON changes it (`workflow digest` computes it locally).
+digest. Until then the approved source keeps running from `revisions`: the
+runtime always runs exactly the source whose digest the policy pins. The digest
+covers the file's exact bytes, final newline included: reformatting the JSON
+changes it (`workflow digest` computes it locally). Credentials never go in a
+source: HTTP and connector steps name a policy `connection`.
 
 Authoring loop (steps 1-4 store and run nothing; they need workflow.set):
 
@@ -74,13 +82,22 @@ Authoring loop (steps 1-4 store and run nothing; they need workflow.set):
      (or, for a new revision: workflow policy pin my-flow --source-file wf.json)
   7. limacharlie workflow run start my-flow --idempotency-key <your key> --inputs-json '{...}'
 
+To go back to an earlier source: `workflow revisions my-flow`, then
+`workflow rollback my-flow --sha256 <digest>` (it becomes the draft; a policy
+writer pins it unless it is already the approved digest). `workflow run replay
+<run_id>` re-simulates a run offline, optionally with a fixed source. A source
+may declare `triggers` (webhook, schedule): a webhook also needs the policy's
+webhook_secret, a schedule the policy's allow_schedule.
+
 An exported story can be converted to a draft source with `workflow import-story`
 (a draft only: review, validate and save it yourself).
 
 Permissions: workflow.set (save, validate, simulate, catalog, import-story),
 workflow.get / workflow.del (read / delete sources), workflow_policy.get / .set /
 .del (policies), workflow.exec (start), workflow.run.get (read runs),
-workflow.approve + workflow.run.get (approve / deny), workflow.cancel (cancel).
+workflow.approve + workflow.run.get (approve / deny), workflow.cancel (cancel),
+workflow.run.get + workflow.set (replay). Replacing or rolling back a source also
+reads it (workflow.get).
 """
 
 _EXPLAIN_CATALOG = """\
@@ -137,16 +154,41 @@ workflow.get.
 
 _EXPLAIN_GET = """\
 Read a workflow source. --source-out writes the exact stored bytes to a file
-(no newline added); --source prints them to stdout. Needs workflow.get.
+(no newline added); --source prints them to stdout. --revision <sha256> reads
+one of the earlier sources the record keeps instead. Needs workflow.get.
 
   limacharlie workflow get my-flow --source-out wf.json
+  limacharlie workflow get my-flow --revision <sha256> --source-out old.json
+"""
+
+_EXPLAIN_REVISIONS = """\
+List the sources a workflow record holds, newest first: the current source
+(current: true) and the earlier ones kept in `revisions`, each with its digest
+and size. Compare a digest with the policy's sha256 to see which one runs.
+Needs workflow.get.
+"""
+
+_EXPLAIN_ROLLBACK = """\
+Restore an earlier source, byte for byte, as the workflow's draft: it becomes
+the record's source and the current one moves into revisions. The policy is
+not changed. If the restored digest is not the approved one, it runs only after
+a policy writer reviews it (`workflow get --revision`) and pins it. Needs
+workflow.get and workflow.set.
+
+  limacharlie workflow rollback my-flow --sha256 <digest>
 """
 
 _EXPLAIN_SAVE = """\
 Store a source from a file's exact bytes. Without --etag the record is created
 and the write is refused if it exists; with --etag (from `workflow get`) it
 replaces that revision. Saving never writes the policy: the new digest runs only
-after a policy writer pins it. Needs workflow.set.
+after a policy writer pins it, and until then the approved source keeps running
+from `revisions`. A replace keeps the earlier sources (at most 10, 512 KiB in
+all, oldest dropped first, the approved one never dropped). When one has to be
+dropped, the approved digest is read from the policy (workflow_policy.get) or
+given with --approved-sha256. --no-revisions keeps no earlier source, and is
+refused while the policy approves one of them. Needs workflow.set and, to
+replace, workflow.get.
 
   limacharlie workflow save my-flow --file wf.json
   limacharlie workflow save my-flow --file wf.json --etag <etag>
@@ -173,7 +215,23 @@ The digest comes from --source-file (the exact bytes you reviewed) or --sha256.
       --dr-rule general.register-device --identity hive://secret/inventory-key \\
       --http-host inventory.example.org --extension ext-cases/create_case
 
-Binding --identity also needs access to that secret.
+Connections (--connections-json / --connections-file) name the credentials HTTP
+and connector steps may use; a source never holds one. At most 16:
+
+  {"inventory": {"host": "inventory.example.org", "secret": "hive://secret/inv-token",
+                 "kind": "bearer"},
+   "crm": {"host": "api.example.com", "secret": "hive://secret/crm", "kind": "oauth2",
+           "token_url": "https://auth.example.com/token"}}
+
+kind is bearer (the secret is the raw token), basic (user:password), api_key (the
+raw key; header names the HTTP header) or oauth2 (JSON {client_id, client_secret,
+refresh_token}; token_url is required). Each host and token_url host must also
+be an --http-host. --webhook-secret hive://secret/<name> is the HMAC key of the
+source's webhook trigger; --allow-schedule lets its schedule trigger start runs;
+--allow-subflow lets another workflow start it as a subflow.
+
+Binding --identity, a connection's secret or --webhook-secret also needs access
+to that secret.
 """
 
 _EXPLAIN_POLICY_PIN = """\
@@ -195,12 +253,43 @@ start is sent once and never retried. Needs workflow.exec.
 
 _EXPLAIN_RUN_LIST = """\
 List runs, newest first (50 per page). --state approval lists the runs waiting
-for an approval. --all follows every page. Needs workflow.run.get.
+for an approval; --workflow and --step narrow to one workflow or current step.
+--all follows every page. Needs workflow.run.get.
 """
 
 _EXPLAIN_RUN_GET = """\
 Read a run: its state, current step, pending approval (approval_id,
-next_action) and ordered events. Needs workflow.run.get.
+next_action), ordered events and, where available, a trace of each step (use,
+state, reason, duration and output field names; no values). Needs
+workflow.run.get.
+"""
+
+_EXPLAIN_RUN_REPLAY = """\
+Replay a run offline: a simulation with the run's stored inputs against the
+source it ran. --mocks-json / --mocks-file supply mocked step outputs.
+--file must match the approved digest. The result omits outputs. Nothing
+real happens: no action is sent, no secret is resolved, nothing is stored and
+no run starts. Exit code 4 when the state is `invalid`. Needs workflow.run.get
+and workflow.set.
+
+  limacharlie workflow run replay <run_id> --file approved.json
+"""
+
+_EXPLAIN_WEBHOOK = """\
+Signed webhooks start a workflow whose source declares "triggers":
+{"webhook": true} and whose policy names a webhook_secret. The request carries
+no LimaCharlie credential: POST /v1/workflows/<oid>/hooks/<workflow> with a JSON
+object body (the inputs, at most 64 KiB) and the headers X-Workflow-Timestamp
+(unix seconds, within 300 s of the service's clock), X-Workflow-Id (your id for
+the delivery) and X-Workflow-Signature: the lowercase hex HMAC-SHA256, keyed
+with the secret's raw content, of timestamp.oid.workflow.id.body.
+
+  limacharlie workflow webhook sign my-flow --body-file in.json --secret-file key --id d-1
+  limacharlie workflow webhook send my-flow --body-file in.json --secret-file key --id d-1
+
+--secret-file is read byte for byte (write it with printf '%s', not echo). The
+secret and the body are never printed. `send` is sent once: repeat it with the
+same --id to learn the outcome of an uncertain delivery.
 """
 
 _EXPLAIN_RUN_DECIDE = """\
@@ -226,6 +315,8 @@ for _path, _text in {
     "workflow.digest": _EXPLAIN_DIGEST,
     "workflow.list": _EXPLAIN_LIST,
     "workflow.get": _EXPLAIN_GET,
+    "workflow.revisions": _EXPLAIN_REVISIONS,
+    "workflow.rollback": _EXPLAIN_ROLLBACK,
     "workflow.save": _EXPLAIN_SAVE,
     "workflow.delete": _EXPLAIN_DELETE,
     "workflow.policy": _EXPLAIN_POLICY,
@@ -234,6 +325,10 @@ for _path, _text in {
     "workflow.run.start": _EXPLAIN_RUN_START,
     "workflow.run.list": _EXPLAIN_RUN_LIST,
     "workflow.run.get": _EXPLAIN_RUN_GET,
+    "workflow.run.replay": _EXPLAIN_RUN_REPLAY,
+    "workflow.webhook": _EXPLAIN_WEBHOOK,
+    "workflow.webhook.sign": _EXPLAIN_WEBHOOK,
+    "workflow.webhook.send": _EXPLAIN_WEBHOOK,
     "workflow.run.approve": _EXPLAIN_RUN_DECIDE,
     "workflow.run.deny": _EXPLAIN_RUN_DECIDE,
     "workflow.run.cancel": _EXPLAIN_RUN_CANCEL,
@@ -466,13 +561,15 @@ def list_cmd(ctx) -> None:
 @click.argument("name")
 @click.option("--source", "source_only", is_flag=True, default=False, help="Print only the exact source bytes to stdout.")
 @click.option("--source-out", default=None, help="Write the exact source bytes to this file.")
+@click.option("--revision", "revision", default=None, help="Read the kept source with this SHA-256 instead.")
 @pass_context
 @_errors
-def get_cmd(ctx, name, source_only, source_out) -> None:
+def get_cmd(ctx, name, source_only, source_out, revision) -> None:
     """Read a workflow source record."""
     if source_only and source_out:
         raise ValidationError("use --source or --source-out, not both")
-    record = _get_workflows(ctx).get_workflow(name)
+    wf = _get_workflows(ctx)
+    record = wf.get_revision(name, revision) if revision else wf.get_workflow(name)
     if source_only:
         _write_bytes("-", record["source"])
         return
@@ -485,11 +582,45 @@ def get_cmd(ctx, name, source_only, source_out) -> None:
 @click.argument("name")
 @click.option("--file", "-f", "file_path", required=True, help="Workflow source file ('-' for stdin); stored byte for byte.")
 @click.option("--etag", default=None, help="Revision to replace (from `workflow get`); omit to create only.")
+@click.option("--no-revisions", is_flag=True, default=False,
+              help="Keep no earlier source (refused while the policy approves one).")
+@click.option("--approved-sha256", default=None,
+              help="The digest the policy approves, if you cannot read the policy.")
 @pass_context
 @_errors
-def save_cmd(ctx, name, file_path, etag) -> None:
+def save_cmd(ctx, name, file_path, etag, no_revisions, approved_sha256) -> None:
     """Store a workflow source (never writes the policy)."""
-    command_output(ctx, _get_workflows(ctx).save_workflow(name, _read_source(file_path), etag=etag))
+    if no_revisions and etag is None:
+        raise ValidationError("--no-revisions applies to a replace (--etag)")
+    command_output(ctx, _get_workflows(ctx).save_workflow(
+        name, _read_source(file_path), etag=etag, keep_revisions=not no_revisions,
+        approved_sha256=approved_sha256))
+
+
+@group.command("revisions")
+@click.argument("name")
+@pass_context
+@_errors
+def revisions_cmd(ctx, name) -> None:
+    """List the sources a workflow record holds (current first) with their digests."""
+    record = _get_workflows(ctx).get_workflow(name)
+    rows = [{"sha256": record["sha256"], "bytes": len(record["source"].encode("utf-8")), "current": True}]
+    rows += [{"sha256": r["sha256"], "bytes": r["bytes"], "current": False} for r in record["revisions"]]
+    command_output(ctx, rows)
+
+
+@group.command("rollback")
+@click.argument("name")
+@click.option("--sha256", required=True, help="The digest of the earlier source to restore.")
+@click.option("--etag", default=None, help="The record revision you reviewed; refused if it changed.")
+@click.option("--approved-sha256", default=None,
+              help="The digest the policy approves, if you cannot read the policy.")
+@pass_context
+@_errors
+def rollback_cmd(ctx, name, sha256, etag, approved_sha256) -> None:
+    """Restore an earlier source as the draft (the policy is not changed)."""
+    command_output(ctx, _get_workflows(ctx).rollback_workflow(
+        name, sha256, etag=etag, approved_sha256=approved_sha256))
 
 
 @group.command("delete")
@@ -539,10 +670,16 @@ def policy_get(ctx, name) -> None:
 @click.option("--identity", default=None, help="hive://secret/<name>: the key the workflow runs with.")
 @click.option("--http-host", "http_hosts", multiple=True, help="Host the workflow may reach (repeatable).")
 @click.option("--extension", "extensions", multiple=True, help="<extension>/<action> it may call (repeatable).")
+@click.option("--connections-json", default=None, help="Connections as a JSON object: name -> {host, secret, kind, ...}.")
+@click.option("--connections-file", default=None, help="Connections as a JSON object in a file.")
+@click.option("--webhook-secret", default=None, help="hive://secret/<name>: the HMAC key of its webhook trigger.")
+@click.option("--allow-schedule", is_flag=True, default=False, help="Let its schedule trigger start runs.")
+@click.option("--allow-subflow", is_flag=True, default=False, help="Let another workflow start it as a subflow.")
 @click.option("--etag", default=None, help="Revision to replace whole; omit to create only.")
 @pass_context
 @_errors
-def policy_set(ctx, name, source_file, sha256, allow_manual, dr_rules, identity, http_hosts, extensions, etag) -> None:
+def policy_set(ctx, name, source_file, sha256, allow_manual, dr_rules, identity, http_hosts, extensions,
+               connections_json, connections_file, webhook_secret, allow_schedule, allow_subflow, etag) -> None:
     """Write a whole policy (create, or replace a revision with --etag)."""
     policy = build_policy(
         _digest_from(source_file, sha256),
@@ -551,6 +688,10 @@ def policy_set(ctx, name, source_file, sha256, allow_manual, dr_rules, identity,
         identity=identity,
         http_hosts=list(http_hosts),
         extensions=list(extensions),
+        connections=_object_option(connections_json, connections_file, "connections"),
+        webhook_secret=webhook_secret,
+        allow_schedule=allow_schedule,
+        allow_subflow=allow_subflow,
     )
     command_output(ctx, _get_workflows(ctx).set_policy(name, policy, etag=etag))
 
@@ -602,19 +743,21 @@ def run_start(ctx, name, idempotency_key, inputs_json, inputs_file, input_pairs)
 
 @run_group.command("list")
 @click.option("--state", default=None, help="Only runs in this state (approval lists pending approvals).")
+@click.option("--workflow", default=None, help="Only runs of this workflow.")
+@click.option("--step", default=None, help="Only runs whose current step is this step id.")
 @click.option("--cursor", default=None, help="The cursor of the previous page.")
 @click.option("--all", "fetch_all", is_flag=True, default=False, help="Follow every page and print all runs.")
 @pass_context
 @_errors
-def run_list(ctx, state, cursor, fetch_all) -> None:
+def run_list(ctx, state, workflow, step, cursor, fetch_all) -> None:
     """List runs, newest first."""
     wf = _get_workflows(ctx)
     if fetch_all:
         if cursor:
             raise ValidationError("--all starts from the first page; drop --cursor")
-        command_output(ctx, list(wf.iter_runs(state=state)))
+        command_output(ctx, list(wf.iter_runs(state=state, workflow=workflow, step=step)))
         return
-    command_output(ctx, wf.list_runs(state=state, cursor=cursor))
+    command_output(ctx, wf.list_runs(state=state, cursor=cursor, workflow=workflow, step=step))
 
 
 @run_group.command("get")
@@ -624,6 +767,23 @@ def run_list(ctx, state, cursor, fetch_all) -> None:
 def run_get(ctx, run_id) -> None:
     """Read a run with its pending approval and events."""
     command_output(ctx, _get_workflows(ctx).get_run(run_id))
+
+
+@run_group.command("replay")
+@click.argument("run_id")
+@click.option("--file", "-f", "file_path", default=None, help="Supply the exact approved source ('-' for stdin).")
+@click.option("--mocks-json", default=None, help="Mock external step outputs, as a JSON object.")
+@click.option("--mocks-file", default=None, help="Mocks as a JSON object in a file.")
+@pass_context
+@_errors
+def run_replay(ctx, run_id, file_path, mocks_json, mocks_file) -> None:
+    """Replay a run offline (a simulation: nothing real happens)."""
+    source = _read_source(file_path) if file_path is not None else None
+    mocks = _object_option(mocks_json, mocks_file, "mocks")
+    result = _get_workflows(ctx).replay_run(run_id, mocks=mocks, source=source)
+    command_output(ctx, result)
+    if isinstance(result, dict) and result.get("state") == "invalid":
+        ctx.exit(EXIT_REFUSED)
 
 
 def _decide_command(decision: str) -> Callable[..., Any]:
@@ -649,3 +809,58 @@ run_group.command("deny")(_decide_command("deny"))
 def run_cancel(ctx, run_id) -> None:
     """Cancel a run (a dispatched write cannot be recalled)."""
     command_output(ctx, _get_workflows(ctx).cancel_run(run_id))
+
+
+# ---------------------------------------------------------------------------
+# Webhooks
+# ---------------------------------------------------------------------------
+
+@group.group("webhook")
+def webhook_group() -> None:
+    """Sign or send a workflow webhook (no LimaCharlie credential)."""
+
+
+def _webhook_options(fn: Callable[..., Any]) -> Callable[..., Any]:
+    fn = click.option("--timestamp", type=int, default=None, help="Unix seconds to sign (default: now).")(fn)
+    fn = click.option("--id", "delivery_id", required=True, help="Your id for this delivery (1-128 of A-Z a-z 0-9 . _ : -).")(fn)
+    fn = click.option("--secret-file", required=True, help="File holding the webhook secret's raw content, byte for byte ('-' for stdin).")(fn)
+    fn = click.option("--body-file", required=True, help="The exact body: the inputs as a JSON object ('-' for stdin).")(fn)
+    fn = click.argument("name")(fn)
+    return fn
+
+
+def _webhook_oid(ctx: click.Context) -> str:
+    """The organization the webhook targets: --oid, LC_OID or the configured environment (no credential used)."""
+    oid = resolve_credentials(oid=ctx.obj.oid, environment=ctx.obj.environment).get("oid")
+    if not oid:
+        raise ValidationError("an organization ID is required (--oid, LC_OID or a configured environment)")
+    return oid
+
+
+def _webhook_material(body_file: str, secret_file: str) -> tuple[bytes, bytes]:
+    if body_file == "-" and secret_file == "-":
+        raise ValidationError("only one of --body-file and --secret-file can be stdin")
+    return _read_bytes(body_file, "--body-file"), _read_bytes(secret_file, "--secret-file")
+
+
+@webhook_group.command("sign")
+@_webhook_options
+@pass_context
+@_errors
+def webhook_sign(ctx, name, body_file, secret_file, delivery_id, timestamp) -> None:
+    """Print the URL path and headers of a signed webhook (local, nothing sent)."""
+    oid = _webhook_oid(ctx)
+    body, secret = _webhook_material(body_file, secret_file)
+    headers = webhook_headers(secret, oid, name, delivery_id, body, timestamp=timestamp)
+    command_output(ctx, {"path": f"/v1/workflows/{oid}/hooks/{name}", "headers": headers})
+
+
+@webhook_group.command("send")
+@_webhook_options
+@pass_context
+@_errors
+def webhook_send(ctx, name, body_file, secret_file, delivery_id, timestamp) -> None:
+    """Send a signed webhook once and print the run receipt."""
+    oid = _webhook_oid(ctx)
+    body, secret = _webhook_material(body_file, secret_file)
+    command_output(ctx, send_webhook(oid, name, body, secret, delivery_id, timestamp=timestamp))

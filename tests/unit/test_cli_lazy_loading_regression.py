@@ -248,7 +248,8 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
     }),
     "workflow": frozenset({
         "catalog", "delete", "digest", "get", "import-story", "list",
-        "policy", "run", "save", "simulate", "validate",
+        "policy", "revisions", "rollback", "run", "save", "simulate", "validate",
+        "webhook",
     }),
 }
 

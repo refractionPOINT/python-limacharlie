@@ -76,6 +76,50 @@
   with `--force`). Neither hive is part of `--all` or `--all-available`, so
   existing `sync pull --all` jobs need no new permission.
 
+### Workflows: revisions, rollback, replay, connections, triggers, webhooks (experimental)
+
+- A workflow source record keeps up to 10 earlier exact sources in
+  `revisions` (512 KiB for every source together), so the approved source
+  keeps running while a new one waits for a policy writer. `save --etag`
+  keeps the previous sources (deduplicated by digest, oldest dropped first,
+  the approved one never dropped); `--no-revisions` keeps none and is refused
+  while the policy approves one of them. `get` and `list` report the kept
+  digests; new `workflow revisions`, `workflow get --revision <sha256>` and
+  `workflow rollback --sha256 <sha256>`, which restores an earlier source as
+  the draft and never changes the policy. SDK: `get_revision`,
+  `rollback_workflow`, `save_workflow(keep_revisions=, approved_sha256=)`,
+  `plan_revisions`, `source_revisions`.
+- Policies take `connections` (named credentials for HTTP and connector
+  steps: `host`, `secret`, `kind` `bearer`/`basic`/`api_key`/`oauth2`,
+  `header` for `api_key`, `token_url` for `oauth2`; each host must be an
+  `http_hosts` entry), `webhook_secret`, `allow_schedule` and
+  `allow_subflow`: `policy set --connections-json|--connections-file
+  --webhook-secret --allow-schedule --allow-subflow`. `policy pin` keeps
+  them.
+- `workflow run replay` (`Workflows.replay_run`) re-simulates a run offline
+  with its stored inputs, optionally with a fixed source or other mocks;
+  nothing is sent or stored. `run list --workflow --step` filter the search.
+  `run get` returns the per-step `trace` (names only, no values) where the
+  service has it.
+- `workflow webhook sign|send` (`webhook_headers`, `webhook_signature`,
+  `send_webhook`) sign a webhook with the policy's webhook secret, read byte
+  for byte from `--secret-file`. `send` posts once without a LimaCharlie
+  credential; neither prints the secret or the body.
+- `sync pull|push --hive-workflow --hive-workflow-policy` keep `revisions`
+  and the new policy fields byte for byte.
+
+### New permissions: Workflows revisions and replay
+
+- `workflow save --etag` and `workflow rollback` now read the record before
+  writing it, so they need `workflow.get` as well as `workflow.set`. When a
+  save would drop an earlier source, it also reads the policy
+  (`workflow_policy.get`) unless `--approved-sha256` is given.
+- `workflow run replay` needs `workflow.run.get` and `workflow.set`.
+- Binding a connection's `secret` or a `webhook_secret` in a policy needs
+  access to that secret, as `identity` does.
+- `workflow webhook send` uses no LimaCharlie permission: the signature is
+  the only credential.
+
 ### Fix: `user permissions set-role` failed with `missing email`
 
 - `limacharlie user permissions set-role` and the SDK's

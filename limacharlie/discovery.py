@@ -101,10 +101,12 @@ PROFILES = {
             "mailsec message bulk-action", "mailsec campaign action",
             "workflow catalog", "workflow validate", "workflow simulate", "workflow import-story",
             "workflow digest", "workflow list", "workflow get", "workflow save", "workflow delete",
+            "workflow revisions", "workflow rollback",
             "workflow policy list", "workflow policy get", "workflow policy set",
             "workflow policy pin", "workflow policy delete",
-            "workflow run start", "workflow run list", "workflow run get",
+            "workflow run start", "workflow run list", "workflow run get", "workflow run replay",
             "workflow run approve", "workflow run deny", "workflow run cancel",
+            "workflow webhook sign", "workflow webhook send",
         ],
     },
     "fleet_management": {
