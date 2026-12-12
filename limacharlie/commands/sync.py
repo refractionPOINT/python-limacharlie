@@ -82,6 +82,10 @@ _SYNC_FLAGS = [
     click.option("--hive-ai-skill", is_flag=True, default=False, help="Sync AI skills (hive)."),
     click.option("--hive-ai-memory", is_flag=True, default=False, help="Sync AI agent memories (hive)."),
     click.option("--hive-external-adapter", is_flag=True, default=False, help="Sync external adapters (hive)."),
+    click.option("--hive-workflow", is_flag=True, default=False,
+                 help="Sync workflow sources (hive; experimental). Never part of --all."),
+    click.option("--hive-workflow-policy", is_flag=True, default=False,
+                 help="Sync workflow policies (hive; experimental). Never part of --all."),
 ]
 
 # Maps CLI flag name -> hive name sent to the backend
@@ -117,6 +121,15 @@ _HIVE_FLAG_MAP = {
     "hive_external_adapter": "external_adapter",
 }
 
+# Hives synced only when their own flag is given: --all and --all-available
+# never include them. Workflows are experimental and enabled per region, and a
+# policy grants authority, so a scheduled "everything" backup or restore must
+# not start reading or writing them on a CLI upgrade.
+_EXPLICIT_HIVE_FLAG_MAP = {
+    "hive_workflow": "workflow",
+    "hive_workflow_policy": "workflow_policy",
+}
+
 
 def _add_sync_flags(func: Callable[..., Any]) -> Callable[..., Any]:
     for decorator in reversed(_SYNC_FLAGS):
@@ -136,6 +149,9 @@ def _resolve_sync_flags(sync_all: bool, outputs: bool,
     sync_hives: dict[str, bool] = {}
     for flag_name, hive_name in _HIVE_FLAG_MAP.items():
         if sync_all or hive_kwargs.get(flag_name, False):
+            sync_hives[hive_name] = True
+    for flag_name, hive_name in _EXPLICIT_HIVE_FLAG_MAP.items():
+        if hive_kwargs.get(flag_name, False):
             sync_hives[hive_name] = True
 
     return {
@@ -275,6 +291,10 @@ Hive flags (for syncing hive-based resources):
   --investigation-pack   Investigation Engine packs of shared checks
   --investigation-plan   Investigation Engine templates
 
+Experimental hives, synced only when named (never by --all or --all-available):
+  --hive-workflow        Workflow sources (each source is kept byte for byte)
+  --hive-workflow-policy  Workflow policies (each pins its source's SHA-256)
+
 Examples:
   limacharlie sync pull --config-file org.yaml --all
   limacharlie sync pull --config-file org.yaml --all-available
@@ -305,7 +325,8 @@ def pull(ctx, config_file, all_available, sync_all, outputs, integrity,
          hive_yara, hive_lookup, hive_secret, hive_query,
          hive_playbook, hive_ai_agent, hive_ai_skill, hive_ai_memory,
          hive_cloudsec_policy, hive_cloudsec_provider, hive_cloudsec_query, hive_cloudsec_code_rule, hive_mailsec_provider,
-         hive_external_adapter, hive_acl, investigation_policy, investigation_pack, investigation_plan) -> None:
+         hive_external_adapter, hive_acl, investigation_policy, investigation_pack, investigation_plan,
+         hive_workflow, hive_workflow_policy) -> None:
     if sync_all and all_available:
         click.echo(
             "Error: --all and --all-available cannot be used together.\n"
@@ -348,6 +369,8 @@ def pull(ctx, config_file, all_available, sync_all, outputs, integrity,
         hive_ai_skill=hive_ai_skill,
         hive_ai_memory=hive_ai_memory,
         hive_external_adapter=hive_external_adapter,
+        hive_workflow=hive_workflow,
+        hive_workflow_policy=hive_workflow_policy,
     )
 
     if not any(flags.values()):
@@ -418,6 +441,12 @@ shows which resources would be added, modified, or removed.
 Use --force to remove cloud resources not present in the local file.
 Without --force, push only adds or updates; it never removes.
 
+Workflows (experimental) are pushed only when named: --hive-workflow for the
+sources and --hive-workflow-policy for the policies, which need separate
+permissions (workflow.set; workflow_policy.set). Push the policies only from a
+file whose sources you reviewed: a policy pins the SHA-256 of its source's exact
+text and grants what that workflow may do. Sources are applied before policies.
+
 Use --hive-acl to sync ACL scope membership. Writing scope membership or
 adding/removing acl: tags requires acl.set on the syncing identity, in
 addition to the usual resource permissions.
@@ -448,7 +477,8 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
          hive_yara, hive_lookup, hive_secret, hive_query,
          hive_playbook, hive_ai_agent, hive_ai_skill, hive_ai_memory,
          hive_cloudsec_policy, hive_cloudsec_provider, hive_cloudsec_query, hive_cloudsec_code_rule, hive_mailsec_provider,
-         hive_external_adapter, hive_acl, investigation_policy, investigation_pack, investigation_plan) -> None:
+         hive_external_adapter, hive_acl, investigation_policy, investigation_pack, investigation_plan,
+         hive_workflow, hive_workflow_policy) -> None:
     flags = _resolve_sync_flags(
         sync_all, outputs, integrity, exfil,
         artifact, resources, extensions, org_values,
@@ -482,6 +512,8 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
         hive_ai_skill=hive_ai_skill,
         hive_ai_memory=hive_ai_memory,
         hive_external_adapter=hive_external_adapter,
+        hive_workflow=hive_workflow,
+        hive_workflow_policy=hive_workflow_policy,
     )
 
     if not any(flags.values()):

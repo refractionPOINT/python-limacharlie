@@ -100,10 +100,17 @@ the set permission also covers deletes.
 | `playbook` | `--hive-playbook` | `playbook.get.mtd`, `playbook.get` | `playbook.set` (+ `playbook.set.mtd`), `playbook.del` |
 | `query` | `--hive-query` | `query.get.mtd`, `query.get` | `query.set` (+ `query.set.mtd`), `query.del` |
 | `secret` | `--hive-secret` | `secret.get.mtd`, `secret.get` | `secret.set` (+ `secret.set.mtd`), `secret.del` |
+| `workflow` | `--hive-workflow` (never in `--all`) | `workflow.get.mtd`, `workflow.get` | `workflow.set` (+ `workflow.set.mtd`), `workflow.del` |
+| `workflow_policy` | `--hive-workflow-policy` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; an `identity` also needs access to that secret |
 | `yara` | `--hive-yara` | `yara.get.mtd`, `yara.get` | `yara.set` (+ `yara.set.mtd`), `yara.del` |
 
 The `investigation_*` hives exist only where the Investigation Engine is
-enabled. The other sections `--all` syncs (outputs, integrity, exfil,
+enabled. The `workflow` and `workflow_policy` hives exist only where Workflows
+(experimental) are enabled, and are synced only when their flag is given:
+`--all` and `--all-available` never include them, so enabling Workflows never
+changes what an existing backup job reads. A pushed policy pins the SHA-256 of
+its source's exact text and grants what the workflow may do, so push policies
+only from a file whose sources you reviewed; sources are applied first. The other sections `--all` syncs (outputs, integrity, exfil,
 artifact, resources, extensions, org values, installation keys) use their usual
 permissions, which this table does not cover.
 

@@ -63,6 +63,7 @@ org = Organization(client)
 | `Cases` | `limacharlie.sdk.cases` | SOC case management, investigation tracking, reporting |
 | `CloudSec` | `limacharlie.sdk.cloudsec` | Cloud and Code Security: posture, findings, repositories, images, and remediation |
 | `Mailsec` | `limacharlie.sdk.mailsec` | Email Security: onboarding, coverage, messages, verdicts, remediation, and reports |
+| `Workflows` | `limacharlie.sdk.workflows` | Workflows (experimental): catalog, validate, simulate, story import, exact-byte sources, policies, runs |
 
 ## Raw API Requests
 

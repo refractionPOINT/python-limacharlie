@@ -164,6 +164,7 @@ limacharlie schema dr create
 | [Cloud Security & Code Security](cloud-security.md) | cloudsec (findings, inventory, graph, compliance, CAASM, code lane, container images, fleet, exports) |
 | [Email Security](email-security.md) | mailsec (onboarding, coverage, triage, EML, remediation, campaigns, reports, sample submission, rules, tenant purge) |
 | [Investigation Engine](investigation-engine.md) | investigate (authoring kit, templates, dry runs on past alerts, runs, waves, approvals, policy) |
+| [Workflows](workflows.md) | workflow (catalog, validate, simulate, story import, exact-byte sources, policies, runs and approvals; experimental) |
 | [Other Commands](other-commands.md) | api, arl, usp, schema, completion, help/discover, case |
 
 ## See Also

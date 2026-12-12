@@ -820,6 +820,10 @@ class Client:
         # Log request details (headers include User-Agent added above).
         all_headers = dict(request.headers)
         all_headers.update(request.unredirected_hdrs)
+        # Workflow responses (including Hive reads and simulations) can echo
+        # sources, inputs and mocked data. Protect both sides even in full debug.
+        workflow_payload = url.lstrip("/").startswith(("workflows/", "hive/workflow/", "hive/workflow_policy/"))
+        redact_body = redact_body or workflow_payload
         self._debug_request(verb, full_url, all_headers, body, redact_body)
         self._debug_curl_cmd(verb, full_url, all_headers, body, redact_body)
 
@@ -854,7 +858,7 @@ class Client:
                     self._debug(
                         f"Rate limit warning: quota={quota_limit}, period={quota_period}s"
                     )
-                self._debug_response(HTTP_OK, resp_headers, data_str)
+                self._debug_response(HTTP_OK, resp_headers, "[redacted]" if workflow_payload else data_str)
                 u.close()
 
             return (HTTP_OK, resp)
@@ -870,7 +874,7 @@ class Client:
             if response_headers is not None:
                 for h_name, h_val in resp_headers:
                     response_headers[h_name.lower()] = h_val
-            self._debug_response(e.code, resp_headers, error_str)
+            self._debug_response(e.code, resp_headers, "[redacted]" if workflow_payload else error_str)
             return (e.code, resp)
 
         except ssl.SSLError as e:

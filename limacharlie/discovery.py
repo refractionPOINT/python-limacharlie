@@ -89,7 +89,7 @@ PROFILES = {
         ],
     },
     "threat_response": {
-        "description": "Incident response: isolation, tagging, sensor management during threats",
+        "description": "Incident response: isolation, tagging, sensor management and response workflows during threats",
         "commands": [
             "endpoint-policy isolate", "endpoint-policy rejoin",
             "tag add", "tag mass-add",
@@ -99,6 +99,12 @@ PROFILES = {
             "case entity add", "case entity search",
             "mailsec message list", "mailsec message get", "mailsec message action",
             "mailsec message bulk-action", "mailsec campaign action",
+            "workflow catalog", "workflow validate", "workflow simulate", "workflow import-story",
+            "workflow digest", "workflow list", "workflow get", "workflow save", "workflow delete",
+            "workflow policy list", "workflow policy get", "workflow policy set",
+            "workflow policy pin", "workflow policy delete",
+            "workflow run start", "workflow run list", "workflow run get",
+            "workflow run approve", "workflow run deny", "workflow run cancel",
         ],
     },
     "fleet_management": {

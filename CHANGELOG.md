@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+### Workflows (experimental)
+
+- New `limacharlie workflow` command group and `Workflows` SDK class
+  (`limacharlie.sdk.workflows`) for the Workflows API, which is served only in
+  regions where Workflows are enabled (elsewhere every call answers that the
+  feature is not enabled). Authoring: `catalog` (actions, input types, limits
+  and an example), `validate`, `simulate` (a dry run against mocked step
+  outputs: no action is sent, no secret is resolved, nothing is stored) and
+  `import-story` (converts an exported story's JSON into a draft source; the
+  draft is never saved or run). Sources: `list`, `get`, `save`, `delete`.
+  Policies: `policy list|get|set|pin|delete`. Runs: `run start|list|get|
+  approve|deny|cancel`.
+- Sources are read and written as exact bytes, because a policy pins the
+  SHA-256 of the source's exact text: `save --file` stores the file unchanged
+  (final newline included), `get --source-out` writes the stored bytes back,
+  and `digest` computes the digest locally. Saving a source never writes its
+  policy; `policy set` and `policy pin` take the digest from `--source-file`
+  (the file the policy writer reviewed) or `--sha256`. Record writes are
+  create-only unless `--etag` names the revision to replace.
+- `run start` requires `--idempotency-key`. Starts, decisions and
+  cancellations are sent once: the SDK and CLI never retry them after a
+  timeout or rate limit.
+
+### New permissions: Workflows commands and the `workflow` / `workflow_policy` hives
+
+- `workflow catalog`, `validate`, `simulate`, `import-story` and `save`
+  need `workflow.set`; `workflow list` and `get` need `workflow.get` (and
+  `workflow.get.mtd` to list); `workflow delete` needs `workflow.del`.
+- `workflow policy list|get` need `workflow_policy.get` (and
+  `workflow_policy.get.mtd` to list); `policy set` needs
+  `workflow_policy.set`, `policy pin` `workflow_policy.get` and
+  `workflow_policy.set`, `policy delete` `workflow_policy.del`. Binding an
+  `identity` also needs access to that secret.
+- `workflow run start` needs `workflow.exec`; `run list|get` need
+  `workflow.run.get`; `run approve|deny` need `workflow.approve` and
+  `workflow.run.get`; `run cancel` needs `workflow.cancel`.
+- `sync pull|push` take `--hive-workflow` (reads need `workflow.get.mtd` and
+  `workflow.get`; pushes `workflow.set`, `workflow.set.mtd`, and
+  `workflow.del` with `--force`) and `--hive-workflow-policy` (reads need
+  `workflow_policy.get.mtd` and `workflow_policy.get`; pushes
+  `workflow_policy.set`, `workflow_policy.set.mtd`, and `workflow_policy.del`
+  with `--force`). Neither hive is part of `--all` or `--all-available`, so
+  existing `sync pull --all` jobs need no new permission.
+
 ### Fix: `user permissions set-role` failed with `missing email`
 
 - `limacharlie user permissions set-role` and the SDK's
