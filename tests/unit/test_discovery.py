@@ -193,6 +193,33 @@ class TestMailsecCoverage:
         )
 
 
+class TestWorkflowCoverage:
+    """Pin ``workflow`` command coverage in PROFILES, in both directions."""
+
+    @staticmethod
+    def _workflow_paths() -> set[str]:
+        from limacharlie.commands.workflow import group as workflow_group
+
+        return set(_leaf_paths(workflow_group, ["workflow"]))
+
+    @staticmethod
+    def _profiled_paths() -> set[str]:
+        return {
+            cmd
+            for profile in PROFILES.values()
+            for cmd in profile["commands"]
+            if cmd.split()[0] == "workflow"
+        }
+
+    def test_every_workflow_command_is_discoverable(self):
+        missing = self._workflow_paths() - self._profiled_paths()
+        assert not missing, f"workflow commands no discovery profile lists: {sorted(missing)}"
+
+    def test_no_stale_workflow_entries(self):
+        stale = self._profiled_paths() - self._workflow_paths()
+        assert not stale, f"Discovery profiles list workflow commands that do not exist: {sorted(stale)}"
+
+
 class TestDeceptionCoverage:
     """Pin ``deception`` command coverage in PROFILES, in both directions."""
 

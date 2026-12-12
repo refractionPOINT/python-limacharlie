@@ -161,6 +161,13 @@ class Configs:
         "external_adapter",
     }
 
+    # Hives that can be synced only when named: no "sync everything" selection
+    # includes them (see _EXPLICIT_HIVE_FLAG_MAP in commands/sync.py).
+    EXPLICIT_HIVES = {
+        "workflow",
+        "workflow_policy",
+    }
+
     def __init__(self, org: Organization) -> None:
         """Create a Configs instance.
 

@@ -52,7 +52,7 @@ EXPECTED_TOP_LEVEL_COMMANDS = frozenset({
     "ingestion-key", "installation-key", "investigate", "ioc",
     "lookup", "mailsec", "note", "org", "output", "payload", "playbook", "pricing", "replay",
     "schema", "search", "secret", "sensor", "sop", "stream",
-    "sync", "tag", "task", "user", "usp", "vulnerability",
+    "sync", "tag", "task", "user", "usp", "vulnerability", "workflow",
 })
 
 # Module filename -> (attribute name, Click command name).
@@ -115,6 +115,7 @@ EXPECTED_MODULE_MAP = {
     "user": ("group", "user"),
     "usp": ("group", "usp"),
     "vulnerability": ("group", "vulnerability"),
+    "workflow": ("group", "workflow"),
 }
 
 # Every (group, subcommand) pair that must exist.
@@ -238,6 +239,10 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "usp": frozenset({"validate"}),
     "vulnerability": frozenset({
         "cve", "dashboard", "finding", "host", "scan", "snapshot",
+    }),
+    "workflow": frozenset({
+        "catalog", "delete", "digest", "get", "import-story", "list",
+        "policy", "run", "save", "simulate", "validate",
     }),
 }
 
