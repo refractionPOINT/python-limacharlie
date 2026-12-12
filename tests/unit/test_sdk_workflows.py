@@ -496,3 +496,61 @@ def test_full_debug_omits_workflow_payloads(path):
         assert client.request("POST", path, raw_body=b'{"input":"private-input"}') == {"output": "private-result"}
     assert "[redacted]" in "\n".join(lines)
     assert "private-" not in "\n".join(lines)
+
+
+def test_validation_keeps_coded_issues_and_message(wf, mock_org):
+    issue = {"path": "steps[0].use", "code": "unknown_action", "message": "Unknown action"}
+    mock_org.client.request.side_effect = error_from_status_code(400, {
+        "error": "bad_request", "message": "Check the first step.",
+        "issues": [dict(issue, input="private"), None, {"message": 42}],
+    })
+    with pytest.raises(WorkflowsError) as info:
+        wf.validate(SOURCE)
+    doc = info.value.to_dict()
+    assert doc["issues"] == [issue]
+    assert doc["error_code"] == "bad_request"
+    assert "Check the first step." in doc["error"]
+    assert "private" not in json.dumps(doc)
+
+
+def test_bare_validation_refusal_offers_simulation(wf, mock_org):
+    mock_org.client.request.side_effect = error_from_status_code(400, {"error": "bad_request"})
+    with pytest.raises(WorkflowsError) as info:
+        wf.validate(SOURCE)
+    assert "simulate" in info.value.suggestion
+    mock_org.client.request.assert_called_once()
+
+
+@pytest.mark.parametrize("call", [
+    lambda wf: wf.get_run(RUN_ID),
+    lambda wf: wf.decide(RUN_ID, "review", "a1", "approve"),
+    lambda wf: wf.cancel_run(RUN_ID),
+])
+def test_quota_hints_do_not_suggest_a_different_action(wf, mock_org, call):
+    mock_org.client.request.side_effect = error_from_status_code(429, {"error": "quota"})
+    with pytest.raises(WorkflowsError) as info:
+        call(wf)
+    assert "wait" in info.value.suggestion.lower()
+    assert "start" not in info.value.suggestion
+    assert "idempotency" not in info.value.suggestion
+
+
+@pytest.mark.parametrize("call", [
+    lambda wf: wf.save_workflow("inventory", SOURCE),
+    lambda wf: wf.delete_workflow("inventory"),
+    lambda wf: wf.set_policy("inventory", {"sha256": SOURCE_SHA}),
+    lambda wf: wf.delete_policy("inventory"),
+])
+@pytest.mark.parametrize("err,status", [
+    (ConnectionResetError("private"), None),
+    (wf_mod.HTTPException("private"), None),
+    *[(error_from_status_code(s, {"error": "private"}), s) for s in (408, 500, 504)],
+])
+def test_record_failures_are_uncertain_and_not_retried(wf, mock_org, call, err, status):
+    mock_org.client.request.side_effect = err
+    with pytest.raises(WorkflowsError, match="outcome is unknown") as info:
+        call(wf)
+    assert info.value.status_code == status
+    assert "etag" in info.value.suggestion
+    assert "private" not in str(info.value)
+    mock_org.client.request.assert_called_once()

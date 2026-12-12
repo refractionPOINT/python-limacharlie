@@ -183,11 +183,17 @@ _MEANINGS = {
 }
 
 
-def _unknown_outcome() -> WorkflowsError:
+def _run_recovery(path: str) -> str:
+    if path == "runs":
+        return "Repeat a start only with the same idempotency key and inputs."
+    return "Read the run before acting again."
+
+
+def _unknown_outcome(path: str) -> WorkflowsError:
     return WorkflowsError(
         "The workflow write outcome is unknown",
         status_code=None,
-        suggestion="Read the run before acting again. Repeat a start only with the same idempotency key and inputs.",
+        suggestion=_run_recovery(path),
     )
 
 
@@ -196,7 +202,7 @@ def _verify_digest(result: dict[str, Any], source: Any) -> None:
         raise WorkflowsError("The response does not match the workflow source digest", status_code=200)
 
 
-def _wrap_error(exc: LimaCharlieError, write: bool) -> LimaCharlieError:
+def _wrap_error(exc: LimaCharlieError, write: bool, path: str) -> LimaCharlieError:
     """Turn a transport error into a :class:`WorkflowsError` that says what to do."""
     status = exc.status_code
     if status is None or status == 401 or status < 400:
@@ -204,8 +210,19 @@ def _wrap_error(exc: LimaCharlieError, write: bool) -> LimaCharlieError:
     body = getattr(exc, "response_body", None)
     error = body.get("error") if isinstance(body, dict) else None
     code = error if isinstance(error, str) and error in ERROR_CODES else None
+    # Only relay the public diagnostic fields. An issue may include unrelated
+    # values such as the source or inputs that should not appear on stderr.
+    issues = []
+    if isinstance(body, dict) and isinstance(body.get("issues"), list):
+        fields = ("path", "code", "message")
+        for issue in body["issues"]:
+            if isinstance(issue, dict) and all(isinstance(issue.get(k), str) for k in fields):
+                issues.append({k: issue[k] for k in fields})
     if code:
         message = f"{code}: {_MEANINGS[code]}"
+        detail = body.get("message")
+        if isinstance(detail, str) and detail.strip():
+            message += " " + detail.strip()
     elif isinstance(error, str) and error:
         message = error
     elif isinstance(body, str) and body.strip():
@@ -220,19 +237,21 @@ def _wrap_error(exc: LimaCharlieError, write: bool) -> LimaCharlieError:
         suggestion = _PERMISSION_HINT
     elif status == 408 or status >= 500:
         if write:
-            suggestion = (
-                "The service may or may not have applied this request. Read the run before acting again; "
-                "repeat a start only with the same idempotency key."
-            )
+            suggestion = "The service may or may not have applied this request. " + _run_recovery(path)
         else:
             suggestion = "The service did not answer in time; this read can be retried."
     elif status == 429:
-        suggestion = "The run start quota for this caller is reached; wait and start again with the same idempotency key."
+        suggestion = "Wait for the quota to reset."
+        if write:
+            suggestion += " " + _run_recovery(path)
+    elif path == "validate" and code == "bad_request" and not issues:
+        suggestion = "Use workflow simulate with the same source to check for step-level issues."
     return WorkflowsError(
         message,
         status_code=status,
         response_body=body,
         suggestion=suggestion or "",
+        issues=issues,
         exit_code=exc.exit_code,
     )
 
@@ -496,13 +515,13 @@ class Workflows:
         try:
             result = self._org.client.request(verb, f"workflows/{_quote(self.oid, safe='')}/{path}", **kwargs)
         except LimaCharlieError as exc:
-            wrapped = _wrap_error(exc, write)
+            wrapped = _wrap_error(exc, write, path)
             if wrapped is exc:
                 raise
             raise wrapped from exc
         except (OSError, HTTPException) as exc:
             if write:
-                raise _unknown_outcome() from exc
+                raise _unknown_outcome(path) from exc
             raise WorkflowsError("No answer from the workflow service", status_code=None) from exc
 
         if write:
@@ -510,7 +529,7 @@ class Workflows:
             if (not isinstance(run_id, str) or run_id in (".", "..") or not _ID_RE.fullmatch(run_id)
                     or not isinstance(result.get("state"), str) or not result["state"]
                     or (path != "runs" and path.split("/")[1] != _quote(run_id, safe=""))):
-                raise _unknown_outcome()
+                raise _unknown_outcome(path)
         if not isinstance(result, dict):
             raise WorkflowsError("Invalid workflow response", status_code=200)
         if path in ("validate", "simulate") and body is not None:
@@ -762,11 +781,26 @@ class Workflows:
     # Hive records: the source (workflow) and the policy (workflow_policy)
     # ------------------------------------------------------------------
 
+    def _mutate_record(self, verb: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        # A retry could overwrite or delete a record created after the first attempt.
+        try:
+            return self._org.client.request(
+                verb, path, retry_gateway_timeout=False, retry_quota_errors=False,
+                redact_body=True, **kwargs,
+            )
+        except (LimaCharlieError, OSError, HTTPException) as exc:
+            status = exc.status_code if isinstance(exc, LimaCharlieError) else None
+            if isinstance(exc, LimaCharlieError) and (status is None or (status != 408 and status < 500)):
+                raise
+            raise WorkflowsError(
+                "The workflow record write outcome is unknown",
+                status_code=status,
+                suggestion="Read the record and check its etag before trying again.",
+            ) from exc
+
     def _hive_delete(self, hive: str, name: str) -> dict[str, Any]:
-        # Repeating a delete could remove a record created after the first attempt.
-        return self._org.client.request(
+        return self._mutate_record(
             "DELETE", f"hive/{hive}/{_quote(self.oid, safe='')}/{check_name(name)}",
-            retry_gateway_timeout=False, retry_quota_errors=False, redact_body=True,
         )
 
     def _hive_write(self, hive: str, name: str, data: dict[str, Any], etag: str) -> dict[str, Any]:
@@ -777,13 +811,8 @@ class Workflows:
         so a write needs only the hive's ``.set`` permission.
         """
         req: dict[str, Any] = {"etag": etag, "data": json.dumps(data)}
-        return self._org.client.request(
-            "POST",
-            f"hive/{hive}/{_quote(self.oid, safe='')}/{_quote(name, safe='')}/data",
-            params=req,
-            retry_gateway_timeout=False,
-            retry_quota_errors=False,
-            redact_body=True,
+        return self._mutate_record(
+            "POST", f"hive/{hive}/{_quote(self.oid, safe='')}/{_quote(name, safe='')}/data", params=req,
         )
 
     @staticmethod

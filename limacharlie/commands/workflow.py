@@ -282,6 +282,9 @@ def _errors(fn: Callable[..., Any]) -> Callable[..., Any]:
         except LimaCharlieError as exc:
             ctx = click.get_current_context()
             if _fmt(ctx) not in _STRUCTURED:
+                if isinstance(exc, WorkflowsError):
+                    for issue in exc.issues:
+                        click.echo(f"{issue['path']} [{issue['code']}] {issue['message']}", err=True)
                 raise
             click.echo(format_output(_error_document(exc), _fmt(ctx)), err=True)
             ctx.exit(exc.exit_code or 1)

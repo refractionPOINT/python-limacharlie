@@ -131,3 +131,17 @@ A refusal from the Workflows service carries its code in `error_code`:
 `bad_request` (400), `forbidden` (403), `not_found` (404), `conflict` (409) or
 `unavailable` (503). A 404 without a code means the region does not serve
 Workflows. With `--output json` the failure is written to stderr as a document.
+
+When a refusal includes diagnostics, the CLI prints the path, code and message
+for each issue. A gateway that returns only `bad_request` cannot identify the
+offending step. Run `limacharlie workflow simulate --file wf.json` to get
+diagnostics without starting a run.
+
+If a save or delete times out or loses its connection, the write may have
+committed. Read the source or policy again and check its current etag before
+trying again. For a run start, reuse the original idempotency key and inputs.
+For a decision or cancellation, read the run again first.
+
+Debug output hides both request and response bodies for Workflows and for
+infrastructure sync fetch and push, including full debug and curl output.
+A push can carry the full configuration even when only some hives are selected.

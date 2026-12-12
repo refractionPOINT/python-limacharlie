@@ -294,3 +294,15 @@ class TestErrors:
         # In table mode the error propagates to the CLI's top-level handler, which prints it as text.
         assert isinstance(result.exception, WorkflowsError)
         assert "No such run" in str(result.exception)
+
+
+@pytest.mark.parametrize("fmt", ["json", "table"])
+def test_validation_issue_reaches_stderr(sdk, src, fmt):
+    issue = {"path": "steps[0].use", "code": "unknown_action", "message": "Unknown step"}
+    sdk.validate.side_effect = WorkflowsError("Invalid definition", status_code=400, issues=[issue])
+    result = run(["workflow", "validate", "--file", src], fmt=fmt)
+    assert result.exit_code != 0
+    if fmt == "json":
+        assert json.loads(result.stderr)["issues"] == [issue]
+    else:
+        assert "steps[0].use" in result.stderr and "Unknown step" in result.stderr

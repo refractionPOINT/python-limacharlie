@@ -113,3 +113,26 @@ def test_push_document_is_double_quoted(source):
     assert yaml.safe_load(doc)["hives"]["workflow"]["inventory"]["data"]["source"] == source
     plain = {e.value for e in yaml.parse(doc) if isinstance(e, yaml.ScalarEvent) and e.style is None}
     assert plain <= {"3", "true"}  # only the version number and the booleans are unquoted
+
+
+@pytest.mark.parametrize("hive", ["workflow", "workflow_policy"])
+@pytest.mark.parametrize("curl", [False, True])
+def test_sync_debug_redacts_both_directions(hive, curl):
+    from unittest.mock import patch
+    from limacharlie.client import Client
+    from limacharlie.sdk.organization import Organization
+
+    lines = []
+    client = Client(oid="org", jwt="private-token", print_debug_fn=lines.append,
+                    debug_full_response=True, debug_curl=curl)
+    configs = Configs(Organization(client))
+    with patch("limacharlie.client.urlopen") as send:
+        send.return_value.getheaders.return_value = []
+        send.return_value.read.return_value = b'{"data":{"org":{"source":"private-result"}}}'
+        assert configs.fetch(sync_hives={hive: True})["source"] == "private-result"
+        configs.push({"version": 3, "hives": _hives("private-input")}, sync_hives={hive: True})
+        assert send.call_count == 2
+    log = "\n".join(lines)
+    assert "[redacted]" in log
+    assert "private-" not in log
+    assert "gzdata=" not in log

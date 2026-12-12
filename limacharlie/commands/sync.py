@@ -126,8 +126,7 @@ _HIVE_FLAG_MAP = {
 # policy grants authority, so a scheduled "everything" backup or restore must
 # not start reading or writing them on a CLI upgrade.
 _EXPLICIT_HIVE_FLAG_MAP = {
-    "hive_workflow": "workflow",
-    "hive_workflow_policy": "workflow_policy",
+    f"hive_{hive}": hive for hive in sorted(Configs.EXPLICIT_HIVES)
 }
 
 
