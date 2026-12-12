@@ -252,6 +252,38 @@ class TestDeceptionCoverage:
         )
 
 
+class TestMitigationCoverage:
+    """Pin ``mitigation`` command coverage in PROFILES, in both directions."""
+
+    @staticmethod
+    def _mitigation_paths() -> set[str]:
+        from limacharlie.commands.mitigation import group as mitigation_group
+
+        return set(_leaf_paths(mitigation_group, ["mitigation"]))
+
+    @staticmethod
+    def _profiled_paths() -> set[str]:
+        return {
+            cmd
+            for profile in PROFILES.values()
+            for cmd in profile["commands"]
+            if cmd.split()[0] == "mitigation"
+        }
+
+    def test_every_mitigation_command_is_discoverable(self):
+        missing = self._mitigation_paths() - self._profiled_paths()
+        assert not missing, (
+            f"mitigation commands that no discovery profile lists: {sorted(missing)}. "
+            "Add them to the 'mitigation' profile in limacharlie/discovery.py."
+        )
+
+    def test_no_stale_mitigation_entries(self):
+        stale = self._profiled_paths() - self._mitigation_paths()
+        assert not stale, (
+            f"Discovery profiles list mitigation commands that do not exist: {sorted(stale)}."
+        )
+
+
 class TestCloudSecCoverage:
     """Pin ``cloudsec`` command coverage in PROFILES.
 

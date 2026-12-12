@@ -18,6 +18,7 @@
 | [Hive & Data Stores](cli/hive-data.md) | hive, secret, lookup, playbook, note, sop, app-control, adapter, cloud-sensor, extension |
 | [Host Posture](cli/host-posture.md) | host-posture |
 | [Deception](cli/deception.md) | deception (configuration, plan, deploy, decoys, hosts, coverage, test-fire, hits, readers, drops, uninstall) |
+| [Mitigation](cli/mitigation.md) | mitigation (status, pipeline, proposals, catalog, exposure, audit, propose, approve, test-monitor, promote, remove) |
 | [Infrastructure](cli/infrastructure.md) | sync, output, artifact, payload |
 | [Cloud Security & Code Security](cli/cloud-security.md) | cloudsec (findings, inventory, graph, compliance, CAASM, code lane, container images, fleet, exports) |
 | [Investigation Engine](cli/investigation-engine.md) | investigate (authoring kit, templates, dry runs on past alerts, runs, waves, approvals, policy) |

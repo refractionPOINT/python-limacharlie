@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Mitigation
+
+- New `limacharlie mitigation` command group and `Mitigation` SDK class
+  (`limacharlie.sdk.mitigation`) for the `ext-mitigation` extension, which
+  until now needed `extension request --impersonate` with raw JSON. Reading:
+  `status`, `pipeline`, `proposals`, `catalog`, `catalog-status`, `exposure`,
+  `exposure-summary`, `authoring-kit`, `validate`. Acting: `audit`, `propose`
+  (`--dry-run`), `approve`, `reject`, `test-monitor`, `promote`, `remove`,
+  `request-precheck`, `request-draft`, `tick`. `limacharlie help discover`
+  lists them under the new `mitigation` profile.
+- Commands that act on hosts take an explicit target (`--sid`, or
+  `--all-exposed` / `--auto-excluded` / `--include` / `--all`). `approve`,
+  `promote` and `remove` require `--confirm`, and so does a `propose` of every
+  exposed or auto-excluded host unless it is a `--dry-run`. `approve` and
+  `reject` take the proposal's exact `--hash` and `--digest`.
+
+### New permissions: `mitigation` commands
+
+- Every `mitigation` command runs with the caller's own credential and needs
+  `ext.request` and `ext.conf.get`.
+- `status`, `pipeline`, `proposals`, `catalog`, `catalog-status`, `exposure`,
+  `exposure-summary`, `authoring-kit` and `validate` need `mitigation.get`.
+- `audit` and `propose` need `mitigation.set`, `mitigation.get` and
+  `sensor.get`; `tick` needs the same.
+- `approve` and `promote` need `mitigation.approve` and `mitigation.get`
+  (`approve` also `sensor.get` in an org whose sensors carry `acl:` tags);
+  `reject` needs `mitigation.approve`.
+- `test-monitor` needs `mitigation.get` and `sensor.task`.
+- `remove`, `request-precheck` and `request-draft` need `mitigation.set`.
+
 ### Workflows (experimental)
 
 - New `limacharlie workflow` command group and `Workflows` SDK class

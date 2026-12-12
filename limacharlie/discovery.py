@@ -339,6 +339,18 @@ PROFILES = {
             "deception uninstall", "deception uninstall-status",
         ],
     },
+    "mitigation": {
+        "description": "Mitigation: reversible host mitigations for known-exploited CVEs: exposure, catalog, audit, propose, approve, monitor, promote and remove",
+        "commands": [
+            "mitigation status", "mitigation pipeline", "mitigation proposals",
+            "mitigation catalog", "mitigation catalog-status",
+            "mitigation exposure", "mitigation exposure-summary",
+            "mitigation audit", "mitigation propose", "mitigation approve", "mitigation reject",
+            "mitigation test-monitor", "mitigation promote", "mitigation remove",
+            "mitigation authoring-kit", "mitigation validate",
+            "mitigation request-precheck", "mitigation request-draft", "mitigation tick",
+        ],
+    },
     "data_access": {
         "description": "Retrieve data through the Authenticated Resource Locator (ARL) resolver",
         "commands": [

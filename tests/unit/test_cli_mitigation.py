@@ -1,0 +1,284 @@
+"""CLI tests for the mitigation group (the ext-mitigation extension).
+
+The commands run through the real SDK layer; only the extension request is
+mocked, so each test checks the exact request the extension receives, that it
+is impersonated, and that nothing is sent when a guard refuses.
+"""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+from click.testing import CliRunner
+
+from limacharlie.cli import cli
+from limacharlie.discovery import get_explain
+
+
+def run(args, input=None):
+    return CliRunner().invoke(cli, ["--output", "json"] + args, input=input)
+
+
+@pytest.fixture
+def ext():
+    """``ext.calls`` lists (action, data); ``ext.answers`` maps action -> answer."""
+    with patch("limacharlie.commands.mitigation.Client"), \
+         patch("limacharlie.commands.mitigation.Organization"), \
+         patch("limacharlie.sdk.mitigation.Extensions") as ext_cls:
+        state = MagicMock()
+        state.calls = []
+        state.answers = {}
+
+        def request(name, action, data=None, is_impersonated=False, unwrap=False):
+            assert name == "ext-mitigation"
+            # Every ext-mitigation action is impersonated: without the
+            # caller's JWT the extension refuses it.
+            assert is_impersonated is True and unwrap is True
+            state.calls.append((action, data))
+            return state.answers.get(action, {})
+
+        ext_cls.return_value.request.side_effect = request
+        yield state
+
+
+PROPOSAL = "p-123"
+HASH = "a" * 64
+DIGEST = "d" * 64
+SID1 = "11111111-1111-1111-1111-111111111111"
+SID2 = "22222222-2222-2222-2222-222222222222"
+
+
+class TestReads:
+    def test_status_maps_every_filter(self, ext):
+        result = run([
+            "mitigation", "status", "--id", "m1", "--state-in", "applied", "--state-in", "monitoring",
+            "--hostname-prefix", "web", "--limit", "20", "--cursor", "c1",
+        ])
+        assert result.exit_code == 0, result.output
+        assert ext.calls == [("status", {
+            "id": "m1", "states": ["applied", "monitoring"], "hostname_prefix": "web",
+            "limit": 20, "cursor": "c1",
+        })]
+
+    def test_status_without_flags_sends_an_empty_request(self, ext):
+        assert run(["mitigation", "status"]).exit_code == 0
+        assert ext.calls == [("status", {})]
+
+    def test_pipeline_card_refuses_column_flags(self, ext):
+        result = run(["mitigation", "pipeline", "--id", "m1", "--stage", "monitoring"])
+        assert result.exit_code != 0 and "--id is not used" in result.output
+        assert ext.calls == []
+
+    def test_pipeline_column(self, ext):
+        assert run(["mitigation", "pipeline", "--stage", "monitoring", "--filter", "needs_you"]).exit_code == 0
+        assert ext.calls == [("pipeline", {"stage": "monitoring", "filter": "needs_you"})]
+
+    def test_proposals_state_is_checked_locally(self, ext):
+        result = run(["mitigation", "proposals", "--state", "bogus"])
+        assert result.exit_code != 0
+        assert ext.calls == []
+        assert run(["mitigation", "proposals", "--id", "m1", "--state", "monitoring"]).exit_code == 0
+        assert ext.calls == [("proposals", {"id": "m1", "state": "monitoring"})]
+
+    def test_catalog_answers_are_lists(self, ext):
+        ext.answers["catalog_status"] = [{"id": "m1", "state": "new", "hash": HASH}]
+        result = run(["mitigation", "catalog-status"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output) == [{"id": "m1", "state": "new", "hash": HASH}]
+        assert ext.calls == [("catalog_status", {})]
+
+    def test_exposure_needs_exactly_one_target(self, ext):
+        assert run(["mitigation", "exposure"]).exit_code != 0
+        assert run(["mitigation", "exposure", "--cve", "CVE-1", "--id", "m1"]).exit_code != 0
+        assert ext.calls == []
+        assert run(["mitigation", "exposure", "--cve", "CVE-2026-1"]).exit_code == 0
+        assert ext.calls == [("exposure", {"cve": "CVE-2026-1"})]
+
+    def test_exposure_summary_lists(self, ext):
+        result = run([
+            "mitigation", "exposure-summary", "--filter", "uncovered", "--platform", "linux",
+            "--cve", "CVE-1", "--cve", "CVE-2", "--ai-state", "stuck",
+        ])
+        assert result.exit_code == 0, result.output
+        assert ext.calls == [("exposure_summary", {
+            "filter": "uncovered", "platform": "linux", "cves": ["CVE-1", "CVE-2"], "ai_state": ["stuck"],
+        })]
+
+    def test_validate_sends_the_record(self, ext, tmp_path):
+        f = tmp_path / "rec.yaml"
+        f.write_text("title: x\naction:\n  type: module_block\n")
+        assert run(["mitigation", "validate", "--input-file", str(f), "--id", "m1"]).exit_code == 0
+        assert ext.calls == [("validate", {
+            "record": {"title": "x", "action": {"type": "module_block"}}, "id": "m1",
+        })]
+
+
+class TestAudit:
+    def test_audit_needs_hosts(self, ext):
+        assert run(["mitigation", "audit", "--id", "m1"]).exit_code != 0
+        assert ext.calls == []
+
+    def test_audit(self, ext):
+        result = run(["mitigation", "audit", "--id", "m1", "--sid", SID1, "--enforcement", "monitor"])
+        assert result.exit_code == 0, result.output
+        assert ext.calls == [("audit", {"id": "m1", "sids": [SID1], "enforcement": "monitor"})]
+
+
+class TestPropose:
+    def test_requires_an_explicit_target(self, ext):
+        result = run(["mitigation", "propose", "--id", "m1"])
+        assert result.exit_code != 0 and "Choose the hosts" in result.output
+        result = run(["mitigation", "propose", "--id", "m1", "--sid", SID1, "--all-exposed", "--confirm"])
+        assert result.exit_code != 0
+        assert ext.calls == []
+
+    def test_named_hosts_need_no_confirm(self, ext):
+        result = run([
+            "mitigation", "propose", "--id", "m1", "--sid", SID1, "--canary", SID1,
+            "--enforcement", "monitor", "--monitor-for", "2h", "--note", "test",
+        ])
+        assert result.exit_code == 0, result.output
+        assert ext.calls == [("propose", {
+            "id": "m1", "sids": [SID1], "canaries": [SID1], "note": "test",
+            "enforcement": "monitor", "monitor_for": "2h",
+        })]
+
+    def test_all_exposed_requires_confirm(self, ext):
+        result = run(["mitigation", "propose", "--id", "m1", "--all-exposed"])
+        assert result.exit_code != 0 and "--confirm" in result.output
+        assert ext.calls == []
+        assert run(["mitigation", "propose", "--id", "m1", "--all-exposed", "--confirm"]).exit_code == 0
+        # Every exposed host is an empty sids list on the wire.
+        assert ext.calls == [("propose", {"id": "m1"})]
+
+    def test_dry_run_of_all_exposed_needs_no_confirm(self, ext):
+        assert run(["mitigation", "propose", "--id", "m1", "--all-exposed", "--dry-run"]).exit_code == 0
+        assert ext.calls == [("propose", {"id": "m1", "dry_run": True})]
+
+    def test_auto_excluded(self, ext):
+        assert run(["mitigation", "propose", "--id", "m1", "--auto-excluded"]).exit_code != 0
+        assert run(["mitigation", "propose", "--id", "m1", "--auto-excluded", "--replaces", "p0",
+                    "--confirm"]).exit_code != 0
+        assert ext.calls == []
+        assert run(["mitigation", "propose", "--id", "m1", "--auto-excluded", "--confirm"]).exit_code == 0
+        assert ext.calls == [("propose", {"id": "m1", "auto_excluded": True})]
+
+    def test_exclude_sid_needs_replaces(self, ext):
+        assert run(["mitigation", "propose", "--id", "m1", "--sid", SID1, "--exclude-sid", SID2]).exit_code != 0
+        assert ext.calls == []
+        assert run(["mitigation", "propose", "--id", "m1", "--sid", SID1, "--replaces", "p0",
+                    "--exclude-sid", SID2]).exit_code == 0
+        assert ext.calls == [("propose", {"id": "m1", "sids": [SID1], "replaces": "p0", "exclude_sids": [SID2]})]
+
+
+class TestDecisions:
+    def test_approve_needs_hash_digest_and_confirm(self, ext):
+        assert run(["mitigation", "approve", "--proposal-id", PROPOSAL, "--hash", HASH, "--confirm"]).exit_code != 0
+        result = run(["mitigation", "approve", "--proposal-id", PROPOSAL, "--hash", HASH, "--digest", DIGEST])
+        assert result.exit_code != 0 and "--confirm" in result.output
+        assert ext.calls == []
+
+    def test_approve(self, ext):
+        result = run([
+            "mitigation", "approve", "--proposal-id", PROPOSAL, "--hash", HASH, "--digest", DIGEST,
+            "--enforcement", "monitor", "--note", "ok", "--confirm",
+        ])
+        assert result.exit_code == 0, result.output
+        assert ext.calls == [("approve", {
+            "proposal_id": PROPOSAL, "hash": HASH, "digest": DIGEST, "note": "ok", "enforcement": "monitor",
+        })]
+
+    def test_reject(self, ext):
+        assert run(["mitigation", "reject", "--proposal-id", PROPOSAL, "--hash", HASH, "--digest", DIGEST]).exit_code == 0
+        assert ext.calls == [("reject", {"proposal_id": PROPOSAL, "hash": HASH, "digest": DIGEST})]
+
+
+class TestMonitorAndPromote:
+    def test_test_monitor_bounds(self, ext):
+        many = []
+        for i in range(21):
+            many += ["--sid", f"s{i}"]
+        assert run(["mitigation", "test-monitor", "--id", "m1"] + many).exit_code != 0
+        assert ext.calls == []
+        assert run(["mitigation", "test-monitor", "--id", "m1", "--sid", SID1]).exit_code == 0
+        assert ext.calls == [("test_monitor", {"id": "m1", "sids": [SID1]})]
+
+    def test_promote_requires_one_target_and_confirm(self, ext):
+        base = ["mitigation", "promote", "--proposal-id", PROPOSAL, "--hash", HASH]
+        assert run(base + ["--confirm"]).exit_code != 0
+        assert run(base + ["--sid", SID1, "--include", "clean", "--confirm"]).exit_code != 0
+        result = run(base + ["--include", "clean"])
+        assert result.exit_code != 0 and "--confirm" in result.output
+        assert ext.calls == []
+
+    def test_promote_hosts_with_no_holds(self, ext):
+        result = run(["mitigation", "promote", "--proposal-id", PROPOSAL, "--hash", HASH,
+                      "--sid", SID1, "--expect-no-holds", "--confirm"])
+        assert result.exit_code == 0, result.output
+        assert ext.calls == [("promote", {
+            "proposal_id": PROPOSAL, "hash": HASH, "sids": [SID1], "expect_holds": [],
+        })]
+
+    def test_promote_with_holds_file(self, ext, tmp_path):
+        f = tmp_path / "holds.json"
+        holds = [{"kind": "ai_review", "review_id": "r1", "proposal_id": PROPOSAL}]
+        f.write_text(json.dumps(holds))
+        result = run(["mitigation", "promote", "--proposal-id", PROPOSAL, "--hash", HASH,
+                      "--include", "clean", "--expect-holds-file", str(f), "--confirm"])
+        assert result.exit_code == 0, result.output
+        assert ext.calls == [("promote", {
+            "proposal_id": PROPOSAL, "hash": HASH, "include": "clean", "expect_holds": holds,
+        })]
+
+    def test_promote_without_holds_flag_sends_no_comparison(self, ext):
+        assert run(["mitigation", "promote", "--proposal-id", PROPOSAL, "--hash", HASH,
+                    "--include", "all", "--confirm"]).exit_code == 0
+        assert "expect_holds" not in ext.calls[0][1]
+
+
+class TestRemove:
+    def test_requires_target_and_confirm(self, ext):
+        assert run(["mitigation", "remove", "--id", "m1", "--confirm"]).exit_code != 0
+        assert run(["mitigation", "remove", "--id", "m1", "--sid", SID1, "--all", "--confirm"]).exit_code != 0
+        result = run(["mitigation", "remove", "--id", "m1", "--all"])
+        assert result.exit_code != 0 and "every host" in result.output
+        assert ext.calls == []
+
+    def test_remove_named_hosts(self, ext):
+        assert run(["mitigation", "remove", "--id", "m1", "--sid", SID1, "--sid", SID2, "--confirm"]).exit_code == 0
+        assert ext.calls == [("remove", {"id": "m1", "sids": [SID1, SID2]})]
+
+    def test_remove_all_unconfirmed(self, ext):
+        assert run(["mitigation", "remove", "--id", "m1", "--all", "--accept-unconfirmed", "--confirm"]).exit_code == 0
+        assert ext.calls == [("remove", {"id": "m1", "all": True, "accept_unconfirmed": True})]
+
+
+class TestOtherActions:
+    def test_requests_and_tick(self, ext):
+        assert run(["mitigation", "request-precheck", "--proposal-id", PROPOSAL]).exit_code == 0
+        assert run(["mitigation", "request-draft", "--cve", "CVE-2026-1"]).exit_code == 0
+        assert run(["mitigation", "tick"]).exit_code == 0
+        assert run(["mitigation", "authoring-kit", "--platform", "windows"]).exit_code == 0
+        assert ext.calls == [
+            ("request_precheck", {"proposal_id": PROPOSAL}),
+            ("request_draft", {"cve": "CVE-2026-1"}),
+            ("tick", {}),
+            ("authoring_kit", {"platform": "windows"}),
+        ]
+
+    def test_ai_agent_report_actions_are_not_commands(self):
+        from limacharlie.commands.mitigation import group
+        names = set(group.commands)
+        for internal in ("draft-outcome", "review-outcome", "precheck-outcome", "activate-own-draft",
+                         "process-reply", "vuln-event", "record-event"):
+            assert internal not in names
+
+
+class TestExplain:
+    def test_every_command_has_explain_text(self):
+        from limacharlie.commands.mitigation import group
+        assert get_explain("mitigation")
+        for name in group.commands:
+            assert get_explain(f"mitigation.{name}"), f"no --ai-help for mitigation {name}"
