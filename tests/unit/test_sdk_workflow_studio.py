@@ -294,6 +294,19 @@ class TestDetectionSamples:
         assert studio.field_value(d, "routing/tags/2") == (False, None)
         assert studio.field_value(d, "detect/event/NOPE") == (False, None)
 
+    @pytest.mark.parametrize("index", ["²", "１", "9" * 5000], ids=["superscript", "fullwidth", "oversized"])
+    def test_invalid_list_index_skips_sample_but_still_works_as_an_object_key(self, index):
+        out = studio.samples_from_detections(
+            [_detection(0)], {"sid": "routing/tags/" + index}, {"sid": "string"})
+        assert out["samples"] == {}
+        assert out["skipped"] == {"sid: missing": 1}
+        assert studio.field_value({index: "value"}, index) == (True, "value")
+
+    def test_list_index_bounds_and_leading_zeroes(self):
+        assert studio.field_value([], "0") == (False, None)
+        assert studio.field_value(["first"], "0000") == (True, "first")
+        assert studio.field_value(["first", "second"], "0001") == (True, "second")
+
     def test_maps_types_and_counts_skips_without_values(self):
         detections = [_detection(0, SCORE=3), _detection(1, SCORE=SECRET), _detection(2), _detection(3, SCORE=1.5)]
         out = studio.samples_from_detections(

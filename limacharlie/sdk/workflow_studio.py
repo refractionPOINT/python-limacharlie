@@ -161,8 +161,19 @@ def check_mapping(mapping: Any, declared: dict[str, str] | None = None) -> dict[
     return dict(mapping)
 
 
+def _bounded_decimal(text: str, maximum: int) -> int | None:
+    """Parse unsigned ASCII digits without converting unbounded input to int."""
+    if not text.isascii() or not text.isdigit():
+        return None
+    digits = text.lstrip("0") or "0"
+    if len(digits) > len(str(maximum)):
+        return None
+    value = int(digits)
+    return value if value <= maximum else None
+
+
 def field_value(record: Any, path: str) -> tuple[bool, Any]:
-    """Read a ``/``-separated field path from a record (a list index is a number).
+    """Read a ``/``-separated field path from a record (list indices use ASCII digits).
 
     Args:
         record: A detection (or any JSON value).
@@ -175,8 +186,11 @@ def field_value(record: Any, path: str) -> tuple[bool, Any]:
     for part in path.split("/"):
         if isinstance(current, dict) and part in current:
             current = current[part]
-        elif isinstance(current, list) and part.isdigit() and int(part) < len(current):
-            current = current[int(part)]
+        elif isinstance(current, list):
+            index = _bounded_decimal(part, len(current) - 1)
+            if index is None:
+                return False, None
+            current = current[index]
         else:
             return False, None
     return True, current

@@ -896,10 +896,13 @@ def _review_digest(source_file: str | None, sha256: str | None) -> str:
 
 
 def _parse_since(value: str) -> int:
-    units = {"h": 3600, "d": 86400}
-    if len(value) < 2 or value[-1] not in units or not value[:-1].isdigit() or int(value[:-1]) < 1:
-        raise ValidationError("--since must be like 24h or 7d")
-    return int(value[:-1]) * units[value[-1]]
+    from ..sdk.workflow_studio import MAX_DETECTION_WINDOW_SECONDS, _bounded_decimal
+
+    unit = {"h": 3600, "d": 86400}.get(value[-1:])
+    count = _bounded_decimal(value[:-1], MAX_DETECTION_WINDOW_SECONDS // unit) if unit else None
+    if not unit or not count:
+        raise ValidationError("--since must be like 24h or 7d, up to 30 days")
+    return count * unit
 
 
 @run_group.command("recover")
