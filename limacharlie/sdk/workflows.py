@@ -43,12 +43,24 @@ Permissions (explicit grants; no default role has them):
 - ``workflow.run.get`` + ``workflow.set``: replay a run offline.
 - ``workflow.approve`` + ``workflow.run.get``: decide a pending approval.
 - ``workflow.cancel``: cancel a run.
+- ``workflow.run.get`` + ``workflow.exec`` + ``workflow.approve``: recover a
+  failed run. ``workflow.run.get`` + ``workflow.exec``: signal a run.
+- ``workflow.set``: impact (a batch simulation over up to 32 samples).
+- ``workflow.run.get``: the operations summary.
+- ``workflow.get``: read a revision's reviews; with ``workflow.set``: request,
+  comment, resolve or withdraw one; with ``workflow_policy.set``: approve it or
+  ask for changes (a review decision never writes a policy).
+- ``workflow_policy.get`` + ``workflow_policy.set`` + ``secret.get``: check a
+  connection the approved policy grants.
 
-Retries: reads (catalog, validate, simulate, replay, story import, run reads)
-may be re-sent. Writes (start, decide, cancel, record writes) are sent once: a
-gateway timeout or a rate-limit answer is raised to the caller, never retried
-silently. A start carries the caller's own idempotency key, so the caller can
-repeat an uncertain start with the same key and get the same run.
+Retries: reads (catalog, validate, simulate, replay, story import, run reads,
+operations, review lists) may be re-sent. Writes (start, decide, cancel,
+recover, signal, review writes, record writes) are sent once: a gateway
+timeout or a rate-limit answer is raised to the caller, never retried
+silently. Impact and connection checks change nothing but count against the
+run quota, so they are sent once too. A start carries the caller's own
+idempotency key, so the caller can repeat an uncertain start with the same key
+and get the same run.
 
 Workflow sources, inputs, mocks and stories may hold secrets: request bodies
 are kept out of the debug output.
@@ -109,11 +121,35 @@ TERMINAL_RUN_STATES = ("completed", "denied", "cancelled", "failed", "expired", 
 #: Outcomes of a simulation.
 SIMULATION_STATES = ("completed", "blocked", "denied", "invalid")
 
+#: Features a catalog can announce in ``capabilities``. Check
+#: :meth:`Workflows.capabilities` before relying on one: a service that
+#: predates a feature does not list it.
+CAPABILITIES = (
+    "impact", "operations", "reviews", "recovery", "signals", "tables", "approval_quorum", "connection_check",
+)
+#: Sample inputs one impact call takes, keyed ``"0"`` to ``"31"``.
+MAX_IMPACT_SAMPLES = 32
+#: Windows the operations summary covers (``24h`` by default).
+OPERATIONS_WINDOWS = ("1h", "24h", "7d", "30d")
+#: What a review entry does.
+REVIEW_ACTIONS = ("request", "comment", "resolve", "withdraw")
+#: A reviewer's decision on a revision.
+REVIEW_DECISIONS = ("approve", "changes")
+#: A review comment's limit, in UTF-8 bytes.
+MAX_REVIEW_MESSAGE_BYTES = 2 * 1024
+#: The answers of a connection check.
+CONNECTION_CHECK_STATUSES = ("ok", "unsupported", "denied", "unavailable")
+#: The types a source can declare for an input.
+INPUT_TYPES = ("string", "number", "boolean", "object", "array")
+
 #: The service's refusal codes (the ``error`` of a refused call).
 ERROR_CODES = ("bad_request", "forbidden", "not_found", "conflict", "unavailable")
 
 # The gateway's id shape (run ids, approval ids).
 _ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+# A run's sequence version: a positive int64 in decimal.
+_SEQ_RE = re.compile(r"^[1-9][0-9]{0,18}$")
+_SAMPLE_KEY_RE = re.compile(r"^(0|[1-9]|[12][0-9]|3[01])$")
 
 # Sent as the etag of a write that must create a record: the hive refuses the
 # write when a record exists (no stored etag matches it), so a record created
@@ -188,7 +224,10 @@ class WorkflowsError(ApiError):
 _PERMISSION_HINT = (
     "Workflows need explicit grants: workflow.set (write a source, validate, simulate, catalog, story import), "
     "workflow.exec (start), workflow.run.get (read runs), workflow.approve + workflow.run.get (decide), "
-    "workflow.cancel (cancel). An API key also needs a key id."
+    "workflow.cancel (cancel), workflow.run.get + workflow.exec + workflow.approve (recover), "
+    "workflow.run.get + workflow.exec (signal), workflow.run.get (operations), workflow.get (reviews; "
+    "+ workflow.set to comment, + workflow_policy.set to decide), workflow_policy.get + workflow_policy.set "
+    "+ secret.get (connection check). An API key also needs a key id."
 )
 
 _DISABLED_HINT = (
@@ -219,7 +258,16 @@ _MEANINGS = {
 def _run_recovery(path: str) -> str:
     if path == "runs":
         return "Repeat a start only with the same idempotency key and inputs."
+    if path.startswith("reviews"):
+        return "List the revision's reviews before acting again."
+    if path.endswith("/recover"):
+        return "Read the run (its state and seq) before acting again."
     return "Read the run before acting again."
+
+
+def _is_run_write(path: str) -> bool:
+    """Whether a write answers with a run receipt (``run_id``, ``state``, ``sha256``)."""
+    return path == "runs" or path.startswith("runs/")
 
 
 def _unknown_outcome(path: str) -> WorkflowsError:
@@ -235,7 +283,7 @@ def _verify_digest(result: dict[str, Any], source: Any) -> None:
         raise WorkflowsError("The response does not match the workflow source digest", status_code=200)
 
 
-def _wrap_error(exc: LimaCharlieError, write: bool, path: str) -> LimaCharlieError:
+def _wrap_error(exc: LimaCharlieError, write: bool, path: str, once: bool = False) -> LimaCharlieError:
     """Turn a transport error into a :class:`WorkflowsError` that says what to do."""
     status = exc.status_code
     if status is None or status == 401 or status < 400:
@@ -271,6 +319,9 @@ def _wrap_error(exc: LimaCharlieError, write: bool, path: str) -> LimaCharlieErr
     elif status == 408 or status >= 500:
         if write:
             suggestion = "The service may or may not have applied this request. " + _run_recovery(path)
+        elif once:
+            suggestion = ("The service did not answer in time. It changed nothing, but the call counts against "
+                          "the run quota, so it was not repeated: send it again yourself if you still need it.")
         else:
             suggestion = "The service did not answer in time; this read can be retried."
     elif status == 429:
@@ -769,25 +820,28 @@ class Workflows:
     # Low-level helpers
     # ------------------------------------------------------------------
 
-    def _call(self, verb: str, path: str, body: dict[str, Any] | None = None, *, write: bool = False) -> Any:
+    def _call(self, verb: str, path: str, body: dict[str, Any] | None = None, *,
+              write: bool = False, once: bool = False) -> Any:
         """Make one gateway call.
 
         A write is sent once: a 504 or 429 is raised, never replayed (the
-        service may already have applied it). Bodies are never echoed in the
-        debug output, since they may hold secrets.
+        service may already have applied it). ``once`` sends a call that
+        changes nothing but is costly (it counts against the run quota) once
+        as well. Bodies are never echoed in the debug output, since they may
+        hold secrets.
         """
         kwargs: dict[str, Any] = {}
         if body is not None:
             kwargs["raw_body"] = _encode(body)
             kwargs["content_type"] = "application/json"
             kwargs["redact_body"] = True
-        if write:
+        if write or once:
             kwargs["retry_gateway_timeout"] = False
             kwargs["retry_quota_errors"] = False
         try:
             result = self._org.client.request(verb, f"workflows/{_quote(self.oid, safe='')}/{path}", **kwargs)
         except LimaCharlieError as exc:
-            wrapped = _wrap_error(exc, write, path)
+            wrapped = _wrap_error(exc, write, path, once)
             if wrapped is exc:
                 raise
             raise wrapped from exc
@@ -796,7 +850,7 @@ class Workflows:
                 raise _unknown_outcome(path) from exc
             raise WorkflowsError("No answer from the workflow service", status_code=None) from exc
 
-        if write:
+        if write and _is_run_write(path):
             run_id = result.get("run_id") if isinstance(result, dict) else None
             if (not isinstance(run_id, str) or run_id in (".", "..") or not _ID_RE.fullmatch(run_id)
                     or not isinstance(result.get("state"), str) or not result["state"]
@@ -804,7 +858,7 @@ class Workflows:
                 raise _unknown_outcome(path)
         if not isinstance(result, dict):
             raise WorkflowsError("Invalid workflow response", status_code=200)
-        if path in ("validate", "simulate") and body is not None:
+        if path in ("validate", "simulate", "impact") and body is not None:
             _verify_digest(result, body["source"])
         if path.endswith("/replay") and body is not None and "source" in body:
             _verify_digest(result, body["source"])
@@ -959,7 +1013,10 @@ class Workflows:
         Returns:
             dict: ``run_id``, ``workflow``, ``sha256``, ``state``, ``step``,
                 ``seq``, ``reason``, ``created``, ``due`` when set, a pending
-                approval's ``approval_id`` and ``next_action``, ``events``,
+                approval's ``approval_id``, ``next_action`` and, where the
+                service has them, ``approvals_required`` and
+                ``approvals_received``; a signal step's ``signal_id`` while it
+                waits for an event; ``events``,
                 and where the service has it ``trace``: one entry per step
                 (``step``, ``use``, ``state`` and optional ``reason``,
                 ``duration_ms`` and ``fields``, the names of the output
@@ -1102,6 +1159,256 @@ class Workflows:
             WorkflowsError: On any API failure.
         """
         return self._call("POST", f"runs/{_quote(_check_id('run_id', run_id), safe='')}/cancel", {}, write=True)
+
+    # ------------------------------------------------------------------
+    # Studio: recovery, signals, impact, operations, reviews, connections
+    # ------------------------------------------------------------------
+
+    def capabilities(self) -> list[str]:
+        """List the studio features the service announces in its catalog. Needs ``workflow.set``.
+
+        Returns:
+            list: The catalog's ``capabilities`` strings (see
+                :data:`CAPABILITIES`); empty when the service announces none.
+
+        Raises:
+            WorkflowsError: On any API failure.
+        """
+        caps = self.get_catalog().get("capabilities")
+        if not isinstance(caps, list):
+            return []
+        return [c for c in caps if isinstance(c, str)]
+
+    def recover_run(self, run_id: str, step: str, expected_seq: int | str) -> dict[str, Any]:
+        """Resume a failed run from its failed step. Needs ``workflow.run.get``, ``workflow.exec`` and ``workflow.approve``.
+
+        Only a failed read or transform step, under the same pinned policy, is
+        recovered; a write, an unknown outcome or an expired run is refused.
+        ``expected_seq`` fences the request: the run's ``seq`` from
+        :meth:`get_run`, so a run that moved on since it was read is not
+        touched. Sent once and never retried; counts against the run quota.
+
+        Args:
+            run_id: The run id.
+            step: The failed step's id.
+            expected_seq: The run's current ``seq`` (a positive integer).
+
+        Returns:
+            dict: The receipt: ``run_id``, ``state`` and ``sha256``.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure, or if the outcome is unknown.
+        """
+        body = {"step": _check_short("step", step), "expected_seq": _check_seq(expected_seq)}
+        return self._call("POST", f"runs/{_quote(_check_id('run_id', run_id), safe='')}/recover", body, write=True)
+
+    def signal_run(self, run_id: str, step: str, signal_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Deliver data to a run waiting on a signal step. Needs ``workflow.run.get`` and ``workflow.exec``.
+
+        Only a ``signal`` step waiting for an event accepts it (:meth:`get_run`
+        shows its ``signal_id``); a signal never fulfils an approval. ``data``
+        becomes the step's output. Sent once and never retried; counts
+        against the run quota.
+
+        Args:
+            run_id: The run id.
+            step: The signal step's id.
+            signal_id: The id the run is waiting on (from :meth:`get_run`).
+            data: The object to deliver.
+
+        Returns:
+            dict: The receipt: ``run_id``, ``state`` and ``sha256``.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape or size.
+            WorkflowsError: On any API failure, or if the outcome is unknown.
+        """
+        body = {
+            "step": _check_short("step", step),
+            "signal_id": _check_id("signal_id", signal_id),
+            "data": _check_object("data", data),
+        }
+        return self._call("POST", f"runs/{_quote(_check_id('run_id', run_id), safe='')}/signal", body, write=True)
+
+    def impact(
+        self,
+        source: str,
+        samples: list[dict[str, Any]] | dict[str, dict[str, Any]],
+        mocks: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Simulate a source against up to 32 sample inputs at once. Needs ``workflow.set``.
+
+        Side-effect free like :meth:`simulate`: no action runs, nothing is
+        written and no external service is called. It is costly, so it counts
+        against the run quota and is sent once. The answer holds counts and
+        states only, never inputs, mocks, arguments or outputs; each result's
+        ``id`` is the sample's index.
+
+        Args:
+            source: The exact workflow source text.
+            samples: 1 to :data:`MAX_IMPACT_SAMPLES` input objects: a list
+                (indexed from 0), or a dict keyed ``"0"`` to ``"31"``.
+            mocks: As for :meth:`simulate`, shared by every sample.
+
+        Returns:
+            dict: ``sha256``, ``total``, ``states`` (state -> count),
+                ``steps`` (each ``step``, ``use``, ``visited``, ``skipped``,
+                ``blocked`` and, for a branch, ``branches`` ``{yes, no}``) and
+                ``results`` (each ``id``, ``state`` and optional ``reason``
+                and ``step``).
+
+        Raises:
+            ValidationError: If an argument has the wrong shape or size.
+            WorkflowsError: On any API failure, or if the answer's digest is
+                not that of ``source`` or names a sample that was not sent.
+        """
+        body: dict[str, Any] = {"source": _check_source(source), "samples": _check_samples(samples)}
+        if mocks is not None:
+            body["mocks"] = _check_mocks(mocks)
+        result = self._call("POST", "impact", body, once=True)
+        results = result.get("results")
+        if not isinstance(results, list) or any(
+                not isinstance(r, dict) or r.get("id") not in body["samples"] for r in results):
+            raise WorkflowsError("The impact answer names a sample that was not sent", status_code=200)
+        return result
+
+    def operations(self, workflow: str | None = None, window: str | None = None) -> dict[str, Any]:
+        """Count recent runs by workflow and state. Needs ``workflow.run.get``.
+
+        At most the 5000 most recent runs are counted: ``partial`` is true
+        when the window holds more. No run payload is returned.
+
+        Args:
+            workflow: Only this workflow.
+            window: One of :data:`OPERATIONS_WINDOWS` (the service's default
+                is ``24h``).
+
+        Returns:
+            dict: ``window``, ``as_of``, ``partial``, ``total``, ``states``
+                (state -> count) and ``workflows`` (each ``workflow``,
+                ``total``, ``states``, ``last_run`` and optional ``p50_ms``
+                and ``p95_ms``).
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure.
+        """
+        body: dict[str, Any] = {}
+        if workflow is not None:
+            body["workflow"] = check_name(workflow)
+        if window is not None:
+            if window not in OPERATIONS_WINDOWS:
+                raise ValidationError(f"window must be one of {', '.join(OPERATIONS_WINDOWS)}")
+            body["window"] = window
+        return self._call("POST", "operations", body)
+
+    def list_reviews(self, workflow: str, sha256: str) -> dict[str, Any]:
+        """Read the review discussion of one revision. Needs ``workflow.get``.
+
+        Args:
+            workflow: The workflow name.
+            sha256: The revision's digest.
+
+        Returns:
+            dict: ``events`` (each ``id``, ``at``, ``actor``, ``action`` and
+                optional ``message`` and ``thread``), oldest first, and
+                ``partial``.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure.
+        """
+        return _check_reviews(self._call("POST", "reviews/search", _review_ref(workflow, sha256)))
+
+    def add_review(
+        self, workflow: str, sha256: str, action: str, *, message: str | None = None, thread: str | None = None,
+    ) -> dict[str, Any]:
+        """Request, comment on, resolve or withdraw a revision's review. Needs ``workflow.get`` and ``workflow.set``.
+
+        Discussion only: a review never changes a workflow or a policy. Never
+        put a secret in a comment. Sent once and never retried.
+
+        Args:
+            workflow: The workflow name.
+            sha256: The revision's digest.
+            action: One of :data:`REVIEW_ACTIONS`.
+            message: The comment (at most :data:`MAX_REVIEW_MESSAGE_BYTES`
+                UTF-8 bytes; newlines and tabs allowed).
+            thread: The id of the entry this one answers or resolves.
+
+        Returns:
+            dict: The discussion after the write, as :meth:`list_reviews`.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape or size.
+            WorkflowsError: On any API failure, or if the outcome is unknown.
+        """
+        if action not in REVIEW_ACTIONS:
+            raise ValidationError(f"action must be one of {', '.join(REVIEW_ACTIONS)}")
+        body = {**_review_ref(workflow, sha256), "action": action}
+        if message is not None:
+            body["message"] = _check_message(message)
+        if thread is not None:
+            body["thread"] = _check_id("thread", thread)
+        return _check_reviews(self._call("POST", "reviews", body, write=True))
+
+    def decide_review(self, workflow: str, sha256: str, decision: str, *, message: str | None = None) -> dict[str, Any]:
+        """Approve a revision or ask for changes. Needs ``workflow.get`` and ``workflow_policy.set``.
+
+        Records the decision only: it never writes the policy, so the
+        revision runs only once a policy writer pins it. The service refuses
+        an approval by the review's requester. Sent once and never retried.
+
+        Args:
+            workflow: The workflow name.
+            sha256: The revision's digest.
+            decision: One of :data:`REVIEW_DECISIONS`.
+            message: An optional comment (as for :meth:`add_review`).
+
+        Returns:
+            dict: The discussion after the write, as :meth:`list_reviews`.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape or size.
+            WorkflowsError: On any API failure, or if the outcome is unknown.
+        """
+        if decision not in REVIEW_DECISIONS:
+            raise ValidationError(f"decision must be one of {', '.join(REVIEW_DECISIONS)}")
+        body = {**_review_ref(workflow, sha256), "decision": decision}
+        if message is not None:
+            body["message"] = _check_message(message)
+        return _check_reviews(self._call("POST", "reviews/decide", body, write=True))
+
+    def check_connection(self, workflow: str, connection: str, action: str) -> dict[str, Any]:
+        """Run a provider's fixed read-only check through a connection the approved policy grants.
+
+        Needs ``workflow_policy.get``, ``workflow_policy.set`` and
+        ``secret.get``. No URL, header or credential can be supplied and none
+        is returned: only the outcome. Counts against the run quota and is
+        sent once.
+
+        Args:
+            workflow: The workflow name.
+            connection: The connection's name in the policy.
+            action: The connector action whose provider is checked.
+
+        Returns:
+            dict: ``status``: one of :data:`CONNECTION_CHECK_STATUSES`.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure.
+        """
+        body = {
+            "workflow": check_name(workflow),
+            "connection": _check_short("connection", connection),
+            "action": _check_short("action", action),
+        }
+        result = self._call("POST", "connections/check", body, once=True)
+        if not isinstance(result.get("status"), str) or not result["status"]:
+            raise WorkflowsError("Missing connection check status", status_code=200)
+        return {"status": result["status"]}
 
     # ------------------------------------------------------------------
     # Hive records: the source (workflow) and the policy (workflow_policy)
@@ -1546,6 +1853,54 @@ def _check_sha(sha256: Any) -> str:
     if not isinstance(sha256, str) or not SHA256_RE.fullmatch(sha256):
         raise ValidationError("sha256 must be 64 lowercase hex characters (the digest of the exact source)")
     return sha256
+
+
+def _check_seq(value: Any) -> str:
+    """Check a run's sequence version: a positive int64, sent as decimal text."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValidationError("expected_seq must be the run's seq: a positive integer")
+    text = str(value)
+    if not _SEQ_RE.fullmatch(text) or int(text) > (1 << 63) - 1:
+        raise ValidationError("expected_seq must be the run's seq: a positive integer")
+    return text
+
+
+def _check_samples(samples: Any) -> dict[str, dict[str, Any]]:
+    """Key impact samples ``"0"``..``"31"``: a list is indexed in order."""
+    if isinstance(samples, (list, tuple)):
+        samples = {str(i): s for i, s in enumerate(samples)}
+    if not isinstance(samples, dict):
+        raise ValidationError("samples must be a list of input objects, or a dict keyed \"0\" to \"31\"")
+    if not 1 <= len(samples) <= MAX_IMPACT_SAMPLES:
+        raise ValidationError(f"samples holds {len(samples)}; give 1 to {MAX_IMPACT_SAMPLES}")
+    for key, value in samples.items():
+        if not isinstance(key, str) or not _SAMPLE_KEY_RE.fullmatch(key):
+            raise ValidationError("sample keys must be indexes from \"0\" to \"31\"")
+        if not isinstance(value, dict):
+            raise ValidationError(f"sample {key} must be a JSON object (the run inputs)")
+        _check_inputs_size(value)
+    return dict(samples)
+
+
+def _review_ref(workflow: str, sha256: str) -> dict[str, Any]:
+    return {"workflow": check_name(workflow), "sha256": _check_sha(sha256)}
+
+
+def _check_message(message: Any) -> str:
+    if not isinstance(message, str) or not message.strip():
+        raise ValidationError("message must be a non-empty string")
+    size = len(source_sha256_bytes(message))
+    if size > MAX_REVIEW_MESSAGE_BYTES:
+        raise ValidationError(f"message is {size} bytes; the limit is {MAX_REVIEW_MESSAGE_BYTES} UTF-8 bytes")
+    if any(unicodedata.category(c) in ("Cc", "Cf") and c not in "\n\t" for c in message):
+        raise ValidationError("message must not contain control or format characters other than newlines and tabs")
+    return message
+
+
+def _check_reviews(result: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(result.get("events"), list) or not isinstance(result.get("partial"), bool):
+        raise WorkflowsError("Invalid review discussion", status_code=200)
+    return result
 
 
 def _saved(name: str, source: str, kept: list[str]) -> dict[str, Any]:

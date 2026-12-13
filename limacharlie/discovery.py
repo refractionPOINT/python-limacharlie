@@ -107,6 +107,11 @@ PROFILES = {
             "workflow run start", "workflow run list", "workflow run get", "workflow run replay",
             "workflow run approve", "workflow run deny", "workflow run cancel",
             "workflow webhook sign", "workflow webhook send",
+            "workflow run recover", "workflow run signal", "workflow impact", "workflow test",
+            "workflow operations", "workflow preflight", "workflow stages check",
+            "workflow review list", "workflow review request", "workflow review comment",
+            "workflow review resolve", "workflow review withdraw", "workflow review approve",
+            "workflow review changes", "workflow connection check",
         ],
     },
     "fleet_management": {

@@ -92,6 +92,16 @@ webhook_secret, a schedule the policy's allow_schedule.
 An exported story can be converted to a draft source with `workflow import-story`
 (a draft only: review, validate and save it yourself).
 
+Studio (where the catalog's `capabilities` announce them): `workflow test` runs
+typed regression fixtures; `workflow impact` simulates up to 32 samples, from a
+file or mapped locally from recent detections (--from-detections), and returns
+counts only; `workflow review ...` discusses a revision (never pins it);
+`workflow preflight` and `workflow stages check` report drift and staged
+rollout readiness; `workflow operations` counts recent runs; `workflow run
+recover` / `run signal` resume a failed run or feed a waiting signal step;
+`workflow connection check` tests a granted connection. None of these is
+retried automatically, and none prints an input, mock or output value.
+
 Permissions: workflow.set (save, validate, simulate, catalog, import-story),
 workflow.get / workflow.del (read / delete sources), workflow_policy.get / .set /
 .del (policies), workflow.exec (start), workflow.run.get (read runs),
@@ -861,3 +871,453 @@ def webhook_send(ctx, name, body_file, secret_file, delivery_id, timestamp) -> N
     oid = _webhook_oid(ctx)
     body, secret = _webhook_material(body_file, secret_file)
     command_output(ctx, send_webhook(oid, name, body, secret, delivery_id, timestamp=timestamp))
+
+
+# ---------------------------------------------------------------------------
+# Studio: recovery, signals, impact, fixtures, operations, reviews,
+# connections, preflight and stages
+# ---------------------------------------------------------------------------
+
+def _read_json_object(path: str, flag: str) -> dict[str, Any]:
+    return _json_object(decode_source(_read_bytes(path, flag)), flag)
+
+
+def _optional_message(message: str | None, message_file: str | None) -> str | None:
+    if message is not None and message_file is not None:
+        raise ValidationError("use --message or --message-file, not both")
+    if message_file is not None:
+        return decode_source(_read_bytes(message_file, "--message-file"))
+    return message
+
+
+def _review_digest(source_file: str | None, sha256: str | None) -> str:
+    return _digest_from(source_file, sha256)
+
+
+def _parse_since(value: str) -> int:
+    units = {"h": 3600, "d": 86400}
+    if len(value) < 2 or value[-1] not in units or not value[:-1].isdigit() or int(value[:-1]) < 1:
+        raise ValidationError("--since must be like 24h or 7d")
+    return int(value[:-1]) * units[value[-1]]
+
+
+@run_group.command("recover")
+@click.argument("run_id")
+@click.option("--step", required=True, help="The failed step id (from `workflow run get`).")
+@click.option("--expected-seq", required=True, help="The run's current seq (from `workflow run get`).")
+@pass_context
+@_errors
+def run_recover(ctx, run_id, step, expected_seq) -> None:
+    """Resume a failed run from a failed read or transform step (sent once)."""
+    command_output(ctx, _get_workflows(ctx).recover_run(run_id, step, expected_seq))
+
+
+@run_group.command("signal")
+@click.argument("run_id")
+@click.option("--step", required=True, help="The signal step id (from `workflow run get`).")
+@click.option("--signal-id", required=True, help="The signal id the run waits on (from `workflow run get`).")
+@click.option("--data-json", default=None, help="The data to deliver, as a JSON object.")
+@click.option("--data-file", default=None, help="The data to deliver, as a JSON object in a file ('-' for stdin).")
+@pass_context
+@_errors
+def run_signal(ctx, run_id, step, signal_id, data_json, data_file) -> None:
+    """Deliver data to a run waiting on a signal step (sent once)."""
+    data = _object_option(data_json, data_file, "data")
+    if data is None:
+        raise ValidationError("give --data-json or --data-file")
+    command_output(ctx, _get_workflows(ctx).signal_run(run_id, step, signal_id, data))
+
+
+@group.command("impact")
+@click.option("--file", "-f", "file_path", required=True, help="Workflow source file ('-' for stdin).")
+@click.option("--samples-file", default=None,
+              help="Sample inputs: a JSON list of input objects, or an object keyed \"0\"..\"31\".")
+@click.option("--from-detections", is_flag=True, default=False,
+              help="Build the samples from the org's recent detections, read with your own credentials (insight.det.get).")
+@click.option("--map", "map_pairs", multiple=True,
+              help="With --from-detections: INPUT=FIELD/PATH, e.g. sid=routing/sid (repeatable).")
+@click.option("--mapping-file", default=None, help="With --from-detections: a JSON object input -> field path.")
+@click.option("--since", default=None, help="With --from-detections: the window up to now, like 24h or 7d (at most 30d).")
+@click.option("--start", type=int, default=None, help="With --from-detections: window start, unix seconds.")
+@click.option("--end", type=int, default=None, help="With --from-detections: window end, unix seconds.")
+@click.option("--category", default=None, help="With --from-detections: only detections of this category.")
+@click.option("--limit", type=int, default=32, show_default=True, help="With --from-detections: the most samples (1-32).")
+@click.option("--scan-limit", type=int, default=200, show_default=True,
+              help="With --from-detections: the most detections read (1-1000).")
+@_inputs_options
+@click.option("--mocks-json", default=None, help="Mocks as a JSON object, shared by every sample.")
+@click.option("--mocks-file", default=None, help="Mocks as a JSON object in a file.")
+@pass_context
+@_errors
+def impact_cmd(ctx, file_path, samples_file, from_detections, map_pairs, mapping_file, since, start, end, category,
+               limit, scan_limit, inputs_json, inputs_file, input_pairs, mocks_json, mocks_file) -> None:
+    """Simulate a source against up to 32 samples (counts only; nothing runs)."""
+    from ..sdk.workflow_studio import detection_impact
+
+    source = _read_source(file_path)
+    mocks = _object_option(mocks_json, mocks_file, "mocks")
+    base = _inputs(inputs_json, inputs_file, input_pairs)
+    wf = _get_workflows(ctx)
+    if from_detections == (samples_file is not None):
+        raise ValidationError("give --samples-file or --from-detections")
+    if samples_file is not None:
+        if map_pairs or mapping_file or since or start is not None or end is not None or category or base:
+            raise ValidationError("--map, --mapping-file, the window, --category and inputs go with --from-detections")
+        try:
+            samples = json.loads(decode_source(_read_bytes(samples_file, "--samples-file")),
+                                 parse_constant=_reject_constant)
+        except ValueError as exc:
+            raise ValidationError(f"--samples-file: invalid JSON: {exc}") from exc
+        command_output(ctx, wf.impact(source, samples, mocks=mocks))
+        return
+    mapping = _read_json_object(mapping_file, "--mapping-file") if mapping_file else {}
+    for pair in map_pairs:
+        if "=" not in pair:
+            raise ValidationError(f"--map: expected INPUT=FIELD/PATH, got {pair!r}")
+        key, path = pair.split("=", 1)
+        if key in mapping:
+            raise ValidationError(f"--map: {key!r} is mapped twice")
+        mapping[key] = path
+    if since is not None:
+        if start is not None or end is not None:
+            raise ValidationError("use --since or --start/--end, not both")
+        import time as _time
+        end = int(_time.time())
+        start = end - _parse_since(since)
+    if start is None or end is None:
+        raise ValidationError("give --since, or --start and --end")
+    command_output(ctx, detection_impact(
+        wf, source, mapping, start, end, category=category, limit=limit, scan_limit=scan_limit,
+        base_inputs=base, mocks=mocks))
+
+
+@group.command("test")
+@click.option("--file", "-f", "file_path", required=True, help="Workflow source file ('-' for stdin).")
+@click.option("--fixtures", "fixtures_file", required=True, help="Fixtures file: {\"cases\": [...]} (JSON).")
+@pass_context
+@_errors
+def test_cmd(ctx, file_path, fixtures_file) -> None:
+    """Run typed regression fixtures against a source through simulation."""
+    from ..sdk.workflow_studio import run_fixtures
+
+    if file_path == "-" and fixtures_file == "-":
+        raise ValidationError("only one of --file and --fixtures can be stdin")
+    source = _read_source(file_path)
+    doc = _read_json_object(fixtures_file, "--fixtures")
+    report = run_fixtures(_get_workflows(ctx), source, doc)
+    command_output(ctx, report)
+    if report["failed"]:
+        ctx.exit(EXIT_REFUSED)
+
+
+@group.command("operations")
+@click.option("--workflow", default=None, help="Only this workflow.")
+@click.option("--window", type=click.Choice(["1h", "24h", "7d", "30d"]), default=None,
+              help="The window (default 24h).")
+@pass_context
+@_errors
+def operations_cmd(ctx, workflow, window) -> None:
+    """Count recent runs by workflow and state (no run payload)."""
+    command_output(ctx, _get_workflows(ctx).operations(workflow=workflow, window=window))
+
+
+@group.command("preflight")
+@click.argument("name")
+@click.option("--expected-file", default=None, help="The source you mean to have deployed: its digest is expected.")
+@click.option("--expected-sha256", default=None, help="The source digest you mean to have deployed.")
+@click.option("--expected-policy-sha256", default=None, help="The digest the policy should pin.")
+@pass_context
+@_errors
+def preflight_cmd(ctx, name, expected_file, expected_sha256, expected_policy_sha256) -> None:
+    """Check that a workflow's source and policy agree (reads only)."""
+    from ..sdk.workflow_studio import preflight
+
+    expected = None
+    if expected_file is not None or expected_sha256 is not None:
+        expected = _digest_from(expected_file, expected_sha256)
+    report = preflight(_get_workflows(ctx), name, expected_sha256=expected,
+                       expected_policy_sha256=expected_policy_sha256)
+    command_output(ctx, report)
+    if not report["records_ready"]:
+        ctx.exit(EXIT_REFUSED)
+
+
+@group.group("stages")
+def stages_group() -> None:
+    """Check a staged rollout across organizations (reads only)."""
+
+
+@stages_group.command("check")
+@click.argument("name")
+@click.option("--rollout-file", required=True,
+              help="JSON {\"stages\": [{\"name\", \"orgs\": [oid, ...], \"pin\": \"<sha256>\"}]}.")
+@click.option("--expected-file", default=None, help="The source every org should store: its digest is expected.")
+@click.option("--expected-sha256", default=None, help="The source digest every org should store.")
+@click.option("--concurrency", type=int, default=8, show_default=True, help="Organizations read at once (1-16).")
+@pass_context
+@_errors
+def stages_check(ctx, name, rollout_file, expected_file, expected_sha256, concurrency) -> None:
+    """Preflight every org of each stage against the digest the stage pins."""
+    from ..sdk.workflow_studio import check_stages, stages_preflight
+
+    stages = check_stages(_read_json_object(rollout_file, "--rollout-file"))
+    expected = None
+    if expected_file is not None or expected_sha256 is not None:
+        expected = _digest_from(expected_file, expected_sha256)
+
+    def workflows_for(oid: str) -> Workflows:
+        client = Client(
+            oid=oid,
+            environment=ctx.obj.environment,
+            print_debug_fn=ctx.obj.debug_fn,
+            debug_full_response=ctx.obj.debug_full,
+            debug_curl=ctx.obj.debug_curl,
+            debug_verbose=ctx.obj.debug_verbose,
+        )
+        return Workflows(Organization(client))
+
+    report = stages_preflight(workflows_for, name, stages, expected_sha256=expected, concurrency=concurrency)
+    command_output(ctx, report)
+    if any(s["ready"] != s["total"] for s in report["stages"]):
+        ctx.exit(EXIT_REFUSED)
+
+
+@group.group("review")
+def review_group() -> None:
+    """Discuss and decide a workflow revision (never writes a policy)."""
+
+
+def _review_options(fn: Callable[..., Any]) -> Callable[..., Any]:
+    fn = click.option("--sha256", default=None, help="The revision's digest.")(fn)
+    fn = click.option("--source-file", default=None, help="The revision's exact source: its digest is used.")(fn)
+    fn = click.argument("name")(fn)
+    return fn
+
+
+def _message_options(fn: Callable[..., Any]) -> Callable[..., Any]:
+    fn = click.option("--message-file", default=None, help="The comment, from a file (at most 2 KiB).")(fn)
+    fn = click.option("--message", default=None, help="The comment (at most 2 KiB; never put a secret in it).")(fn)
+    return fn
+
+
+@review_group.command("list")
+@_review_options
+@pass_context
+@_errors
+def review_list(ctx, name, source_file, sha256) -> None:
+    """List a revision's review discussion."""
+    command_output(ctx, _get_workflows(ctx).list_reviews(name, _review_digest(source_file, sha256)))
+
+
+def _review_action_command(action: str) -> Callable[..., Any]:
+    @_review_options
+    @_message_options
+    @click.option("--thread", default=None, help="The id of the entry this one answers or resolves.")
+    @pass_context
+    @_errors
+    def cmd(ctx, name, source_file, sha256, message, message_file, thread) -> None:
+        command_output(ctx, _get_workflows(ctx).add_review(
+            name, _review_digest(source_file, sha256), action,
+            message=_optional_message(message, message_file), thread=thread))
+    cmd.__doc__ = {
+        "request": "Ask for a revision to be reviewed (sent once).",
+        "comment": "Comment on a revision's review (sent once).",
+        "resolve": "Resolve a review thread (sent once).",
+        "withdraw": "Withdraw a review request (sent once).",
+    }[action]
+    return cmd
+
+
+def _review_decision_command(decision: str) -> Callable[..., Any]:
+    @_review_options
+    @_message_options
+    @pass_context
+    @_errors
+    def cmd(ctx, name, source_file, sha256, message, message_file) -> None:
+        command_output(ctx, _get_workflows(ctx).decide_review(
+            name, _review_digest(source_file, sha256), decision,
+            message=_optional_message(message, message_file)))
+    cmd.__doc__ = ("Approve a revision (records the decision; never pins the policy)." if decision == "approve"
+                   else "Ask for changes to a revision (sent once).")
+    return cmd
+
+
+for _action in ("request", "comment", "resolve", "withdraw"):
+    review_group.command(_action)(_review_action_command(_action))
+review_group.command("approve")(_review_decision_command("approve"))
+review_group.command("changes")(_review_decision_command("changes"))
+
+
+@group.group("connection")
+def connection_group() -> None:
+    """Check a connection a workflow's approved policy grants."""
+
+
+@connection_group.command("check")
+@click.argument("name")
+@click.option("--connection", required=True, help="The connection's name in the policy.")
+@click.option("--action", required=True, help="The connector action whose provider is checked.")
+@pass_context
+@_errors
+def connection_check(ctx, name, connection, action) -> None:
+    """Run the provider's fixed read-only check (sent once; returns a status only)."""
+    result = _get_workflows(ctx).check_connection(name, connection, action)
+    command_output(ctx, result)
+    if result["status"] != "ok":
+        ctx.exit(EXIT_REFUSED)
+
+
+_EXPLAIN_RUN_RECOVER = """\
+Resume a failed run from its failed step. Only a failed read or transform step
+under the same pinned policy is recovered; a write, an unknown outcome or an
+expired run is refused. --expected-seq is the run's `seq` from `workflow run
+get`: a run that moved on since you read it is not touched. Sent once and never
+retried; counts against the run quota. Needs workflow.run.get, workflow.exec
+and workflow.approve.
+
+  limacharlie workflow run get <run_id>        (note step and seq)
+  limacharlie workflow run recover <run_id> --step lookup --expected-seq 7
+"""
+
+_EXPLAIN_RUN_SIGNAL = """\
+Deliver data to a run waiting on a `signal` step (`workflow run get` shows
+the step and its signal_id). The data object becomes the step's output. A
+signal never fulfils an approval. Sent once and never retried; counts against
+the run quota. Needs workflow.run.get and workflow.exec.
+
+  limacharlie workflow run signal <run_id> --step wait-ack --signal-id <id> \\
+      --data-file ack.json
+"""
+
+_EXPLAIN_IMPACT = """\
+Simulate a source against up to 32 sample inputs at once and print counts only:
+how many samples end in each state, how often each step was visited, skipped
+or blocked, branch counts, and each sample's state (its id is the sample's
+index). No input, mock, argument or output comes back. Nothing runs, nothing is
+written and no external service is called. It counts against the run quota and
+is sent once. Needs workflow.set.
+
+Samples from a file (a JSON list of input objects):
+
+  limacharlie workflow impact --file wf.json --samples-file samples.json --mocks-file mocks.json
+
+Samples from the org's recent detections (bounded: a window of at most 30 days,
+at most --scan-limit detections read, at most 32 samples). The detections are
+read here with your own credentials (insight.det.get) and mapped to the
+source's declared inputs locally; the service never reads them. Each --map
+names an input and a /-separated detection field path. A detection whose
+mapped value is missing or of the wrong type is skipped, and the skips are
+counted by input name (no values printed). `origins` maps each sample index
+back to its detect_id.
+
+  limacharlie workflow impact --file wf.json --from-detections --since 7d \\
+      --category my-rule --map sid=routing/sid --map path=detect/event/FILE_PATH \\
+      --inputs-json '{"dry_run": true}' --mocks-file mocks.json
+"""
+
+_EXPLAIN_TEST = """\
+Run typed regression fixtures against a source. Each case's inputs are first
+checked against the source's declared input types (every declared input,
+exact type, nothing else); a case that does not fit fails without a call.
+The others are simulated one by one (nothing runs or is stored). The report
+holds states and issue codes only, never inputs, mocks or outputs. Exit code 4
+when a case fails. Needs workflow.set.
+
+  {"cases": [
+    {"name": "approved path",
+     "inputs": {"sid": "...", "register": true},
+     "mocks": {"lookup": {"hostname": "h1"}, "review": {"decision": "approve"}},
+     "expect": {"state": "completed", "steps": {"notify": "completed"}}},
+    {"name": "denied", "inputs": {...}, "mocks": {"review": {"decision": "deny"}},
+     "expect": {"state": "denied"}}]}
+
+  limacharlie workflow test --file wf.json --fixtures fixtures.json
+
+expect takes state, steps (step id -> state), reason and issues (codes).
+"""
+
+_EXPLAIN_OPERATIONS = """\
+Count the org's recent runs by workflow and state over a window (1h, 24h, 7d
+or 30d; default 24h), with each workflow's last run and, where known, p50 and
+p95 durations. At most the 5000 most recent runs are counted; `partial` is
+true when the window holds more. No run payload. Needs workflow.run.get.
+"""
+
+_EXPLAIN_PREFLIGHT = """\
+Check, reading only, that a workflow's source and policy agree: both present
+and enabled, the policy approves the stored source or a kept revision,
+something can start it. --expected-file / --expected-sha256 report drift from
+the source you mean to have deployed (unexpected_source);
+--expected-policy-sha256 from the digest the policy should pin
+(unexpected_policy). Exit code 4 when the records are not ready. Needs
+workflow.get and workflow_policy.get.
+
+  limacharlie workflow preflight my-flow --expected-file wf.json
+"""
+
+_EXPLAIN_STAGES = """\
+Check a staged rollout across organizations, reading only. The rollout file
+declares each stage's organizations and the digest their policies pin:
+
+  {"stages": [{"name": "canary", "orgs": ["<oid>"], "pin": "<new sha256>"},
+              {"name": "stable", "orgs": ["<oid>", "<oid>"], "pin": "<previous sha256>"}]}
+
+Every org is preflighted against its stage's digest (and --expected-file, the
+source every org should store with the earlier one kept in revisions). To
+promote, a policy writer pins the new digest in the next stage's orgs
+(`workflow policy pin`); to roll back, pins the previous one. Exit code 4 when
+any org is not ready. Your credentials need workflow.get and
+workflow_policy.get in every org listed.
+
+  limacharlie workflow stages check my-flow --rollout-file rollout.json --expected-file wf.json
+"""
+
+_EXPLAIN_REVIEW = """\
+Discuss a workflow revision (named by --source-file, the exact source, or
+--sha256) before a policy writer pins it. Discussion only: no review changes a
+workflow or a policy, and approving one does not make it run. Never put a
+secret in a comment (at most 2 KiB; --message-file reads it from a file). Writes
+are sent once.
+
+  limacharlie workflow review request my-flow --source-file wf.json --message "Adds the CRM step"
+  limacharlie workflow review list my-flow --source-file wf.json
+  limacharlie workflow review comment my-flow --sha256 <digest> --thread <id> --message "..."
+  limacharlie workflow review approve my-flow --sha256 <digest>
+  limacharlie workflow policy pin my-flow --source-file wf.json      (what makes it run)
+
+Permissions: workflow.get (list), + workflow.set (request, comment, resolve,
+withdraw), + workflow_policy.set (approve, changes). The requester cannot
+approve their own request.
+"""
+
+_EXPLAIN_CONNECTION = """\
+Check a connection that the workflow's approved policy already grants, with
+the provider's fixed read-only check. No URL, header or credential can be given
+and none is printed: only a status (ok, unsupported, denied, unavailable).
+Exit code 4 when it is not ok. Sent once; counts against the run quota. Needs
+workflow_policy.get, workflow_policy.set and secret.get.
+
+  limacharlie workflow connection check my-flow --connection crm --action crm/get_contact
+"""
+
+for _path, _text in {
+    "workflow.run.recover": _EXPLAIN_RUN_RECOVER,
+    "workflow.run.signal": _EXPLAIN_RUN_SIGNAL,
+    "workflow.impact": _EXPLAIN_IMPACT,
+    "workflow.test": _EXPLAIN_TEST,
+    "workflow.operations": _EXPLAIN_OPERATIONS,
+    "workflow.preflight": _EXPLAIN_PREFLIGHT,
+    "workflow.stages": _EXPLAIN_STAGES,
+    "workflow.stages.check": _EXPLAIN_STAGES,
+    "workflow.review": _EXPLAIN_REVIEW,
+    "workflow.review.list": _EXPLAIN_REVIEW,
+    "workflow.review.request": _EXPLAIN_REVIEW,
+    "workflow.review.comment": _EXPLAIN_REVIEW,
+    "workflow.review.resolve": _EXPLAIN_REVIEW,
+    "workflow.review.withdraw": _EXPLAIN_REVIEW,
+    "workflow.review.approve": _EXPLAIN_REVIEW,
+    "workflow.review.changes": _EXPLAIN_REVIEW,
+    "workflow.connection": _EXPLAIN_CONNECTION,
+    "workflow.connection.check": _EXPLAIN_CONNECTION,
+}.items():
+    register_explain(_path, _text)
