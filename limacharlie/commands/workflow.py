@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import sys
 from typing import Any, Callable
 
@@ -36,6 +37,7 @@ from ..sdk.workflows import (
     source_sha256,
     webhook_headers,
 )
+from ..sdk import workflows as _wf_mod
 from ._output_helpers import command_output
 
 # A well-formed answer that says "no" (invalid simulation, incompatible story):
@@ -101,6 +103,9 @@ rollout readiness; `workflow operations` counts recent runs; `workflow run
 recover` / `run signal` resume a failed run or feed a waiting signal step;
 `workflow connection check` tests a granted connection. None of these is
 retried automatically, and none prints an input, mock or output value.
+
+`workflow answer` is what an `ai.ask` step's AI Session runs to answer its run,
+once (run, step and one-time token from LC_WF_*; needs workflow.run.get).
 
 Permissions: workflow.set (save, validate, simulate, catalog, import-story),
 workflow.get / workflow.del (read / delete sources), workflow_policy.get / .set /
@@ -686,11 +691,34 @@ def policy_get(ctx, name) -> None:
 @click.option("--webhook-secret", default=None, help="hive://secret/<name>: the HMAC key of its webhook trigger.")
 @click.option("--allow-schedule", is_flag=True, default=False, help="Let its schedule trigger start runs.")
 @click.option("--allow-subflow", is_flag=True, default=False, help="Let another workflow start it as a subflow.")
+@click.option("--inspect-seconds", type=int, default=None, help="Inspection window from run creation (60-604800).")
+@click.option("--inspect-field", "inspect_fields", multiple=True,
+              help="A scalar output field that can be inspected, e.g. lookup.hostname (repeatable).")
+@click.option("--shared-connection", "shared_connections", multiple=True,
+              help="ALIAS=RECORD: a workflow_connection record under an alias (repeatable).")
+@click.option("--require-review", is_flag=True, default=False, help="Admit starts only of an independently approved digest.")
+@click.option("--require-tests", is_flag=True, default=False, help="Admit starts only of a digest whose team tests passed.")
+@click.option("--owner", default=None, help="Who owns it (display only).")
+@click.option("--max-active", type=int, default=None, help="The most runs active at once (1-1000).")
+@click.option("--max-starts-per-hour", type=int, default=None, help="The most starts per hour (1-10000).")
+@click.option("--paused", is_flag=True, default=False, help="Refuse new starts.")
+@click.option("--monitor-json", default=None,
+              help="Monitor as a JSON object: {failures, silence_seconds, slow_seconds, volume_per_hour, channel}.")
+@click.option("--monitor-file", default=None, help="Monitor as a JSON object in a file.")
+@click.option("--table", "tables", multiple=True, help="TABLE=read|write: a shared table grant (repeatable).")
+@click.option("--ai-agent", "ai_agents", multiple=True, help="An AI agent it may call (repeatable).")
+@click.option("--ai-max-budget-usd", type=float, default=None, help="Per-run AI budget ceiling (above 0, at most 100).")
+@click.option("--ai-max-steps", type=int, default=None, help="Per-run AI step ceiling (1-16).")
+@click.option("--private-action", "private_actions", multiple=True,
+              help="A private action a signal step may wait on (repeatable).")
 @click.option("--etag", default=None, help="Revision to replace whole; omit to create only.")
 @pass_context
 @_errors
 def policy_set(ctx, name, source_file, sha256, allow_manual, dr_rules, identity, http_hosts, extensions,
-               connections_json, connections_file, webhook_secret, allow_schedule, allow_subflow, etag) -> None:
+               connections_json, connections_file, webhook_secret, allow_schedule, allow_subflow,
+               inspect_seconds, inspect_fields, shared_connections, require_review, require_tests, owner,
+               max_active, max_starts_per_hour, paused, monitor_json, monitor_file, tables, ai_agents,
+               ai_max_budget_usd, ai_max_steps, private_actions, etag) -> None:
     """Write a whole policy (create, or replace a revision with --etag)."""
     policy = build_policy(
         _digest_from(source_file, sha256),
@@ -703,6 +731,21 @@ def policy_set(ctx, name, source_file, sha256, allow_manual, dr_rules, identity,
         webhook_secret=webhook_secret,
         allow_schedule=allow_schedule,
         allow_subflow=allow_subflow,
+        inspect_seconds=inspect_seconds,
+        inspect_fields=list(inspect_fields) or None,
+        shared_connections=_pairs(shared_connections, "--shared-connection") or None,
+        require_review=require_review,
+        require_tests=require_tests,
+        owner=owner,
+        max_active=max_active,
+        max_starts_per_hour=max_starts_per_hour,
+        paused=paused,
+        monitor=_object_option(monitor_json, monitor_file, "monitor"),
+        tables=_pairs(tables, "--table") or None,
+        ai_agents=list(ai_agents) or None,
+        ai_max_budget_usd=ai_max_budget_usd,
+        ai_max_steps=ai_max_steps,
+        private_actions=list(private_actions) or None,
     )
     command_output(ctx, _get_workflows(ctx).set_policy(name, policy, etag=etag))
 
@@ -1327,3 +1370,523 @@ for _path, _text in {
     "workflow.connection.check": _EXPLAIN_CONNECTION,
 }.items():
     register_explain(_path, _text)
+
+
+# ---------------------------------------------------------------------------
+# Contextual launch (local), inspection, read preview, shared records,
+# reconcile, monitors, team library, shared connections and the private runner
+# ---------------------------------------------------------------------------
+
+def _pairs(values: tuple[str, ...], flag: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for pair in values:
+        if "=" not in pair:
+            raise ValidationError(f"{flag}: expected KEY=VALUE, got {pair!r}")
+        key, value = pair.split("=", 1)
+        if key in out:
+            raise ValidationError(f"{flag}: {key!r} is given twice")
+        out[key] = value
+    return out
+
+
+@group.group("launch")
+def launch_group() -> None:
+    """Map a selected item to a source's declared inputs (local, nothing starts)."""
+
+
+@launch_group.command("inputs")
+@click.option("--file", "-f", "file_path", required=True, help="The approved workflow source file.")
+@click.option("--kind", required=True, type=click.Choice(list(_wf_mod.LAUNCH_KINDS)), help="The selected item's kind.")
+@click.option("--item-file", required=True, help="The selected item as a JSON object ('-' for stdin).")
+@_inputs_options
+@pass_context
+@_errors
+def launch_inputs_cmd(ctx, file_path, kind, item_file, inputs_json, inputs_file, input_pairs) -> None:
+    """Build start inputs from an item through the source's launch bindings."""
+    if file_path == "-" and item_file == "-":
+        raise ValidationError("only one of --file and --item-file can be stdin")
+    source = _read_source(file_path)
+    item = _read_json_object(item_file, "--item-file")
+    extra = _inputs(inputs_json, inputs_file, input_pairs)
+    command_output(ctx, _wf_mod.launch_inputs(source, kind, item, extra))
+
+
+@launch_group.command("suggest")
+@click.option("--file", "-f", "file_path", required=True, help="The workflow source file.")
+@click.option("--kind", required=True, type=click.Choice(list(_wf_mod.LAUNCH_KINDS)), help="The item kind.")
+@pass_context
+@_errors
+def launch_suggest_cmd(ctx, file_path, kind) -> None:
+    """Suggest bindings on exact known identifier inputs (never applied on their own)."""
+    command_output(ctx, _wf_mod.suggest_launch_bindings(_read_source(file_path), kind))
+
+
+@run_group.command("inspect")
+@click.argument("run_id")
+@pass_context
+@_errors
+def run_inspect(ctx, run_id) -> None:
+    """Read the scalar fields the run's policy lets you inspect, while its window lasts."""
+    command_output(ctx, _get_workflows(ctx).inspect_run(run_id))
+
+
+@run_group.command("reconcile")
+@click.argument("run_id")
+@click.option("--expected-seq", required=True, help="The run's current seq (from `workflow run get`).")
+@click.option("--outcome", required=True, type=click.Choice(list(_wf_mod.RECONCILE_OUTCOMES)),
+              help="What you checked really happened to the unknown write.")
+@pass_context
+@_errors
+def run_reconcile(ctx, run_id, expected_seq, outcome) -> None:
+    """Record whether a run's unknown write was applied (sent once; the state is kept)."""
+    command_output(ctx, _get_workflows(ctx).reconcile_run(run_id, expected_seq, outcome))
+
+
+@group.command("preview")
+@click.argument("name")
+@click.option("--step", required=True, help="The read step to run.")
+@click.option("--source-file", default=None, help="The approved source: its digest is sent.")
+@click.option("--sha256", default=None, help="The approved digest.")
+@click.option("--environment", type=click.Choice(list(_wf_mod.PREVIEW_ENVIRONMENTS)), default="test",
+              show_default=True, help="test uses the shared connection's test_secret.")
+@_inputs_options
+@pass_context
+@_errors
+def preview_cmd(ctx, name, step, source_file, sha256, environment, inputs_json, inputs_file, input_pairs) -> None:
+    """Run one approved read step once and print its declared fields (nothing stored)."""
+    inputs = _inputs(inputs_json, inputs_file, input_pairs) or {}
+    command_output(ctx, _get_workflows(ctx).preview_read(
+        name, _digest_from(source_file, sha256), step, inputs, environment=environment))
+
+
+@group.command("monitors")
+@click.option("--workflow", default=None, help="Only this workflow.")
+@pass_context
+@_errors
+def monitors_cmd(ctx, workflow) -> None:
+    """List recent monitor alerts (fixed codes, no detail)."""
+    command_output(ctx, _get_workflows(ctx).list_monitors(workflow=workflow))
+
+
+@group.group("records")
+def records_group() -> None:
+    """Read and change rows of shared typed tables."""
+
+
+@records_group.command("search")
+@click.argument("table")
+@click.option("--cursor", default=None, help="The previous page's cursor.")
+@click.option("--all", "fetch_all", is_flag=True, default=False, help="Follow the pages (at most --max-pages).")
+@click.option("--max-pages", type=int, default=20, show_default=True, help="With --all: the most pages (1-200).")
+@pass_context
+@_errors
+def records_search(ctx, table, cursor, fetch_all, max_pages) -> None:
+    """List a table's rows, 50 per page."""
+    wf = _get_workflows(ctx)
+    if fetch_all:
+        if cursor:
+            raise ValidationError("--all starts from the first page; drop --cursor")
+        command_output(ctx, list(wf.iter_records(table, max_pages=max_pages)))
+        return
+    command_output(ctx, wf.search_records(table, cursor))
+
+
+@records_group.command("put")
+@click.argument("table")
+@click.option("--key", required=True, help="The row key (at most 512 bytes).")
+@click.option("--value-json", default=None, help="The row as a JSON object.")
+@click.option("--value-file", default=None, help="The row as a JSON object in a file ('-' for stdin).")
+@click.option("--etag", default=None, help="The row's etag to replace it; omit to create only.")
+@pass_context
+@_errors
+def records_put(ctx, table, key, value_json, value_file, etag) -> None:
+    """Create a row, or replace it at its etag (sent once)."""
+    value = _object_option(value_json, value_file, "value")
+    if value is None:
+        raise ValidationError("give --value-json or --value-file")
+    command_output(ctx, _get_workflows(ctx).change_record(table, key, "put", value=value, etag=etag))
+
+
+@records_group.command("delete")
+@click.argument("table")
+@click.option("--key", required=True, help="The row key.")
+@click.option("--etag", required=True, help="The row's etag.")
+@click.option("--confirm", is_flag=True, default=False, help="Confirm the deletion (required).")
+@pass_context
+@_errors
+def records_delete(ctx, table, key, etag, confirm) -> None:
+    """Delete a row at its etag (sent once)."""
+    if not confirm:
+        raise ValidationError("deleting a row needs --confirm")
+    command_output(ctx, _get_workflows(ctx).change_record(table, key, "delete", etag=etag))
+
+
+def _record_commands(grp: click.Group, noun: str, lister: str, getter: str, deleter: str) -> None:
+    @grp.command("list")
+    @pass_context
+    @_errors
+    def list_cmd(ctx) -> None:
+        command_output(ctx, getattr(_get_workflows(ctx), lister)())
+    list_cmd.__doc__ = f"List {noun} records."
+
+    @grp.command("get")
+    @click.argument("name")
+    @pass_context
+    @_errors
+    def get_cmd(ctx, name) -> None:
+        command_output(ctx, getattr(_get_workflows(ctx), getter)(name))
+    get_cmd.__doc__ = f"Read a {noun} record."
+
+    @grp.command("delete")
+    @click.argument("name")
+    @click.option("--confirm", is_flag=True, default=False, help="Confirm the deletion (required).")
+    @pass_context
+    @_errors
+    def delete_cmd(ctx, name, confirm) -> None:
+        if not confirm:
+            raise ValidationError(f"deleting a {noun} record needs --confirm")
+        command_output(ctx, getattr(_get_workflows(ctx), deleter)(name))
+    delete_cmd.__doc__ = f"Delete a {noun} record."
+
+
+_record_commands(connection_group, "shared connection", "list_connections", "get_connection", "delete_connection")
+
+
+@connection_group.command("set")
+@click.argument("name")
+@click.option("--host", required=True, help="The DNS host the credential is for.")
+@click.option("--secret", required=True, help="hive://secret/<name>: the credential.")
+@click.option("--kind", required=True, type=click.Choice(list(_wf_mod.CONNECTION_KINDS)), help="What the secret holds.")
+@click.option("--header", default=None, help="The header name (api_key only).")
+@click.option("--token-url", default=None, help="The https token URL (oauth2 only).")
+@click.option("--test-secret", default=None, help="hive://secret/<name>: a separate credential for test previews.")
+@click.option("--etag", default=None, help="Revision to replace; omit to create only.")
+@pass_context
+@_errors
+def connection_set(ctx, name, host, secret, kind, header, token_url, test_secret, etag) -> None:
+    """Create or replace a shared connection (names secrets; never holds them)."""
+    data = _wf_mod.build_connection_record(host, secret, kind, header=header, token_url=token_url,
+                                           test_secret=test_secret)
+    command_output(ctx, _get_workflows(ctx).set_connection(name, data, etag=etag))
+
+
+@group.group("library")
+def library_group() -> None:
+    """Share tests, templates and canvases with the team."""
+
+
+_record_commands(library_group, "library", "list_library", "get_library", "delete_library")
+
+
+@library_group.command("set")
+@click.argument("name")
+@click.option("--kind", required=True, type=click.Choice(list(_wf_mod.LIBRARY_KINDS)), help="What the record holds.")
+@click.option("--content-file", required=True, help="The content: a JSON object, stored as its exact text.")
+@click.option("--workflow", default=None, help="The workflow (required for tests and canvas).")
+@click.option("--etag", default=None, help="Revision to replace; omit to create only.")
+@pass_context
+@_errors
+def library_set(ctx, name, kind, content_file, workflow, etag) -> None:
+    """Create or replace a library record (content is data, never run)."""
+    data: dict[str, Any] = {"kind": kind, "content": decode_source(_read_bytes(content_file, "--content-file"))}
+    if workflow is not None:
+        data["workflow"] = workflow
+    command_output(ctx, _get_workflows(ctx).set_library(name, data, etag=etag))
+
+
+@group.group("table")
+def table_group() -> None:
+    """Manage shared typed table schemas."""
+
+
+_record_commands(table_group, "table", "list_tables", "get_table", "delete_table")
+
+
+@table_group.command("set")
+@click.argument("name")
+@click.option("--column", "columns", multiple=True, required=True,
+              help=f"COLUMN=TYPE, TYPE one of {', '.join(_wf_mod.TABLE_COLUMN_TYPES)} (repeatable).")
+@click.option("--ttl-seconds", type=int, required=True, help="Row lifetime, 60 to 2592000 seconds.")
+@click.option("--etag", default=None, help="Revision to replace; omit to create only.")
+@pass_context
+@_errors
+def table_set(ctx, name, columns, ttl_seconds, etag) -> None:
+    """Create or replace a shared table's schema."""
+    data = {"columns": _pairs(columns, "--column"), "ttl_seconds": ttl_seconds}
+    command_output(ctx, _get_workflows(ctx).set_table(name, data, etag=etag))
+
+
+@group.group("private")
+def private_group() -> None:
+    """Run the customer-hosted private read-only integration runner."""
+
+
+@private_group.command("check")
+@click.option("--config", "config_path", required=True, help="The runner's config file.")
+@pass_context
+@_errors
+def private_check(ctx, config_path) -> None:
+    """Check the config and the files it names (no network)."""
+    from ..sdk.workflow_private import load_config
+
+    config = load_config(config_path)
+    command_output(ctx, {
+        "oid": config["oid"],
+        "poll_seconds": config["poll_seconds"],
+        "actions": [{
+            "workflow": a["workflow"], "sha256": a["sha256"], "step": a["step"], "action": a["action"],
+            "endpoint": f"{a['endpoint']['server_name']} at {a['endpoint']['address']}:{a['endpoint']['port']}",
+            "fields": sorted(a["fields"]),
+        } for a in config["actions"]],
+    })
+
+
+@private_group.command("run")
+@click.option("--config", "config_path", required=True, help="The runner's config file.")
+@click.option("--once", is_flag=True, default=False, help="Poll once and exit (for a scheduler).")
+@pass_context
+@_errors
+def private_run(ctx, config_path, once) -> None:
+    """Answer private signal steps with the configured fixed reads (its own key; no CLI credential)."""
+    import logging
+    import signal as _signal
+    import threading
+
+    from ..sdk.workflow_private import PrivateRunner, connect, load_config
+
+    if not logging.getLogger().handlers:
+        logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(message)s")
+    config = load_config(config_path)
+    workflows, identity = connect(config)
+    runner = PrivateRunner(config, workflows, identity)
+    if once:
+        command_output(ctx, runner.run_once())
+        return
+    stop = threading.Event()
+    for sig in (_signal.SIGTERM, _signal.SIGINT):
+        _signal.signal(sig, lambda *_: stop.set())
+    runner.run_forever(stop)
+
+
+_EXPLAIN_LAUNCH = """\
+Build a start's inputs from a selected detection, sensor, set of sensors, case,
+event or artifact through the source's `launch` bindings, locally. Each bound
+input takes the item's field when its type matches exactly; give every other
+input yourself. Nothing starts: pass the result to `workflow run start
+--inputs-file`. Use the source the policy approves. `launch suggest` proposes
+bindings for inputs named detection_id/detect_id, sid, sids, case_number,
+case_id or artifact_id; a suggestion is never applied on its own.
+
+  limacharlie workflow launch inputs --file wf.json --kind detection --item-file det.json \\
+      --input reason="triage" > inputs.json
+  limacharlie workflow run start my-flow --idempotency-key k1 --inputs-file inputs.json
+"""
+
+_EXPLAIN_INSPECT = """\
+Read the exact scalar fields the run's policy lets you inspect (policy
+inspect_fields), while its window (inspect_seconds from the run's creation)
+lasts. A field may be absent. Nothing else of the run's data is shown. Needs
+workflow.run.get, workflow.get, workflow_policy.get and workflow_policy.set.
+
+  limacharlie workflow run inspect <run_id>
+"""
+
+_EXPLAIN_RECONCILE = """\
+Record what really happened to a run's write that ended `unknown`, after you
+checked the external system: applied or not_applied. The run's terminal state
+is kept and one immutable event is added. Sent once. Needs workflow.run.get,
+workflow.exec and workflow.approve.
+
+  limacharlie workflow run reconcile <run_id> --expected-seq 9 --outcome not_applied
+"""
+
+_EXPLAIN_PREVIEW = """\
+Run one read step of the approved source once and print its declared fields
+(nothing is stored, no run is made). Only an eligible read whose arguments are
+inputs or literals. --environment test (default) uses the shared connection's
+test_secret; live uses the real credential. Sent once and counts against the
+run quota. Needs workflow.get, workflow.set, workflow_policy.get,
+workflow_policy.set, workflow.exec and secret.get.
+
+  limacharlie workflow preview my-flow --step lookup --source-file wf.json --input sid=...
+"""
+
+_EXPLAIN_RECORDS = """\
+Rows of shared typed tables (`workflow table` declares them). search lists 50
+rows a page (--all follows at most --max-pages); put creates a row, or replaces
+it with --etag; delete needs the row's etag. Writes are sent once. search needs
+workflow.run.get, workflow_policy.get and workflow_policy.set; put and delete add
+workflow.exec.
+
+  limacharlie workflow records search seen-hosts --all
+  limacharlie workflow records put seen-hosts --key host-1 --value-json '{"first": "2026-12-13T00:00:00Z"}'
+"""
+
+_EXPLAIN_MONITORS = """\
+List recent monitor alerts (at most 100): workflow, kind, time, state and
+the run when there is one. Fixed codes, no detail. Policies declare monitors.
+Needs workflow.run.get.
+"""
+
+_EXPLAIN_RECORD_HIVES = """\
+Shared Workflows records (each named by a slug; writes are fenced by --etag,
+and without one only create):
+
+  workflow connection list|get|set|delete   hive workflow_connection: a connection
+      policies share by alias (shared_connections). It names secrets and never holds
+      them. workflow_policy.get / .set / .del, and access to each secret named.
+  workflow library list|get|set|delete      hive workflow_library: team tests
+      (named after the workflow), templates and canvases. Content is JSON data,
+      never run, with no secret reference. workflow.get / .set / .del.
+  workflow table list|get|set|delete        hive workflow_table: a shared typed
+      table's columns and row TTL. workflow_policy.get / .set / .del.
+"""
+
+_EXPLAIN_PRIVATE = """\
+Run the private read-only integration runner on a host inside your network.
+It answers workflow `signal` steps that name a `private_action` granted by the
+policy's private_actions. It polls the org for waiting runs and acts only on a
+run whose workflow, approved source digest, step and private_action all match
+an action in its local config. For that action it sends one fixed HTTPS GET to
+one fixed private IP, and signals back only the scalar fields the config maps.
+Nothing from the cloud chooses an address, path, header or method. It never
+writes to the private service.
+
+The config (JSON; no secret in it; not writable by others):
+
+  {"version": 1, "oid": "<oid>", "api_key_file": "/etc/lc-private/api_key",
+   "poll_seconds": 30,
+   "actions": [{"workflow": "enrich-asset", "sha256": "<approved digest>",
+     "step": "asset", "action": "cmdb-asset",
+     "endpoint": {"address": "10.20.30.40", "port": 443,
+       "server_name": "cmdb.corp.internal", "ca_file": "/etc/lc-private/cmdb-ca.pem",
+       "path": "/api/v2/summary", "credential_file": "/etc/lc-private/cmdb-token",
+       "credential_header": "Authorization", "credential_prefix": "Bearer "},
+     "fields": {"owner": "data.owner", "open_tickets": "data.tickets.0.count"}}]}
+
+The API key file holds a dedicated org API key with exactly workflow.run.get
+and workflow.exec; the runner refuses any other key. Its key id is the signal
+step's responder (apikey:<id>). Secret files must be readable by the runner's
+user only. The address must be a private IP literal (10/8, 172.16/12,
+192.168/16, fc00::/7; never loopback, link-local or metadata). TLS 1.2+ is
+verified against ca_file alone and server_name. No DNS, no proxy, no
+redirects. Logs hold run ids, names and codes only.
+
+  limacharlie workflow private check --config /etc/lc-private/runner.json
+  limacharlie workflow private run --config /etc/lc-private/runner.json
+"""
+
+for _path, _text in {
+    "workflow.launch": _EXPLAIN_LAUNCH,
+    "workflow.launch.inputs": _EXPLAIN_LAUNCH,
+    "workflow.launch.suggest": _EXPLAIN_LAUNCH,
+    "workflow.run.inspect": _EXPLAIN_INSPECT,
+    "workflow.run.reconcile": _EXPLAIN_RECONCILE,
+    "workflow.preview": _EXPLAIN_PREVIEW,
+    "workflow.records": _EXPLAIN_RECORDS,
+    "workflow.records.search": _EXPLAIN_RECORDS,
+    "workflow.records.put": _EXPLAIN_RECORDS,
+    "workflow.records.delete": _EXPLAIN_RECORDS,
+    "workflow.monitors": _EXPLAIN_MONITORS,
+    "workflow.library": _EXPLAIN_RECORD_HIVES,
+    "workflow.table": _EXPLAIN_RECORD_HIVES,
+    "workflow.connection.list": _EXPLAIN_RECORD_HIVES,
+    "workflow.connection.get": _EXPLAIN_RECORD_HIVES,
+    "workflow.connection.set": _EXPLAIN_RECORD_HIVES,
+    "workflow.connection.delete": _EXPLAIN_RECORD_HIVES,
+    "workflow.private": _EXPLAIN_PRIVATE,
+    "workflow.private.check": _EXPLAIN_PRIVATE,
+    "workflow.private.run": _EXPLAIN_PRIVATE,
+}.items():
+    register_explain(_path, _text)
+
+
+# ---------------------------------------------------------------------------
+# answer (an ai.ask step's AI Session answers its run)
+# ---------------------------------------------------------------------------
+
+_EXPLAIN_ANSWER = """\
+Answer the `ai.ask` step that started this AI Session, exactly once. The run
+id, the step and the one-time answer token come from the session's
+environment: LC_WF_RUN_ID, LC_WF_STEP and LC_WF_ANSWER_TOKEN. The token is
+read from the environment only, never from a flag, and is never printed. The
+organization is the session's own (LC_OID and its key).
+
+The answer is a JSON object holding exactly the fields the step declared
+(every one, no others), at most 16 KiB. It becomes the step's output; it never
+approves anything. An answer that does not match is refused with nothing
+recorded and the step keeps waiting: fix it and send it again before the
+step's timeout. An answer after the step was answered or timed out is refused
+(conflict). Sent once, never retried. Prints the receipt (run_id, state,
+sha256), never the answer or the token. Needs workflow.run.get.
+
+  limacharlie workflow answer --answer-file answer.json
+  limacharlie workflow answer --answer '{"verdict": "benign", "confidence": 0.9, "reason": "..."}'
+"""
+
+register_explain("workflow.answer", _EXPLAIN_ANSWER)
+
+
+def _strict_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("an object holds the same key twice")
+        out[key] = value
+    return out
+
+
+def _answer_object(text: str, flag: str) -> dict[str, Any]:
+    """Parse an answer strictly; an error names the flag and position, never the content."""
+    try:
+        value = json.loads(text, parse_constant=_reject_constant, object_pairs_hook=_strict_object_pairs)
+    except json.JSONDecodeError as exc:
+        raise ValidationError(f"{flag}: invalid JSON at line {exc.lineno} column {exc.colno}: {exc.msg}") from None
+    except (ValueError, RecursionError) as exc:
+        reason = str(exc) if isinstance(exc, ValueError) and "same key twice" in str(exc) else "not a valid JSON answer"
+        raise ValidationError(f"{flag}: {reason}") from None
+    if not isinstance(value, dict):
+        raise ValidationError(f"{flag}: must be a JSON object")
+    return value
+
+
+def _session_value(flag_value: str | None, flag: str, env: str) -> str:
+    """A flag's value, else the session environment's; a value is never quoted back."""
+    if flag_value is not None:
+        if not flag_value.strip():
+            raise click.UsageError(f"{flag} must not be blank.")
+        return flag_value.strip()
+    value = os.environ.get(env, "").strip()
+    if not value:
+        raise click.UsageError(
+            f"${env} is not set: this command answers the ai.ask step of the workflow run that started this "
+            f"AI Session" + (f" (or give {flag})." if flag else "."))
+    return value
+
+
+@group.command("answer")
+@click.option("--run-id", default=None, help=f"The run (default: ${_wf_mod.ENV_ANSWER_RUN_ID}).")
+@click.option("--step", default=None, help=f"The ai.ask step (default: ${_wf_mod.ENV_ANSWER_STEP}).")
+@click.option("--answer", "answer_json", default=None, help="The answer as a JSON object: exactly the fields the step declared.")
+@click.option("--answer-file", default=None, help="The answer as a JSON object in a file ('-' for stdin).")
+@pass_context
+@_errors
+def answer_cmd(ctx, run_id, step, answer_json, answer_file) -> None:
+    """Answer the ai.ask step that started this AI Session (sent once; the token comes from $LC_WF_ANSWER_TOKEN)."""
+    if (answer_json is None) == (answer_file is None):
+        raise click.UsageError("Give exactly one of --answer or --answer-file.")
+    run_id = _session_value(run_id, "--run-id", _wf_mod.ENV_ANSWER_RUN_ID)
+    step = _session_value(step, "--step", _wf_mod.ENV_ANSWER_STEP)
+    token = _session_value(None, "", _wf_mod.ENV_ANSWER_TOKEN)
+    if answer_file is not None:
+        raw = _read_bytes(answer_file, "--answer-file")
+        if len(raw) > _wf_mod.MAX_REQUEST_BYTES:
+            raise ValidationError(f"--answer-file: the file is over {_wf_mod.MAX_REQUEST_BYTES} bytes")
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValidationError("--answer-file: the file is not valid UTF-8") from None
+        answer = _answer_object(text, "--answer-file")
+    else:
+        answer = _answer_object(answer_json, "--answer")
+    command_output(ctx, _get_workflows(ctx).submit_answer(run_id, step, token, answer))

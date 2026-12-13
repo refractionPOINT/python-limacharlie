@@ -825,7 +825,9 @@ class Client:
         # Infrastructure sync carries the whole config on push, even when
         # only some hives are selected, plus an impersonation token both ways.
         path = url.lstrip("/")
-        sensitive_payload = path.startswith(("workflows/", "hive/workflow/", "hive/workflow_policy/")) or (
+        sensitive_payload = path.startswith((
+            "workflows/", "hive/workflow/", "hive/workflow_policy/", "hive/workflow_connection/",
+            "hive/workflow_library/", "hive/workflow_table/")) or (
             path == "extension/request/ext-infrastructure" and params.get("action") in ("fetch", "push")
         )
         redact_body = redact_body or sensitive_payload

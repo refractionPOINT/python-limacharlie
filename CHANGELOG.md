@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+### Workflows: governance, sharing and private integrations
+
+- `build_policy` / `workflow policy set` take the new optional policy fields:
+  `inspect_seconds` + `inspect_fields`, `shared_connections`,
+  `require_review`, `require_tests`, `owner`, `max_active`,
+  `max_starts_per_hour`, `paused`, `monitor`, `tables`, the AI grants
+  (`ai_agents`, `ai_max_budget_usd`, `ai_max_steps`) and `private_actions`.
+- New `Workflows` methods and commands: `inspect_run` / `run inspect`,
+  `preview_read` / `preview`, `search_records`, `iter_records`,
+  `change_record` / `records search|put|delete`, `reconcile_run` /
+  `run reconcile`, `list_monitors` / `monitors`, and the shared records
+  `workflow connection list|get|set|delete`, `workflow library ...` and
+  `workflow table ...` (hives `workflow_connection`, `workflow_library`,
+  `workflow_table`).
+- `workflow launch inputs|suggest` (`launch_inputs`, `suggest_launch_bindings`,
+  `source_launch`) map a selected detection, sensor, case, event or artifact
+  to a source's declared inputs through its `launch` bindings, locally.
+- `workflow private check|run` (`limacharlie.sdk.workflow_private`) is a
+  customer-hosted runner that answers `private_action` signal steps with one
+  fixed, read-only HTTPS GET per configured action to a private IP, using a
+  dedicated org key that holds exactly `workflow.run.get` and `workflow.exec`.
+- `workflow answer` (`Workflows.submit_answer`) answers an `ai.ask` step from
+  the AI Session it started, once. It reads `LC_WF_RUN_ID`, `LC_WF_STEP` and
+  `LC_WF_ANSWER_TOKEN` from the session's environment (the token has no flag)
+  and sends the answer object (at most 16 KiB) to
+  `POST /v1/workflows/{oid}/runs/{run_id}/answer`. Neither the token nor the
+  answer is printed or logged. `CAPABILITIES` adds `requests` and
+  `ai_answers`.
+- `sync pull|push` take `--hive-workflow-connection`,
+  `--hive-workflow-library` and `--hive-workflow-table`. `--all` and
+  `--all-available` never include them.
+
+### New permissions: Workflows governance, sharing and private integrations
+
+- `workflow run inspect` needs `workflow.run.get`, `workflow.get`,
+  `workflow_policy.get` and `workflow_policy.set`. `workflow preview` needs
+  `workflow.get`, `workflow.set`, `workflow_policy.get`, `workflow_policy.set`,
+  `workflow.exec` and `secret.get`. `workflow records search` needs
+  `workflow.run.get`, `workflow_policy.get` and `workflow_policy.set`; `records
+  put|delete` add `workflow.exec`. `workflow run reconcile` needs
+  `workflow.run.get`, `workflow.exec` and `workflow.approve`. `workflow
+  monitors` needs `workflow.run.get`.
+- `workflow connection list|get|set|delete` and `--hive-workflow-connection`
+  read with `workflow_policy.get` and write with `workflow_policy.set` (and
+  access to each secret named); delete needs `workflow_policy.del`.
+  `workflow table ...` and `--hive-workflow-table` take the same
+  `workflow_policy.*` permissions. `workflow library ...` and
+  `--hive-workflow-library` take `workflow.get`, `workflow.set` and
+  `workflow.del`. `sync pull --all` and `--all-available` are unchanged.
+- The private runner's key needs exactly `workflow.run.get` and
+  `workflow.exec`, and nothing else.
+- `workflow answer` needs `workflow.run.get`. In an AI Session that is the
+  `ai_agent` record's own key: grant it `workflow.run.get` before using the
+  agent in an `ai.ask` step.
+
 ### Workflows studio
 
 - `workflow impact` now reports invalid `--since` durations as validation

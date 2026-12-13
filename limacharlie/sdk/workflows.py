@@ -13,7 +13,13 @@ regional Workflows service, and the two Hive types a workflow is made of:
   digest of the source it approves (``sha256``) and what that workflow may do
   (``allow_manual``, ``dr_rules``, ``identity``, ``http_hosts``,
   ``extensions``, ``connections``, ``webhook_secret``, ``allow_schedule``,
-  ``allow_subflow``). Everything absent is denied.
+  ``allow_subflow`` and, where the service announces them, the governance,
+  inspection, shared connection, table, AI and private action grants that
+  :func:`build_policy` documents). Everything absent is denied.
+- ``workflow_connection``, ``workflow_library`` and ``workflow_table``
+  (where the service announces ``shared_connections``, ``team_library`` and
+  ``records``): connections a policy can share by alias, team tests, templates
+  and canvases, and the schemas of shared typed tables.
 
 The runtime runs exactly the source whose digest is ``policy.sha256``, taken
 from ``source`` or from ``revisions``. Saving a draft never approves it and
@@ -52,13 +58,25 @@ Permissions (explicit grants; no default role has them):
   ask for changes (a review decision never writes a policy).
 - ``workflow_policy.get`` + ``workflow_policy.set`` + ``secret.get``: check a
   connection the approved policy grants.
+- ``workflow.run.get`` + ``workflow.get`` + ``workflow_policy.get`` +
+  ``workflow_policy.set``: inspect a run's granted fields.
+- ``workflow.get`` + ``workflow.set`` + ``workflow_policy.get`` +
+  ``workflow_policy.set`` + ``workflow.exec`` + ``secret.get``: preview one read.
+- ``workflow.run.get`` + ``workflow_policy.get`` + ``workflow_policy.set``:
+  search a shared table's records; with ``workflow.exec``: change one.
+- ``workflow.run.get`` + ``workflow.exec`` + ``workflow.approve``: reconcile a
+  run's unknown write. ``workflow.run.get``: list monitor alerts.
+- ``workflow_connection`` and ``workflow_table`` records use the
+  ``workflow_policy.*`` permissions; ``workflow_library`` records use
+  ``workflow.*``.
 
 Retries: reads (catalog, validate, simulate, replay, story import, run reads,
-operations, review lists) may be re-sent. Writes (start, decide, cancel,
-recover, signal, review writes, record writes) are sent once: a gateway
+operations, review lists, inspection, record searches, monitors) may be
+re-sent. Writes (start, decide, cancel, recover, signal, reconcile, review
+writes, record changes, hive record writes) are sent once: a gateway
 timeout or a rate-limit answer is raised to the caller, never retried
-silently. Impact and connection checks change nothing but count against the
-run quota, so they are sent once too. A start carries the caller's own
+silently. Impact, connection checks and read previews change nothing but
+count against the run quota, so they are sent once too. A start carries the caller's own
 idempotency key, so the caller can repeat an uncertain start with the same key
 and get the same run.
 
@@ -126,6 +144,8 @@ SIMULATION_STATES = ("completed", "blocked", "denied", "invalid")
 #: predates a feature does not list it.
 CAPABILITIES = (
     "impact", "operations", "reviews", "recovery", "signals", "tables", "approval_quorum", "connection_check",
+    "contextual_launch", "inspection", "preview_read", "records", "governance", "monitoring",
+    "shared_connections", "team_library", "private_actions", "requests", "ai_answers",
 )
 #: Sample inputs one impact call takes, keyed ``"0"`` to ``"31"``.
 MAX_IMPACT_SAMPLES = 32
@@ -142,11 +162,115 @@ CONNECTION_CHECK_STATUSES = ("ok", "unsupported", "denied", "unavailable")
 #: The types a source can declare for an input.
 INPUT_TYPES = ("string", "number", "boolean", "object", "array")
 
+#: Hives of the shared Workflows records (each record named by a slug).
+CONNECTION_HIVE = "workflow_connection"
+LIBRARY_HIVE = "workflow_library"
+TABLE_HIVE = "workflow_table"
+
+#: Inspection window bounds, in seconds, and the most fields a policy grants.
+MIN_INSPECT_SECONDS = 60
+MAX_INSPECT_SECONDS = 7 * 24 * 3600
+MAX_INSPECT_FIELDS = 64
+#: A field path: at most this many dotted parts, each at most this many bytes.
+MAX_FIELD_PATH_PARTS = 16
+MAX_FIELD_PATH_PART_BYTES = 64
+#: Governance bounds.
+MAX_OWNER_BYTES = 128
+MAX_ACTIVE_RUNS = 1000
+MAX_STARTS_PER_HOUR = 10000
+#: Monitor thresholds: (min, max) per field.
+MONITOR_BOUNDS = {
+    "silence_seconds": (300, 30 * 24 * 3600),
+    "slow_seconds": (1, 86400),
+    "volume_per_hour": (1, 10000),
+}
+#: Shared tables a policy may grant, and the grants.
+MAX_TABLE_GRANTS = 16
+TABLE_GRANTS = ("read", "write")
+#: AI grants: agents named, the budget ceiling (USD) and the step ceiling.
+MAX_AI_AGENTS = 16
+MAX_AI_BUDGET_USD = 100
+MAX_AI_STEPS = 16
+#: Private actions a policy may grant.
+MAX_PRIVATE_ACTIONS = 16
+#: Library record kinds, and the most bytes of a record's ``content``.
+LIBRARY_KINDS = ("tests", "template", "canvas")
+MAX_LIBRARY_CONTENT_BYTES = 256 * 1024
+MAX_LIBRARY_TEST_CASES = 32
+#: Typed table column types, column count and row TTL bounds.
+TABLE_COLUMN_TYPES = ("string", "number", "boolean", "timestamp", "detection", "case", "run")
+MAX_TABLE_COLUMNS = 32
+MIN_TABLE_TTL_SECONDS = 60
+MAX_TABLE_TTL_SECONDS = 30 * 24 * 3600
+#: Record search page size and key size.
+MAX_RECORD_PAGE_ROWS = 50
+MAX_RECORD_KEY_BYTES = 512
+#: Record changes.
+RECORD_ACTIONS = ("put", "delete")
+#: Reconcile outcomes of an unknown write.
+RECONCILE_OUTCOMES = ("applied", "not_applied")
+#: An AI step's answer is at most this many bytes of compact UTF-8 JSON.
+MAX_ANSWER_BYTES = 16 * 1024
+#: The environment an ``ai.ask`` step starts its AI Session with.
+ENV_ANSWER_RUN_ID = "LC_WF_RUN_ID"
+ENV_ANSWER_STEP = "LC_WF_STEP"
+ENV_ANSWER_TOKEN = "LC_WF_ANSWER_TOKEN"
+#: What each refusal of an AI step's answer means, by the service's code. The
+#: gateway relays only the code, never the answer or the token.
+ANSWER_MEANINGS: dict[str | None, str] = {
+    "bad_request": (
+        "The answer does not match the fields the step declared (every field is required, no other key is "
+        "allowed, and each value must have the declared type and bounds). Nothing was recorded and the step "
+        "still waits: fix the answer and send it again before the step's timeout."
+    ),
+    "forbidden": (
+        f"The answer token does not match this run and step, or the workflow's policy no longer allows the run. "
+        f"Use the {ENV_ANSWER_TOKEN} of the session the run started for this step."
+    ),
+    "not_found": f"There is no such run in this organization. Check {ENV_ANSWER_RUN_ID}.",
+    "conflict": (
+        "The run no longer waits for this answer: the step was already answered, timed out, or the run was "
+        "cancelled or is over. Too late to answer; do not send it again."
+    ),
+    "unavailable": (
+        "The Workflows service is unavailable. It may or may not have taken the answer: read the run "
+        "(`limacharlie workflow run get <run_id>`) before answering again."
+    ),
+    None: (
+        "The API refused the answer: the key lacks workflow.run.get, or it is an API key without a key id. "
+        "In an AI Session, give the ai_agent record's key workflow.run.get."
+    ),
+}
+#: Preview environments.
+PREVIEW_ENVIRONMENTS = ("live", "test")
+#: Monitor alerts one answer holds at most.
+MAX_MONITOR_ALERTS = 100
+#: What a launch can be started from, and the fields each kind offers with their types.
+LAUNCH_FIELDS: dict[str, dict[str, str]] = {
+    "detection": {"detect_id": "string", "cat": "string", "sid": "string", "detection": "object"},
+    "sensor": {"sid": "string", "hostname": "string", "sensor": "object"},
+    "sensors": {"sids": "array"},
+    "case": {"case_number": "number", "case_id": "string", "case": "object"},
+    "event": {"event": "object", "sid": "string", "event_type": "string"},
+    "artifact": {"artifact_id": "string", "sid": "string", "path": "string", "artifact": "object"},
+}
+LAUNCH_KINDS = tuple(LAUNCH_FIELDS)
+MAX_LAUNCH_ENTRIES = 6
+# Input names a launch suggestion may bind on its own, and the field each takes.
+_LAUNCH_SUGGESTIONS = {
+    "detection_id": "detect_id", "detect_id": "detect_id", "sid": "sid", "sids": "sids",
+    "case_number": "case_number", "case_id": "case_id", "artifact_id": "artifact_id",
+}
+
 #: The service's refusal codes (the ``error`` of a refused call).
 ERROR_CODES = ("bad_request", "forbidden", "not_found", "conflict", "unavailable")
 
 # The gateway's id shape (run ids, approval ids).
 _ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+# The canonical run id the newer run routes take, and record cursors and etags.
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_PATH_SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+_PATH_INDEX_RE = re.compile(r"^(0|[1-9][0-9]{0,8})$")
 # A run's sequence version: a positive int64 in decimal.
 _SEQ_RE = re.compile(r"^[1-9][0-9]{0,18}$")
 _SAMPLE_KEY_RE = re.compile(r"^(0|[1-9]|[12][0-9]|3[01])$")
@@ -160,6 +284,9 @@ _POLICY_LIST_FIELDS = ("dr_rules", "http_hosts", "extensions")
 _POLICY_FIELDS = (
     ("sha256", "allow_manual", "identity") + _POLICY_LIST_FIELDS
     + ("connections", "webhook_secret", "allow_schedule", "allow_subflow")
+    + ("inspect_seconds", "inspect_fields", "shared_connections", "require_review", "require_tests",
+       "owner", "max_active", "max_starts_per_hour", "paused", "monitor", "tables",
+       "ai_agents", "ai_max_budget_usd", "ai_max_steps", "private_actions")
 )
 _SECRET_REF_RE = re.compile(r"^hive://secret/[^/\s]+$")
 _CONNECTION_NAME_RE = WORKFLOW_NAME_RE
@@ -256,6 +383,8 @@ _MEANINGS = {
 
 
 def _run_recovery(path: str) -> str:
+    if path.startswith("records"):
+        return "Search the table for the key before acting again."
     if path == "runs":
         return "Repeat a start only with the same idempotency key and inputs."
     if path.startswith("reviews"):
@@ -366,6 +495,15 @@ def _record_errors(hint: str) -> Any:
 
 _source_errors = _record_errors(_SOURCE_RECORD_HINT)
 _policy_errors = _record_errors(_POLICY_RECORD_HINT)
+_connection_errors = _record_errors(
+    "Shared connections are the hive 'workflow_connection': reading needs workflow_policy.get, writing "
+    "workflow_policy.set (and access to each named secret), deleting workflow_policy.del.")
+_library_errors = _record_errors(
+    "The team library is the hive 'workflow_library': reading needs workflow.get, writing workflow.set, "
+    "deleting workflow.del.")
+_table_errors = _record_errors(
+    "Shared table schemas are the hive 'workflow_table': reading needs workflow_policy.get, writing "
+    "workflow_policy.set, deleting workflow_policy.del.")
 
 
 def source_sha256(source: str | bytes) -> str:
@@ -535,13 +673,12 @@ def _check_host(field: str, host: Any) -> str:
     return host
 
 
-def _check_connection(name: Any, conn: Any, http_hosts: list[str]) -> dict[str, Any]:
-    if not isinstance(name, str) or not _CONNECTION_NAME_RE.fullmatch(name):
-        raise ValidationError(f"connection name {name!r} must be a slug matching ^[a-z][a-z0-9_-]{{0,63}}$")
-    field = f"connections[{name!r}]"
+def _check_connection_fields(field: str, conn: Any, http_hosts: list[str] | None,
+                             extra: tuple[str, ...] = ()) -> dict[str, Any]:
+    """Check an inline connection's fields; ``http_hosts`` None skips the policy host rule."""
     if not isinstance(conn, dict):
         raise ValidationError(f"{field} must be an object")
-    unknown = sorted(set(conn) - {"host", "secret", "kind", "header", "token_url"})
+    unknown = sorted(set(conn) - {"host", "secret", "kind", "header", "token_url", *extra})
     if unknown:
         raise ValidationError(f"{field}: unknown field(s): {', '.join(unknown)}")
     out: dict[str, Any] = {
@@ -552,7 +689,7 @@ def _check_connection(name: Any, conn: Any, http_hosts: list[str]) -> dict[str, 
     if kind not in CONNECTION_KINDS:
         raise ValidationError(f"{field}.kind must be one of {', '.join(CONNECTION_KINDS)}")
     out["kind"] = kind
-    if out["host"] not in http_hosts:
+    if http_hosts is not None and out["host"] not in http_hosts:
         raise ValidationError(f"{field}.host {out['host']!r} must also be in http_hosts")
     header = conn.get("header")
     if kind == "api_key":
@@ -572,12 +709,179 @@ def _check_connection(name: Any, conn: Any, http_hosts: list[str]) -> dict[str, 
         token_host = _check_host(f"{field}.token_url host", parsed.hostname)
         if parsed.netloc != token_host:
             raise ValidationError(f"{field}.token_url host must be a lowercase DNS name")
-        if token_host not in http_hosts:
+        if http_hosts is not None and token_host not in http_hosts:
             raise ValidationError(f"{field}.token_url host {token_host!r} must also be in http_hosts")
         out["token_url"] = token_url
     elif token_url is not None:
         raise ValidationError(f"{field}.token_url is only for an oauth2 connection")
     return out
+
+
+def _check_connection(name: Any, conn: Any, http_hosts: list[str]) -> dict[str, Any]:
+    if not isinstance(name, str) or not _CONNECTION_NAME_RE.fullmatch(name):
+        raise ValidationError(f"connection name {name!r} must be a slug matching ^[a-z][a-z0-9_-]{{0,63}}$")
+    return _check_connection_fields(f"connections[{name!r}]", conn, http_hosts)
+
+
+def _check_slug(field: str, value: Any) -> str:
+    if not isinstance(value, str) or not WORKFLOW_NAME_RE.fullmatch(value):
+        raise ValidationError(f"{field} must be a slug matching ^[a-z][a-z0-9_-]{{0,63}}$")
+    return value
+
+
+def _check_int(field: str, value: Any, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ValidationError(f"{field} must be an integer from {low} to {high}")
+    return value
+
+
+def _check_bool(field: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ValidationError(f"{field} must be a boolean")
+    return value
+
+
+def _check_slug_list(field: str, values: Any, maximum: int) -> list[str]:
+    if isinstance(values, (str, bytes)) or not isinstance(values, (list, tuple)):
+        raise ValidationError(f"{field} must be a list of slugs")
+    if not 1 <= len(values) <= maximum:
+        raise ValidationError(f"{field} must list 1 to {maximum} slugs")
+    out: list[str] = []
+    for value in values:
+        _check_slug(f"{field} entry", value)
+        if value in out:
+            raise ValidationError(f"{field} lists {value!r} twice")
+        out.append(value)
+    return out
+
+
+def check_field_path(path: Any, field: str = "field path") -> str:
+    """Check a dotted output leaf path, as policies and inspection name fields.
+
+    The first part is a step id or ``input``; each later part is a slug or a
+    zero-based canonical array index (``0``, ``1``, ... with no leading
+    zero). At most :data:`MAX_FIELD_PATH_PARTS` parts of at most
+    :data:`MAX_FIELD_PATH_PART_BYTES` bytes each.
+
+    Args:
+        path: The path, e.g. ``lookup.hostname`` or ``input.sids.0``.
+        field: The name used in an error.
+
+    Returns:
+        str: The path.
+
+    Raises:
+        ValidationError: If the path has the wrong shape.
+    """
+    if not isinstance(path, str) or not path:
+        raise ValidationError(f"{field} must be a non-empty dotted path")
+    parts = path.split(".")
+    if not 2 <= len(parts) <= MAX_FIELD_PATH_PARTS:
+        raise ValidationError(f"{field} {path!r} must have 2 to {MAX_FIELD_PATH_PARTS} dotted parts "
+                              "(a step id or 'input', then the field)")
+    for i, part in enumerate(parts):
+        if len(part.encode("utf-8")) > MAX_FIELD_PATH_PART_BYTES:
+            raise ValidationError(f"{field} {path!r}: a part is over {MAX_FIELD_PATH_PART_BYTES} bytes")
+        if not _PATH_SLUG_RE.fullmatch(part) and (i == 0 or not _PATH_INDEX_RE.fullmatch(part)):
+            raise ValidationError(f"{field} {path!r}: each part is a slug, or after the first a "
+                                  "zero-based array index")
+    return path
+
+
+def _check_monitor(monitor: Any) -> dict[str, Any]:
+    if not isinstance(monitor, dict):
+        raise ValidationError("monitor must be an object")
+    unknown = sorted(set(monitor) - {"failures", "channel", *MONITOR_BOUNDS})
+    if unknown:
+        raise ValidationError(f"monitor: unknown field(s): {', '.join(unknown)}")
+    out: dict[str, Any] = {}
+    if "failures" in monitor and _check_bool("monitor.failures", monitor["failures"]):
+        out["failures"] = True
+    for key, (low, high) in MONITOR_BOUNDS.items():
+        if key in monitor:
+            out[key] = _check_int(f"monitor.{key}", monitor[key], low, high)
+    if not out:
+        raise ValidationError("monitor must watch something: failures, silence_seconds, slow_seconds "
+                              "or volume_per_hour")
+    if "channel" in monitor:
+        out["channel"] = _check_slug("monitor.channel", monitor["channel"])
+    return out
+
+
+def _policy_extensions(data: dict[str, Any], opts: dict[str, Any]) -> None:
+    """Check and add the inspection, governance, sharing, AI and private action grants."""
+    seconds, fields = opts.get("inspect_seconds"), opts.get("inspect_fields")
+    if seconds in (None, 0) and not isinstance(seconds, bool):
+        if fields is not None:
+            raise ValidationError("inspect_fields needs inspect_seconds (both enable inspection)")
+    else:
+        data["inspect_seconds"] = _check_int("inspect_seconds", seconds, MIN_INSPECT_SECONDS, MAX_INSPECT_SECONDS)
+        if isinstance(fields, (str, bytes)) or not isinstance(fields, (list, tuple)) \
+                or not 1 <= len(fields) <= MAX_INSPECT_FIELDS:
+            raise ValidationError(f"inspect_fields must list 1 to {MAX_INSPECT_FIELDS} field paths "
+                                  "(needed with inspect_seconds)")
+        checked: list[str] = []
+        for path in fields:
+            check_field_path(path, "inspect_fields entry")
+            if path in checked:
+                raise ValidationError(f"inspect_fields lists {path!r} twice")
+            checked.append(path)
+        data["inspect_fields"] = checked
+
+    shared = opts.get("shared_connections")
+    if shared is not None:
+        if not isinstance(shared, dict) or not shared:
+            raise ValidationError("shared_connections must be a non-empty object: alias -> connection record")
+        for alias, record in sorted(shared.items()):
+            _check_slug(f"shared_connections alias {alias!r}", alias)
+            _check_slug(f"shared_connections[{alias!r}]", record)
+            if alias in data.get("connections", {}):
+                raise ValidationError(f"shared_connections alias {alias!r} is also an inline connection")
+        if len(shared) + len(data.get("connections", {})) > MAX_CONNECTIONS:
+            raise ValidationError(f"connections and shared_connections together list more than {MAX_CONNECTIONS}")
+        data["shared_connections"] = dict(sorted(shared.items()))
+
+    for key in ("require_review", "require_tests", "paused"):
+        if key in opts and opts[key] is not None and _check_bool(key, opts[key]):
+            data[key] = True
+    owner = opts.get("owner")
+    if owner is not None:
+        _check_short("owner", owner)
+        if not owner.strip():
+            raise ValidationError("owner must not be blank")
+        data["owner"] = owner
+    if opts.get("max_active") is not None:
+        data["max_active"] = _check_int("max_active", opts["max_active"], 1, MAX_ACTIVE_RUNS)
+    if opts.get("max_starts_per_hour") is not None:
+        data["max_starts_per_hour"] = _check_int(
+            "max_starts_per_hour", opts["max_starts_per_hour"], 1, MAX_STARTS_PER_HOUR)
+    if opts.get("monitor") is not None:
+        data["monitor"] = _check_monitor(opts["monitor"])
+
+    tables = opts.get("tables")
+    if tables is not None:
+        if not isinstance(tables, dict) or not 1 <= len(tables) <= MAX_TABLE_GRANTS:
+            raise ValidationError(f"tables must map 1 to {MAX_TABLE_GRANTS} table slugs to read or write")
+        for table, grant in tables.items():
+            _check_slug(f"tables key {table!r}", table)
+            if grant not in TABLE_GRANTS:
+                raise ValidationError(f"tables[{table!r}] must be read or write")
+        data["tables"] = dict(sorted(tables.items()))
+
+    ai = [opts.get(k) for k in ("ai_agents", "ai_max_budget_usd", "ai_max_steps")]
+    if any(v is not None for v in ai):
+        if any(v is None for v in ai):
+            raise ValidationError("ai_agents, ai_max_budget_usd and ai_max_steps go together: give all or none")
+        data["ai_agents"] = _check_slug_list("ai_agents", ai[0], MAX_AI_AGENTS)
+        budget = ai[1]
+        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget != budget \
+                or not 0 < budget <= MAX_AI_BUDGET_USD:
+            raise ValidationError(f"ai_max_budget_usd must be a number above 0 and at most {MAX_AI_BUDGET_USD}")
+        data["ai_max_budget_usd"] = budget
+        data["ai_max_steps"] = _check_int("ai_max_steps", ai[2], 1, MAX_AI_STEPS)
+
+    if opts.get("private_actions") is not None:
+        data["private_actions"] = _check_slug_list("private_actions", opts["private_actions"], MAX_PRIVATE_ACTIONS)
 
 
 def build_policy(
@@ -592,6 +896,21 @@ def build_policy(
     webhook_secret: str | None = None,
     allow_schedule: bool = False,
     allow_subflow: bool = False,
+    inspect_seconds: int | None = None,
+    inspect_fields: list[str] | None = None,
+    shared_connections: dict[str, str] | None = None,
+    require_review: bool | None = None,
+    require_tests: bool | None = None,
+    owner: str | None = None,
+    max_active: int | None = None,
+    max_starts_per_hour: int | None = None,
+    paused: bool | None = None,
+    monitor: dict[str, Any] | None = None,
+    tables: dict[str, str] | None = None,
+    ai_agents: list[str] | None = None,
+    ai_max_budget_usd: float | None = None,
+    ai_max_steps: int | None = None,
+    private_actions: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build the data of a ``workflow_policy`` record.
 
@@ -621,6 +940,33 @@ def build_policy(
             only with it.
         allow_schedule: Let the source's ``triggers.schedule`` start runs.
         allow_subflow: Let another workflow start this one as a subflow.
+        inspect_seconds: How long after a run is created its granted
+            fields can be inspected (60 to 604800; None or 0: never).
+        inspect_fields: The exact scalar output fields that can be
+            inspected, as dotted paths (see :func:`check_field_path`; 1 to
+            64). Required with ``inspect_seconds``.
+        shared_connections: Alias -> ``workflow_connection`` record name.
+            Aliases never overlap ``connections``; at most 16 connections
+            in all. The writer must be able to read each record and its
+            secrets, and its hosts must be in ``http_hosts``; the Hive
+            checks both.
+        require_review: Admit starts only of a digest with an independent
+            review approval.
+        require_tests: Admit starts only of a digest whose team tests the
+            engine ran and passed.
+        owner: Who owns the workflow (1 to 128 bytes; display only).
+        max_active: The most runs active at once (1 to 1000).
+        max_starts_per_hour: The most starts per hour (1 to 10000).
+        paused: Refuse new starts.
+        monitor: ``{failures?, silence_seconds?, slow_seconds?,
+            volume_per_hour?, channel?}``; alerts appear in operations.
+        tables: Shared table slug -> ``read`` or ``write`` (write includes
+            read; at most 16).
+        ai_agents: 1 to 16 AI agent slugs the workflow may call.
+        ai_max_budget_usd: Above 0, at most 100 (USD per run).
+        ai_max_steps: 1 to 16. The three AI fields go together.
+        private_actions: 1 to 16 private action slugs a signal step may
+            wait on (answered by a customer-hosted runner).
 
     Returns:
         dict: The record data.
@@ -657,6 +1003,14 @@ def build_policy(
             raise ValidationError(f"{field} must be a boolean")
         if flag:
             data[field] = True
+    _policy_extensions(data, {
+        "inspect_seconds": inspect_seconds, "inspect_fields": inspect_fields,
+        "shared_connections": shared_connections, "require_review": require_review,
+        "require_tests": require_tests, "owner": owner, "max_active": max_active,
+        "max_starts_per_hour": max_starts_per_hour, "paused": paused, "monitor": monitor,
+        "tables": tables, "ai_agents": ai_agents, "ai_max_budget_usd": ai_max_budget_usd,
+        "ai_max_steps": ai_max_steps, "private_actions": private_actions,
+    })
     return data
 
 
@@ -803,6 +1157,363 @@ def _check_webhook_body(body: bytes) -> None:
         raise ValidationError(f"the webhook body must be a JSON object: {exc}") from exc
     if not isinstance(value, dict):
         raise ValidationError("the webhook body must be a JSON object (the run inputs)")
+
+
+# ---------------------------------------------------------------------------
+# Contextual launch (local: maps a selected item to a source's declared inputs)
+# ---------------------------------------------------------------------------
+
+def _value_type(value: Any) -> str | None:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    return None
+
+
+def _source_doc(source: str) -> dict[str, Any]:
+    try:
+        doc = json.loads(source)
+    except ValueError as exc:
+        raise ValidationError(f"the workflow source is not JSON: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ValidationError("the workflow source is not a JSON object")
+    return doc
+
+
+def source_launch(source: str) -> list[dict[str, Any]]:
+    """Read and check the ``launch`` entries a source declares, locally.
+
+    Each entry is ``{kind, bindings}``: ``kind`` one of :data:`LAUNCH_KINDS`
+    (each at most once), ``bindings`` declared input name -> a field of the
+    selected item (:data:`LAUNCH_FIELDS`) whose type is the input's type.
+    The service checks the same rules; nothing here starts anything.
+
+    Args:
+        source: The exact workflow source text.
+
+    Returns:
+        list: The entries (empty when the source declares none).
+
+    Raises:
+        ValidationError: If ``launch`` or a binding has the wrong shape.
+    """
+    doc = _source_doc(source)
+    launch = doc.get("launch")
+    if launch is None:
+        return []
+    inputs = doc.get("inputs") if isinstance(doc.get("inputs"), dict) else {}
+    if not isinstance(launch, list) or not 1 <= len(launch) <= MAX_LAUNCH_ENTRIES:
+        raise ValidationError(f"launch must list 1 to {MAX_LAUNCH_ENTRIES} entries")
+    kinds: list[str] = []
+    for i, entry in enumerate(launch):
+        if not isinstance(entry, dict) or set(entry) != {"kind", "bindings"}:
+            raise ValidationError(f"launch[{i}] must be exactly {{kind, bindings}}")
+        kind, bindings = entry["kind"], entry["bindings"]
+        if kind not in LAUNCH_FIELDS:
+            raise ValidationError(f"launch[{i}].kind must be one of {', '.join(LAUNCH_KINDS)}")
+        if kind in kinds:
+            raise ValidationError(f"launch lists kind {kind!r} twice")
+        kinds.append(kind)
+        if not isinstance(bindings, dict):
+            raise ValidationError(f"launch[{i}].bindings must be an object: input name -> item field")
+        for name, item_field in bindings.items():
+            if name not in inputs:
+                raise ValidationError(f"launch[{i}].bindings: the source declares no input {name!r}")
+            if item_field not in LAUNCH_FIELDS[kind]:
+                raise ValidationError(f"launch[{i}].bindings[{name!r}]: a {kind} has no field {item_field!r}")
+            if LAUNCH_FIELDS[kind][item_field] != inputs[name]:
+                raise ValidationError(
+                    f"launch[{i}].bindings[{name!r}]: {item_field} is a {LAUNCH_FIELDS[kind][item_field]}, "
+                    f"the input is a {inputs[name]}")
+    return launch
+
+
+def suggest_launch_bindings(source: str, kind: str) -> dict[str, str]:
+    """Suggest bindings for a source with no ``launch`` entry for ``kind``, locally.
+
+    Only exact known identifier input names are suggested (``detection_id``
+    / ``detect_id``, ``sid``, ``sids``, ``case_number``, ``case_id``,
+    ``artifact_id``), and only when the item kind offers that field with the
+    input's type. A suggestion is never applied on its own.
+
+    Args:
+        source: The exact workflow source text.
+        kind: One of :data:`LAUNCH_KINDS`.
+
+    Returns:
+        dict: Input name -> item field.
+
+    Raises:
+        ValidationError: If the kind is unknown or the source is not JSON.
+    """
+    if kind not in LAUNCH_FIELDS:
+        raise ValidationError(f"kind must be one of {', '.join(LAUNCH_KINDS)}")
+    inputs = _source_doc(source).get("inputs")
+    if not isinstance(inputs, dict):
+        return {}
+    out = {}
+    for name, item_field in _LAUNCH_SUGGESTIONS.items():
+        if name in inputs and LAUNCH_FIELDS[kind].get(item_field) == inputs[name]:
+            out[name] = item_field
+    return out
+
+
+def launch_inputs(source: str, kind: str, item: dict[str, Any],
+                  extra_inputs: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Build a start's inputs from a selected item through the source's ``launch`` bindings, locally.
+
+    Each bound input takes the item's field when it has exactly the declared
+    type; the operator supplies every other input in ``extra_inputs``. Nothing
+    starts: pass the result to :meth:`Workflows.start_run`.
+
+    Args:
+        source: The exact source the policy approves.
+        kind: The selected item's kind.
+        item: The selected item (its fields as :data:`LAUNCH_FIELDS` names them).
+        extra_inputs: The inputs no binding fills.
+
+    Returns:
+        dict: The inputs.
+
+    Raises:
+        ValidationError: If the source has no binding for the kind, a field is
+            missing or of the wrong type, or an extra input repeats a bound one.
+    """
+    entry = next((e for e in source_launch(source) if e["kind"] == kind), None)
+    if entry is None:
+        raise ValidationError(f"the source declares no launch from a {kind}")
+    if not isinstance(item, dict):
+        raise ValidationError(f"the {kind} must be a JSON object")
+    inputs: dict[str, Any] = {}
+    for name, item_field in entry["bindings"].items():
+        if item_field not in item:
+            raise ValidationError(f"the {kind} has no {item_field} (bound to input {name!r})")
+        if _value_type(item[item_field]) != LAUNCH_FIELDS[kind][item_field]:
+            raise ValidationError(f"the {kind}'s {item_field} is not a {LAUNCH_FIELDS[kind][item_field]}")
+        inputs[name] = item[item_field]
+    for name, value in (extra_inputs or {}).items():
+        if name in inputs:
+            raise ValidationError(f"input {name!r} is bound from the {kind}; do not also give it")
+        inputs[name] = value
+    return inputs
+
+
+# ---------------------------------------------------------------------------
+# Shared records: connections, library and table schemas
+# ---------------------------------------------------------------------------
+
+def build_connection_record(host: str, secret: str, kind: str, *, header: str | None = None,
+                            token_url: str | None = None, test_secret: str | None = None) -> dict[str, Any]:
+    """Build the data of a ``workflow_connection`` record.
+
+    The same shape as a policy's inline connection, plus an optional
+    ``test_secret`` (a separate credential that read previews in the
+    ``test`` environment use). Secrets are named, never included.
+
+    Args:
+        host: The DNS host the credential is for.
+        secret: ``hive://secret/<name>``.
+        kind: One of :data:`CONNECTION_KINDS`.
+        header: The header name of an ``api_key`` connection.
+        token_url: The absolute https token URL of an ``oauth2`` connection.
+        test_secret: ``hive://secret/<name>`` for the test environment.
+
+    Returns:
+        dict: The record data.
+
+    Raises:
+        ValidationError: If a field has the wrong shape.
+    """
+    conn: dict[str, Any] = {"host": host, "secret": secret, "kind": kind}
+    if header is not None:
+        conn["header"] = header
+    if token_url is not None:
+        conn["token_url"] = token_url
+    if test_secret is not None:
+        conn["test_secret"] = test_secret
+    return check_connection_record(conn)
+
+
+def check_connection_record(data: Any) -> dict[str, Any]:
+    """Check a ``workflow_connection`` record's data.
+
+    Args:
+        data: The record data.
+
+    Returns:
+        dict: The checked data.
+
+    Raises:
+        ValidationError: If a field has the wrong shape.
+    """
+    out = _check_connection_fields("connection", data, None, extra=("test_secret",))
+    if data.get("test_secret") is not None:
+        out["test_secret"] = _check_secret_ref("connection.test_secret", data["test_secret"])
+        if out["test_secret"] == out["secret"]:
+            raise ValidationError("connection.test_secret must be a separate secret from secret")
+    return out
+
+
+def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
+def _check_test_cases(doc: dict[str, Any]) -> None:
+    unknown = sorted(set(doc) - {"version", "cases", "canvas", "suites"})
+    if unknown:
+        raise ValidationError(f"tests content: unknown field(s): {', '.join(unknown)}")
+    if doc.get("version") != 1 or isinstance(doc.get("version"), bool):
+        raise ValidationError("tests content needs \"version\": 1")
+    cases = doc.get("cases")
+    if not isinstance(cases, list) or len(cases) > MAX_LIBRARY_TEST_CASES:
+        raise ValidationError(f"tests content needs cases: a list of at most {MAX_LIBRARY_TEST_CASES}")
+    names: set[str] = set()
+    for i, case in enumerate(cases):
+        if not isinstance(case, dict) or not set(case) <= {"name", "inputs", "mocks", "expect"}:
+            raise ValidationError(f"cases[{i}] must be {{name, inputs, mocks, expect}}")
+        name = case.get("name")
+        if not isinstance(name, str) or not name.strip() or name in names:
+            raise ValidationError(f"cases[{i}].name must be a non-empty, unique string")
+        names.add(name)
+        for key in ("inputs", "mocks"):
+            if not isinstance(case.get(key), dict):
+                raise ValidationError(f"cases[{i}].{key} must be an object")
+        expect = case.get("expect")
+        if not isinstance(expect, dict) or not set(expect) <= {"state", "steps"} \
+                or not isinstance(expect.get("state"), str) or not expect["state"]:
+            raise ValidationError(f"cases[{i}].expect must be {{state, steps?}}")
+        steps = expect.get("steps", {})
+        if not isinstance(steps, dict) or not all(isinstance(v, str) and v for v in steps.values()):
+            raise ValidationError(f"cases[{i}].expect.steps must map step ids to states")
+    if "canvas" in doc and not isinstance(doc["canvas"], dict):
+        raise ValidationError("tests content canvas must be an object")
+    if "suites" in doc and not isinstance(doc["suites"], list):
+        raise ValidationError("tests content suites must be a list")
+
+
+def check_library_record(name: str, data: Any) -> dict[str, Any]:
+    """Check a ``workflow_library`` record's data.
+
+    ``content`` is JSON text of an object, at most 256 KiB, with no
+    duplicate keys and no Hive secret reference; it is data, never run. A
+    ``tests`` or ``canvas`` record names its ``workflow``, and a ``tests``
+    record is named after it.
+
+    Args:
+        name: The record name.
+        data: ``{kind, content, workflow?}``.
+
+    Returns:
+        dict: The checked data.
+
+    Raises:
+        ValidationError: If a field has the wrong shape.
+    """
+    check_name(name)
+    if not isinstance(data, dict):
+        raise ValidationError("a library record must be an object")
+    unknown = sorted(set(data) - {"kind", "content", "workflow"})
+    if unknown:
+        raise ValidationError(f"library record: unknown field(s): {', '.join(unknown)}")
+    kind = data.get("kind")
+    if kind not in LIBRARY_KINDS:
+        raise ValidationError(f"library kind must be one of {', '.join(LIBRARY_KINDS)}")
+    content = data.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise ValidationError("library content must be JSON text")
+    size = len(source_sha256_bytes(content))
+    if size > MAX_LIBRARY_CONTENT_BYTES:
+        raise ValidationError(f"library content is {size} bytes; the limit is {MAX_LIBRARY_CONTENT_BYTES}")
+    if "hive://" in content:
+        raise ValidationError("library content must not reference a Hive secret (hive://...)")
+    try:
+        doc = json.loads(content, object_pairs_hook=_no_duplicate_keys, parse_constant=_reject_json_constant)
+    except ValueError as exc:
+        raise ValidationError(f"library content is not valid JSON: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ValidationError("library content must be a JSON object")
+    out: dict[str, Any] = {"kind": kind, "content": content}
+    workflow = data.get("workflow")
+    if kind in ("tests", "canvas"):
+        out["workflow"] = check_name(workflow)  # type: ignore[arg-type]
+        if kind == "tests":
+            if name != workflow:
+                raise ValidationError("a tests record is named after its workflow")
+            _check_test_cases(doc)
+    elif workflow is not None:
+        out["workflow"] = check_name(workflow)
+    return out
+
+
+def _reject_json_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def check_table_record(data: Any) -> dict[str, Any]:
+    """Check a ``workflow_table`` record's data (a shared typed table's schema).
+
+    Args:
+        data: ``{columns: {slug: type}, ttl_seconds}``: 1 to 32 columns of
+            :data:`TABLE_COLUMN_TYPES`, a TTL of 60 to 2592000 seconds.
+
+    Returns:
+        dict: The checked data.
+
+    Raises:
+        ValidationError: If a field has the wrong shape.
+    """
+    if not isinstance(data, dict) or set(data) != {"columns", "ttl_seconds"}:
+        raise ValidationError("a table record is exactly {columns, ttl_seconds}")
+    columns = data["columns"]
+    if not isinstance(columns, dict) or not 1 <= len(columns) <= MAX_TABLE_COLUMNS:
+        raise ValidationError(f"columns must map 1 to {MAX_TABLE_COLUMNS} column slugs to types")
+    for column, kind in columns.items():
+        _check_slug(f"column {column!r}", column)
+        if kind not in TABLE_COLUMN_TYPES:
+            raise ValidationError(f"column {column!r} type must be one of {', '.join(TABLE_COLUMN_TYPES)}")
+    return {
+        "columns": dict(columns),
+        "ttl_seconds": _check_int("ttl_seconds", data["ttl_seconds"], MIN_TABLE_TTL_SECONDS, MAX_TABLE_TTL_SECONDS),
+    }
+
+
+def _check_hex64(field: str, value: Any) -> str:
+    if not isinstance(value, str) or not _HEX64_RE.fullmatch(value):
+        raise ValidationError(f"{field} must be 64 lowercase hex characters")
+    return value
+
+
+def _check_record_key(key: Any) -> str:
+    if not isinstance(key, str) or not key:
+        raise ValidationError("key must be a non-empty string")
+    if len(source_sha256_bytes(key)) > MAX_RECORD_KEY_BYTES:
+        raise ValidationError(f"key is over {MAX_RECORD_KEY_BYTES} UTF-8 bytes")
+    if any(unicodedata.category(c) in ("Cc", "Cf") for c in key):
+        raise ValidationError("key must not contain control or format characters")
+    return key
+
+
+def _scalar_fields(result: dict[str, Any], what: str) -> dict[str, Any]:
+    """Check a flat field map: dotted keys, scalar values (no array or object)."""
+    fields = result.get("fields")
+    if not isinstance(fields, dict):
+        raise WorkflowsError(f"the {what} answer has no field map", status_code=200)
+    for key, value in fields.items():
+        if not isinstance(key, str) or isinstance(value, (dict, list)):
+            raise WorkflowsError(f"the {what} answer holds a field that is not a scalar", status_code=200)
+    return fields
 
 
 class Workflows:
@@ -1022,7 +1733,12 @@ class Workflows:
                 and where the service has it ``trace``: one entry per step
                 (``step``, ``use``, ``state`` and optional ``reason``,
                 ``duration_ms`` and ``fields``, the names of the output
-                fields). The trace carries no values.
+                fields). The trace carries no values. Where the service has
+                them: ``private_action`` (the action slug) while the run
+                waits on a private signal step, answered by a private runner
+                (:mod:`limacharlie.sdk.workflow_private`), ``prompt`` (``question`` and optional ``fields``,
+                ``assignees`` and ``deadline``) and ``usage`` (``cost_usd``,
+                ``input_tokens``, ``output_tokens``).
 
         Raises:
             WorkflowsError: On any API failure.
@@ -1413,6 +2129,290 @@ class Workflows:
         return {"status": result["status"]}
 
     # ------------------------------------------------------------------
+    # Inspection, read preview, shared records, reconcile and monitors
+    # ------------------------------------------------------------------
+
+    def inspect_run(self, run_id: str) -> dict[str, Any]:
+        """Read the exact scalar fields the run's policy lets you inspect.
+
+        Needs ``workflow.run.get``, ``workflow.get``, ``workflow_policy.get``
+        and ``workflow_policy.set``. Only the paths the policy's
+        ``inspect_fields`` named when the run was created, only while its
+        ``inspect_seconds`` window lasts, and only scalars; a value may be
+        absent, so never assume every field is there.
+
+        Args:
+            run_id: The run id (64 lowercase hex characters).
+
+        Returns:
+            dict: ``run_id``, ``workflow``, ``sha256``, ``expires_at``
+                (RFC 3339) and ``fields`` (dotted path -> string, number,
+                boolean or null).
+
+        Raises:
+            ValidationError: If the run id is not canonical.
+            WorkflowsError: On any API failure, or if the answer is for
+                another run or holds a value that is not a scalar.
+        """
+        _check_hex64("run_id", run_id)
+        result = self._call("POST", f"runs/{run_id}/inspect", {})
+        if result.get("run_id") != run_id:
+            raise WorkflowsError("the inspection answer is for another run", status_code=200)
+        _scalar_fields(result, "inspection")
+        return result
+
+    def preview_read(self, workflow: str, sha256: str, step: str, inputs: dict[str, Any],
+                     environment: str = "test") -> dict[str, Any]:
+        """Run one approved read step once and return its declared fields; nothing is stored.
+
+        Needs ``workflow.get``, ``workflow.set``, ``workflow_policy.get``,
+        ``workflow_policy.set``, ``workflow.exec`` and ``secret.get``. Only
+        an eligible read step of the approved source (``sha256`` must be the
+        digest the policy pins) whose arguments are inputs or literals.
+        ``test`` uses the shared connection's ``test_secret``. Sent once and
+        counts against the run quota: call it only on an explicit request.
+
+        Args:
+            workflow: The workflow name.
+            sha256: The approved digest.
+            step: The read step's id.
+            inputs: The inputs the step references.
+            environment: ``test`` (default) or ``live``.
+
+        Returns:
+            dict: ``workflow``, ``step``, ``sha256`` and ``fields``.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure, or if the answer is for
+                another workflow, step or digest.
+        """
+        if environment not in PREVIEW_ENVIRONMENTS:
+            raise ValidationError(f"environment must be one of {', '.join(PREVIEW_ENVIRONMENTS)}")
+        body = {
+            "workflow": check_name(workflow),
+            "sha256": _check_sha(sha256),
+            "step": _check_short("step", step),
+            "inputs": _check_object("inputs", inputs),
+            "environment": environment,
+        }
+        _check_inputs_size(inputs)
+        result = self._call("POST", "preview", body, once=True)
+        if (result.get("workflow"), result.get("step"), result.get("sha256")) != (workflow, step, sha256):
+            raise WorkflowsError("the preview answer is for another workflow, step or digest", status_code=200)
+        _scalar_fields(result, "preview")
+        return result
+
+    def search_records(self, table: str, cursor: str | None = None) -> dict[str, Any]:
+        """Read one page (at most 50 rows) of a shared typed table.
+
+        Needs ``workflow.run.get``, ``workflow_policy.get`` and
+        ``workflow_policy.set``.
+
+        Args:
+            table: The table's slug (its ``workflow_table`` record).
+            cursor: The previous page's ``cursor``.
+
+        Returns:
+            dict: ``rows`` (each ``key``, ``value``, ``expires_at`` and
+                ``etag``) and, when more remain, ``cursor``.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure, or on a malformed page.
+        """
+        body: dict[str, Any] = {"table": _check_slug("table", table)}
+        if cursor is not None:
+            body["cursor"] = _check_hex64("cursor", cursor)
+        result = self._call("POST", "records/search", body)
+        rows = result.get("rows")
+        if not isinstance(rows, list) or len(rows) > MAX_RECORD_PAGE_ROWS or any(
+                not isinstance(r, dict) or not isinstance(r.get("key"), str) or not isinstance(r.get("value"), dict)
+                or not isinstance(r.get("etag"), str) for r in rows):
+            raise WorkflowsError("Invalid records page", status_code=200)
+        next_cursor = result.get("cursor")
+        if next_cursor is not None and (not isinstance(next_cursor, str) or not _HEX64_RE.fullmatch(next_cursor)):
+            raise WorkflowsError("Invalid records cursor", status_code=200)
+        return result
+
+    def iter_records(self, table: str, *, max_pages: int = 20) -> Iterator[dict[str, Any]]:
+        """Iterate a shared table's rows, at most ``max_pages`` pages.
+
+        Args:
+            table: The table's slug.
+            max_pages: The most pages read (1 to 200; 50 rows each).
+
+        Yields:
+            dict: One row per iteration.
+
+        Raises:
+            WorkflowsError: On any API failure, a repeated cursor, or when
+                more pages remain than ``max_pages``.
+        """
+        _check_int("max_pages", max_pages, 1, 200)
+        cursor: str | None = None
+        seen: set[str] = set()
+        for _ in range(max_pages):
+            page = self.search_records(table, cursor)
+            yield from page["rows"]
+            cursor = page.get("cursor") or None
+            if not cursor:
+                return
+            if cursor in seen:
+                raise WorkflowsError("the service repeated a page cursor", status_code=None)
+            seen.add(cursor)
+        raise WorkflowsError(f"the table holds more than {max_pages} pages", status_code=None,
+                             suggestion="Raise max_pages (--max-pages), or page with the cursor.")
+
+    def change_record(self, table: str, key: str, action: str, *, value: dict[str, Any] | None = None,
+                      etag: str | None = None) -> dict[str, Any]:
+        """Create, replace or delete one row of a shared typed table. Sent once.
+
+        Needs ``workflow.run.get``, ``workflow_policy.get``,
+        ``workflow_policy.set`` and ``workflow.exec``. Without ``etag`` a
+        put only creates; a replace or a delete needs the row's ``etag``
+        from :meth:`search_records`.
+
+        Args:
+            table: The table's slug.
+            key: The row key (at most 512 UTF-8 bytes).
+            action: ``put`` or ``delete``.
+            value: The row for a put (typed by the table's columns).
+            etag: The row's etag (64 lowercase hex characters).
+
+        Returns:
+            dict: ``changed``.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure, or if the outcome is unknown.
+        """
+        if action not in RECORD_ACTIONS:
+            raise ValidationError("action must be put or delete")
+        body: dict[str, Any] = {"table": _check_slug("table", table), "key": _check_record_key(key), "action": action}
+        if action == "put":
+            body["value"] = _check_object("value", value)
+        elif value is not None:
+            raise ValidationError("a delete takes no value")
+        if etag is not None:
+            body["etag"] = _check_hex64("etag", etag)
+        elif action == "delete":
+            raise ValidationError("a delete needs the row's etag")
+        result = self._call("POST", "records/change", body, write=True)
+        if not isinstance(result.get("changed"), bool):
+            raise _unknown_outcome("records/change")
+        return {"changed": result["changed"]}
+
+    def reconcile_run(self, run_id: str, expected_seq: int | str, outcome: str) -> dict[str, Any]:
+        """Record what really happened to a run's unknown write. Sent once.
+
+        Needs ``workflow.run.get``, ``workflow.exec`` and ``workflow.approve``.
+        Only a run whose write ended ``unknown``; its terminal state is kept
+        and one immutable event is appended (``reconciled_applied`` or
+        ``reconciled_not_applied``).
+
+        Args:
+            run_id: The run id (64 lowercase hex characters).
+            expected_seq: The run's current ``seq``.
+            outcome: ``applied`` or ``not_applied``.
+
+        Returns:
+            dict: The receipt: ``run_id``, ``state`` and ``sha256``.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure, or if the outcome is unknown.
+        """
+        _check_hex64("run_id", run_id)
+        if outcome not in RECONCILE_OUTCOMES:
+            raise ValidationError("outcome must be applied or not_applied")
+        body = {"expected_seq": _check_seq(expected_seq), "outcome": outcome}
+        return self._call("POST", f"runs/{run_id}/reconcile", body, write=True)
+
+    def submit_answer(self, run_id: str, step: str, token: str, answer: dict[str, Any]) -> dict[str, Any]:
+        """Answer the ``ai.ask`` step of a waiting run, once. Needs ``workflow.run.get``.
+
+        An ``ai.ask`` step starts one of the org's AI agents as an AI Session
+        and waits for its answer. The session gets the run id, the step id and
+        a one-time answer token in its environment (``LC_WF_RUN_ID``,
+        ``LC_WF_STEP``, ``LC_WF_ANSWER_TOKEN``) and answers here with the
+        fields the step's ``answer`` schema declares. The answer becomes the
+        step's output; it never approves anything. An answer that does not
+        match the schema is refused with nothing recorded and the step keeps
+        waiting, so it can be fixed and sent again before the step's timeout.
+
+        The token is a secret: it is sent in the request body only, is kept out
+        of the debug output, and is never part of an error. The answer is kept
+        out of the debug output too. Sent once and never retried (a 401 token
+        refresh replays it once, which the API refused before reading it).
+
+        Args:
+            run_id: The run (``LC_WF_RUN_ID``, 64 lowercase hex characters).
+            step: The ``ai.ask`` step's id (``LC_WF_STEP``, a slug).
+            token: The answer token (``LC_WF_ANSWER_TOKEN``, 64 lowercase hex characters).
+            answer: The answer object, at most :data:`MAX_ANSWER_BYTES` of compact JSON.
+
+        Returns:
+            dict: The receipt: ``run_id``, ``state`` and ``sha256``.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape or size, or the
+                answer holds the token.
+            WorkflowsError: ``error_code`` ``bad_request`` (400, the answer does
+                not match; send a fixed one), ``forbidden`` (403, wrong token),
+                ``not_found`` (404), ``conflict`` (409, already answered or too
+                late) or ``unavailable``; ``suggestion`` says what each means.
+                Raised as well when the outcome is unknown.
+        """
+        _check_hex64("run_id", run_id)
+        _check_slug("step", step)
+        if not isinstance(token, str) or not _HEX64_RE.fullmatch(token):
+            raise ValidationError("the answer token must be 64 lowercase hex characters")
+        if not isinstance(answer, dict):
+            raise ValidationError("the answer must be a JSON object")
+        try:
+            text = json.dumps(answer, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except (TypeError, ValueError):
+            raise ValidationError("the answer holds a value JSON cannot carry (only objects, arrays, strings, "
+                                  "finite numbers, booleans and null)") from None
+        size = len(text.encode("utf-8", "surrogatepass"))
+        if size > MAX_ANSWER_BYTES:
+            raise ValidationError(f"the answer is {size} bytes of JSON; the limit is {MAX_ANSWER_BYTES}")
+        if token in text:
+            # The answer is the step's output, which every reader of the run sees.
+            raise ValidationError("the answer contains the answer token: remove it; the token is a secret and "
+                                  "never part of an answer")
+        body = {"step": step, "token": token, "answer": answer}
+        try:
+            return self._call("POST", f"runs/{run_id}/answer", body, write=True)
+        except WorkflowsError as exc:
+            raise _answer_error(exc, token) from None
+
+    def list_monitors(self, workflow: str | None = None) -> dict[str, Any]:
+        """List recent monitor alerts (fixed codes, no detail). Needs ``workflow.run.get``.
+
+        Args:
+            workflow: Only this workflow.
+
+        Returns:
+            dict: ``alerts`` (at most 100; each ``workflow``, ``kind``,
+                ``at``, ``state`` and optional ``run_id``) and ``partial``.
+
+        Raises:
+            ValidationError: If the name is malformed.
+            WorkflowsError: On any API failure, or on a malformed answer.
+        """
+        body: dict[str, Any] = {}
+        if workflow is not None:
+            body["workflow"] = check_name(workflow)
+        result = self._call("POST", "monitors", body)
+        alerts = result.get("alerts")
+        if not isinstance(alerts, list) or len(alerts) > MAX_MONITOR_ALERTS \
+                or not isinstance(result.get("partial"), bool) or not all(isinstance(a, dict) for a in alerts):
+            raise WorkflowsError("Invalid monitor alerts", status_code=200)
+        return result
+
+    # ------------------------------------------------------------------
     # Hive records: the source (workflow) and the policy (workflow_policy)
     # ------------------------------------------------------------------
 
@@ -1788,6 +2788,7 @@ class Workflows:
             webhook_secret=policy.get("webhook_secret"),
             allow_schedule=policy.get("allow_schedule", False),
             allow_subflow=policy.get("allow_subflow", False),
+            **{k: policy.get(k) for k in _POLICY_FIELDS[_POLICY_FIELDS.index("inspect_seconds"):]},
         )
         if etag is not None and not etag:
             raise ValidationError("etag must not be empty")
@@ -1843,6 +2844,246 @@ class Workflows:
             WorkflowsError: On any API failure.
         """
         return self._hive_delete(POLICY_HIVE, name)
+
+    # ------------------------------------------------------------------
+    # Shared records: workflow_connection, workflow_library, workflow_table
+    # ------------------------------------------------------------------
+
+    def _list_records(self, hive: str) -> list[dict[str, Any]]:
+        return [
+            {"name": name, "data": record.data or {}, **self._meta(record)}
+            for name, record in sorted(Hive(self._org, hive).list().items())
+        ]
+
+    def _get_record(self, hive: str, name: str) -> dict[str, Any]:
+        record = Hive(self._org, hive).get(check_name(name))
+        return {"name": name, "data": record.data or {}, **self._meta(record)}
+
+    def _set_record(self, hive: str, name: str, data: dict[str, Any], etag: str | None) -> dict[str, Any]:
+        check_name(name)
+        if etag is not None and not etag:
+            raise ValidationError("etag must not be empty")
+        self._hive_write(hive, name, data, etag if etag is not None else _CREATE_ONLY_ETAG)
+        return {"name": name, "data": data, "created": etag is None}
+
+    @_connection_errors
+    def list_connections(self) -> list[dict[str, Any]]:
+        """List shared connections. Needs ``workflow_policy.get``.
+
+        Returns:
+            list: ``name``, ``data`` (host, kind and secret names; never secret
+                values) and the record metadata.
+
+        Raises:
+            WorkflowsError: On any API failure.
+        """
+        return self._list_records(CONNECTION_HIVE)
+
+    @_connection_errors
+    def get_connection(self, name: str) -> dict[str, Any]:
+        """Read a shared connection. Needs ``workflow_policy.get``.
+
+        Args:
+            name: The record name.
+
+        Returns:
+            dict: ``name``, ``data`` and the record metadata.
+
+        Raises:
+            WorkflowsError: On any API failure.
+        """
+        return self._get_record(CONNECTION_HIVE, name)
+
+    @_connection_errors
+    def set_connection(self, name: str, data: dict[str, Any], *, etag: str | None = None) -> dict[str, Any]:
+        """Create a shared connection, or replace it at a known revision. Needs ``workflow_policy.set``.
+
+        Rotate a credential by replacing the secret's bytes, not the record.
+        Policies that name the record by alias pick a change up at their next
+        step, and fail closed when it is gone.
+
+        Args:
+            name: The record name (a slug).
+            data: As :func:`build_connection_record` builds it.
+            etag: The revision to replace; omit to create only.
+
+        Returns:
+            dict: ``name``, ``data`` and ``created``.
+
+        Raises:
+            ValidationError: If the data has the wrong shape.
+            WorkflowsError: On any API failure.
+        """
+        return self._set_record(CONNECTION_HIVE, name, check_connection_record(data), etag)
+
+    @_connection_errors
+    def delete_connection(self, name: str) -> dict[str, Any]:
+        """Delete a shared connection. Needs ``workflow_policy.del``. Steps that use it then fail closed.
+
+        Args:
+            name: The record name.
+
+        Returns:
+            dict: The Hive's answer.
+
+        Raises:
+            WorkflowsError: On any API failure.
+        """
+        return self._hive_delete(CONNECTION_HIVE, name)
+
+    @_library_errors
+    def list_library(self) -> list[dict[str, Any]]:
+        """List team library records (tests, templates, canvases). Needs ``workflow.get``.
+
+        Returns:
+            list: ``name``, ``data`` and the record metadata.
+
+        Raises:
+            WorkflowsError: On any API failure.
+        """
+        return self._list_records(LIBRARY_HIVE)
+
+    @_library_errors
+    def get_library(self, name: str) -> dict[str, Any]:
+        """Read a team library record. Needs ``workflow.get``.
+
+        Args:
+            name: The record name.
+
+        Returns:
+            dict: ``name``, ``data`` and the record metadata.
+
+        Raises:
+            WorkflowsError: On any API failure.
+        """
+        return self._get_record(LIBRARY_HIVE, name)
+
+    @_library_errors
+    def set_library(self, name: str, data: dict[str, Any], *, etag: str | None = None) -> dict[str, Any]:
+        """Create a team library record, or replace it at a known revision. Needs ``workflow.set``.
+
+        Args:
+            name: The record name (a ``tests`` record is named after its workflow).
+            data: ``{kind, content, workflow?}`` (see :func:`check_library_record`).
+            etag: The revision to replace; omit to create only.
+
+        Returns:
+            dict: ``name``, ``data`` and ``created``.
+
+        Raises:
+            ValidationError: If the data has the wrong shape.
+            WorkflowsError: On any API failure.
+        """
+        return self._set_record(LIBRARY_HIVE, name, check_library_record(name, data), etag)
+
+    @_library_errors
+    def delete_library(self, name: str) -> dict[str, Any]:
+        """Delete a team library record. Needs ``workflow.del``.
+
+        Args:
+            name: The record name.
+
+        Returns:
+            dict: The Hive's answer.
+
+        Raises:
+            WorkflowsError: On any API failure.
+        """
+        return self._hive_delete(LIBRARY_HIVE, name)
+
+    @_table_errors
+    def list_tables(self) -> list[dict[str, Any]]:
+        """List shared typed table schemas. Needs ``workflow_policy.get``.
+
+        Returns:
+            list: ``name``, ``data`` (``columns``, ``ttl_seconds``) and the
+                record metadata.
+
+        Raises:
+            WorkflowsError: On any API failure.
+        """
+        return self._list_records(TABLE_HIVE)
+
+    @_table_errors
+    def get_table(self, name: str) -> dict[str, Any]:
+        """Read a shared typed table's schema. Needs ``workflow_policy.get``.
+
+        Args:
+            name: The table slug.
+
+        Returns:
+            dict: ``name``, ``data`` and the record metadata.
+
+        Raises:
+            WorkflowsError: On any API failure.
+        """
+        return self._get_record(TABLE_HIVE, name)
+
+    @_table_errors
+    def set_table(self, name: str, data: dict[str, Any], *, etag: str | None = None) -> dict[str, Any]:
+        """Create a shared typed table's schema, or replace it at a known revision. Needs ``workflow_policy.set``.
+
+        Args:
+            name: The table slug.
+            data: ``{columns, ttl_seconds}`` (see :func:`check_table_record`).
+            etag: The revision to replace; omit to create only.
+
+        Returns:
+            dict: ``name``, ``data`` and ``created``.
+
+        Raises:
+            ValidationError: If the data has the wrong shape.
+            WorkflowsError: On any API failure.
+        """
+        return self._set_record(TABLE_HIVE, name, check_table_record(data), etag)
+
+    @_table_errors
+    def delete_table(self, name: str) -> dict[str, Any]:
+        """Delete a shared typed table's schema. Needs ``workflow_policy.del``.
+
+        Args:
+            name: The table slug.
+
+        Returns:
+            dict: The Hive's answer.
+
+        Raises:
+            WorkflowsError: On any API failure.
+        """
+        return self._hive_delete(TABLE_HIVE, name)
+
+
+def _answer_error(exc: WorkflowsError, token: str) -> WorkflowsError:
+    """Restate a refused answer with what it means, keeping nothing the caller sent.
+
+    The chained transport error is dropped (``from None``) and only the
+    service's code is kept from the response body, so neither the token nor
+    any part of the answer can reach a traceback or an error document.
+    """
+    code = exc.error_code if exc.error_code in ERROR_CODES else None
+    status = exc.status_code
+    if code is not None:
+        message = f"{code}: {ANSWER_MEANINGS[code]}"
+        suggestion = ANSWER_MEANINGS[code]
+    elif status == 403:
+        message, suggestion = "The API refused the answer (403).", ANSWER_MEANINGS[None]
+    else:
+        message, suggestion = exc.raw_message, exc.suggestion or ""
+    if token in message:
+        message = message.replace(token, "[token]")
+    if token in suggestion:
+        suggestion = suggestion.replace(token, "[token]")
+    # An issue's path names the field; its text may quote a value, so it is not kept.
+    issues = [{"path": i["path"], "code": i["code"], "message": i["code"]}
+              for i in exc.issues if token not in i["path"] and token not in i["code"]]
+    return WorkflowsError(
+        message,
+        status_code=status,
+        response_body={"error": code} if code else None,
+        suggestion=suggestion,
+        issues=issues,
+        exit_code=exc.exit_code,
+    )
 
 
 def _check_inputs_size(inputs: dict[str, Any]) -> None:
