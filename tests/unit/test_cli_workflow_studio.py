@@ -95,17 +95,18 @@ class TestImpact:
         sdk.impact.assert_called_once_with(SOURCE, [{"sid": SECRET}], mocks={})
         assert SECRET not in r.output
 
-    def test_from_detections_maps_locally(self, sdk, src, tmp_path):
+    @pytest.mark.parametrize("since,hours", [("7d", 168), ("30d", 720), ("0720h", 720)])
+    def test_from_detections_maps_locally(self, sdk, src, tmp_path, since, hours):
         mapping = _write(tmp_path, "m.json", {"sid": "routing/sid"})
         with patch("limacharlie.sdk.workflow_studio.detection_impact") as impact:
             impact.return_value = {"total": 0}
-            r = run(["workflow", "impact", "--file", src, "--from-detections", "--since", "7d",
+            r = run(["workflow", "impact", "--file", src, "--from-detections", "--since", since,
                      "--mapping-file", mapping, "--map", "x=detect/event/X", "--category", "rule",
                      "--limit", "5", "--scan-limit", "50", "--inputs-json", '{"flag": true}'])
         assert r.exit_code == 0, r.stderr
         args, kwargs = impact.call_args
         assert args[1] == SOURCE and args[2] == {"sid": "routing/sid", "x": "detect/event/X"}
-        assert args[4] - args[3] == 7 * 86400
+        assert args[4] - args[3] == hours * 3600
         assert kwargs == {"category": "rule", "limit": 5, "scan_limit": 50, "base_inputs": {"flag": True},
                           "mocks": None}
 
@@ -121,6 +122,16 @@ class TestImpact:
         assert r.exit_code != 0
         assert match in r.stderr
         sdk.impact.assert_not_called()
+
+    @pytest.mark.parametrize("since", ["²d", "１h", "9" * 5000 + "h", "0d", "31d", "721h"],
+                             ids=["superscript", "fullwidth", "oversized", "zero", "days", "hours"])
+    def test_invalid_since_is_a_validation_error(self, sdk, src, since):
+        with patch("limacharlie.sdk.workflow_studio.detection_impact") as impact:
+            r = run(["workflow", "impact", "--file", src, "--from-detections",
+                     "--map", "sid=routing/sid", "--since", since])
+        assert r.exit_code != 0
+        assert "--since must be" in r.stderr
+        impact.assert_not_called()
 
     def test_mapping_options_need_detections(self, sdk, src, tmp_path):
         samples = _write(tmp_path, "s.json", [{}])

@@ -259,7 +259,8 @@ limacharlie workflow impact --file wf.json --from-detections --since 7d \
 ```
 
 `--map INPUT=PATH` (or `--mapping-file`, a JSON object) names a `/`-separated
-field path in the detection; a number selects a list item. `--inputs-json`
+field path in the detection. List indices and the duration in `--since` use
+ASCII digits (0–9). List indices start at zero. `--inputs-json`
 gives fixed inputs every sample shares. Inputs are typed as the source declares
 them (`string`, `number`, `boolean`, `object`, `array`): a detection whose
 mapped value is missing or of another type is skipped. `sampling.skipped`

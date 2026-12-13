@@ -4,6 +4,10 @@
 
 ### Workflows studio
 
+- `workflow impact` now reports invalid `--since` durations as validation
+  errors and counts invalid list indices as missing fields. Both accept
+  ASCII digits and handle oversized numbers without a traceback.
+
 - New `Workflows` methods and `limacharlie workflow` commands for the
   experimental Workflows studio routes: `recover_run` / `run recover`,
   `signal_run` / `run signal`, `impact`, `operations`, `list_reviews`,
