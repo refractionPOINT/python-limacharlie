@@ -483,3 +483,8 @@ def test_new_hive_paths_are_redacted_in_debug():
             with pytest.raises(Exception):
                 client._rest_call(f"hive/{hive}/{OID}/x/data", "GET")
     assert seen == [True, True, True]
+
+
+def test_deep_library_returns_validation_error():
+    with pytest.raises(ValidationError):
+        check_library_record("demo", {"kind": "template", "content": "[" * 12000 + "]" * 12000})

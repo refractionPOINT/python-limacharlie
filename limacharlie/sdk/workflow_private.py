@@ -52,7 +52,7 @@ from collections import OrderedDict
 from typing import Any, Callable, Iterable
 
 from ..errors import LimaCharlieError, ValidationError
-from .workflows import WorkflowsError, Workflows, check_name
+from .workflows import Workflows, check_name
 
 log = logging.getLogger("limacharlie.workflow_private")
 
@@ -320,10 +320,10 @@ def check_config(doc: Any) -> dict[str, Any]:
     }
 
 
-def _check_file_mode(path: str, *, secret: bool) -> os.stat_result:
+def _check_file_mode(path: str, *, secret: bool, fd: int | None = None) -> os.stat_result:
     """Refuse a file others can write to, or (for a secret) read."""
     try:
-        st = os.stat(path)
+        st = os.fstat(fd) if fd is not None else os.lstat(path)
     except OSError as exc:
         raise PrivateRunnerError(f"cannot read {path}: {exc.strerror}") from exc
     if not stat.S_ISREG(st.st_mode):
@@ -338,6 +338,18 @@ def _check_file_mode(path: str, *, secret: bool) -> os.stat_result:
     return st
 
 
+def _read_checked(path: str, limit: int, *, secret: bool) -> bytes:
+    # Refuse symlinks and inspect the open descriptor, including on re-reads.
+    # O_NONBLOCK prevents a substituted FIFO from hanging the runner.
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as f:
+            _check_file_mode(path, secret=secret, fd=f.fileno())
+            return f.read(limit)
+    except OSError as exc:
+        raise PrivateRunnerError(f"cannot read {path}: {exc.strerror}") from exc
+
+
 def read_secret_file(path: str) -> str:
     """Read one secret from a file only its owner can read (one final newline is dropped).
 
@@ -350,9 +362,7 @@ def read_secret_file(path: str) -> str:
     Raises:
         PrivateRunnerError: If the file is unsafe, empty, too large or not printable ASCII.
     """
-    _check_file_mode(path, secret=True)
-    with open(path, "rb") as f:
-        raw = f.read(MAX_SECRET_BYTES + 2)
+    raw = _read_checked(path, MAX_SECRET_BYTES + 2, secret=True)
     if raw.endswith(b"\r\n"):
         raw = raw[:-2]
     elif raw.endswith(b"\n"):
@@ -376,14 +386,12 @@ def load_config(path: str) -> dict[str, Any]:
         ValidationError: If the config has the wrong shape.
         PrivateRunnerError: If a file is missing or unsafe, or a CA file is invalid.
     """
-    _check_file_mode(path, secret=False)
-    with open(path, "rb") as f:
-        raw = f.read(1024 * 1024 + 1)
+    raw = _read_checked(path, 1024 * 1024 + 1, secret=False)
     if len(raw) > 1024 * 1024:
         raise ValidationError("the config is over 1 MiB")
     try:
         doc = _strict_json(raw)
-    except (ValueError, UnicodeDecodeError) as exc:
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise ValidationError(f"the config is not valid JSON: {exc}") from exc
     config = check_config(doc)
     _check_file_mode(config["api_key_file"], secret=True)
@@ -413,8 +421,11 @@ def tls_context(ca_file: str) -> ssl.SSLContext:
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
     try:
-        context.load_verify_locations(cafile=ca_file)
-    except (OSError, ssl.SSLError) as exc:
+        pem = _read_checked(ca_file, 4 * 1024 * 1024 + 1, secret=False)
+        if len(pem) > 4 * 1024 * 1024:
+            raise PrivateRunnerError("CA file exceeds 4 MiB")
+        context.load_verify_locations(cadata=pem.decode("ascii"))
+    except (OSError, ssl.SSLError, ValueError) as exc:
         raise PrivateRunnerError(f"cannot load the CA file {ca_file}") from exc
     return context
 
@@ -514,7 +525,7 @@ def fetch(endpoint: dict[str, Any], context: ssl.SSLContext, credential: str | N
             raise PrivateRequestError("read_error") from exc
         try:
             return _strict_json(b"".join(chunks))
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise PrivateRequestError("bad_json") from exc
     finally:
         conn.close()
@@ -675,11 +686,14 @@ class PrivateRunner:
         # (run_id, signal_id) -> (attempts, retry_after). Bounded; the oldest entry goes first.
         self._seen: OrderedDict[tuple[str, str], tuple[int, float]] = OrderedDict()
 
+        self._cursors: dict[str, str | None] = {}
+        self._recheck: OrderedDict[str, float] = OrderedDict()
+
     def _workflows(self) -> list[str]:
         return sorted({a["workflow"] for a in self._config["actions"]})
 
     def _waiting(self, workflow: str) -> Iterable[str]:
-        cursor: str | None = None
+        cursor = self._cursors.get(workflow)
         for _ in range(MAX_PAGES_PER_CYCLE):
             page = self._wf.list_runs(state="waiting", workflow=workflow, cursor=cursor)
             for row in page.get("runs") or []:
@@ -687,6 +701,9 @@ class PrivateRunner:
                 if isinstance(run_id, str) and _RUN_ID_RE.fullmatch(run_id) and row.get("workflow") in (None, workflow):
                     yield run_id
             cursor = page.get("cursor") or None
+            # Only advance after consuming the whole page. A cycle budget
+            # reached mid-page must leave the other rows for the next pass.
+            self._cursors[workflow] = cursor
             if not cursor:
                 return
 
@@ -727,7 +744,7 @@ class PrivateRunner:
 
         Raises:
             PrivateRunnerError: If the key no longer passes the identity check.
-            WorkflowsError: If listing runs fails (the cycle stops).
+            LimaCharlieError: If listing runs fails (the cycle stops).
         """
         responder = self._identity()
         counts = {"signalled": 0, "skipped": 0, "failed": 0}
@@ -736,14 +753,22 @@ class PrivateRunner:
             for run_id in self._waiting(workflow):
                 if handled >= MAX_RUNS_PER_CYCLE:
                     return counts
+                now = self._clock()
+                if self._recheck.get(run_id, 0) > now:
+                    counts["skipped"] += 1
+                    continue
+                self._recheck.pop(run_id, None)
                 try:
                     run = self._wf.get_run(run_id)
-                except WorkflowsError as exc:
-                    log.warning("run %s: read failed (%s)", run_id, exc.error_code or exc.status_code)
+                except PrivateRunnerError:
+                    raise
+                except LimaCharlieError as exc:
+                    log.warning("run %s: read failed (%s)", run_id, type(exc).__name__)
                     counts["failed"] += 1
                     continue
                 action = self._match(run, run_id, workflow, responder)
                 if action is None:
+                    self._defer_read(run_id, now)
                     counts["skipped"] += 1
                     continue
                 key = (run_id, run["signal_id"])
@@ -752,8 +777,16 @@ class PrivateRunner:
                     counts["skipped"] += 1
                     continue
                 handled += 1
+                self._defer_read(run_id, now)
                 counts[self._answer(run_id, run["signal_id"], action, key, now)] += 1
         return counts
+
+    def _defer_read(self, run_id: str, now: float) -> None:
+        # A run can move to a different signal, so never cache a run ID
+        # permanently. The signal-specific dispatch guard is independent.
+        self._recheck[run_id] = now + min(60, 2 * self._config["poll_seconds"])
+        if len(self._recheck) > _SEEN_LIMIT:
+            self._recheck.popitem(last=False)
 
     def _answer(self, run_id: str, signal_id: str, action: dict[str, Any], key: tuple[str, str], now: float) -> str:
         endpoint = action["endpoint"]
@@ -770,8 +803,10 @@ class PrivateRunner:
         self._remember(key, now, final=True)
         try:
             self._wf.signal_run(run_id, action["step"], signal_id, data)
-        except WorkflowsError as exc:
-            log.warning("run %s: signal failed (%s)", run_id, exc.error_code or exc.status_code or "unknown")
+        except PrivateRunnerError:
+            raise
+        except LimaCharlieError as exc:
+            log.warning("run %s: signal failed (%s)", run_id, type(exc).__name__)
             return "failed"
         log.info("run %s: %s/%s answered (%d fields, %d left out)", run_id, action["workflow"], action["action"],
                  len(data), omitted)
@@ -791,7 +826,9 @@ class PrivateRunner:
                 counts = self.run_once()
                 if any(counts.values()):
                     log.info("cycle: %(signalled)d signalled, %(skipped)d skipped, %(failed)d failed", counts)
-            except WorkflowsError as exc:
-                log.warning("cycle failed (%s)", exc.error_code or exc.status_code or "no answer")
+            except PrivateRunnerError:
+                raise
+            except LimaCharlieError as exc:
+                log.warning("cycle failed (%s)", type(exc).__name__)
             period = self._config["poll_seconds"]
             stop.wait(period * (0.9 + 0.2 * random.random()))  # noqa: S311 - jitter only

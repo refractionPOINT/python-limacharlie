@@ -7,6 +7,7 @@ import logging
 import os
 import socket
 import ssl
+import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -15,7 +16,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from limacharlie.errors import ValidationError
+from limacharlie.errors import AuthenticationError, ValidationError
 from limacharlie.sdk import workflow_private as wp
 from limacharlie.sdk.workflows import WorkflowsError
 
@@ -23,7 +24,7 @@ OID = "11111111-2222-3333-4444-555555555555"
 SHA = "a" * 64
 RUN_ID = "b" * 64
 SERVER = "cmdb.corp.internal"
-API_KEY = "0f0e0d0c-aaaa-bbbb-cccc-1234567890ab"
+API_KEY = str(uuid.uuid4())
 CRED = "s3cr3t-cmdb-token"
 PERMS = ["workflow.run.get", "workflow.exec"]
 
@@ -568,6 +569,7 @@ class TestRunner:
         caplog.set_level(logging.DEBUG)
         runner.run_once()
         fetcher.side_effect = wp.PrivateRequestError("http_500")
+        runner._clock.now += 61
         wf.get_run.return_value = _run(signal_id="sig-2")
         runner.run_once()
         text = caplog.text
@@ -595,3 +597,47 @@ class TestRunner:
             raise WorkflowsError("forbidden", status_code=403)
         wf.list_runs.side_effect = fail
         runner.run_forever(stop)
+
+    def test_transient_refresh_does_not_stop_runner(self, runner_parts, caplog):
+        runner, wf, _, _ = runner_parts
+        stop = MagicMock()
+        stop.is_set.side_effect = [False, False, True]
+        wf.list_runs.side_effect = [AuthenticationError(CRED), {"runs": []}]
+        runner.run_forever(stop)
+        assert wf.list_runs.call_count == 2 and CRED not in caplog.text
+
+    @pytest.mark.parametrize("method", ["get_run", "signal_run"])
+    def test_refresh_errors_are_isolated(self, runner_parts, caplog, method):
+        runner, wf, _, _ = runner_parts
+        getattr(wf, method).side_effect = AuthenticationError(CRED)
+        assert runner.run_once()["failed"] == 1 and CRED not in caplog.text
+        getattr(wf, method).side_effect = wp.PrivateRunnerError("identity")
+        runner._clock.now += 61
+        wf.get_run.return_value = _run(signal_id="new")
+        with pytest.raises(wp.PrivateRunnerError):
+            runner.run_once()
+
+    def test_cursor_and_read_budget(self, runner_parts):
+        runner, wf, _, _ = runner_parts
+        page = {"runs": [{"run_id": RUN_ID}], "cursor": "next"}
+        wf.list_runs.side_effect = [page] * wp.MAX_PAGES_PER_CYCLE + [{"runs": []}]
+        runner.run_once()
+        assert wf.get_run.call_count == 1
+        runner.run_once()
+        assert wf.list_runs.call_args.kwargs["cursor"] == "next"
+
+
+def test_deep_response_is_bad_json():
+    conn = FakeConnection(FakeResponse(body=b"[" * 12000 + b"]" * 12000))
+    with pytest.raises(wp.PrivateRequestError) as exc:
+        _fetch(conn, endpoint={**ENDPOINT, "max_response_bytes": 32768})
+    assert exc.value.code == "bad_json"
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="requires O_NOFOLLOW")
+def test_refuse_secret_symlink(tmp_path):
+    target = _secret(tmp_path / "secret", "example")
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    with pytest.raises(wp.PrivateRunnerError):
+        wp.read_secret_file(str(link))

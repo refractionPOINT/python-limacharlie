@@ -1440,7 +1440,7 @@ def check_library_record(name: str, data: Any) -> dict[str, Any]:
         raise ValidationError("library content must not reference a Hive secret (hive://...)")
     try:
         doc = json.loads(content, object_pairs_hook=_no_duplicate_keys, parse_constant=_reject_json_constant)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ValidationError(f"library content is not valid JSON: {exc}") from exc
     if not isinstance(doc, dict):
         raise ValidationError("library content must be a JSON object")
