@@ -187,7 +187,7 @@ which needs `workflow.set.mtd` (or `workflow_policy.set.mtd`).
 | `workflow run start NAME --idempotency-key KEY [--inputs-json ...]` | `workflow.exec` |
 | `workflow run list [--state STATE] [--workflow NAME] [--step STEP] [--cursor C] [--all]` | `workflow.run.get` |
 | `workflow run get RUN_ID` | `workflow.run.get` |
-| `workflow run replay RUN_ID [--file SRC] [--mocks-json ...]` | `workflow.run.get`, `workflow.set` |
+| `workflow run replay RUN_ID [--file SRC]` | `workflow.run.get`, `workflow.set` |
 | `workflow run approve RUN_ID --step S --approval-id A` | `workflow.approve`, `workflow.run.get` |
 | `workflow run deny RUN_ID --step S --approval-id A` | `workflow.approve`, `workflow.run.get` |
 | `workflow run cancel RUN_ID` | `workflow.cancel` |
@@ -206,8 +206,8 @@ the remote request cannot be recalled.
 `state`, `reason`, `duration_ms` and the names of its output `fields`, never
 their values.
 
-`run replay` simulates the approved source offline with stored inputs. Use
-`--mocks-json` for external actions. The response omits all step outputs.
+`run replay` shows the recorded path. Use `workflow simulate` with sample inputs
+for custom responses. Replay omits step outputs.
 For older runs, supply the exact approved source with `--file`. A different
 digest is refused. A simulation whose state is `invalid` exits with code 4.
 

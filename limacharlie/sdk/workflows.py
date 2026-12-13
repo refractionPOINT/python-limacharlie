@@ -1033,18 +1033,15 @@ class Workflows:
             seen.add(cursor)
 
     def replay_run(
-        self, run_id: str, *, mocks: dict[str, Any] | None = None, source: str | None = None,
+        self, run_id: str, *, source: str | None = None,
     ) -> dict[str, Any]:
         """Replay a run offline. Needs ``workflow.run.get`` and ``workflow.set``.
 
-        A simulation of the run's stored inputs against the source it ran
-        with caller-supplied mocks. The response omits outputs. No
-        action is sent, no secret is resolved, nothing is stored and no run
-        starts.
+        Shows the recorded path on the original plan. No private inputs are
+        evaluated and no external actions run. Use simulate for custom mocks.
 
         Args:
             run_id: The run to replay.
-            mocks: Step id -> mocked output, as for :meth:`simulate`.
             source: The exact approved bytes for a run without a source snapshot.
 
         Returns:
@@ -1057,8 +1054,6 @@ class Workflows:
                 not that of ``source``.
         """
         body: dict[str, Any] = {}
-        if mocks is not None:
-            body["mocks"] = _check_mocks(mocks)
         if source is not None:
             body["source"] = _check_source(source)
         return self._call("POST", f"runs/{_quote(_check_id('run_id', run_id), safe='')}/replay", body)

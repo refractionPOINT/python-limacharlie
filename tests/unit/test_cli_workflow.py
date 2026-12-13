@@ -393,17 +393,19 @@ class TestReplayAndSearch:
 
     def test_replay_with_a_fixed_source(self, sdk, src):
         sdk.replay_run.return_value = {"state": "completed", "sha256": SHA}
-        result = run(["workflow", "run", "replay", RUN_ID, "--file", src, "--mocks-json", '{"a": {"x": 1}}'])
+        result = run(["workflow", "run", "replay", RUN_ID, "--file", src])
         assert result.exit_code == 0, result.stderr
         args, kwargs = sdk.replay_run.call_args
         assert args == (RUN_ID,)
         assert kwargs["source"].encode("utf-8") == RAW
-        assert kwargs["mocks"] == {"a": {"x": 1}}
+        assert "mocks" not in kwargs
+        assert run(["workflow", "run", "replay", RUN_ID, "--mocks-json", "{}"]).exit_code != 0
+        sdk.replay_run.assert_called_once()
 
     def test_replay_invalid_exits_4(self, sdk):
         sdk.replay_run.return_value = {"state": "invalid", "issues": []}
         assert run(["workflow", "run", "replay", RUN_ID]).exit_code == 4
-        assert sdk.replay_run.call_args.kwargs == {"mocks": None, "source": None}
+        assert sdk.replay_run.call_args.kwargs == {"source": None}
 
 
 class TestWebhook:

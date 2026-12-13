@@ -265,8 +265,8 @@ workflow.run.get.
 """
 
 _EXPLAIN_RUN_REPLAY = """\
-Replay a run offline: a simulation with the run's stored inputs against the
-source it ran. --mocks-json / --mocks-file supply mocked step outputs.
+Show the run's recorded path on its original plan. Use workflow simulate
+with sample inputs to try different responses.
 --file must match the approved digest. The result omits outputs. Nothing
 real happens: no action is sent, no secret is resolved, nothing is stored and
 no run starts. Exit code 4 when the state is `invalid`. Needs workflow.run.get
@@ -772,15 +772,12 @@ def run_get(ctx, run_id) -> None:
 @run_group.command("replay")
 @click.argument("run_id")
 @click.option("--file", "-f", "file_path", default=None, help="Supply the exact approved source ('-' for stdin).")
-@click.option("--mocks-json", default=None, help="Mock external step outputs, as a JSON object.")
-@click.option("--mocks-file", default=None, help="Mocks as a JSON object in a file.")
 @pass_context
 @_errors
-def run_replay(ctx, run_id, file_path, mocks_json, mocks_file) -> None:
-    """Replay a run offline (a simulation: nothing real happens)."""
+def run_replay(ctx, run_id, file_path) -> None:
+    """Show a run's recorded path without evaluating its inputs."""
     source = _read_source(file_path) if file_path is not None else None
-    mocks = _object_option(mocks_json, mocks_file, "mocks")
-    result = _get_workflows(ctx).replay_run(run_id, mocks=mocks, source=source)
+    result = _get_workflows(ctx).replay_run(run_id, source=source)
     command_output(ctx, result)
     if isinstance(result, dict) and result.get("state") == "invalid":
         ctx.exit(EXIT_REFUSED)
@@ -822,7 +819,7 @@ def webhook_group() -> None:
 
 def _webhook_options(fn: Callable[..., Any]) -> Callable[..., Any]:
     fn = click.option("--timestamp", type=int, default=None, help="Unix seconds to sign (default: now).")(fn)
-    fn = click.option("--id", "delivery_id", required=True, help="Your id for this delivery (1-128 of A-Z a-z 0-9 . _ : -).")(fn)
+    fn = click.option("--id", "delivery_id", required=True, help="Your id for this delivery (1-128 of A-Z a-z 0-9 _ -).")(fn)
     fn = click.option("--secret-file", required=True, help="File holding the webhook secret's raw content, byte for byte ('-' for stdin).")(fn)
     fn = click.option("--body-file", required=True, help="The exact body: the inputs as a JSON object ('-' for stdin).")(fn)
     fn = click.argument("name")(fn)
