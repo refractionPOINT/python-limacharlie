@@ -3,7 +3,9 @@
 import hashlib
 import json
 import time
+from http.client import HTTPException
 from unittest.mock import MagicMock, patch
+from urllib.error import URLError
 
 import pytest
 
@@ -201,6 +203,27 @@ class TestReviews:
         with pytest.raises(WorkflowsError, match="outcome is unknown") as info:
             wf.add_review("triage", SHA, "request")
         assert "reviews" in info.value.suggestion
+
+    @pytest.mark.parametrize("reply", [None, [], {"partial": False}, {"events": []},
+                                       {"events": "invalid", "partial": False}])
+    @pytest.mark.parametrize("decision", [False, True])
+    def test_unconfirmed_review_writes_are_never_repeated(self, wf, org, reply, decision):
+        org.client.request.return_value = reply
+        with pytest.raises(WorkflowsError, match="outcome is unknown") as info:
+            if decision:
+                wf.decide_review("triage", SHA, "approve")
+            else:
+                wf.add_review("triage", SHA, "comment", message="check the host")
+        assert info.value.status_code is None
+        assert "List the revision's reviews" in info.value.suggestion
+        org.client.request.assert_called_once()
+        kwargs = org.client.request.call_args.kwargs
+        assert kwargs["retry_gateway_timeout"] is kwargs["retry_quota_errors"] is False
+
+    def test_message_requires_valid_utf8(self, wf, org):
+        with pytest.raises(ValidationError, match="message is not valid UTF-8"):
+            wf.add_review("triage", SHA, "comment", message="\ud800")
+        org.client.request.assert_not_called()
 
     def test_refuses_a_malformed_discussion(self, wf, org):
         org.client.request.return_value = {"events": "x"}
@@ -549,14 +572,16 @@ class TestStages:
         with pytest.raises(ValidationError, match=match):
             studio.check_stages(doc)
 
-    def test_each_org_is_checked_against_its_stage_and_failures_stay_local(self):
+    @pytest.mark.parametrize("failure", [error_from_status_code(500, "boom"), URLError(SECRET),
+                                         TimeoutError(SECRET), HTTPException(SECRET)])
+    def test_each_org_is_checked_against_its_stage_and_failures_stay_local(self, failure):
         stages = studio.check_stages({"stages": [{"name": "canary", "orgs": ["a", "bad"], "pin": SHA},
                                                  {"name": "stable", "orgs": ["c"], "pin": OTHER_SHA}]})
         seen = {}
 
         def fake(workflows, name, expected_sha256=None, expected_policy_sha256=None):
             if workflows == "bad":
-                raise error_from_status_code(500, "boom")
+                raise failure
             seen[workflows] = expected_policy_sha256
             return {"records_ready": workflows == "a"}
 
@@ -566,3 +591,9 @@ class TestStages:
         canary, stable = out["stages"]
         assert (canary["ready"], canary["total"], stable["ready"]) == (1, 2, 0)
         assert canary["orgs"][1]["oid"] == "bad" and "error" in canary["orgs"][1]
+        if isinstance(failure, LimaCharlieError):
+            assert canary["orgs"][1]["status"] == 500
+        else:
+            assert canary["orgs"][1] == {"oid": "bad", "error": "no answer from the service", "status": None}
+        assert stable["orgs"] == [{"oid": "c", "preflight": {"records_ready": False}}]
+        assert SECRET not in json.dumps(out)

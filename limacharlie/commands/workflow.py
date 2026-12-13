@@ -471,12 +471,13 @@ def _inputs_options(fn: Callable[..., Any]) -> Callable[..., Any]:
     return fn
 
 
-def _digest_from(source_file: str | None, sha256: str | None) -> str:
+def _digest_from(source_file: str | None, sha256: str | None, *,
+                 file_flag: str = "--source-file", sha_flag: str = "--sha256") -> str:
     if source_file is None and sha256 is None:
-        raise ValidationError("give --source-file (the exact source you reviewed) or --sha256")
-    digest = source_sha256(_read_bytes(source_file, "--source-file")) if source_file is not None else None
+        raise ValidationError(f"give {file_flag} (the exact source you reviewed) or {sha_flag}")
+    digest = source_sha256(_read_bytes(source_file, file_flag)) if source_file is not None else None
     if sha256 is not None and digest is not None and sha256 != digest:
-        raise ValidationError(f"--sha256 {sha256} is not the digest of --source-file ({digest})")
+        raise ValidationError(f"{sha_flag} {sha256} is not the digest of {file_flag} ({digest})")
     return digest or sha256  # type: ignore[return-value]
 
 
@@ -1034,7 +1035,8 @@ def preflight_cmd(ctx, name, expected_file, expected_sha256, expected_policy_sha
 
     expected = None
     if expected_file is not None or expected_sha256 is not None:
-        expected = _digest_from(expected_file, expected_sha256)
+        expected = _digest_from(expected_file, expected_sha256,
+                                file_flag="--expected-file", sha_flag="--expected-sha256")
     report = preflight(_get_workflows(ctx), name, expected_sha256=expected,
                        expected_policy_sha256=expected_policy_sha256)
     command_output(ctx, report)
@@ -1063,7 +1065,8 @@ def stages_check(ctx, name, rollout_file, expected_file, expected_sha256, concur
     stages = check_stages(_read_json_object(rollout_file, "--rollout-file"))
     expected = None
     if expected_file is not None or expected_sha256 is not None:
-        expected = _digest_from(expected_file, expected_sha256)
+        expected = _digest_from(expected_file, expected_sha256,
+                                file_flag="--expected-file", sha_flag="--expected-sha256")
 
     def workflows_for(oid: str) -> Workflows:
         client = Client(

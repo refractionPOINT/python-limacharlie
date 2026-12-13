@@ -850,6 +850,8 @@ class Workflows:
                 raise _unknown_outcome(path) from exc
             raise WorkflowsError("No answer from the workflow service", status_code=None) from exc
 
+        if path in ("reviews", "reviews/decide", "reviews/search"):
+            return _check_reviews(result, write=write)
         if write and _is_run_write(path):
             run_id = result.get("run_id") if isinstance(result, dict) else None
             if (not isinstance(run_id, str) or run_id in (".", "..") or not _ID_RE.fullmatch(run_id)
@@ -1319,7 +1321,7 @@ class Workflows:
             ValidationError: If an argument has the wrong shape.
             WorkflowsError: On any API failure.
         """
-        return _check_reviews(self._call("POST", "reviews/search", _review_ref(workflow, sha256)))
+        return self._call("POST", "reviews/search", _review_ref(workflow, sha256))
 
     def add_review(
         self, workflow: str, sha256: str, action: str, *, message: str | None = None, thread: str | None = None,
@@ -1351,7 +1353,7 @@ class Workflows:
             body["message"] = _check_message(message)
         if thread is not None:
             body["thread"] = _check_id("thread", thread)
-        return _check_reviews(self._call("POST", "reviews", body, write=True))
+        return self._call("POST", "reviews", body, write=True)
 
     def decide_review(self, workflow: str, sha256: str, decision: str, *, message: str | None = None) -> dict[str, Any]:
         """Approve a revision or ask for changes. Needs ``workflow.get`` and ``workflow_policy.set``.
@@ -1378,7 +1380,7 @@ class Workflows:
         body = {**_review_ref(workflow, sha256), "decision": decision}
         if message is not None:
             body["message"] = _check_message(message)
-        return _check_reviews(self._call("POST", "reviews/decide", body, write=True))
+        return self._call("POST", "reviews/decide", body, write=True)
 
     def check_connection(self, workflow: str, connection: str, action: str) -> dict[str, Any]:
         """Run a provider's fixed read-only check through a connection the approved policy grants.
@@ -1889,7 +1891,10 @@ def _review_ref(workflow: str, sha256: str) -> dict[str, Any]:
 def _check_message(message: Any) -> str:
     if not isinstance(message, str) or not message.strip():
         raise ValidationError("message must be a non-empty string")
-    size = len(source_sha256_bytes(message))
+    try:
+        size = len(message.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise ValidationError("message is not valid UTF-8") from exc
     if size > MAX_REVIEW_MESSAGE_BYTES:
         raise ValidationError(f"message is {size} bytes; the limit is {MAX_REVIEW_MESSAGE_BYTES} UTF-8 bytes")
     if any(unicodedata.category(c) in ("Cc", "Cf") and c not in "\n\t" for c in message):
@@ -1897,8 +1902,11 @@ def _check_message(message: Any) -> str:
     return message
 
 
-def _check_reviews(result: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(result.get("events"), list) or not isinstance(result.get("partial"), bool):
+def _check_reviews(result: Any, *, write: bool) -> dict[str, Any]:
+    if (not isinstance(result, dict) or not isinstance(result.get("events"), list)
+            or not isinstance(result.get("partial"), bool)):
+        if write:
+            raise _unknown_outcome("reviews")
         raise WorkflowsError("Invalid review discussion", status_code=200)
     return result
 

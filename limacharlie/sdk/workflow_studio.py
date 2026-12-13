@@ -24,6 +24,7 @@ import json
 import re
 import time
 from collections.abc import Iterable, Iterator
+from http.client import HTTPException
 from typing import TYPE_CHECKING, Any
 
 from ..errors import LimaCharlieError, ValidationError
@@ -729,6 +730,8 @@ def stages_preflight(
                 workflows_for(oid), name, expected_sha256=expected_sha256, expected_policy_sha256=pin)}
         except LimaCharlieError as exc:
             return {"oid": oid, "error": exc.raw_message, "status": exc.status_code}
+        except (OSError, HTTPException):
+            return {"oid": oid, "error": "no answer from the service", "status": None}
 
     jobs = [(s, oid) for s in stages for oid in s["orgs"]]
     with ThreadPoolExecutor(max_workers=concurrency) as pool:

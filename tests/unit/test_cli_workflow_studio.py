@@ -162,6 +162,20 @@ class TestPreflightAndStages:
             pf.return_value = {"records_ready": True, "issues": []}
             assert run(["workflow", "preflight", "triage"]).exit_code == 0
 
+    @pytest.mark.parametrize("stages", [False, True])
+    def test_expected_digest_errors_name_the_actual_flags(self, sdk, tmp_path, src, stages):
+        cmd = ["workflow", "preflight", "triage"]
+        if stages:
+            rollout = _write(tmp_path, "r.json", {"stages": [{"name": "canary", "orgs": ["o1"], "pin": SHA}]})
+            cmd = ["workflow", "stages", "check", "triage", "--rollout-file", rollout]
+        missing = run(cmd + ["--expected-file", str(tmp_path / "missing.json")])
+        assert missing.exit_code != 0
+        assert "--expected-file: cannot read file" in missing.stderr
+        mismatch = run(cmd + ["--expected-file", src, "--expected-sha256", "0" * 64])
+        assert mismatch.exit_code != 0
+        assert "--expected-sha256" in mismatch.stderr and "--expected-file" in mismatch.stderr
+        assert "--source-file" not in mismatch.stderr and "--sha256" not in mismatch.stderr
+
     def test_stages_check(self, sdk, tmp_path):
         rollout = _write(tmp_path, "r.json", {"stages": [{"name": "canary", "orgs": ["o1"], "pin": SHA}]})
         with patch("limacharlie.sdk.workflow_studio.stages_preflight") as sp:

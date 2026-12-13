@@ -309,7 +309,9 @@ A revision (named by `--source-file`, the exact source, or `--sha256`) can be
 discussed before a policy writer pins it. Reviews are discussion only: no
 review changes a workflow or a policy, and approving one does not make it run.
 Never put a secret in a comment (at most 2 KiB; `--message-file` reads it from
-a file). Writes are sent once.
+a file). The CLI sends a review write once. If it reports an unknown outcome,
+run `workflow review list NAME --sha256 D` to check whether the comment or
+decision was recorded before submitting it again.
 
 | Command | Permission |
 |---|---|
