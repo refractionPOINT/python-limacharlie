@@ -191,8 +191,10 @@ which needs `workflow.set.mtd` (or `workflow_policy.set.mtd`).
 | `workflow run approve RUN_ID --step S --approval-id A` | `workflow.approve`, `workflow.run.get` |
 | `workflow run deny RUN_ID --step S --approval-id A` | `workflow.approve`, `workflow.run.get` |
 | `workflow run cancel RUN_ID` | `workflow.cancel` |
+| `workflow run recover RUN_ID --step S --expected-seq N` | `workflow.run.get`, `workflow.exec`, `workflow.approve` |
+| `workflow run signal RUN_ID --step S --signal-id ID --data-file F` | `workflow.run.get`, `workflow.exec` |
 
-Writes (start, approve, deny, cancel) are sent once and never retried by the
+Writes (start, approve, deny, cancel, recover, signal) are sent once and never retried by the
 CLI. `--idempotency-key` is required and is yours: if a start's answer is lost,
 run the same command again with the same key and inputs to get the same run.
 Keys are scoped to the caller and organization. Reusing a key for different inputs or another workflow is a conflict. Approval ids
@@ -200,7 +202,19 @@ are single use; read the run (`run get`) to see whether an uncertain decision
 was recorded. A run cancelled while a write is in flight ends `unknown`, since
 the remote request cannot be recalled.
 
-`run list --state approval` lists runs waiting for an approval.
+`run list --state approval` lists runs waiting for an approval. While an
+approval step needs more than one approver (`required_approvals`, 1 to 5,
+distinct people), `run get` shows `approvals_required` and
+`approvals_received`; any authorized deny ends it.
+
+`run recover` resumes a failed run from its failed step. Only a failed read or
+transform step under the same pinned policy is recovered: a write, an unknown
+outcome or an expired run is refused. `--expected-seq` is the run's `seq` from
+`run get`, so a run that moved on is not touched. The answer is a receipt.
+
+`run signal` delivers a JSON object to a run waiting on a `signal` step (`run
+get` shows its `signal_id`); the object becomes the step's output. A signal
+never fulfils an approval. Recover and signal count against the run quota.
 
 `run get` includes, where the service has it, a `trace`: per step its `use`,
 `state`, `reason`, `duration_ms` and the names of its output `fields`, never
@@ -210,6 +224,152 @@ their values.
 for custom responses. Replay omits step outputs.
 For older runs, supply the exact approved source with `--file`. A different
 digest is refused. A simulation whose state is `invalid` exits with code 4.
+
+## Studio
+
+### Impact
+
+`workflow impact` simulates a source against up to 32 sample inputs at once and
+returns counts only: samples per final state, per step how often it was
+visited, skipped or blocked (an action is visited when attempted, including
+the first blocked step), branch counts, and each sample's state, reason and
+step. The result `id` is the sample's index. No input, mock, argument or output
+comes back. It is side-effect free (no action, no write, no external call) but
+counts against the run quota and is sent once. Needs `workflow.set`.
+
+```sh
+limacharlie workflow impact --file wf.json --samples-file samples.json --mocks-file mocks.json
+```
+
+`--samples-file` holds a JSON list of input objects (or an object keyed `"0"`
+to `"31"`).
+
+To see how a workflow would have handled recent detections, use
+`--from-detections`. The CLI reads the detections with your own credentials
+through the detections API (`insight.det.get`), maps fields to the source's
+declared inputs locally, and sends only the mapped samples. The service never
+reads detections for an impact. It is bounded: a window of at most 30 days
+(`--since 7d`, or `--start`/`--end`), at most `--scan-limit` detections read
+(default 200, at most 1000), at most `--limit` samples (default and maximum 32).
+
+```sh
+limacharlie workflow impact --file wf.json --from-detections --since 7d \
+    --category my-rule --map sid=routing/sid --map path=detect/event/FILE_PATH \
+    --inputs-json '{"dry_run": true}' --mocks-file mocks.json
+```
+
+`--map INPUT=PATH` (or `--mapping-file`, a JSON object) names a `/`-separated
+field path in the detection; a number selects a list item. `--inputs-json`
+gives fixed inputs every sample shares. Inputs are typed as the source declares
+them (`string`, `number`, `boolean`, `object`, `array`): a detection whose
+mapped value is missing or of another type is skipped. `sampling.skipped`
+counts the skips by input and reason, and `origins` maps each sample index to
+its `detect_id`. No detection value is printed.
+
+### Regression fixtures
+
+`workflow test` runs typed fixtures against a source. Each case's inputs are
+checked locally against the declared input types first (every declared input,
+its exact type, nothing else); a case that does not fit fails without a call.
+The others are simulated one by one. The report lists, per case, the state and
+any mismatch (states, reasons and issue codes only). Exit code 4 when a case
+fails, so it fits a CI job. Needs `workflow.set`.
+
+```json
+{"cases": [
+  {"name": "approved path",
+   "inputs": {"sid": "...", "register": true},
+   "mocks": {"lookup": {"hostname": "h1"}, "review": {"decision": "approve"}},
+   "expect": {"state": "completed", "steps": {"notify": "completed"}}},
+  {"name": "denied by the reviewer",
+   "inputs": {"sid": "...", "register": true},
+   "mocks": {"review": {"decision": "deny"}},
+   "expect": {"state": "denied"}}
+]}
+```
+
+```sh
+limacharlie workflow test --file wf.json --fixtures fixtures.json
+```
+
+`expect` takes `state` (`completed`, `blocked`, `denied` or `invalid`), `steps`
+(step id to state), `reason` and `issues` (issue codes, any order).
+
+### Operations
+
+`workflow operations [--workflow NAME] [--window 1h|24h|7d|30d]` counts recent
+runs by workflow and state, with each workflow's last run and p50/p95
+durations where known. At most the 5000 most recent runs are counted;
+`partial` is true when the window holds more. No run payload. Needs
+`workflow.run.get`.
+
+### Reviews
+
+A revision (named by `--source-file`, the exact source, or `--sha256`) can be
+discussed before a policy writer pins it. Reviews are discussion only: no
+review changes a workflow or a policy, and approving one does not make it run.
+Never put a secret in a comment (at most 2 KiB; `--message-file` reads it from
+a file). The CLI sends a review write once. If it reports an unknown outcome,
+run `workflow review list NAME --sha256 D` to check whether the comment or
+decision was recorded before submitting it again.
+
+| Command | Permission |
+|---|---|
+| `workflow review list NAME --sha256 D` | `workflow.get` |
+| `workflow review request\|comment\|resolve\|withdraw NAME --sha256 D [--message M] [--thread ID]` | `workflow.get`, `workflow.set` |
+| `workflow review approve\|changes NAME --sha256 D [--message M]` | `workflow.get`, `workflow_policy.set` |
+
+The requester cannot approve their own request.
+
+### Connection checks
+
+`workflow connection check NAME --connection C --action A` runs the provider's
+fixed read-only check through a connection the workflow's approved policy
+already grants. No URL, header or credential can be given and none comes back:
+the answer is a status, `ok`, `unsupported`, `denied` or `unavailable` (exit
+code 4 unless `ok`). Sent once; counts against the run quota. Needs
+`workflow_policy.get`, `workflow_policy.set` and `secret.get`.
+
+### Preflight and staged rollouts
+
+`workflow preflight NAME` reads the source and policy and reports whether they
+agree: both present and enabled, the policy approves the stored source or a
+kept revision (`draft_pending` when an earlier revision runs), and something
+can start it. `--expected-file`/`--expected-sha256` report drift from the
+source you mean to have deployed (`unexpected_source`), and
+`--expected-policy-sha256` from the digest the policy should pin
+(`unexpected_policy`). Exit code 4 when the records are not ready. Needs
+`workflow.get` and `workflow_policy.get`; a record you may not read is reported
+as `unauthorized`, a region without Workflows as `unsupported_region`.
+
+A staged rollout keeps one source in every organization (with the previous one
+in `revisions`) and lets each organization's policy pin decide which version
+runs. Declare the stages in a file and check them, reading only:
+
+```json
+{"stages": [
+  {"name": "canary", "orgs": ["<oid>"], "pin": "<new sha256>"},
+  {"name": "stable", "orgs": ["<oid>", "<oid>"], "pin": "<previous sha256>"}
+]}
+```
+
+```sh
+limacharlie workflow stages check my-flow --rollout-file rollout.json --expected-file wf.json
+```
+
+Each organization is preflighted against its stage's digest; one that cannot
+be read is reported, never stops the others. To promote, a policy writer pins
+the new digest in the next stage's organizations (`workflow policy pin`); to
+roll back, pins the previous one. Your credentials need `workflow.get` and
+`workflow_policy.get` in every organization listed.
+
+### Step kinds
+
+The catalog lists the actions a step can `use` and, in `capabilities`, which of
+these the service supports: `impact`, `operations`, `reviews`, `recovery`,
+`signals`, `tables`, `approval_quorum` and `connection_check`. Simulate a
+`signal` or `table` step with a mock object for its step id; simulations never
+write a table.
 
 ## Sync
 

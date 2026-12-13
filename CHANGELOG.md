@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Workflows studio
+
+- New `Workflows` methods and `limacharlie workflow` commands for the
+  experimental Workflows studio routes: `recover_run` / `run recover`,
+  `signal_run` / `run signal`, `impact`, `operations`, `list_reviews`,
+  `add_review`, `decide_review` / `review ...`, `check_connection` /
+  `connection check`, and `capabilities()` (the catalog's announced features).
+- `workflow impact --from-detections` maps the org's recent detections (read
+  with the caller's own credentials, at most 30 days, at most 1000 read and 32
+  sampled) to typed sample inputs locally; the answer carries counts only.
+- `workflow test` runs typed regression fixtures through simulation;
+  `workflow preflight` and `workflow stages check` report drift and staged
+  rollout readiness, reading only. Helpers live in
+  `limacharlie.sdk.workflow_studio`.
+- Recover, signal, review writes, impact and connection checks are sent once and
+  never retried.
+
+### New permissions: Workflows studio
+
+- `workflow run recover` needs `workflow.run.get`, `workflow.exec` and
+  `workflow.approve`; `workflow run signal` needs `workflow.run.get` and
+  `workflow.exec`; `workflow impact` needs `workflow.set`, and with
+  `--from-detections` also `insight.det.get`; `workflow operations` needs
+  `workflow.run.get`; `workflow review list` needs `workflow.get`, the other
+  review writes add `workflow.set`, and `review approve` / `review changes` add
+  `workflow_policy.set`; `workflow connection check` needs
+  `workflow_policy.get`, `workflow_policy.set` and `secret.get`;
+  `workflow preflight` and `workflow stages check` need `workflow.get` and
+  `workflow_policy.get`. No role grants these by default, and `sync pull --all`
+  is unchanged.
+
 ### Mitigation
 
 - New `limacharlie mitigation` command group and `Mitigation` SDK class
