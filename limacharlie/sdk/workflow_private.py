@@ -37,7 +37,6 @@ from __future__ import annotations
 import base64
 import http.client
 import ipaddress
-import json
 import logging
 import math
 import os
@@ -51,6 +50,7 @@ import time
 from collections import OrderedDict
 from typing import Any, Callable, Iterable
 
+from ._workflow_json import load_json
 from ..errors import LimaCharlieError, ValidationError
 from .workflows import Workflows, check_name
 
@@ -139,7 +139,7 @@ def _reject_constant(name: str) -> Any:
 
 
 def _strict_json(raw: bytes) -> Any:
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates, parse_constant=_reject_constant)
+    return load_json(raw.decode("utf-8"), object_pairs_hook=_no_duplicates, parse_constant=_reject_constant)
 
 
 def _int(field: str, value: Any, low: int, high: int) -> int:
@@ -424,7 +424,9 @@ def tls_context(ca_file: str) -> ssl.SSLContext:
         pem = _read_checked(ca_file, 4 * 1024 * 1024 + 1, secret=False)
         if len(pem) > 4 * 1024 * 1024:
             raise PrivateRunnerError("CA file exceeds 4 MiB")
-        context.load_verify_locations(cadata=pem.decode("ascii"))
+        # Ignore labels and comments outside PEM blocks, including UTF-8 issuer names.
+        blocks = re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.DOTALL)
+        context.load_verify_locations(cadata=b"\n".join(blocks).decode("ascii"))
     except (OSError, ssl.SSLError, ValueError) as exc:
         raise PrivateRunnerError(f"cannot load the CA file {ca_file}") from exc
     return context
@@ -589,7 +591,7 @@ def token_claims(jwt: str) -> dict[str, Any]:
     try:
         payload = jwt.split(".")[1]
         payload += "=" * (-len(payload) % 4)
-        claims = json.loads(base64.urlsafe_b64decode(payload))
+        claims = load_json(base64.urlsafe_b64decode(payload))
     except (IndexError, ValueError, TypeError) as exc:
         raise PrivateRunnerError("the API token cannot be decoded") from exc
     if not isinstance(claims, dict):
@@ -695,7 +697,11 @@ class PrivateRunner:
     def _waiting(self, workflow: str) -> Iterable[str]:
         cursor = self._cursors.get(workflow)
         for _ in range(MAX_PAGES_PER_CYCLE):
-            page = self._wf.list_runs(state="waiting", workflow=workflow, cursor=cursor)
+            try:
+                page = self._wf.list_runs(state="waiting", workflow=workflow, cursor=cursor)
+            except LimaCharlieError:
+                self._cursors.pop(workflow, None)
+                raise
             for row in page.get("runs") or []:
                 run_id = row.get("run_id") if isinstance(row, dict) else None
                 if isinstance(run_id, str) and _RUN_ID_RE.fullmatch(run_id) and row.get("workflow") in (None, workflow):
@@ -750,7 +756,21 @@ class PrivateRunner:
         counts = {"signalled": 0, "skipped": 0, "failed": 0}
         handled = 0
         for workflow in self._workflows():
-            for run_id in self._waiting(workflow):
+            # A failure listing one workflow must not starve the others.
+            waiting = iter(self._waiting(workflow))
+            while True:
+                try:
+                    run_id = next(waiting)
+                except StopIteration:
+                    break
+                except PrivateRunnerError:
+                    raise
+                except LimaCharlieError as exc:
+                    if len(self._workflows()) == 1:
+                        raise
+                    log.warning("workflow %s: listing failed (%s)", workflow, type(exc).__name__)
+                    counts["failed"] += 1
+                    break
                 if handled >= MAX_RUNS_PER_CYCLE:
                     return counts
                 now = self._clock()

@@ -25,6 +25,7 @@ from ..cli import pass_context
 from ..client import Client
 from ..config import resolve_credentials
 from ..discovery import register_explain
+from ..sdk._workflow_json import load_json
 from ..errors import LimaCharlieError, ValidationError
 from ..output import detect_output_format, format_output
 from ..sdk.organization import Organization
@@ -437,7 +438,7 @@ def _reject_constant(name: str) -> Any:
 
 def _json_object(text: str, flag: str) -> dict[str, Any]:
     try:
-        value = json.loads(text, parse_constant=_reject_constant)
+        value = load_json(text, parse_constant=_reject_constant)
     except ValueError as exc:
         raise ValidationError(f"{flag}: invalid JSON: {exc}") from exc
     if not isinstance(value, dict):
@@ -1011,7 +1012,7 @@ def impact_cmd(ctx, file_path, samples_file, from_detections, map_pairs, mapping
         if map_pairs or mapping_file or since or start is not None or end is not None or category or base:
             raise ValidationError("--map, --mapping-file, the window, --category and inputs go with --from-detections")
         try:
-            samples = json.loads(decode_source(_read_bytes(samples_file, "--samples-file")),
+            samples = load_json(decode_source(_read_bytes(samples_file, "--samples-file")),
                                  parse_constant=_reject_constant)
         except ValueError as exc:
             raise ValidationError(f"--samples-file: invalid JSON: {exc}") from exc
@@ -1839,7 +1840,7 @@ def _strict_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _answer_object(text: str, flag: str) -> dict[str, Any]:
     """Parse an answer strictly; an error names the flag and position, never the content."""
     try:
-        value = json.loads(text, parse_constant=_reject_constant, object_pairs_hook=_strict_object_pairs)
+        value = load_json(text, parse_constant=_reject_constant, object_pairs_hook=_strict_object_pairs)
     except json.JSONDecodeError as exc:
         raise ValidationError(f"{flag}: invalid JSON at line {exc.lineno} column {exc.colno}: {exc.msg}") from None
     except (ValueError, RecursionError) as exc:

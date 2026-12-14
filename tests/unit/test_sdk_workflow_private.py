@@ -641,3 +641,20 @@ def test_refuse_secret_symlink(tmp_path):
     link.symlink_to(target)
     with pytest.raises(wp.PrivateRunnerError):
         wp.read_secret_file(str(link))
+
+
+def test_ca_file_with_utf8_comment(tmp_path, pki):
+    ca = tmp_path / "ca.pem"
+    with open(pki["ca.pem"], "rb") as f:
+        ca.write_bytes("# Autorité\n".encode() + f.read())
+    assert len(wp.tls_context(str(ca)).get_ca_certs()) == 1
+
+
+def test_listing_error_resets_cursor(runner_parts):
+    runner, wf, _, _ = runner_parts
+    runner._cursors["enrich"] = "old"
+    wf.list_runs.side_effect = [WorkflowsError("expired", status_code=400), {"runs": []}]
+    with pytest.raises(WorkflowsError):
+        runner.run_once()
+    runner.run_once()
+    assert wf.list_runs.call_args.kwargs["cursor"] is None

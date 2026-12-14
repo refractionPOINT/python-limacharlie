@@ -505,7 +505,8 @@ limacharlie workflow private run --config /etc/lc-private/runner.json     # or -
   for another org, or a key with any other permission, and checks again on
   every cycle. Its key id (`kid` in its token) is the signal step's
   `responder`. Its token is never written to the shared token cache.
-- **Files.** The API key and `credential_file` must be readable by the runner's
+- **Files.** Use regular files for the configuration, CA bundle and credentials.
+  Symbolic links are refused. The API key and `credential_file` must be readable by the runner's
   user only; the config and `ca_file` must not be writable by others. No secret
   goes in the config, an argument or the environment.
 - **Network.** `address` is an IP literal in 10/8, 172.16/12, 192.168/16 or

@@ -97,6 +97,7 @@ import unicodedata
 from typing import Any, Iterator, TYPE_CHECKING
 from urllib.parse import quote as _quote, urlsplit as _urlsplit
 
+from ._workflow_json import load_json
 from ..errors import ApiError, LimaCharlieError, ValidationError
 from .hive import Hive, HiveRecord, is_permission_denied, is_record_not_found
 
@@ -1152,7 +1153,7 @@ def _check_webhook_body(body: bytes) -> None:
     if len(body) > MAX_WEBHOOK_BODY_BYTES:
         raise ValidationError(f"the webhook body is {len(body)} bytes; the limit is {MAX_WEBHOOK_BODY_BYTES}")
     try:
-        value = json.loads(bytes(body).decode("utf-8"))
+        value = load_json(bytes(body).decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise ValidationError(f"the webhook body must be a JSON object: {exc}") from exc
     if not isinstance(value, dict):
@@ -1179,7 +1180,7 @@ def _value_type(value: Any) -> str | None:
 
 def _source_doc(source: str) -> dict[str, Any]:
     try:
-        doc = json.loads(source)
+        doc = load_json(source)
     except ValueError as exc:
         raise ValidationError(f"the workflow source is not JSON: {exc}") from exc
     if not isinstance(doc, dict):
@@ -1439,7 +1440,7 @@ def check_library_record(name: str, data: Any) -> dict[str, Any]:
     if "hive://" in content:
         raise ValidationError("library content must not reference a Hive secret (hive://...)")
     try:
-        doc = json.loads(content, object_pairs_hook=_no_duplicate_keys, parse_constant=_reject_json_constant)
+        doc = load_json(content, object_pairs_hook=_no_duplicate_keys, parse_constant=_reject_json_constant)
     except (ValueError, RecursionError) as exc:
         raise ValidationError(f"library content is not valid JSON: {exc}") from exc
     if not isinstance(doc, dict):
@@ -3225,7 +3226,7 @@ def send_webhook(
             raw = answer.read(65537)
     except HTTPError as exc:
         try:
-            parsed = json.loads(exc.read(65537).decode("utf-8"))
+            parsed = load_json(exc.read(65537).decode("utf-8"))
         except (ValueError, UnicodeDecodeError, OSError):
             parsed = None
         error = parsed.get("error") if isinstance(parsed, dict) else None
@@ -3243,7 +3244,7 @@ def send_webhook(
             "The webhook outcome is unknown", status_code=None,
             suggestion="Send it again with the same delivery id.") from exc
     try:
-        result = json.loads(raw.decode("utf-8"))
+        result = load_json(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as exc:
         raise WorkflowsError("The webhook outcome is unknown", status_code=200,
                              suggestion="Send it again with the same delivery id.") from exc

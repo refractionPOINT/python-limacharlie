@@ -488,3 +488,10 @@ def test_new_hive_paths_are_redacted_in_debug():
 def test_deep_library_returns_validation_error():
     with pytest.raises(ValidationError):
         check_library_record("demo", {"kind": "template", "content": "[" * 12000 + "]" * 12000})
+
+
+def test_source_depth_bound():
+    assert source_launch('{"a":' + '[' * 63 + ']' * 63 + '}') == []
+    for depth in (64, 12000):
+        with pytest.raises(ValidationError):
+            source_launch('{"a":' + '[' * depth + ']' * depth + '}')
