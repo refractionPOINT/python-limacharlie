@@ -20,6 +20,9 @@
   total, a plan that lists every write with the version it read, an apply that
   sends exactly those writes once each and reports conflicts, and a verify and
   a usage report with totals and partial results.
+- With a fleet total, apply now determines reductions from live limits
+  and checks unchanged members for drift. `budget plan --out -` emits one
+  JSON document.
 - A start refused because a cap is reached now reads
   `run_budget_exceeded: No run was started: a monthly run cap is reached ...`
   with a suggestion to check `workflow usage` and not to repeat it

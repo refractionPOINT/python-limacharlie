@@ -130,6 +130,14 @@ class TestFleet:
         workflows_for({"oid": OID2, "environment": None})
         assert sdk.client_cls.call_args.kwargs["oid"] == OID2
 
+    def test_plan_stdout_is_one_document(self, sdk, tmp_path):
+        alloc = _write(tmp_path, "caps.json", ALLOC)
+        plan = {"orgs": [], "changes": 0, "errors": 0}
+        with patch("limacharlie.sdk.workflow_budgets.plan_budgets", return_value=plan):
+            result = run(["workflow", "budget", "plan", "--allocations", alloc, "--out", "-"])
+        assert result.exit_code == 0, result.stderr
+        assert json.loads(result.output) == plan
+
     def test_plan_exits_4_when_an_org_was_not_read(self, sdk, tmp_path):
         alloc = _write(tmp_path, "caps.json", ALLOC)
         with patch("limacharlie.sdk.workflow_budgets.plan_budgets",
@@ -166,6 +174,7 @@ class TestFleet:
         plan = {"allocations_sha256": wb.allocations_sha256(alloc_doc), "changes": 2, "orgs": [
             {"oid": OID, "changes": [{"workflow": "", "limit": 300, "current_limit": 100, "expected_version": V1}]},
             {"oid": OID2, "changes": [{"workflow": "", "limit": 200, "current_limit": 100, "expected_version": "0"}]}]}
+        sdk.get_run_usage.return_value = _usage()
         sdk.set_run_budget.side_effect = [
             {"workflow": "", "limit": 300, "version": "b" * 64},
             WorkflowsError("conflict", status_code=409, response_body={"error": "conflict"}),

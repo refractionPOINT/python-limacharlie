@@ -660,8 +660,11 @@ limacharlie workflow budget report --allocations caps.json --month 2026-11 --wor
   `below_usage` when the new cap is under what is already used (new starts
   then stop at once).
 - `apply` requires a complete plan from the same allocation file and checks
-  each requested limit against that file. With a fleet total, it lowers organization
-  caps first. If a reduction fails, it skips the remaining phase. Each change
+  each requested limit against that file. With a fleet total, it reads all organization
+  limits again, including unchanged ones. If a limit cannot be read or a
+  needed change is missing, it stops before writing. It lowers organization
+  caps first. Avoid concurrent edits across organizations because the fleet
+  total is an allocation check, not a shared atomic limit. If a reduction fails, it skips the remaining phase. Each change
   uses the version the plan read and is sent once. A changed cap returns
   `conflict` and a lost reply returns `unknown`. Successful writes remain in
   effect. Run `verify` and make a new plan before trying again.

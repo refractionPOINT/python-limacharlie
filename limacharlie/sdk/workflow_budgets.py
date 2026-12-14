@@ -351,7 +351,7 @@ def check_plan(doc: Any, allocations: dict[str, Any]) -> list[dict[str, Any]]:
         allocations: From :func:`check_allocations`.
 
     Returns:
-        list: The organizations with changes: each ``oid``, ``label`` and
+        list: Organizations with changes or fleet limits to recheck, each ``oid``, ``label`` and
             ``changes`` (``workflow``, ``limit``, ``expected_version``).
 
     Raises:
@@ -395,18 +395,12 @@ def check_plan(doc: Any, allocations: dict[str, Any]) -> list[dict[str, Any]]:
             limit = change.get("limit")
             if type(limit) is not int or limit != want:
                 raise ValidationError(f"{at}: the limit is not the one the allocations declare")
-            # Apply org reductions before spending any reallocated capacity.
-            lower = False
-            if name == "" and allocations["total"] is not None:
-                current = change.get("current_limit")
-                if type(current) is not int or current < -1:
-                    raise ValidationError(f"{at}.current_limit must be the limit the plan read")
-                lower = current == UNLIMITED_RUNS or current > want
-            checked.append({"workflow": name, "limit": want, "reduce_first": lower,
+            checked.append({"workflow": name, "limit": want,
                             "expected_version": check_budget_version(change.get("expected_version"),
                                                                      f"{at}.expected_version")})
-        if checked:
-            out.append({"oid": declared["oid"], "label": declared["label"],
+        fleet_limit = declared["limit"] if allocations["total"] is not None else None
+        if checked or fleet_limit is not None:
+            out.append({"fleet_limit": fleet_limit, "oid": declared["oid"], "label": declared["label"],
                         "environment": declared["environment"], "changes": checked})
     if seen != set(by_oid) or doc.get("errors", 0) or doc.get("changes") != sum(len(o["changes"]) for o in out):
         raise ValidationError("the plan is incomplete: plan again from this file")
@@ -463,15 +457,34 @@ def apply_plan(workflows_for: WorkflowsFor, planned: list[dict[str, Any]], *,
                 results.append({**head, "result": result, **failure})
         return {"results": results}
 
+    # A saved plan can be edited. Only live limits tell us which writes
+    # release capacity. Include unchanged organizations to catch a missing
+    # reduction or a cap that drifted after planning. Writes still use the
+    # original expected_version, never a version from this read.
+    def read_limit(org: dict[str, Any]) -> dict[str, Any]:
+        return {"limit": workflows_for(org).get_run_usage()["organization"]["limit"]}
+
+    fleet = [org for org in planned if org.get("fleet_limit") is not None]
+    reductions = set()
+    for org, current in zip(fleet, _per_org(fleet, concurrency, read_limit)):
+        if "limit" not in current:
+            raise ValidationError("cannot verify all fleet limits before applying the plan")
+        limit = current["limit"]
+        if not any(c["workflow"] == "" for c in org["changes"]):
+            if limit != org["fleet_limit"]:
+                raise ValidationError("an organization limit differs without a planned write: plan again")
+        elif limit == UNLIMITED_RUNS or limit > org["fleet_limit"]:
+            reductions.add(org["oid"])
+
     def batch(first: bool) -> list[dict[str, Any]]:
         groups = []
         for org in planned:
-            changes = [c for c in org["changes"] if c.get("reduce_first", False) == first]
+            changes = [c for c in org["changes"] if (org["oid"] in reductions and c["workflow"] == "") == first]
             if changes:
                 groups.append({**org, "changes": changes})
         return groups
 
-    rows = [{"oid": org["oid"], "label": org.get("label"), "results": []} for org in planned]
+    rows = [{"oid": org["oid"], "label": org.get("label"), "results": []} for org in planned if org["changes"]]
     by_oid = {row["oid"]: row["results"] for row in rows}
     stopped = False
     for first in (True, False):

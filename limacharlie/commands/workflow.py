@@ -1977,8 +1977,9 @@ organization listed (workflow.run.get alone for report and verify).
 `plan` reads only and lists each write with the version it read and whether
 the new cap is below what is already used. `apply` sends exactly the writes
 of a plan made from the same file, once each: a cap changed since the plan is
-a `conflict` and left alone, a lost answer is `unknown` (run verify), and one
-failure never stops the others. Nothing is retried: plan again and apply the
+a `conflict` and left alone, a lost answer is `unknown` (run verify). With a
+fleet total, apply checks every live organization limit first. Reductions must
+all succeed before any increases. Nothing is retried. Plan again and apply the
 new plan. `verify` reports every declared cap that differs. `report` adds up
 the month's usage over the listed organizations; `partial` is true when one
 could not be read. Each exits 4 when something is not as declared, not
@@ -2100,7 +2101,8 @@ def budget_plan(ctx, allocations_file, out_file, concurrency) -> None:
     plan = plan_budgets(workflows_for, allocations, concurrency=concurrency)
     if out_file is not None:
         _write_bytes(out_file, json.dumps(plan, indent=2) + "\n")
-    command_output(ctx, plan)
+    if out_file != "-":
+        command_output(ctx, plan)
     if plan["errors"]:
         ctx.exit(EXIT_REFUSED)
 
