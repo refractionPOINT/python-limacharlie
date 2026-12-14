@@ -435,7 +435,7 @@ def cli(ctx: click.Context, oid: str | None, output_format: str | None, debug: b
 
     Manage sensors, detection rules, hive data, and more from the command line.
     Use --ai-help on any command for AI-oriented contextual help.
-    Use 'limacharlie discover' to explore available commands by use-case.
+    Use 'limacharlie help discover' to explore available commands by use-case.
     Use 'limacharlie help <topic>' for concept guides.
     """
     lc_ctx = ctx.ensure_object(LimaCharlieContext)

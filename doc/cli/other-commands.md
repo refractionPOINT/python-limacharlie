@@ -102,9 +102,9 @@ limacharlie completion fish                    # Shell completion for fish
 
 ```bash
 # List all commands grouped by use-case
-limacharlie discover
-limacharlie discover --profile detection_engineering
-limacharlie discover --profile incident_response
+limacharlie help discover
+limacharlie help discover --profile detection_engineering
+limacharlie help discover --profile incident_response
 
 # Concept guides
 limacharlie help d&r-rules

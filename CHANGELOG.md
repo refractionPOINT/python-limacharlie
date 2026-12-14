@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 5.20.0
+
 ### Application Control observations and Network Control (preview)
 
 - `app-control status` (`AppControl.get_status`) reports whether sensors send
@@ -50,6 +52,16 @@
 - No new permission: these use the `mitigation` hive's own permissions
   (`mitigation.get`; `mitigation.draft`, `mitigation.activate`, or
   `mitigation.set` with `sensor.task`).
+
+### CLI fixes
+
+- `limacharlie --help` and the getting-started guide named a
+  `limacharlie discover` command that does not exist; the command is
+  `limacharlie help discover`.
+- `mitigation catalog-install` with several `--id` now reports a result for
+  each id when one of them is refused for any LimaCharlie error (such as a
+  missing permission), not only a validation or API error, so the ids already
+  written are never hidden.
 
 ## 5.19.0
 

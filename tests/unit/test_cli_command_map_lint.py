@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import re
 
 import click
 import pytest
 
-from limacharlie.cli import _COMMAND_MODULE_MAP
+from limacharlie.cli import _COMMAND_MODULE_MAP, cli
 
 
 def _discover_command_modules() -> set[str]:
@@ -216,3 +217,14 @@ class TestCommandModuleMapMatchesRuntime:
                 "Update _COMMAND_MODULE_MAP in limacharlie/cli.py:\n\n"
                 + "\n".join(errors)
             )
+
+
+def test_commands_named_in_the_root_help_exist():
+    """``limacharlie --help`` points users at other commands; they must resolve."""
+    named = re.findall(r"'limacharlie ([a-z][a-z -]*)", cli.help)
+    assert "help discover" in [n.strip() for n in named]
+    for words in named:
+        command = cli
+        for word in words.split():
+            command = command.get_command(click.Context(command), word)
+            assert command is not None, f"'limacharlie {words.strip()}' does not exist"

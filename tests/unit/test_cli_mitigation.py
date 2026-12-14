@@ -336,7 +336,7 @@ def test_validate_stdin_requires_mapping(ext):
 # catalog-install and record (the 'mitigation' hive)
 # ---------------------------------------------------------------------------
 
-from limacharlie.errors import ApiError  # noqa: E402
+from limacharlie.errors import ApiError, PermissionDeniedError  # noqa: E402
 from limacharlie.sdk.hive import HiveRecord  # noqa: E402
 
 CAT_TAG = "lc:catalog-sha256:" + "b" * 32
@@ -469,6 +469,22 @@ class TestCatalogInstall:
         # The catalog and its states are read once for every id.
         actions = [a for a, _ in ext_calls_answers.calls]
         assert actions.count("catalog") == 1 and actions.count("catalog_status") == 1
+
+    def test_a_permission_error_does_not_hide_the_ones_written(self, ext_calls_answers, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        ext_calls_answers.answers["catalog"] = [
+            {"id": "m1", "tag": CAT_TAG, "data": CAT_DATA},
+            {"id": "m2", "tag": CAT_TAG, "data": CAT_DATA},
+        ]
+        ext_calls_answers.answers["catalog_status"] = [
+            {"id": "m1", "state": "new"}, {"id": "m2", "state": "new"},
+        ]
+        mock_hive.set.side_effect = [None, PermissionDeniedError("missing mitigation.draft")]
+        result = run(["mitigation", "catalog-install", "--id", "m1", "--id", "m2"])
+        assert result.exit_code == 1
+        out = json.loads(result.output)
+        assert [(r["id"], r["outcome"]) for r in out] == [("m1", "installed"), ("m2", "refused")]
+        assert "missing mitigation.draft" in out[1]["error"]
 
     def test_a_record_deleted_before_the_update_is_not_recreated(self, ext_calls_answers, rec_hive):
         _hive_cls, mock_hive = rec_hive
