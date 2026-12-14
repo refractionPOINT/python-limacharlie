@@ -12,7 +12,8 @@
   observation requests (new SDK module `limacharlie.sdk.app_control`).
   `set-status` triages by id or by filter (`--all-matching`) and continues
   until done; `allow` writes allow rules for observed applications, with a
-  `--dry-run` plan that the apply (`--plan-digest`, `--confirm`) must match.
+  `--dry-run` plan that the apply (`--plan-digest` and `--confirm`, both
+  required) must match.
 - The `app-control policy set` and `rule set` help now covers Linux,
   `on_enable`, `notify_users`, `show_tray_icon` and installer rules.
 - New `network-control policy|rule` groups manage the Network Control hives
@@ -30,19 +31,22 @@
 - `deception fleet` (`Deception.fleet_summary`) reads the cross-tenant
   Deception board: one row per organization you can access, with board-mode
   sorting and filters (`--sort`, `--status`, `--only`, `--site`, `--query`,
-  `--issue`, `--include-no-deception`) and an org `--group`. It needs
-  `ext.request` on each organization listed (organizations without it are
-  left out).
+  `--issue`, `--include-no-deception`; any filter without `--sort` sorts by
+  `hits24h`) and an org `--group`. It fails rather than print an unfiltered
+  board when a datacenter can't sort or filter it. It needs `ext.request` on
+  each organization listed (organizations without it are left out).
 
 ### Mitigation records and catalog install
 
 - `mitigation record list|get|set|delete|enable|disable|tag` manage the
   `mitigation` hive, and `mitigation record activate|deactivate`
   (`Mitigation.set_record_status`) change only a record's status,
-  conditionally on its etag.
+  conditionally on its etag. As in the console, a disabled record is not
+  activated.
 - `mitigation catalog-install --id <id>` (`Mitigation.install_catalog_record`)
   installs a catalog record as a draft, or updates one, the way the console
-  does; an edited record needs `--replace-edited`.
+  does; an edited record needs `--replace-edited`. Each `--id` gets its own
+  result, and a refused one makes the command exit 1.
 - No new permission: these use the `mitigation` hive's own permissions
   (`mitigation.get`; `mitigation.draft`, `mitigation.activate`, or
   `mitigation.set` with `sensor.task`).

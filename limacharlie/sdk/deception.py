@@ -889,7 +889,9 @@ class Deception:
                 (the caller must be a member or owner of the group).
             sort: Board mode: name, status, hits24h, hits7d, lastHit, paths,
                 rollout, drops or selfCheck (the whole scope is ordered and
-                filtered by the API, then paged in that order).
+                filtered by the API, then paged in that order). Any other
+                board-mode argument given without a sort sorts by hits24h, as
+                the console does: the API applies filters only in board mode.
             direction: Board mode: asc or desc (default desc).
             statuses: Board mode: only organizations in any of these states.
             only: Board mode: "show only" filters, all of which must match.
@@ -908,13 +910,26 @@ class Deception:
                 for an organization API key.
 
         Returns:
-            dict: ``orgs``, ``pending``, ``not_subscribed``,
-                ``unavailable_sites``, ``next_cursor``, ``total_orgs``,
-                ``skipped``, ``partial`` and, on the first page, ``rollups``.
+            dict: ``orgs``, ``pending``, ``pending_failed``,
+                ``not_subscribed``, ``unavailable_sites``, ``next_cursor``,
+                ``total_orgs``, ``skipped``, ``partial`` and, on the first
+                page, ``rollups``. In board mode also ``sorted`` (always true
+                here), ``order``, ``matched``, ``issue_filter_supported`` and,
+                on the first page, ``sites``.
 
         Raises:
             AuthenticationError: If the thin user token is refused twice.
+            ApiError: In board mode, if a datacenter cannot sort or filter
+                the board (its extension predates board mode), or the answer
+                does not say it applied ``issue``: the board is never
+                returned unfiltered in place of the filtered one.
         """
+        board = bool(
+            sort or direction or statuses or only or sites or include_no_deception
+            or query or issue
+        )
+        if board and not sort:
+            sort = "hits24h"
         qp: list[tuple[str, str]] = []
         for key, value in (
             ("group", group), ("sort", sort), ("dir", direction),
@@ -928,6 +943,26 @@ class Deception:
             if value is not None:
                 qp.append((key, value))
 
+        page = self._fleet_get(qp, all_orgs)
+        if board and isinstance(page, dict):
+            if page.get("sorted") is not True:
+                unsupported = page.get("sort_unsupported_sites") or []
+                where = f" ({', '.join(str(x) for x in unsupported)})" if unsupported else ""
+                raise ApiError(
+                    "the board's filters and sort could not be applied: a datacenter's "
+                    f"Deception extension predates board mode{where}. Nothing filtered was "
+                    "returned; list without a sort or filter to page every organization",
+                    response_body=page,
+                )
+            if issue and page.get("issue_filter_supported") is not True:
+                raise ApiError(
+                    "the issue filter was not applied by every datacenter: its rows would be "
+                    "the whole scope's, not the filtered list",
+                    response_body=page,
+                )
+        return page
+
+    def _fleet_get(self, qp: list[tuple[str, str]], all_orgs: bool) -> Any:
         client = self._org.client
         path = "deception/fleet/summary"
         is_user_scoped = (

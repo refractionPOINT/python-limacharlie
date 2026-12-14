@@ -74,7 +74,7 @@ There is no dedicated command for Stories or ACL resources; to accept a partial 
 | `mitigation` | Mitigation records (see [Mitigation](mitigation.md)) |
 | `host_posture_rule` | Host Posture rules (see [Host Posture](host-posture.md)) |
 
-Store provider credentials in `secret` records and reference them with `hive://secret/<key>`. Most hives default new records to disabled; `cloudsec_policy`, `acl`, and the Application Control and Network Control hives default them to enabled. Pass `--enabled` or `--disabled` to be explicit. See the [Cloud Security](cloud-security.md) and [Email Security](email-security.md) onboarding guides before creating connections.
+Store provider credentials in `secret` records and reference them with `hive://secret/<key>`. Most hives default new records to disabled; `cloudsec_policy`, `acl`, `mitigation`, and the Application Control and Network Control hives default them to enabled. Pass `--enabled` or `--disabled` to be explicit. See the [Cloud Security](cloud-security.md) and [Email Security](email-security.md) onboarding guides before creating connections.
 
 ### Metadata on `hive set`
 

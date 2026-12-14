@@ -423,8 +423,9 @@ class TestCatalogInstall:
         _hive_cls, mock_hive = rec_hive
         _catalog(ext_calls_answers, "edited")
         result = run(["mitigation", "catalog-install", "--id", "m1"])
-        assert result.exit_code != 0
-        assert "--replace-edited" in str(result.exception)
+        assert result.exit_code == 1
+        out = json.loads(result.output)
+        assert out[0]["outcome"] == "refused" and "--replace-edited" in out[0]["error"]
         mock_hive.set.assert_not_called()
 
         _catalog(ext_calls_answers, "edited", "edited")
@@ -445,8 +446,49 @@ class TestCatalogInstall:
         _hive_cls, mock_hive = rec_hive
         _catalog(ext_calls_answers, "new")
         result = run(["mitigation", "catalog-install", "--id", "nope"])
-        assert result.exit_code != 0
+        assert result.exit_code == 1
+        assert json.loads(result.output)[0]["outcome"] == "refused"
         mock_hive.set.assert_not_called()
+
+    def test_a_refused_id_does_not_hide_the_ones_written(self, ext_calls_answers, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        ext_calls_answers.answers["catalog"] = [
+            {"id": "m1", "tag": CAT_TAG, "data": CAT_DATA},
+            {"id": "m2", "tag": CAT_TAG, "data": CAT_DATA},
+            {"id": "m3", "tag": CAT_TAG, "data": CAT_DATA},
+        ]
+        ext_calls_answers.answers["catalog_status"] = [
+            {"id": "m1", "state": "new"}, {"id": "m2", "state": "edited"}, {"id": "m3", "state": "new"},
+        ]
+        result = run(["mitigation", "catalog-install", "--id", "m1", "--id", "m2", "--id", "m3"])
+        assert result.exit_code == 1
+        assert [(r["id"], r["outcome"]) for r in json.loads(result.output)] == [
+            ("m1", "installed"), ("m2", "refused"), ("m3", "installed"),
+        ]
+        assert [c[0][0].name for c in mock_hive.set.call_args_list] == ["m1", "m3"]
+        # The catalog and its states are read once for every id.
+        actions = [a for a, _ in ext_calls_answers.calls]
+        assert actions.count("catalog") == 1 and actions.count("catalog_status") == 1
+
+    def test_a_record_deleted_before_the_update_is_not_recreated(self, ext_calls_answers, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        _catalog(ext_calls_answers, "update_available")
+        mock_hive.get.side_effect = ApiError(
+            "nope", status_code=400, response_body={"error": "lc_error_code:RECORD_NOT_FOUND - m1"},
+        )
+        result = run(["mitigation", "catalog-install", "--id", "m1"])
+        assert result.exit_code == 0, result.output
+        mock_hive.set.assert_not_called()
+        assert json.loads(result.output)[0]["outcome"] == "changed"
+
+    def test_an_update_refused_on_its_etag_is_changed(self, ext_calls_answers, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        _catalog(ext_calls_answers, "update_available", "update_available")
+        mock_hive.get.return_value = HiveRecord(name="m1", data={"status": "draft"}, enabled=True, etag="e1")
+        mock_hive.set.side_effect = ApiError("lc_error_code:ETAG_MISMATCH", status_code=409)
+        result = run(["mitigation", "catalog-install", "--id", "m1"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)[0]["outcome"] == "changed"
 
 
 class TestRecordCommands:
@@ -474,12 +516,30 @@ class TestRecordCommands:
         assert (record.enabled, record.tags, record.comment, record.expiry) == (None, None, None, None)
         assert json.loads(result.output) == {"id": "m1", "status": "active", "outcome": "changed"}
 
-    def test_activate_warns_about_a_disabled_record(self, ext, rec_hive):
+    def test_a_disabled_record_is_not_activated(self, ext, rec_hive):
+        # As in the console: enabling it later would otherwise arm it unnoticed.
         _hive_cls, mock_hive = rec_hive
         mock_hive.get.return_value = HiveRecord(name="m1", data={"status": "draft"}, enabled=False, etag="e1")
         result = run(["mitigation", "record", "activate", "--key", "m1"])
+        assert result.exit_code == 1
+        mock_hive.set.assert_not_called()
+        out = json.loads(result.output)
+        assert out["outcome"] == "disabled" and "enable" in out["warning"]
+
+    def test_an_active_disabled_record_is_reported_disabled(self, ext, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        mock_hive.get.return_value = HiveRecord(name="m1", data={"status": "active"}, enabled=False, etag="e1")
+        result = run(["mitigation", "record", "deactivate", "--key", "m1"])
         assert result.exit_code == 0, result.output
-        assert "disabled" in json.loads(result.output)["warning"]
+        assert mock_hive.set.call_args[0][0].data == {"status": "draft"}
+
+        mock_hive.set.reset_mock()
+        mock_hive.get.return_value = HiveRecord(name="m1", data={"status": "draft"}, enabled=False, etag="e2")
+        result = run(["mitigation", "record", "deactivate", "--key", "m1"])
+        assert result.exit_code == 0, result.output
+        mock_hive.set.assert_not_called()
+        out = json.loads(result.output)
+        assert out["outcome"] == "unchanged" and "disabled" in out["warning"]
 
     def test_deactivate_and_no_op(self, ext, rec_hive):
         _hive_cls, mock_hive = rec_hive

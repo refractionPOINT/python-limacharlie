@@ -543,7 +543,9 @@ def fleet_client():
         client = MagicMock()
         client._uid = None
         client._oauth_creds = None
-        client.request.return_value = {"orgs": [], "next_cursor": ""}
+        client.request.return_value = {
+            "orgs": [], "next_cursor": "", "sorted": True, "issue_filter_supported": True,
+        }
         org_cls.return_value.client = client
         yield client
 
@@ -574,6 +576,40 @@ class TestFleet:
         result = run(["deception", "fleet"])
         assert result.exit_code == 0, result.output
         assert fleet_client.request.call_args.kwargs["query_params"] is None
+
+    @pytest.mark.parametrize("args, expected", [
+        (["--status", "broken"], [("sort", "hits24h"), ("status", "broken")]),
+        (["--group", "g1", "--issue", "hosts_not_protected"],
+         [("group", "g1"), ("sort", "hits24h"), ("issue", "hosts_not_protected")]),
+        (["--include-no-deception"], [("sort", "hits24h"), ("nodec", "1")]),
+    ])
+    def test_a_filter_without_sort_still_asks_for_board_mode(self, fleet_client, args, expected):
+        # The API applies filters (and accepts --issue) only with a sort.
+        result = run(["deception", "fleet"] + args)
+        assert result.exit_code == 0, result.output
+        assert fleet_client.request.call_args.kwargs["query_params"] == expected
+
+    def test_a_board_the_api_could_not_sort_fails_instead_of_printing_it(self, fleet_client):
+        # A datacenter whose extension predates board mode: the gateway answers
+        # an empty, unsorted page, which must not read as "no org matches".
+        fleet_client.request.return_value = {
+            "sorted": False, "sort_unsupported_sites": ["europe"], "orgs": [], "next_cursor": "",
+        }
+        result = run(["deception", "fleet", "--status", "broken"])
+        assert result.exit_code != 0
+        assert "europe" in str(result.exception) + result.output
+
+    def test_an_issue_filter_not_confirmed_fails(self, fleet_client):
+        fleet_client.request.return_value = {"sorted": True, "orgs": [{"oid": "o1"}], "next_cursor": ""}
+        result = run(["deception", "fleet", "--issue", "hosts_not_protected"])
+        assert result.exit_code != 0
+        assert "o1" not in result.output
+
+    def test_the_plain_list_is_not_checked_for_board_fields(self, fleet_client):
+        fleet_client.request.return_value = {"orgs": [{"oid": "o1"}], "next_cursor": ""}
+        result = run(["deception", "fleet"])
+        assert result.exit_code == 0, result.output
+        assert "o1" in result.output
 
     @pytest.mark.parametrize("args", [
         ["--sort", "bogus"], ["--status", "fine"], ["--only", "everything"], ["--issue", "nope"],

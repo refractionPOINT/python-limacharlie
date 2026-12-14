@@ -1065,7 +1065,7 @@ def drops_draft_document(ctx, format_, file_name, title, lines, link_text, autho
 @click.option("--group", "group_id", default=None,
               help="An org-group id: only the group's member orgs (you must be a member or owner of the group).")
 @click.option("--sort", type=click.Choice(FLEET_SORTS), default=None,
-              help="Board mode: order the whole scope by this column.")
+              help="Board mode: order the whole scope by this column (default hits24h when a filter is given).")
 @click.option("--dir", "direction", type=click.Choice(["asc", "desc"]), default=None,
               help="Board mode: sort direction (default desc).")
 @click.option("--status", "statuses", multiple=True, type=click.Choice(FLEET_STATUSES),
@@ -1117,8 +1117,12 @@ organizations is in scope; an organization API key sees its own organization.
 
 Board mode (any of --sort, --status, --only, --site, --include-no-deception,
 --query, --issue): the whole scope is ordered and filtered by the API, then
-paged in that order.  --status values are any-of; --only filters must all
-match; --issue is one of the issue types the rollups list.
+paged in that order.  Without --sort it is sorted by hits24h (descending), as
+in the console.  --status values are any-of; --only filters must all match;
+--issue is one of the issue types the rollups list.  If a datacenter cannot
+sort or filter the board (an older extension), or does not confirm it applied
+--issue, the command fails: it never prints the unfiltered board as if it were
+the filtered one.
 
 Paging: pass next_cursor back as --cursor, with the same filters.
 

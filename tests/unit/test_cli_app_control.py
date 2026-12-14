@@ -282,6 +282,16 @@ class TestExtensionRequests:
         assert "same continuation" in result.output
         assert len(ext.calls) == 2
 
+    def test_set_status_stops_on_a_cursor_cycle(self, ext):
+        answers = iter(["a", "b", "a", "b"])
+        ext.answers["set_observation_status"] = lambda _data: {
+            "processed": 1, "done": False, "next_cursor": next(answers),
+        }
+        result = run(["app-control", "observations", "set-status", "--to", "new", "--all-matching"])
+        assert result.exit_code != 0
+        assert "same continuation" in result.output
+        assert len(ext.calls) == 3
+
     def test_all_matching_with_no_filter_selects_everything(self, ext):
         ext.answers["set_observation_status"] = {"processed": 0, "done": True}
         result = run(["app-control", "observations", "set-status", "--to", "new", "--all-matching"])
@@ -323,6 +333,13 @@ class TestExtensionRequests:
         result = run(["app-control", "observations", "allow", "--app-id", "a1", "--plan-digest", "pd1"])
         assert result.exit_code != 0
         assert "--dry-run" in result.output
+        assert ext.calls == []
+
+        # --confirm alone would write whatever matches now, unreviewed.
+        result = run(["app-control", "observations", "allow", "--all-matching", "--status", "new",
+                      "--confirm", "--confirm-broad"])
+        assert result.exit_code != 0
+        assert "--plan-digest" in result.output
         assert ext.calls == []
 
         result = run(["app-control", "observations", "allow", "--app-id", "a1", "--plan-digest", "pd1",

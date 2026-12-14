@@ -296,6 +296,7 @@ def obs_set_status(ctx, new_status, note, app_ids, exclude_ids, all_matching, **
     processed = 0
     not_found: list[str] = []
     cursor = None
+    seen: set[str] = set()
     while True:
         resp = ac.set_observation_status(selection, new_status, note=note, cursor=cursor) or {}
         processed += int(resp.get("processed") or 0)
@@ -308,11 +309,12 @@ def obs_set_status(ctx, new_status, note, app_ids, exclude_ids, all_matching, **
                 f"the extension reported more to do but no continuation after {processed} applications; "
                 "re-run the command to continue."
             )
-        if next_cursor == cursor:
+        if next_cursor in seen:
             raise click.ClickException(
                 f"the extension returned the same continuation twice after {processed} applications; "
                 "re-run the command to continue."
             )
+        seen.add(next_cursor)
         cursor = next_cursor
     command_output(ctx, {"processed": processed, "not_found": not_found, "done": True})
 
@@ -336,8 +338,8 @@ def obs_set_status(ctx, new_status, note, app_ids, exclude_ids, all_matching, **
               help="Confirm rules that trust a whole signer or certificate root, and installer rules.")
 @click.option("--dry-run", is_flag=True, default=False, help="Return the plan without writing anything.")
 @click.option("--plan-digest", default=None,
-              help="The plan_digest of the reviewed dry run: refused if the plan changed since.")
-@click.option("--confirm", is_flag=True, default=False, help="Write the rules (not needed with --dry-run).")
+              help="The plan_digest of the reviewed dry run (required to write): refused if the plan changed since.")
+@click.option("--confirm", is_flag=True, default=False, help="Write the rules (with --plan-digest; not needed with --dry-run).")
 @pass_context
 def obs_allow(ctx, app_ids, exclude_ids, all_matching, scope, scope_policies, overrides, installers,
               confirm_broad, dry_run, plan_digest, confirm, **kw) -> None:
@@ -357,10 +359,10 @@ def obs_allow(ctx, app_ids, exclude_ids, all_matching, scope, scope_policies, ov
         raise click.UsageError("--scope-policy needs --scope policies.")
     if scope == "policies" and not scope_policies:
         raise click.UsageError("--scope policies needs at least one --scope-policy.")
-    if not dry_run and not confirm:
+    if not dry_run and (not confirm or not plan_digest):
         raise click.UsageError(
-            "this writes allow rules. Review the plan with --dry-run first, then re-run with --confirm "
-            "(and --plan-digest from the dry run)."
+            "this writes allow rules. Review the plan with --dry-run first, then re-run with "
+            "--plan-digest <plan_digest from the dry run> --confirm."
         )
     command_output(ctx, _get_ac(ctx).allow_observations(
         selection,
@@ -679,7 +681,8 @@ every installer rule (--installer APP_ID=KIND, KIND one of signer,
 signing_id, signer_root or path), need --confirm-broad.
 
 Workflow: run with --dry-run to get the plan and its plan_digest, then
-re-run with --plan-digest <digest> --confirm.  The apply is refused (and
+re-run with --plan-digest <digest> --confirm.  Both are required to write:
+the CLI never applies a plan nobody reviewed.  The apply is refused (and
 nothing is written) if the plan changed since the dry run.  Needs
 app_control.set.
 

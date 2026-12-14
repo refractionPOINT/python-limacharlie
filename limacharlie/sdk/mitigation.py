@@ -229,13 +229,20 @@ class Mitigation:
         """
         return self._request("catalog_status")
 
-    def _catalog_state(self, record_id: str) -> str | None:
-        for row in self.catalog_status() or []:
+    def _catalog_state(self, record_id: str, rows: list[Any] | None = None) -> str | None:
+        for row in (self.catalog_status() if rows is None else rows) or []:
             if isinstance(row, dict) and row.get("id") == record_id:
                 return row.get("state")
         return None
 
-    def install_catalog_record(self, record_id: str, *, replace_edited: bool = False) -> dict[str, Any]:
+    def install_catalog_record(
+        self,
+        record_id: str,
+        *,
+        replace_edited: bool = False,
+        catalog: list[Any] | None = None,
+        catalog_states: list[Any] | None = None,
+    ) -> dict[str, Any]:
         """Install or update one catalog record in the org's ``mitigation`` hive.
 
         Written with the caller's own credential, exactly as the catalog gives
@@ -258,6 +265,11 @@ class Mitigation:
         Args:
             record_id: The catalog record id (the record name in the hive).
             replace_edited: Replace a record the org edited.
+            catalog: The :meth:`catalog` answer, when the caller already read
+                it (installing several records); read here otherwise.
+            catalog_states: The :meth:`catalog_status` answer the decision is
+                made on, likewise. An update still asks for the record's
+                state again after reading the record.
 
         Returns:
             dict: ``id``, ``state`` (the catalog state it was in) and
@@ -268,12 +280,13 @@ class Mitigation:
                 was edited and ``replace_edited`` is not set.
         """
         entry = next(
-            (e for e in (self.catalog() or []) if isinstance(e, dict) and e.get("id") == record_id),
+            (e for e in ((self.catalog() if catalog is None else catalog) or [])
+             if isinstance(e, dict) and e.get("id") == record_id),
             None,
         )
         if entry is None:
             raise ValidationError(f"the catalog has no record {record_id!r}: see 'mitigation catalog'")
-        state = self._catalog_state(record_id)
+        state = self._catalog_state(record_id, catalog_states)
         result: dict[str, Any] = {"id": record_id, "state": state}
         if state == "current":
             return {**result, "outcome": "current"}
@@ -343,10 +356,16 @@ class Mitigation:
             record_id: The mitigation id.
             status: active or draft.
 
+        A disabled record is never activated (the engine treats it as a
+        draft whatever its status says, and enabling it later would arm it
+        unnoticed): it is left as it is, outcome ``disabled``, as the console
+        does. Enable it first.
+
         Returns:
-            dict: ``id``, ``status``, ``outcome`` (changed, or unchanged when
-                the record already had that status) and, when an activated
-                record is disabled, ``warning``.
+            dict: ``id``, ``status``, ``outcome`` (changed; unchanged when
+                the record already had that status; disabled when activating a
+                disabled record, nothing written) and, for a disabled record,
+                ``warning``.
 
         Raises:
             ValidationError: If ``status`` is not active or draft.
@@ -358,21 +377,27 @@ class Mitigation:
         hive = Hive(self._org, RECORD_HIVE)
         current = hive.get(record_id)
         data = dict(current.data or {})
+        disabled_warning = (
+            "the record is disabled: the engine treats it as a draft until it is enabled "
+            "('mitigation record enable')"
+        )
+        if status == "active" and current.enabled is False:
+            return {
+                "id": record_id, "status": data.get("status"), "outcome": "disabled",
+                "warning": disabled_warning + "; enable it, then activate it",
+            }
         if data.get("status") == status:
-            return {"id": record_id, "status": status, "outcome": "unchanged"}
+            out = {"id": record_id, "status": status, "outcome": "unchanged"}
+            if current.enabled is False:
+                out["warning"] = disabled_warning
+            return out
         if not current.etag:
             raise ValidationError(f"the hive returned no etag for record {record_id!r}: read it again")
         data["status"] = status
         # Data only: the hive keeps the stored metadata (enabled, tags, comment,
         # expiry) as it is, so nothing but the status changes.
         hive.set(HiveRecord(name=record_id, data=data, etag=current.etag))
-        out: dict[str, Any] = {"id": record_id, "status": status, "outcome": "changed"}
-        if status == "active" and current.enabled is False:
-            out["warning"] = (
-                "the record is disabled: the engine treats it as a draft until it is enabled "
-                "('mitigation record enable')"
-            )
-        return out
+        return {"id": record_id, "status": status, "outcome": "changed"}
 
     def exposure(
         self,

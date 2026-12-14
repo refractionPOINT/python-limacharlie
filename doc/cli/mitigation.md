@@ -50,9 +50,9 @@ limacharlie mitigation record set --key my-mitigation --input-file record.yaml
 limacharlie mitigation record deactivate --key <id>       # the engine removes it from every host
 ```
 
-`catalog-install` handles each `--id` by its catalog state. A `new` record is created as a draft, create-only (a record created meanwhile is left alone and reported `exists`). An `update_available` record is replaced by the catalog version, conditional on the record as read: it keeps its status and metadata, and an active record stays active, but the new version moves no host until it is proposed and approved. An `edited` record (changed in the org) is refused unless you pass `--replace-edited`. A `current` record is left as it is. A record whose state changed between the read and the write is not written (`changed`).
+`catalog-install` handles each `--id` by its catalog state. A `new` record is created as a draft, create-only (a record created meanwhile is left alone and reported `exists`). An `update_available` record is replaced by the catalog version, conditional on the record as read: it keeps its status and metadata, and an active record stays active, but the new version moves no host until it is proposed and approved. An `edited` record (changed in the org) is refused unless you pass `--replace-edited`. A `current` record is left as it is. A record whose state changed between the read and the write is not written (`changed`). An id that is refused (edited, not in the catalog, or a write the hive refused) is reported with outcome `refused` and its error; the other ids are still handled, and the command exits 1.
 
-`record activate` and `record deactivate` read the record and write back only `data.status`, conditional on the etag read, so a change made meanwhile (another person, a Git Sync push) is refused instead of lost. A disabled record stays a draft for the engine until it is enabled (`record enable`).
+`record activate` and `record deactivate` read the record and write back only `data.status`, conditional on the etag read, so a change made meanwhile (another person, a Git Sync push) is refused instead of lost. As in the console, `record activate` doesn't activate a disabled record: it writes nothing, reports outcome `disabled` and exits 1. Enable it first (`record enable`).
 
 ## Lifecycle
 

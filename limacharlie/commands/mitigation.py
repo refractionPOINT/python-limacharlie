@@ -30,6 +30,7 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..discovery import register_explain
+from ..errors import ApiError, ValidationError
 from ..sdk.mitigation import (
     ENFORCEMENTS,
     EXPOSURE_FILTERS,
@@ -457,7 +458,23 @@ def catalog_install(ctx, record_ids, replace_edited) -> None:
       limacharlie mitigation catalog-install --id <id> --replace-edited
     """
     mit = _get_mit(ctx)
-    _out(ctx, "", [mit.install_catalog_record(rid, replace_edited=replace_edited) for rid in record_ids])
+    # Read once for every id; each update still re-checks its own state after reading the record.
+    catalog = mit.catalog()
+    states = mit.catalog_status()
+    results: list[dict] = []
+    failed = False
+    for rid in record_ids:
+        # One id refused never hides what the ids before it already wrote.
+        try:
+            results.append(mit.install_catalog_record(
+                rid, replace_edited=replace_edited, catalog=catalog, catalog_states=states,
+            ))
+        except (ValidationError, ApiError) as exc:
+            failed = True
+            results.append({"id": rid, "outcome": "refused", "error": str(exc)})
+    _out(ctx, "", results)
+    if failed:
+        ctx.exit(1)
 
 
 @group.command("exposure")
@@ -698,7 +715,11 @@ def _record_status_command(name: str, status: str, summary: str):
     @click.option("--key", required=True, help="The mitigation id (the record key).")
     @pass_context
     def cmd(ctx, key) -> None:
-        _out(ctx, None, _get_mit(ctx).set_record_status(key, status))
+        result = _get_mit(ctx).set_record_status(key, status)
+        _out(ctx, None, result)
+        if result.get("outcome") == "disabled":
+            # Asked to activate, nothing was written.
+            ctx.exit(1)
 
     cmd.__doc__ = summary
     cmd.help = summary
@@ -731,7 +752,10 @@ credential, the way the console does. Each --id is handled by its catalog state
 
 A record whose catalog state changed between the read and the write is not
 written (changed). Prints one result per id: id, state, outcome (installed,
-updated, current, exists or changed).
+updated, current, exists or changed). An id that is refused (edited without
+--replace-edited, not in the catalog, or a write the hive refused) gets
+outcome refused and its error; the other ids are still handled, and the
+command exits 1.
 
 Needs mitigation.get, and mitigation.draft (a draft record) or mitigation.set
 and sensor.task (replacing an active record).
@@ -787,9 +811,10 @@ Make a draft mitigation record active: the record is read and written back
 with only data.status changed, conditional on the etag read, so a change made
 meanwhile is refused instead of lost. An active record is proposed under the
 org's mode (auto-propose, or 'mitigation propose'); nothing reaches a host
-before a proposal is approved. A disabled record stays a draft for the engine
-until it is enabled. Needs mitigation.activate, or mitigation.set and
-sensor.task.
+before a proposal is approved. A disabled record is not activated (as in the
+console): nothing is written, the outcome is disabled and the command exits
+1; enable it first ('mitigation record enable'). Needs mitigation.activate,
+or mitigation.set and sensor.task.
 
 Example:
   limacharlie mitigation record activate --key <id>
