@@ -26,10 +26,11 @@ Subscribe first: `limacharlie extension subscribe --name ext-deception`.
 | `deception restore-rules` | Put shipped detection rules back as shipped, enabled. |
 | `deception drops ...` | `create`, `list`, `get`, `update`, `rotate`, `delete`, `draft-document`. |
 | `deception uninstall` / `uninstall-status` | Remove everything before unsubscribing; read where it stands. |
+| `deception fleet` | The cross-tenant board: one row per organization you can access (MSSP). |
 
 In a terminal (`--output table`, the default there), a list prints its rows as a table and the rest of the answer (page token, totals, summary) as YAML, and any other answer prints as YAML, so no value is cut. Every other `--output` format prints the answer whole.
 
-Every command maps to one extension request (`extension request --name ext-deception --action <action>` does the same with raw JSON). The extension validates every request and the configuration; the CLI only checks the shape of its own flags.
+Every command but `fleet` maps to one extension request (`extension request --name ext-deception --action <action>` does the same with raw JSON). The extension validates every request and the configuration; the CLI only checks the shape of its own flags.
 
 ## Permissions
 
@@ -151,3 +152,18 @@ limacharlie deception uninstall --cancel
 ```
 
 Run it **before** unsubscribing, and again until `uninstall-status` reports `safe_to_unsubscribe`. `--force` finishes although decoys remain on offline sensors; `--cancel` abandons it.
+
+## Fleet (multi-org)
+
+`deception fleet` reads the cross-tenant board the console shows (`GET /deception/fleet/summary`): one summary row per organization, with its state (`protected`, `observing`, `rolling_out`, `hosts_missing`, `needs_attention`, `broken`, ...), why, hits, rollout and self-check. The first page also carries the rollups over the whole scope (counts per state and per issue).
+
+```bash
+limacharlie deception fleet
+limacharlie deception fleet --sort status --status broken --status needs_attention
+limacharlie deception fleet --group <GROUP_ID> --issue hosts_not_protected
+limacharlie deception fleet --cursor <next_cursor>
+```
+
+The scope is every organization your credentials can access, or an org group's members with `--group`, keeping only those where you hold `ext.request`; any other organization is left out, never an error. Organizations not subscribed to `ext-deception` are listed in `not_subscribed`, and a datacenter that did not answer is in `unavailable_sites` (its organizations are never shown as healthy). With user credentials the CLI mints a temporary token for the call so every one of your organizations is in scope; an organization API key sees only its own organization.
+
+Any of `--sort`, `--status`, `--only`, `--site`, `--include-no-deception`, `--query` or `--issue` turns on board mode: the API orders and filters the whole scope, then pages it in that order. `--status` values match any of them; `--only` filters must all match. Pass `next_cursor` back as `--cursor` with the same filters.

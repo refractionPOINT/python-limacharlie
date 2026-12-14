@@ -15,10 +15,11 @@
 | [Detection & Response](cli/detection-response.md) | dr, fp, replay, detection, ai |
 | [Data & Query](cli/data-query.md) | search, ioc, event, stream |
 | [Platform Administration](cli/platform-admin.md) | org, user, group, api-key, ingestion-key, billing, pricing, audit |
-| [Hive & Data Stores](cli/hive-data.md) | hive, secret, lookup, playbook, note, sop, app-control, adapter, cloud-sensor, extension |
+| [Hive & Data Stores](cli/hive-data.md) | hive, secret, lookup, playbook, note, sop, adapter, cloud-sensor, extension |
 | [Host Posture](cli/host-posture.md) | host-posture |
-| [Deception](cli/deception.md) | deception (configuration, plan, deploy, decoys, hosts, coverage, test-fire, hits, readers, drops, uninstall) |
-| [Mitigation](cli/mitigation.md) | mitigation (status, pipeline, proposals, catalog, exposure, audit, propose, approve, test-monitor, promote, remove) |
+| [Deception](cli/deception.md) | deception (configuration, plan, deploy, decoys, hosts, coverage, test-fire, hits, readers, drops, uninstall, fleet board) |
+| [Mitigation](cli/mitigation.md) | mitigation (status, pipeline, proposals, catalog, catalog install, records, exposure, audit, propose, approve, test-monitor, promote, remove) |
+| [Application Control and Network Control](cli/app-control.md) | app-control (policies, rules, status, observations, triage, allow rules, readiness, signers), network-control (preview) |
 | [Infrastructure](cli/infrastructure.md) | sync, output, artifact, payload |
 | [Cloud Security & Code Security](cli/cloud-security.md) | cloudsec (findings, inventory, graph, compliance, CAASM, code lane, container images, fleet, exports) |
 | [Investigation Engine](cli/investigation-engine.md) | investigate (authoring kit, templates, dry runs on past alerts, runs, waves, approvals, policy) |
@@ -38,7 +39,7 @@
 | [Search & Insight](sdk/search-insight.md) | Search (LCQL), Insight (IOC) |
 | [Streaming](sdk/streaming.md) | Spout, Firehose |
 | [Configuration Sync](sdk/configs.md) | Configs (IaC) |
-| [Security Products](sdk/security-products.md) | CloudSec, Mailsec, Deception, onboarding, and pagination |
+| [Security Products](sdk/security-products.md) | CloudSec, Mailsec, Deception, Mitigation, AppControl, onboarding, and pagination |
 | [Other Classes](sdk/other-classes.md) | Extensions, Artifacts, Payloads, Outputs, AI, Billing, CloudSec, etc. |
 
 ## External Resources

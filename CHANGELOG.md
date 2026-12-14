@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+### Application Control observations and Network Control (preview)
+
+- `app-control status` (`AppControl.get_status`) reports whether sensors send
+  the Application Control events that observations, alerts and policy replies
+  depend on, and what to do when they do not.
+- `app-control observations list|get|hosts|summary|set-status|allow`,
+  `app-control readiness` and `app-control signers` wrap the extension's
+  observation requests (new SDK module `limacharlie.sdk.app_control`).
+  `set-status` triages by id or by filter (`--all-matching`) and continues
+  until done; `allow` writes allow rules for observed applications, with a
+  `--dry-run` plan that the apply (`--plan-digest`, `--confirm`) must match.
+- The `app-control policy set` and `rule set` help now covers Linux,
+  `on_enable`, `notify_users`, `show_tray_icon` and installer rules.
+- New `network-control policy|rule` groups manage the Network Control hives
+  (`network_control_policy`, `network_control_rule`). Network Control is a
+  preview: where it is not enabled the hives answer `UNKNOWN_HIVE`. It is not
+  part of `sync`.
+- Application Control and Network Control commands moved from the
+  `platform_admin` discovery profile to a new `app_control` profile.
+- No new permission: the observation reads need `app_control.get`,
+  `set-status` and `allow` need `app_control.set`, all with `ext.request`;
+  Network Control reuses `app_control.get` / `app_control.set`.
+
+### Deception fleet board
+
+- `deception fleet` (`Deception.fleet_summary`) reads the cross-tenant
+  Deception board: one row per organization you can access, with board-mode
+  sorting and filters (`--sort`, `--status`, `--only`, `--site`, `--query`,
+  `--issue`, `--include-no-deception`) and an org `--group`. It needs
+  `ext.request` on each organization listed (organizations without it are
+  left out).
+
+### Mitigation records and catalog install
+
+- `mitigation record list|get|set|delete|enable|disable|tag` manage the
+  `mitigation` hive, and `mitigation record activate|deactivate`
+  (`Mitigation.set_record_status`) change only a record's status,
+  conditionally on its etag.
+- `mitigation catalog-install --id <id>` (`Mitigation.install_catalog_record`)
+  installs a catalog record as a draft, or updates one, the way the console
+  does; an edited record needs `--replace-edited`.
+- No new permission: these use the `mitigation` hive's own permissions
+  (`mitigation.get`; `mitigation.draft`, `mitigation.activate`, or
+  `mitigation.set` with `sensor.task`).
+
 ## 5.19.0
 
 ### Workflows command help and run states

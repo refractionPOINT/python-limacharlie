@@ -330,3 +330,172 @@ def test_validate_stdin_requires_mapping(ext):
     assert ext.calls == []
     assert run(args, input="title: example\n").exit_code == 0
     assert ext.calls == [("validate", {"record": {"title": "example"}})]
+
+
+# ---------------------------------------------------------------------------
+# catalog-install and record (the 'mitigation' hive)
+# ---------------------------------------------------------------------------
+
+from limacharlie.errors import ApiError  # noqa: E402
+from limacharlie.sdk.hive import HiveRecord  # noqa: E402
+
+CAT_TAG = "lc:catalog-sha256:" + "b" * 32
+CAT_DATA = {"title": "Block module x", "status": "active", "platform": "linux"}
+
+
+@pytest.fixture
+def rec_hive():
+    with patch("limacharlie.sdk.mitigation.Hive") as hive_cls:
+        mock_hive = MagicMock()
+        mock_hive.set.return_value = {"success": True}
+        hive_cls.return_value = mock_hive
+        yield hive_cls, mock_hive
+
+
+def _catalog(ext, *states):
+    """Answer catalog with one record and catalog_status with ``states`` in turn."""
+    ext.answers["catalog"] = [{"id": "m1", "tag": CAT_TAG, "data": CAT_DATA, "hash": "b" * 64}]
+    seq = iter(states)
+    ext.answers["catalog_status"] = MagicMock(side_effect=lambda: [{"id": "m1", "state": next(seq)}])
+
+
+@pytest.fixture
+def ext_calls_answers(ext):
+    """Let catalog_status answers be computed per call."""
+    def request(name, action, data=None, is_impersonated=False, unwrap=False):
+        assert name == "ext-mitigation" and is_impersonated is True and unwrap is True
+        ext.calls.append((action, data))
+        answer = ext.answers.get(action, {})
+        return answer() if isinstance(answer, MagicMock) else answer
+    from limacharlie.sdk import mitigation as sdk_mod
+    sdk_mod.Extensions.return_value.request.side_effect = request
+    return ext
+
+
+class TestCatalogInstall:
+    def test_new_record_is_created_as_a_draft_create_only(self, ext_calls_answers, rec_hive):
+        hive_cls, mock_hive = rec_hive
+        _catalog(ext_calls_answers, "new")
+        result = run(["mitigation", "catalog-install", "--id", "m1"])
+        assert result.exit_code == 0, result.output
+        assert hive_cls.call_args[0][1] == "mitigation"
+        record = mock_hive.set.call_args[0][0]
+        assert record.name == "m1"
+        # Always a draft, whatever the catalog says.
+        assert record.data == {**CAT_DATA, "status": "draft"}
+        assert record.tags == [CAT_TAG] and record.enabled is True
+        assert record.etag and record.etag.startswith("create-only")
+        assert json.loads(result.output) == [{"id": "m1", "state": "new", "outcome": "installed"}]
+
+    def test_new_record_that_appeared_meanwhile_is_left_alone(self, ext_calls_answers, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        _catalog(ext_calls_answers, "new")
+        mock_hive.set.side_effect = ApiError("lc_error_code:ETAG_MISMATCH", status_code=400)
+        result = run(["mitigation", "catalog-install", "--id", "m1"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)[0]["outcome"] == "exists"
+
+    def test_update_keeps_status_and_metadata_and_swaps_the_catalog_tag(self, ext_calls_answers, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        _catalog(ext_calls_answers, "update_available", "update_available")
+        mock_hive.get.return_value = HiveRecord(
+            name="m1", data={"title": "old", "status": "active"}, enabled=False, expiry=5,
+            tags=["team-a", "LC:CATALOG-SHA256:" + "0" * 32], comment="kept", etag="e1",
+        )
+        result = run(["mitigation", "catalog-install", "--id", "m1"])
+        assert result.exit_code == 0, result.output
+        record = mock_hive.set.call_args[0][0]
+        assert record.data == {**CAT_DATA, "status": "active"}
+        assert record.tags == ["team-a", CAT_TAG]
+        assert (record.enabled, record.expiry, record.comment, record.etag) == (False, 5, "kept", "e1")
+        assert json.loads(result.output)[0]["outcome"] == "updated"
+
+    def test_state_changed_since_the_read_writes_nothing(self, ext_calls_answers, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        _catalog(ext_calls_answers, "update_available", "edited")
+        mock_hive.get.return_value = HiveRecord(name="m1", data={"status": "draft"}, etag="e1")
+        result = run(["mitigation", "catalog-install", "--id", "m1"])
+        assert result.exit_code == 0, result.output
+        mock_hive.set.assert_not_called()
+        assert json.loads(result.output)[0]["outcome"] == "changed"
+
+    def test_edited_record_needs_replace_edited(self, ext_calls_answers, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        _catalog(ext_calls_answers, "edited")
+        result = run(["mitigation", "catalog-install", "--id", "m1"])
+        assert result.exit_code != 0
+        assert "--replace-edited" in str(result.exception)
+        mock_hive.set.assert_not_called()
+
+        _catalog(ext_calls_answers, "edited", "edited")
+        mock_hive.get.return_value = HiveRecord(name="m1", data={"status": "draft"}, enabled=True, etag="e2")
+        result = run(["mitigation", "catalog-install", "--id", "m1", "--replace-edited"])
+        assert result.exit_code == 0, result.output
+        assert mock_hive.set.call_args[0][0].etag == "e2"
+
+    def test_current_record_is_not_written(self, ext_calls_answers, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        _catalog(ext_calls_answers, "current")
+        result = run(["mitigation", "catalog-install", "--id", "m1"])
+        assert result.exit_code == 0, result.output
+        mock_hive.set.assert_not_called()
+        assert json.loads(result.output)[0]["outcome"] == "current"
+
+    def test_unknown_catalog_id_is_refused(self, ext_calls_answers, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        _catalog(ext_calls_answers, "new")
+        result = run(["mitigation", "catalog-install", "--id", "nope"])
+        assert result.exit_code != 0
+        mock_hive.set.assert_not_called()
+
+
+class TestRecordCommands:
+    def test_record_group_targets_the_mitigation_hive(self):
+        with patch("limacharlie.commands._hive_shortcut.Client"), \
+             patch("limacharlie.commands._hive_shortcut.Organization"), \
+             patch("limacharlie.commands._hive_shortcut.Hive") as hive_cls:
+            rec = MagicMock()
+            rec.to_dict.return_value = {"data": {"status": "draft"}, "usr_mtd": {}, "sys_mtd": {}}
+            hive_cls.return_value.get.return_value = rec
+            result = run(["mitigation", "record", "get", "--key", "m1"])
+        assert result.exit_code == 0, result.output
+        assert hive_cls.call_args[0][1] == "mitigation"
+
+    def test_activate_changes_only_the_status_conditionally(self, ext, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        mock_hive.get.return_value = HiveRecord(
+            name="m1", data={"title": "t", "status": "draft"}, enabled=True, tags=["x"], etag="e1",
+        )
+        result = run(["mitigation", "record", "activate", "--key", "m1"])
+        assert result.exit_code == 0, result.output
+        record = mock_hive.set.call_args[0][0]
+        assert record.data == {"title": "t", "status": "active"} and record.etag == "e1"
+        # Data only: the hive keeps the stored metadata untouched.
+        assert (record.enabled, record.tags, record.comment, record.expiry) == (None, None, None, None)
+        assert json.loads(result.output) == {"id": "m1", "status": "active", "outcome": "changed"}
+
+    def test_activate_warns_about_a_disabled_record(self, ext, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        mock_hive.get.return_value = HiveRecord(name="m1", data={"status": "draft"}, enabled=False, etag="e1")
+        result = run(["mitigation", "record", "activate", "--key", "m1"])
+        assert result.exit_code == 0, result.output
+        assert "disabled" in json.loads(result.output)["warning"]
+
+    def test_deactivate_and_no_op(self, ext, rec_hive):
+        _hive_cls, mock_hive = rec_hive
+        mock_hive.get.return_value = HiveRecord(name="m1", data={"status": "active"}, etag="e1")
+        result = run(["mitigation", "record", "deactivate", "--key", "m1"])
+        assert result.exit_code == 0, result.output
+        assert mock_hive.set.call_args[0][0].data == {"status": "draft"}
+
+        mock_hive.set.reset_mock()
+        mock_hive.get.return_value = HiveRecord(name="m1", data={"status": "draft"}, etag="e2")
+        result = run(["mitigation", "record", "deactivate", "--key", "m1"])
+        assert result.exit_code == 0, result.output
+        mock_hive.set.assert_not_called()
+        assert json.loads(result.output)["outcome"] == "unchanged"
+
+    def test_record_explain_texts(self):
+        for path in ("record", "record.set", "record.activate", "record.deactivate", "record.list",
+                     "catalog-install"):
+            assert get_explain(f"mitigation.{path}"), path

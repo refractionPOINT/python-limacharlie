@@ -143,7 +143,7 @@ A compressed response may decode to at most 1 GiB (1073741824 bytes). The larges
 | [Search & Insight](search-insight.md) | LCQL queries, IOC search, enrichment |
 | [Streaming](streaming.md) | Spout, Firehose |
 | [Configuration Sync](configs.md) | Infrastructure-as-code |
-| [Security Products](security-products.md) | Cloud Security, Code Security, Email Security, setup, and pagination |
+| [Security Products](security-products.md) | Cloud Security, Code Security, Email Security, Deception, Mitigation, Application Control, setup, and pagination |
 | [Other Classes](other-classes.md) | Extensions, Artifacts, Payloads, Outputs, AI, Billing, Cases |
 
 ## See Also

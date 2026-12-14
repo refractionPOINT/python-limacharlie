@@ -4,7 +4,7 @@
 
 Mitigation (`ext-mitigation`) covers hosts that have a known-exploited CVE and cannot be patched yet. The sensor applies one small reversible mitigation, reads the host back to confirm it, and removes it when the host is patched, the mitigation expires, or someone removes it. See the [Mitigations guide](https://docs.limacharlie.io/5-integrations/extensions/limacharlie/mitigations/) for the concepts.
 
-Records live in the `mitigation` hive (`limacharlie hive list --hive-name mitigation`). The extension's settings (`mode`, `scope`, `rollout`, `monitor`, `auto_propose`, `ai`) are the `ext-mitigation` record of the `extension_config` hive (`limacharlie extension config-get --name ext-mitigation`).
+Records live in the `mitigation` hive (`limacharlie mitigation record list`). The extension's settings (`mode`, `scope`, `rollout`, `monitor`, `auto_propose`, `ai`) are the `ext-mitigation` record of the `extension_config` hive (`limacharlie extension config-get --name ext-mitigation`).
 
 Subscribe first: `limacharlie extension subscribe --name ext-mitigation`.
 
@@ -14,6 +14,8 @@ Subscribe first: `limacharlie extension subscribe --name ext-mitigation`.
 | `mitigation pipeline` | The board: proposed, monitoring, canary, rolling out, enforced, held. |
 | `mitigation proposals` | Every proposal, newest first, filtered by mitigation and state, paged. |
 | `mitigation catalog` / `catalog-status` | Records LimaCharlie ships; how they compare with the org's. |
+| `mitigation catalog-install` | Install a catalog record as a draft, or update one, the way the console does. |
+| `mitigation record ...` | The org's records (`mitigation` hive): `list`, `get`, `set`, `delete`, `enable`, `disable`, `tag`, and `activate` / `deactivate`. |
 | `mitigation exposure` | Hosts exposed to a CVE (`--cve`) or a mitigation's CVEs (`--id`). |
 | `mitigation exposure-summary` | Known-exploited CVEs, what covers each, hosts not covered. |
 | `mitigation audit` | Ask up to 50 hosts what applying would change. Nothing changes on the host. |
@@ -33,13 +35,32 @@ Each command sends one impersonated extension request: it runs with your own per
 - `approve` and `reject` take the proposal's `--hash` and `--digest`. Read them from `mitigation proposals` or `mitigation status --proposal-id <id>`. The extension refuses a decision whose hash or digest is not the proposal's, so you approve exactly what you reviewed.
 - `promote --expect-holds-file` (or `--expect-no-holds`) passes back the holds you read in `status --proposal-id`. The extension refuses the promotion (`holds_changed`) if they changed since.
 
-The AI agent's own report actions and the engine's internal callbacks have no command.
+The AI agent's own report actions (`draft_outcome`, `review_outcome`, `precheck_outcome`, `activate_own_draft`) and the engine's internal callbacks have no command: the agent calls them with `extension request`.
+
+## Records
+
+A record is one mitigation in the mitigation language (`mitigation authoring-kit` describes it; `mitigation validate` checks one without writing it). The record key is the mitigation id, and `data.status` is `draft` or `active`: only an active record is proposed and applied.
+
+```bash
+limacharlie mitigation catalog-status
+limacharlie mitigation catalog-install --id <id>          # new: a draft, tagged lc:catalog-sha256:<hash>
+limacharlie mitigation record get --key <id> --output yaml
+limacharlie mitigation record activate --key <id>
+limacharlie mitigation record set --key my-mitigation --input-file record.yaml
+limacharlie mitigation record deactivate --key <id>       # the engine removes it from every host
+```
+
+`catalog-install` handles each `--id` by its catalog state. A `new` record is created as a draft, create-only (a record created meanwhile is left alone and reported `exists`). An `update_available` record is replaced by the catalog version, conditional on the record as read: it keeps its status and metadata, and an active record stays active, but the new version moves no host until it is proposed and approved. An `edited` record (changed in the org) is refused unless you pass `--replace-edited`. A `current` record is left as it is. A record whose state changed between the read and the write is not written (`changed`).
+
+`record activate` and `record deactivate` read the record and write back only `data.status`, conditional on the etag read, so a change made meanwhile (another person, a Git Sync push) is refused instead of lost. A disabled record stays a draft for the engine until it is enabled (`record enable`).
 
 ## Lifecycle
 
 ```bash
 limacharlie mitigation exposure-summary --filter covered
 limacharlie mitigation catalog-status
+limacharlie mitigation catalog-install --id <id>
+limacharlie mitigation record activate --key <id>
 limacharlie mitigation audit --id <id> --sid <sid>
 limacharlie mitigation propose --id <id> --sid <sid> --enforcement monitor --dry-run
 limacharlie mitigation propose --id <id> --sid <sid> --enforcement monitor
@@ -69,5 +90,14 @@ Every command needs `ext.request` and `ext.conf.get`. The extension reads its ow
 | `test-monitor` | `mitigation.get`, `sensor.task` |
 | `remove`, `request-precheck`, `request-draft` | `mitigation.set` |
 | `tick` | `mitigation.set`, `mitigation.get`, `sensor.get` |
+
+The `record` commands and `catalog-install` write the `mitigation` hive directly and need only its permissions (not `ext.request`):
+
+| Command | Needs |
+|---|---|
+| `record list`, `record get` | `mitigation.get` |
+| `record set`, `delete`, `enable`, `disable`, `tag`, `deactivate` | `mitigation.set` and `sensor.task`; `mitigation.draft` is enough for a draft record |
+| `record activate` | `mitigation.activate` (a draft made active, nothing else changed), or `mitigation.set` and `sensor.task` |
+| `catalog-install` | `ext.request`, `ext.conf.get` and `mitigation.get` (to read the catalog), plus `mitigation.draft` for a new draft, or `mitigation.set` and `sensor.task` to replace an active record |
 
 A person, a user API key and an org API key are treated alike: permissions alone decide what a caller may do.
