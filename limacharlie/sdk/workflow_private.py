@@ -426,6 +426,9 @@ def tls_context(ca_file: str) -> ssl.SSLContext:
             raise PrivateRunnerError("CA file exceeds 4 MiB")
         # Ignore labels and comments outside PEM blocks, including UTF-8 issuer names.
         blocks = re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.DOTALL)
+        # Never silently discard an unsupported or malformed block from a mixed bundle.
+        if not blocks or len(blocks) != pem.count(b"-----BEGIN ") or len(blocks) != pem.count(b"-----END "):
+            raise ValueError("expected standard PEM certificate blocks")
         context.load_verify_locations(cadata=b"\n".join(blocks).decode("ascii"))
     except (OSError, ssl.SSLError, ValueError) as exc:
         raise PrivateRunnerError(f"cannot load the CA file {ca_file}") from exc
@@ -750,7 +753,7 @@ class PrivateRunner:
 
         Raises:
             PrivateRunnerError: If the key no longer passes the identity check.
-            LimaCharlieError: If listing runs fails (the cycle stops).
+            LimaCharlieError: If listing runs fails for a single configured workflow.
         """
         responder = self._identity()
         counts = {"signalled": 0, "skipped": 0, "failed": 0}
