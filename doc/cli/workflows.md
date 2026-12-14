@@ -1,9 +1,11 @@
 # Workflows (experimental)
 
-`limacharlie workflow` authors, publishes and runs Workflows: declarative
-automations that start from an API call or a D&R rule. Workflows are enabled per
-region; where they are off, these commands report that the feature is not
-enabled.
+Use `limacharlie workflow` to author, publish and run automations. Start them
+manually, from a D&R rule, by signed webhook, on a schedule or as a child
+of another workflow. The service is experimental and available to selected
+organizations. Local commands such as `workflow digest` work without access.
+This guide covers CLI 5.19.0. Run `limacharlie workflow catalog` to see
+which features your organization has.
 
 Workflows commands accept up to 64 levels of nested JSON objects and arrays,
 including webhook bodies, test cases and private service responses.
@@ -14,9 +16,9 @@ A workflow is two Hive records under the same name, a slug matching
 | Record | Hive | Holds | Permissions |
 |---|---|---|---|
 | Source | `workflow` | `{"source": "<definition as JSON text>", "revisions": [...]}`, stored byte for byte | `workflow.get`, `workflow.set`, `workflow.del` |
-| Policy | `workflow_policy` | `sha256` of the exact source it approves, and `allow_manual`, `dr_rules`, `identity`, `http_hosts`, `extensions`, `connections`, `webhook_secret`, `allow_schedule`, `allow_subflow` | `workflow_policy.get`, `workflow_policy.set`, `workflow_policy.del` |
+| Policy | `workflow_policy` | `sha256` of the exact source it approves, trigger and action grants, identity, connections, and [governance, inspection and sharing settings](#governance-inspection-and-sharing-in-the-policy) | `workflow_policy.get`, `workflow_policy.set`, `workflow_policy.del` |
 
-Everything a policy leaves out is denied. The two records have separate
+The policy must grant each trigger and action the workflow needs. The two records have separate
 permissions on purpose: writing a source never changes what it may reach or
 which key it runs with, and a changed source does not run until a policy writer
 pins its new digest. The CLI never writes a policy as a side effect.
@@ -157,6 +159,28 @@ starts runs only while the policy names a `--webhook-secret`; the schedule only
 with `--allow-schedule`. `--allow-subflow` lets another workflow start this one
 as a `subflow` step.
 
+### Start from a detection and response rule
+
+For a workflow named `inventory` that expects a string `sid` and a numeric
+`pid`, add this response to an endpoint rule that matches events with a
+numeric `PROCESS_ID`. A template renders a string. A `$path` preserves the
+field's JSON type.
+
+```yaml
+respond:
+  - action: start workflow
+    workflow: inventory
+    inputs:
+      sid: "{{ .routing.sid }}"
+      pid: {$path: event/PROCESS_ID}
+```
+
+For a rule named `register-device` in `dr-general`, include
+`--dr-rule general.register-device` when setting the policy, as above.
+Keep the other grants when replacing a policy. The rule and the workflow
+are separate records. A missing path or a resource ACL on the event
+prevents delivery.
+
 ### Signed webhooks
 
 A webhook carries no LimaCharlie credential: `POST
@@ -255,6 +279,11 @@ are single use; read the run (`run get`) to see whether an uncertain decision
 was recorded. A run cancelled while a write is in flight ends `unknown`, since
 the remote request cannot be recalled.
 
+`run list --step review` finds every run that visited `review`, including
+runs that finished. Use `--step invoke.report` for the `report` step of
+a child started by `invoke`. Combine with `--state` to filter by current
+run state. Use `run get` to see the current step.
+
 `run list --state approval` lists runs waiting for an approval. While an
 approval step needs more than one approver (`required_approvals`, 1 to 5,
 distinct people), `run get` shows `approvals_required` and
@@ -325,6 +354,10 @@ For older runs, supply the exact approved source with `--file`. A different
 digest is refused. A simulation whose state is `invalid` exits with code 4.
 
 ## Studio
+
+The console includes a built-in template gallery and bulk recovery. The
+CLI manages team templates through `workflow library` and recovers one
+run at a time with `workflow run recover`.
 
 ### Impact
 

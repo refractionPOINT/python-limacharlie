@@ -137,8 +137,8 @@ MAX_SHORT_STRING_BYTES = 128
 
 #: Decisions on a pending approval.
 DECISIONS = ("approve", "deny")
-#: Run states after which a run no longer changes.
-TERMINAL_RUN_STATES = ("completed", "denied", "cancelled", "failed", "expired", "unknown")
+#: States that end automatic processing. Explicit recovery can resume some failed runs.
+TERMINAL_RUN_STATES = ("completed", "blocked", "denied", "cancelled", "failed", "expired", "unknown")
 #: Outcomes of a simulation.
 SIMULATION_STATES = ("completed", "blocked", "denied", "invalid")
 
@@ -146,6 +146,8 @@ SIMULATION_STATES = ("completed", "blocked", "denied", "invalid")
 #: :meth:`Workflows.capabilities` before relying on one: a service that
 #: predates a feature does not list it.
 CAPABILITIES = (
+    "expressions", "revisions", "triggers", "foreach", "subflow", "on_error", "http_options", "connectors",
+    "replay", "settled", "history",
     "impact", "operations", "reviews", "recovery", "signals", "tables", "approval_quorum", "connection_check",
     "contextual_launch", "inspection", "preview_read", "records", "governance", "monitoring",
     "shared_connections", "team_library", "private_actions", "requests", "ai_answers", "run_budgets",
@@ -1808,7 +1810,7 @@ class Workflows:
             state: Only runs in this state (``approval`` lists pending approvals).
             cursor: The ``cursor`` of the previous page.
             workflow: Only runs of this workflow.
-            step: Only runs whose current step is this step id.
+            step: Only runs that visited this step, including finished runs.
 
         Returns:
             dict: ``runs`` (each ``run_id``, ``state``, ``workflow``,
@@ -1836,7 +1838,7 @@ class Workflows:
         Args:
             state: Only runs in this state.
             workflow: Only runs of this workflow.
-            step: Only runs whose current step is this step id.
+            step: Only runs that visited this step, including finished runs.
 
         Yields:
             dict: One run row per iteration.

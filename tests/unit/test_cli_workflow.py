@@ -384,7 +384,26 @@ class TestPolicyFields:
         sdk.set_policy.assert_not_called()
 
 
+@pytest.mark.parametrize("group,noun", [
+    ("connection", "shared connection"), ("library", "library"), ("table", "table"),
+])
+def test_record_command_help(group, noun):
+    result = run(["workflow", group, "--help"])
+    assert result.exit_code == 0
+    for action in ("List", "Read a", "Delete a"):
+        assert f"{action} {noun} record" in result.output
+
+
 class TestReplayAndSearch:
+    def test_visited_child_on_finished_run(self, sdk):
+        sdk.list_runs.return_value = {"runs": [], "cursor": ""}
+        args = ["workflow", "run", "list"]
+        for flag in ("--help", "--ai-help"):
+            assert "visited" in run(args + [flag]).output
+        result = run(args + ["--state", "completed", "--step", "invoke.report"])
+        assert result.exit_code == 0, result.stderr
+        sdk.list_runs.assert_called_once_with(state="completed", cursor=None, workflow=None, step="invoke.report")
+
     def test_list_filters(self, sdk):
         sdk.list_runs.return_value = {"runs": [], "cursor": ""}
         result = run(["workflow", "run", "list", "--workflow", "inventory", "--step", "review"])

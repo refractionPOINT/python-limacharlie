@@ -465,8 +465,13 @@ class TestReconcileAndMonitors:
             wf.list_monitors()
 
 
+def test_blocked_run_stops_polling():
+    assert "blocked" in wf_mod.TERMINAL_RUN_STATES
+
+
 def test_capabilities_include_the_new_features():
-    for cap in ("contextual_launch", "inspection", "preview_read", "records", "governance", "monitoring",
+    for cap in ("expressions", "revisions", "triggers", "foreach", "subflow", "on_error", "http_options",
+                "connectors", "replay", "settled", "history", "contextual_launch", "inspection", "preview_read", "records", "governance", "monitoring",
                 "shared_connections", "team_library", "private_actions"):
         assert cap in wf_mod.CAPABILITIES
 

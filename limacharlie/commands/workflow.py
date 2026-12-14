@@ -53,8 +53,8 @@ _STRUCTURED = ("json", "yaml", "toon", "jsonl")
 # ---------------------------------------------------------------------------
 
 _EXPLAIN_GROUP = """\
-Author, publish and run Workflows (experimental; enabled per region, so these
-commands answer "not enabled" elsewhere).
+Author, publish and run Workflows (experimental, available to selected
+organizations). Local commands such as digest work without service access.
 
 A workflow is two records under the same slug (^[a-z][a-z0-9_-]{0,63}$):
 
@@ -64,7 +64,8 @@ A workflow is two records under the same slug (^[a-z][a-z0-9_-]{0,63}$):
   - the policy, hive `workflow_policy`: the SHA-256 of the exact source it
     approves and what the workflow may do (allow_manual, dr_rules, identity,
     http_hosts, extensions, connections, webhook_secret, allow_schedule,
-    allow_subflow). Everything absent is denied.
+    allow_subflow), plus optional governance, inspection, sharing, AI and
+    private action settings. Use workflow policy set --help for all options.
 
 The two have separate permissions on purpose. Saving a source never touches the
 policy, and a changed source does not run until a policy writer pins its new
@@ -279,7 +280,8 @@ set` raises one.
 
 _EXPLAIN_RUN_LIST = """\
 List runs, newest first (50 per page). --state approval lists the runs waiting
-for an approval; --workflow and --step narrow to one workflow or current step.
+for an approval. --workflow filters by name. --step finds runs that visited
+a step, including finished runs. For a child step use parent.child.
 --all follows every page. Needs workflow.run.get.
 """
 
@@ -809,7 +811,7 @@ def run_start(ctx, name, idempotency_key, inputs_json, inputs_file, input_pairs)
 @run_group.command("list")
 @click.option("--state", default=None, help="Only runs in this state (approval lists pending approvals).")
 @click.option("--workflow", default=None, help="Only runs of this workflow.")
-@click.option("--step", default=None, help="Only runs whose current step is this step id.")
+@click.option("--step", default=None, help="Only runs that visited this step, including finished runs.")
 @click.option("--cursor", default=None, help="The cursor of the previous page.")
 @click.option("--all", "fetch_all", is_flag=True, default=False, help="Follow every page and print all runs.")
 @pass_context
@@ -1210,7 +1212,7 @@ review_group.command("changes")(_review_decision_command("changes"))
 
 @group.group("connection")
 def connection_group() -> None:
-    """Check a connection a workflow's approved policy grants."""
+    """Manage shared connections and check a workflow's approved connection."""
 
 
 @connection_group.command("check")
@@ -1533,22 +1535,20 @@ def records_delete(ctx, table, key, etag, confirm) -> None:
 
 
 def _record_commands(grp: click.Group, noun: str, lister: str, getter: str, deleter: str) -> None:
-    @grp.command("list")
+    @grp.command("list", help=f"List {noun} records.")
     @pass_context
     @_errors
     def list_cmd(ctx) -> None:
         command_output(ctx, getattr(_get_workflows(ctx), lister)())
-    list_cmd.__doc__ = f"List {noun} records."
 
-    @grp.command("get")
+    @grp.command("get", help=f"Read a {noun} record.")
     @click.argument("name")
     @pass_context
     @_errors
     def get_cmd(ctx, name) -> None:
         command_output(ctx, getattr(_get_workflows(ctx), getter)(name))
-    get_cmd.__doc__ = f"Read a {noun} record."
 
-    @grp.command("delete")
+    @grp.command("delete", help=f"Delete a {noun} record.")
     @click.argument("name")
     @click.option("--confirm", is_flag=True, default=False, help="Confirm the deletion (required).")
     @pass_context
@@ -1557,7 +1557,6 @@ def _record_commands(grp: click.Group, noun: str, lister: str, getter: str, dele
         if not confirm:
             raise ValidationError(f"deleting a {noun} record needs --confirm")
         command_output(ctx, getattr(_get_workflows(ctx), deleter)(name))
-    delete_cmd.__doc__ = f"Delete a {noun} record."
 
 
 _record_commands(connection_group, "shared connection", "list_connections", "get_connection", "delete_connection")
