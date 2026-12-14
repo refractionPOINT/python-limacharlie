@@ -5,6 +5,9 @@ automations that start from an API call or a D&R rule. Workflows are enabled per
 region; where they are off, these commands report that the feature is not
 enabled.
 
+Workflows commands accept up to 64 levels of nested JSON objects and arrays,
+including webhook bodies, test cases and private service responses.
+
 A workflow is two Hive records under the same name, a slug matching
 `^[a-z][a-z0-9_-]{0,63}$`:
 
@@ -506,6 +509,8 @@ limacharlie workflow private run --config /etc/lc-private/runner.json     # or -
   every cycle. Its key id (`kid` in its token) is the signal step's
   `responder`. Its token is never written to the shared token cache.
 - **Files.** Use regular files for the configuration, CA bundle and credentials.
+  Supply only standard PEM `BEGIN CERTIFICATE` blocks in the CA bundle.
+  The runner rejects mixed bundles with other PEM block types.
   Symbolic links are refused. The API key and `credential_file` must be readable by the runner's
   user only; the config and `ca_file` must not be writable by others. No secret
   goes in the config, an argument or the environment.

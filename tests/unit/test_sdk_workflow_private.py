@@ -658,3 +658,40 @@ def test_listing_error_resets_cursor(runner_parts):
         runner.run_once()
     runner.run_once()
     assert wf.list_runs.call_args.kwargs["cursor"] is None
+
+
+def test_listing_error_allows_next_workflow(runner_parts):
+    runner, wf, _, _ = runner_parts
+    actions = runner._config["actions"]
+    actions.append({**actions[0], "workflow": "audit"})
+    runner._cursors["audit"] = "old"
+    wf.list_runs.side_effect = [WorkflowsError("expired", status_code=400), wf.list_runs.return_value]
+    assert runner.run_once() == {"failed": 1, "signalled": 1, "skipped": 0}
+    assert [call.kwargs["workflow"] for call in wf.list_runs.call_args_list] == ["audit", "enrich"]
+    assert "audit" not in runner._cursors
+    wf.signal_run.assert_called_once()
+
+
+@pytest.mark.parametrize("label", [b"TRUSTED CERTIFICATE", b"X509 CERTIFICATE"])
+def test_reject_mixed_ca_bundle(tmp_path, pki, label):
+    ca = tmp_path / "mixed.pem"
+    with open(pki["ca.pem"], "rb") as f:
+        cert = f.read()
+    ca.write_bytes(cert + cert.replace(b"CERTIFICATE", label))
+    with pytest.raises(wp.PrivateRunnerError, match="cannot load the CA file"):
+        wp.tls_context(str(ca))
+
+
+def test_webhook_and_private_response_depth_bound():
+    from limacharlie.sdk.workflows import _check_webhook_body
+
+    def body(depth):
+        return b'{"a":' * depth + b'0' + b'}' * depth
+
+    _check_webhook_body(body(64))
+    assert _fetch(FakeConnection(FakeResponse(body=body(64))), endpoint={**ENDPOINT, "max_response_bytes": 1024}) == json.loads(body(64))
+    with pytest.raises(ValidationError):
+        _check_webhook_body(body(65))
+    with pytest.raises(wp.PrivateRequestError) as exc:
+        _fetch(FakeConnection(FakeResponse(body=body(65))), endpoint={**ENDPOINT, "max_response_bytes": 1024})
+    assert exc.value.code == "bad_json"
