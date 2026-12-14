@@ -104,7 +104,7 @@ limacharlie completion fish                    # Shell completion for fish
 # List all commands grouped by use-case
 limacharlie help discover
 limacharlie help discover --profile detection_engineering
-limacharlie help discover --profile incident_response
+limacharlie help discover --profile threat_response
 
 # Concept guides
 limacharlie help d&r-rules
