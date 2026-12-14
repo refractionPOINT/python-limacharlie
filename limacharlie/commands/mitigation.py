@@ -10,6 +10,9 @@ known-exploited CVE that cannot be patched yet):
 * ``test-monitor`` / ``promote`` -- monitor mode, then enforce.
 * ``remove`` -- take a mitigation off hosts.
 * ``authoring-kit`` / ``validate`` -- write records.
+* ``record`` -- the org's records (the ``mitigation`` hive): list, get, set,
+  delete, enable, disable, tag, activate, deactivate.
+* ``catalog-install`` -- install or update a catalog record, as the console does.
 * ``request-precheck`` / ``request-draft`` / ``tick``.
 
 Every action is impersonated (it runs with the caller's own permissions). The
@@ -27,6 +30,7 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..discovery import register_explain
+from ..errors import ApiError, ValidationError
 from ..sdk.mitigation import (
     ENFORCEMENTS,
     EXPOSURE_FILTERS,
@@ -39,6 +43,7 @@ from ..sdk.mitigation import (
     Mitigation,
 )
 from ..sdk.organization import Organization
+from ._hive_shortcut import make_hive_group
 from ._input_helpers import load_file, load_stdin
 from .. import output as output_state
 from ..output import detect_output_format, format_output
@@ -126,8 +131,8 @@ reads the host back to confirm it, and removes it when the host is patched, the
 mitigation expires, or someone removes it. Guide:
 https://docs.limacharlie.io/5-integrations/extensions/limacharlie/mitigations/
 
-Records live in the 'mitigation' hive (use 'limacharlie hive ... --hive-name
-mitigation', or install them from 'mitigation catalog'). The extension's
+Records live in the 'mitigation' hive ('mitigation record ...', or install
+them from the catalog with 'mitigation catalog-install'). The extension's
 settings (mode, scope, rollout, monitor, auto_propose, ai) are the
 'ext-mitigation' record of the 'extension_config' hive
 ('limacharlie extension config-get/config-set --name ext-mitigation').
@@ -136,6 +141,9 @@ settings (mode, scope, rollout, monitor, auto_propose, ai) are the
   pipeline          The board: proposed, monitoring, canary, rolling out, enforced, held.
   proposals         Every proposal, filtered and paged (hash and digest included).
   catalog           Records LimaCharlie ships (catalog-status: against the org's).
+  catalog-install   Install or update a catalog record in the org (as a draft).
+  record            The org's records: list, get, set, delete, enable, disable,
+                    tag, activate, deactivate.
   exposure          Hosts exposed to a CVE or a mitigation's CVEs.
   exposure-summary  Known-exploited CVEs, what covers them, hosts not covered.
   audit             Ask hosts what applying would change (changes nothing).
@@ -158,6 +166,8 @@ Lifecycle:
   limacharlie extension subscribe --name ext-mitigation
   limacharlie mitigation exposure-summary --filter covered
   limacharlie mitigation catalog-status
+  limacharlie mitigation catalog-install --id <id>
+  limacharlie mitigation record activate --key <id>
   limacharlie mitigation audit --id <id> --sid <sid>
   limacharlie mitigation propose --id <id> --sid <sid> --enforcement monitor --dry-run
   limacharlie mitigation propose --id <id> --sid <sid> --enforcement monitor
@@ -205,8 +215,9 @@ Needs mitigation.get.
 
 register_explain("mitigation.catalog", """\
 The mitigation records LimaCharlie ships, with their hashes. Install one as a
-draft with your own permissions (hive set on the 'mitigation' hive, tagged
-lc:catalog-sha256:<first 32 hex of its hash>), review it, then activate it.
+draft with your own permissions ('mitigation catalog-install --id <id>', which
+tags it lc:catalog-sha256:<first 32 hex of its hash>), review it, then
+activate it ('mitigation record activate --key <id>').
 
 Needs mitigation.get.
 """)
@@ -432,6 +443,40 @@ def catalog_status(ctx) -> None:
     _out(ctx, "", _get_mit(ctx).catalog_status())
 
 
+@group.command("catalog-install")
+@click.option("--id", "record_ids", multiple=True, required=True,
+              help="A catalog record id (repeatable).")
+@click.option("--replace-edited", is_flag=True, default=False,
+              help="Also replace records the org edited since they were installed (discards those edits).")
+@pass_context
+def catalog_install(ctx, record_ids, replace_edited) -> None:
+    """Install or update catalog records in the org's 'mitigation' hive.
+
+    \b
+    Examples:
+      limacharlie mitigation catalog-install --id <id>
+      limacharlie mitigation catalog-install --id <id> --replace-edited
+    """
+    mit = _get_mit(ctx)
+    # Read once for every id; each update still re-checks its own state after reading the record.
+    catalog = mit.catalog()
+    states = mit.catalog_status()
+    results: list[dict] = []
+    failed = False
+    for rid in record_ids:
+        # One id refused never hides what the ids before it already wrote.
+        try:
+            results.append(mit.install_catalog_record(
+                rid, replace_edited=replace_edited, catalog=catalog, catalog_states=states,
+            ))
+        except (ValidationError, ApiError) as exc:
+            failed = True
+            results.append({"id": rid, "outcome": "refused", "error": str(exc)})
+    _out(ctx, "", results)
+    if failed:
+        ctx.exit(1)
+
+
 @group.command("exposure")
 @click.option("--cve", default=None, help="A CVE id.")
 @click.option("--id", "mitigation_id", default=None, help="A mitigation id (its CVEs).")
@@ -652,3 +697,134 @@ def request_draft(ctx, cve) -> None:
 def tick(ctx) -> None:
     """Run the org's periodic engine passes now."""
     _out(ctx, None, _get_mit(ctx).tick())
+
+
+# ---------------------------------------------------------------------------
+# record (the 'mitigation' hive)
+# ---------------------------------------------------------------------------
+
+record_group = make_hive_group(
+    "record", "mitigation", "mitigation record", "mitigation records",
+    explain_prefix="mitigation.record",
+)
+group.add_command(record_group)
+
+
+def _record_status_command(name: str, status: str, summary: str):
+    @record_group.command(name)
+    @click.option("--key", required=True, help="The mitigation id (the record key).")
+    @pass_context
+    def cmd(ctx, key) -> None:
+        result = _get_mit(ctx).set_record_status(key, status)
+        _out(ctx, None, result)
+        if result.get("outcome") == "disabled":
+            # Asked to activate, nothing was written.
+            ctx.exit(1)
+
+    cmd.__doc__ = summary
+    cmd.help = summary
+    return cmd
+
+
+_record_status_command(
+    "activate", "active",
+    "Make a draft record active (the engine may then propose it). Only the status changes.",
+)
+_record_status_command(
+    "deactivate", "draft",
+    "Put an active record back to draft (the engine removes it from every host).",
+)
+
+register_explain("mitigation.catalog-install", """\
+Install or update catalog records in the org's 'mitigation' hive with your own
+credential, the way the console does. Each --id is handled by its catalog state
+('mitigation catalog-status'):
+
+  new               Created as a draft, create-only, tagged with the catalog
+                    tag. A record that appeared meanwhile is left alone (exists).
+  update_available  Replaced by the catalog version, conditional on the record
+                    as read, keeping its status (an active record stays active:
+                    the new version moves no host until it is proposed and
+                    approved) and its metadata, with the catalog tag updated.
+  edited            The org changed the record. Refused unless --replace-edited,
+                    which replaces it like an update (the edits are lost).
+  current           Nothing to do.
+
+A record whose catalog state changed between the read and the write is not
+written (changed). Prints one result per id: id, state, outcome (installed,
+updated, current, exists or changed). An id that is refused (edited without
+--replace-edited, not in the catalog, or a write the hive refused) gets
+outcome refused and its error; the other ids are still handled, and the
+command exits 1.
+
+Needs mitigation.get, and mitigation.draft (a draft record) or mitigation.set
+and sensor.task (replacing an active record).
+
+Examples:
+  limacharlie mitigation catalog-install --id <id>
+  limacharlie mitigation catalog-install --id <id> --replace-edited
+""")
+
+register_explain("mitigation.record", """\
+The org's mitigation records: the 'mitigation' hive, one record per mitigation,
+the record key being the mitigation id. The record language (action types per
+platform, their arguments and limits) is in 'mitigation authoring-kit'; check a
+record without writing it with 'mitigation validate'. A record is a draft or
+active (data.status): only an active record is proposed and applied.
+
+  list, get, set, delete, enable, disable, tag   The usual hive commands.
+  activate / deactivate                          Change only the status.
+
+Permissions: reading needs mitigation.get. Writing, deleting and changing
+metadata need mitigation.set and sensor.task; mitigation.draft is enough for a
+draft record, and mitigation.activate to make a draft active with nothing else
+changed. Deleting or deactivating an active record makes the engine remove it
+from every host.
+
+Examples:
+  limacharlie mitigation record list
+  limacharlie mitigation record get --key <id>
+  limacharlie mitigation record set --key <id> --input-file record.yaml
+  limacharlie mitigation record activate --key <id>
+""")
+
+register_explain("mitigation.record.set", """\
+Create or update a mitigation record (hive 'mitigation'). The record key (--key)
+is the mitigation id. The data is the record in the mitigation language: see
+'mitigation authoring-kit' for its fields and 'mitigation validate' to check a
+record first. Write new records with status: draft; 'mitigation record
+activate' makes one active.
+
+The hive validates the record and refuses an invalid one with the reason.
+A new record sent with no metadata is enabled. Passing --tag or --comment without --enabled keeps an existing record's enabled
+state; a record that does not exist yet is created DISABLED (with a warning),
+so pass --enabled with them when creating.
+
+Provide data via --input-file (YAML/JSON) or pipe through stdin.
+
+Example:
+  limacharlie mitigation record set --key <id> --input-file record.yaml
+""")
+
+register_explain("mitigation.record.activate", """\
+Make a draft mitigation record active: the record is read and written back
+with only data.status changed, conditional on the etag read, so a change made
+meanwhile is refused instead of lost. An active record is proposed under the
+org's mode (auto-propose, or 'mitigation propose'); nothing reaches a host
+before a proposal is approved. A disabled record is not activated (as in the
+console): nothing is written, the outcome is disabled and the command exits
+1; enable it first ('mitigation record enable'). Needs mitigation.activate,
+or mitigation.set and sensor.task.
+
+Example:
+  limacharlie mitigation record activate --key <id>
+""")
+
+register_explain("mitigation.record.deactivate", """\
+Put an active mitigation record back to draft, changing only data.status
+(conditional on the etag read). The engine then removes the mitigation from
+every host. Needs mitigation.set and sensor.task.
+
+Example:
+  limacharlie mitigation record deactivate --key <id>
+""")

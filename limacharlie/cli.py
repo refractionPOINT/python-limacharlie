@@ -154,6 +154,7 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "note": ("note", "group"),
     "mailsec": ("mailsec", "group"),
     "mitigation": ("mitigation", "group"),
+    "network-control": ("network_control", "group"),
     "org": ("org", "group"),
     "output": ("output_cmd", "group"),
     "payload": ("payload", "group"),

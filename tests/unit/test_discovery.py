@@ -284,6 +284,38 @@ class TestMitigationCoverage:
         )
 
 
+class TestAppAndNetworkControlCoverage:
+    """Pin ``app-control`` and ``network-control`` coverage: both live in the ``app_control`` profile."""
+
+    @staticmethod
+    def _paths() -> set[str]:
+        from limacharlie.commands.app_control import group as app_control_group
+        from limacharlie.commands.network_control import group as network_control_group
+
+        return set(_leaf_paths(app_control_group, ["app-control"])) | set(
+            _leaf_paths(network_control_group, ["network-control"])
+        )
+
+    def test_every_command_is_in_the_app_control_profile(self):
+        missing = self._paths() - set(PROFILES["app_control"]["commands"])
+        assert not missing, f"commands missing from the 'app_control' profile: {sorted(missing)}"
+
+    def test_no_stale_or_misplaced_entries(self):
+        listed = {
+            (name, cmd)
+            for name, profile in PROFILES.items()
+            for cmd in profile["commands"]
+            if cmd.split()[0] in ("app-control", "network-control")
+        }
+        assert {cmd for _name, cmd in listed} <= self._paths()
+        # One profile, matching the MCP server's app_control tool profile.
+        assert {name for name, _cmd in listed} == {"app_control"}
+
+    def test_product_profiles_use_the_shared_names(self):
+        for name in ("deception", "mitigation", "app_control"):
+            assert name in PROFILES
+
+
 class TestCloudSecCoverage:
     """Pin ``cloudsec`` command coverage in PROFILES.
 

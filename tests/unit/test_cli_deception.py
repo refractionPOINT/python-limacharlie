@@ -529,3 +529,148 @@ def test_every_command_has_ai_help():
 
     missing = [".".join(p) for p in _leaves(group, ["deception"]) if get_explain(".".join(p)) is None]
     assert not missing, f"commands without an --ai-help text: {missing}"
+
+
+# ---------------------------------------------------------------------------
+# fleet (the cross-tenant board, GET /deception/fleet/summary)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def fleet_client():
+    """The client the fleet board is read with: org-key credentials by default."""
+    with patch("limacharlie.commands.deception.Client"), \
+         patch("limacharlie.commands.deception.Organization") as org_cls:
+        client = MagicMock()
+        client._uid = None
+        client._oauth_creds = None
+        client.request.return_value = {
+            "orgs": [], "next_cursor": "", "sorted": True, "issue_filter_supported": True,
+        }
+        org_cls.return_value.client = client
+        yield client
+
+
+class TestFleet:
+    def test_flags_map_to_the_board_query(self, fleet_client):
+        result = run([
+            "deception", "fleet", "--group", "g1", "--sort", "status", "--dir", "asc",
+            "--status", "broken", "--status", "needs_attention", "--only", "partial", "--only", "hits7d",
+            "--site", "usa", "--site", "europe", "--include-no-deception", "--query", "acme",
+            "--issue", "hosts_not_protected", "--cursor", "s1.abc", "--limit", "500",
+        ])
+        assert result.exit_code == 0, result.output
+        args, kwargs = fleet_client.request.call_args
+        # Not organization-scoped: the gateway resolves the org set itself.
+        assert args == ("GET", "deception/fleet/summary")
+        assert kwargs["query_params"] == [
+            ("group", "g1"), ("sort", "status"), ("dir", "asc"),
+            ("status", "broken,needs_attention"), ("only", "partial,hits7d"),
+            ("site", "usa,europe"), ("nodec", "1"), ("q", "acme"),
+            ("issue", "hosts_not_protected"), ("cursor", "s1.abc"), ("limit", "500"),
+        ]
+        # An org key uses the client's own token.
+        fleet_client.mint_jwt.assert_not_called()
+        assert "is_no_auth" not in kwargs
+
+    def test_no_flags_sends_no_query(self, fleet_client):
+        result = run(["deception", "fleet"])
+        assert result.exit_code == 0, result.output
+        assert fleet_client.request.call_args.kwargs["query_params"] is None
+
+    @pytest.mark.parametrize("args, expected", [
+        (["--status", "broken"], [("sort", "hits24h"), ("status", "broken")]),
+        (["--group", "g1", "--issue", "hosts_not_protected"],
+         [("group", "g1"), ("sort", "hits24h"), ("issue", "hosts_not_protected")]),
+        (["--include-no-deception"], [("sort", "hits24h"), ("nodec", "1")]),
+    ])
+    def test_a_filter_without_sort_still_asks_for_board_mode(self, fleet_client, args, expected):
+        # The API applies filters (and accepts --issue) only with a sort.
+        result = run(["deception", "fleet"] + args)
+        assert result.exit_code == 0, result.output
+        assert fleet_client.request.call_args.kwargs["query_params"] == expected
+
+    def test_a_board_the_api_could_not_sort_fails_instead_of_printing_it(self, fleet_client):
+        # A datacenter whose extension predates board mode: the gateway answers
+        # an empty, unsorted page, which must not read as "no org matches".
+        fleet_client.request.return_value = {
+            "sorted": False, "sort_unsupported_sites": ["europe"], "orgs": [], "next_cursor": "",
+        }
+        result = run(["deception", "fleet", "--status", "broken"])
+        assert result.exit_code != 0
+        assert "europe" in str(result.exception) + result.output
+
+    def test_an_issue_filter_not_confirmed_fails(self, fleet_client):
+        fleet_client.request.return_value = {"sorted": True, "orgs": [{"oid": "o1"}], "next_cursor": ""}
+        result = run(["deception", "fleet", "--issue", "hosts_not_protected"])
+        assert result.exit_code != 0
+        assert "o1" not in result.output
+
+    def test_the_plain_list_is_not_checked_for_board_fields(self, fleet_client):
+        fleet_client.request.return_value = {"orgs": [{"oid": "o1"}], "next_cursor": ""}
+        result = run(["deception", "fleet"])
+        assert result.exit_code == 0, result.output
+        assert "o1" in result.output
+
+    @pytest.mark.parametrize("args", [
+        ["--sort", "bogus"], ["--status", "fine"], ["--only", "everything"], ["--issue", "nope"],
+        ["--limit", "501"], ["--dir", "up"],
+    ])
+    def test_values_the_api_refuses_are_refused_before_sending(self, fleet_client, args):
+        result = run(["deception", "fleet"] + args)
+        assert result.exit_code != 0
+        fleet_client.request.assert_not_called()
+
+    def test_explain(self):
+        assert "ext.request" in get_explain("deception.fleet")
+
+
+class TestFleetSdk:
+    @staticmethod
+    def _dec(uid="user-1"):
+        from limacharlie.sdk.deception import Deception
+        org = MagicMock()
+        org.client._uid = uid
+        org.client._oauth_creds = None
+        org.client._jwt = "org-scoped-jwt"
+        return Deception(org), org.client
+
+    def test_user_credentials_use_a_thin_token_cached_across_pages(self):
+        dec, client = self._dec()
+        client.mint_jwt.return_value = "thin-user-jwt"
+        client.request.return_value = {"orgs": [], "next_cursor": "c2"}
+        dec.fleet_summary(group="g1")
+        dec.fleet_summary(group="g1", cursor="c2")
+        client.mint_jwt.assert_called_once_with(oid="-")
+        client.refresh_jwt.assert_not_called()
+        args, kwargs = client.request.call_args
+        assert args == ("GET", "deception/fleet/summary")
+        assert kwargs["is_no_auth"] is True
+        assert kwargs["extra_headers"] == {"Authorization": "Bearer thin-user-jwt"}
+        assert kwargs["query_params"] == [("group", "g1"), ("cursor", "c2")]
+        assert client._jwt == "org-scoped-jwt"
+
+    def test_a_401_mints_a_new_thin_token_once(self):
+        from limacharlie.errors import AuthenticationError
+        dec, client = self._dec()
+        client.mint_jwt.side_effect = ["stale", "fresh"]
+        client.request.side_effect = [AuthenticationError("401"), {"orgs": []}]
+        assert dec.fleet_summary() == {"orgs": []}
+        assert client.request.call_args.kwargs["extra_headers"] == {"Authorization": "Bearer fresh"}
+        client.refresh_jwt.assert_not_called()
+
+    def test_a_second_401_raises_and_drops_the_token(self):
+        from limacharlie.errors import AuthenticationError
+        dec, client = self._dec()
+        client.mint_jwt.return_value = "t"
+        client.request.side_effect = AuthenticationError("401")
+        with pytest.raises(AuthenticationError):
+            dec.fleet_summary()
+        assert dec._fleet_jwt is None
+        assert client.request.call_count == 2
+
+    def test_all_orgs_false_keeps_the_clients_token(self):
+        dec, client = self._dec()
+        client.request.return_value = {}
+        dec.fleet_summary(all_orgs=False, limit=10)
+        client.mint_jwt.assert_not_called()
+        assert client.request.call_args.kwargs == {"query_params": [("limit", "10")]}

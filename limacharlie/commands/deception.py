@@ -29,6 +29,10 @@ from ..discovery import register_explain
 from ..sdk.deception import (
     DOCUMENT_FORMATS,
     DROP_FORMS,
+    FLEET_ISSUES,
+    FLEET_ONLY,
+    FLEET_SORTS,
+    FLEET_STATUSES,
     LAYERS,
     PLATFORMS,
     Deception,
@@ -252,6 +256,7 @@ declared drops ('deception config'). The extension keeps no learned state.
   drops ...         create, list, get, update, rotate, delete, draft-document.
   restore-rules     Put shipped detection rules back as shipped.
   uninstall         Remove everything before unsubscribing (uninstall-status reads).
+  fleet             The cross-tenant board: one row per organization (MSSP).
 
 Permissions: ext.request for every request; ext.conf.get and ext.conf.set for
 the configuration record.
@@ -1050,3 +1055,79 @@ def drops_draft_document(ctx, format_, file_name, title, lines, link_text, autho
     """The content a document drop would be generated with (read-only)."""
     document = _document(document_file, file_name, title, lines, link_text, author)
     _out(ctx, None, _get_dec(ctx).draft_drop_document(format_, document))
+
+
+# ---------------------------------------------------------------------------
+# fleet (multi-org)
+# ---------------------------------------------------------------------------
+
+@group.command("fleet")
+@click.option("--group", "group_id", default=None,
+              help="An org-group id: only the group's member orgs (you must be a member or owner of the group).")
+@click.option("--sort", type=click.Choice(FLEET_SORTS), default=None,
+              help="Board mode: order the whole scope by this column (default hits24h when a filter is given).")
+@click.option("--dir", "direction", type=click.Choice(["asc", "desc"]), default=None,
+              help="Board mode: sort direction (default desc).")
+@click.option("--status", "statuses", multiple=True, type=click.Choice(FLEET_STATUSES),
+              help="Board mode: only orgs in this state (repeatable: any of them).")
+@click.option("--only", "only", multiple=True, type=click.Choice(FLEET_ONLY),
+              help="Board mode: show-only filter (repeatable: all of them).")
+@click.option("--site", "sites", multiple=True,
+              help="Board mode: only this datacenter alias (repeatable: any of them).")
+@click.option("--include-no-deception", is_flag=True, default=False,
+              help="Board mode: also list the orgs without Deception.")
+@click.option("--query", default=None, help="Board mode: part of the org's name, id or datacenter alias.")
+@click.option("--issue", type=click.Choice(FLEET_ISSUES), default=None,
+              help="Board mode: only the orgs having this issue.")
+@click.option("--cursor", default=None, help="The next_cursor of the previous page.")
+@click.option("--limit", type=click.IntRange(min=1, max=500), default=None,
+              help="Orgs per page (default 200, at most 500).")
+@pass_context
+def fleet(ctx, group_id, sort, direction, statuses, only, sites, include_no_deception, query, issue,
+          cursor, limit) -> None:
+    """The cross-tenant Deception board: one row per organization.
+
+    \b
+    Examples:
+      limacharlie deception fleet
+      limacharlie deception fleet --sort status --status broken --status needs_attention
+      limacharlie deception fleet --group <GROUP_ID> --issue hosts_not_protected
+    """
+    _out(ctx, "orgs", _get_dec(ctx).fleet_summary(
+        group=group_id, sort=sort, direction=direction, statuses=list(statuses), only=list(only),
+        sites=list(sites), include_no_deception=include_no_deception, query=query, issue=issue,
+        cursor=cursor, limit=limit,
+    ))
+
+
+register_explain("deception.fleet", """\
+The cross-tenant Deception board (the console's multi-org view): one summary
+row per organization you can access, with its state (protected, observing,
+rolling_out, needs_attention, broken, ...), why, hits, rollout and self-check,
+keyset-paged by organization.  The first page also carries the rollups over
+the whole scope (counts per state and per issue).
+
+Scope: every organization your credentials can access, or an org group's
+members with --group, keeping only those where you hold ext.request; any
+other is left out, never an error.  An org not subscribed to ext-deception is
+listed in not_subscribed; a datacenter that did not answer is in
+unavailable_sites (its orgs are never shown as healthy).  With user
+credentials the CLI mints a temporary token for the call so every one of your
+organizations is in scope; an organization API key sees its own organization.
+
+Board mode (any of --sort, --status, --only, --site, --include-no-deception,
+--query, --issue): the whole scope is ordered and filtered by the API, then
+paged in that order.  Without --sort it is sorted by hits24h (descending), as
+in the console.  --status values are any-of; --only filters must all match;
+--issue is one of the issue types the rollups list.  If a datacenter cannot
+sort or filter the board (an older extension), or does not confirm it applied
+--issue, the command fails: it never prints the unfiltered board as if it were
+the filtered one.
+
+Paging: pass next_cursor back as --cursor, with the same filters.
+
+Examples:
+  limacharlie deception fleet
+  limacharlie deception fleet --sort status --status broken --status needs_attention
+  limacharlie deception fleet --group <GROUP_ID> --issue hosts_not_protected
+""")

@@ -5,8 +5,10 @@ and cannot be patched yet, the sensor applies one small reversible mitigation,
 reads the host back to confirm it, and removes it when the host is patched,
 the mitigation expires, or a person removes it.
 
-The records themselves live in the ``mitigation`` hive (``hive`` commands).
-Everything else is served over the extension request channel: exposure, the
+The records themselves live in the ``mitigation`` hive (``mitigation record``
+commands, or :class:`limacharlie.sdk.hive.Hive`). :meth:`Mitigation.install_catalog_record`
+and :meth:`Mitigation.set_record_status` write that hive the way the console
+does (create-only, or conditional on the record's etag). Everything else is served over the extension request channel: exposure, the
 board, proposals and per-host status, audit, propose, approve or reject,
 monitor tests and promotion, and removal.
 
@@ -28,9 +30,27 @@ from typing import Any, TYPE_CHECKING
 if TYPE_CHECKING:
     from .organization import Organization
 
+from ..errors import ApiError, ValidationError
 from .extensions import Extensions
+from .hive import Hive, HiveRecord, is_record_not_found
 
 EXTENSION_NAME = "ext-mitigation"
+#: The hive holding the org's mitigation records (the record name is the mitigation id).
+RECORD_HIVE = "mitigation"
+#: Catalog records are installed with a tag naming their hash; an install
+#: replaces any earlier catalog tag.
+CATALOG_TAG_PREFIX = "lc:catalog-sha256:"
+RECORD_STATUSES = ("draft", "active")
+
+# Sent as the etag of a write that must create the record. The hive ignores the
+# etag when no record exists and refuses the write when one does (it matches no
+# stored etag), so a record created between the read and the write is never
+# overwritten.
+_CREATE_ONLY_ETAG = "create-only: the record must not exist"
+
+
+def _is_etag_mismatch(exc: Exception) -> bool:
+    return isinstance(exc, ApiError) and (exc.status_code == 409 or "ETAG_MISMATCH" in str(exc))
 
 ENFORCEMENTS = ("monitor", "enforce")
 PLATFORMS = ("linux", "windows", "macos")
@@ -208,6 +228,176 @@ class Mitigation:
             update_available, current, edited), hash and the installed hash.
         """
         return self._request("catalog_status")
+
+    def _catalog_state(self, record_id: str, rows: list[Any] | None = None) -> str | None:
+        for row in (self.catalog_status() if rows is None else rows) or []:
+            if isinstance(row, dict) and row.get("id") == record_id:
+                return row.get("state")
+        return None
+
+    def install_catalog_record(
+        self,
+        record_id: str,
+        *,
+        replace_edited: bool = False,
+        catalog: list[Any] | None = None,
+        catalog_states: list[Any] | None = None,
+    ) -> dict[str, Any]:
+        """Install or update one catalog record in the org's ``mitigation`` hive.
+
+        Written with the caller's own credential, exactly as the catalog gives
+        it plus its catalog tag. Nothing reaches a host until the record is
+        active and a proposal is approved.
+
+        * ``new``: created as a draft, create-only (a record that appeared
+          meanwhile is left alone: ``exists``).
+        * ``update_available``: replaced by the catalog version, conditional on
+          the etag read, keeping the record's status (an active record stays
+          active; the new version moves no host until it is proposed and
+          approved) and its metadata.
+        * ``edited``: the org changed the record; replaced like an update only
+          with ``replace_edited``.
+        * ``current``: nothing to do.
+
+        A record whose catalog state changed between the read and the write is
+        not written (``changed``).
+
+        Args:
+            record_id: The catalog record id (the record name in the hive).
+            replace_edited: Replace a record the org edited.
+            catalog: The :meth:`catalog` answer, when the caller already read
+                it (installing several records); read here otherwise.
+            catalog_states: The :meth:`catalog_status` answer the decision is
+                made on, likewise. An update still asks for the record's
+                state again after reading the record.
+
+        Returns:
+            dict: ``id``, ``state`` (the catalog state it was in) and
+                ``outcome``: installed, updated, current, exists or changed.
+
+        Raises:
+            ValidationError: If the catalog has no such record, or the record
+                was edited and ``replace_edited`` is not set.
+        """
+        entry = next(
+            (e for e in ((self.catalog() if catalog is None else catalog) or [])
+             if isinstance(e, dict) and e.get("id") == record_id),
+            None,
+        )
+        if entry is None:
+            raise ValidationError(f"the catalog has no record {record_id!r}: see 'mitigation catalog'")
+        state = self._catalog_state(record_id, catalog_states)
+        result: dict[str, Any] = {"id": record_id, "state": state}
+        if state == "current":
+            return {**result, "outcome": "current"}
+        if state == "edited" and not replace_edited:
+            raise ValidationError(
+                f"the org's record {record_id!r} was edited since it was installed: replacing it "
+                "discards those edits (pass replace_edited / --replace-edited to replace it)"
+            )
+        data = dict(entry.get("data") or {})
+        tag = entry.get("tag")
+        hive = Hive(self._org, RECORD_HIVE)
+        if state == "new":
+            # Always a draft, whatever the catalog entry says: activating is a separate step.
+            record = HiveRecord(
+                name=record_id, data={**data, "status": "draft"}, enabled=True, expiry=0,
+                tags=[tag] if tag else None, comment="", etag=_CREATE_ONLY_ETAG,
+            )
+            try:
+                hive.set(record)
+            except ApiError as exc:
+                if _is_etag_mismatch(exc):
+                    return {**result, "outcome": "exists"}
+                raise
+            return {**result, "outcome": "installed"}
+        if state not in ("update_available", "edited"):
+            raise ValidationError(f"catalog record {record_id!r} is in an unknown state {state!r}")
+        try:
+            current = hive.get(record_id)
+        except ApiError as exc:
+            if is_record_not_found(exc):
+                return {**result, "outcome": "changed"}
+            raise
+        # Asked again after the read: the write goes ahead only if the record is
+        # still in the state that was decided on, and only over that read.
+        if self._catalog_state(record_id) != state or not current.etag:
+            return {**result, "outcome": "changed"}
+        status = "active" if (current.data or {}).get("status") == "active" else "draft"
+        tags = [t for t in (current.tags or []) if not str(t).lower().startswith(CATALOG_TAG_PREFIX)]
+        if tag:
+            tags.append(tag)
+        record = HiveRecord(
+            name=record_id, data={**data, "status": status},
+            enabled=True if current.enabled is None else current.enabled,
+            expiry=current.expiry if current.expiry is not None else 0,
+            tags=tags, comment=current.comment if current.comment is not None else "",
+            ui_actions=current.ui_actions, etag=current.etag,
+        )
+        try:
+            hive.set(record)
+        except ApiError as exc:
+            if _is_etag_mismatch(exc):
+                return {**result, "outcome": "changed"}
+            raise
+        return {**result, "outcome": "updated"}
+
+    def set_record_status(self, record_id: str, status: str) -> dict[str, Any]:
+        """Activate a draft record, or put an active record back to draft.
+
+        Reads the record and writes it back with only ``status`` changed,
+        conditional on the etag read, so a change made meanwhile (a person, a
+        Git Sync push) is refused instead of lost. Putting a record back to
+        draft makes the engine remove it from every host. Activating needs
+        ``mitigation.activate`` (draft to active, nothing else changed) or
+        ``mitigation.set`` and ``sensor.task``.
+
+        Args:
+            record_id: The mitigation id.
+            status: active or draft.
+
+        A disabled record is never activated (the engine treats it as a
+        draft whatever its status says, and enabling it later would arm it
+        unnoticed): it is left as it is, outcome ``disabled``, as the console
+        does. Enable it first.
+
+        Returns:
+            dict: ``id``, ``status``, ``outcome`` (changed; unchanged when
+                the record already had that status; disabled when activating a
+                disabled record, nothing written) and, for a disabled record,
+                ``warning``.
+
+        Raises:
+            ValidationError: If ``status`` is not active or draft.
+            ApiError: If the record does not exist, or the hive refuses the
+                write (an etag mismatch when it changed meanwhile).
+        """
+        if status not in RECORD_STATUSES:
+            raise ValidationError(f"status must be one of {', '.join(RECORD_STATUSES)}")
+        hive = Hive(self._org, RECORD_HIVE)
+        current = hive.get(record_id)
+        data = dict(current.data or {})
+        disabled_warning = (
+            "the record is disabled: the engine treats it as a draft until it is enabled "
+            "('mitigation record enable')"
+        )
+        if status == "active" and current.enabled is False:
+            return {
+                "id": record_id, "status": data.get("status"), "outcome": "disabled",
+                "warning": disabled_warning + "; enable it, then activate it",
+            }
+        if data.get("status") == status:
+            out = {"id": record_id, "status": status, "outcome": "unchanged"}
+            if current.enabled is False:
+                out["warning"] = disabled_warning
+            return out
+        if not current.etag:
+            raise ValidationError(f"the hive returned no etag for record {record_id!r}: read it again")
+        data["status"] = status
+        # Data only: the hive keeps the stored metadata (enabled, tags, comment,
+        # expiry) as it is, so nothing but the status changes.
+        hive.set(HiveRecord(name=record_id, data=data, etag=current.etag))
+        return {"id": record_id, "status": status, "outcome": "changed"}
 
     def exposure(
         self,

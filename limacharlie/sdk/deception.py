@@ -9,6 +9,8 @@ record of the ``extension_config`` hive (policies, templates, reader
 allowlists, declared drops). The extension serves the rest over the standard
 extension request channel: plan and deploy, the decoys and hosts, coverage and
 test-fire, the recorded hits and readers, the drops, and the uninstall.
+:meth:`Deception.fleet_summary` reads the cross-tenant board
+(``/deception/fleet/summary``): one row per organization the caller can see.
 
 The extension validates every request and every configuration, so this client
 validates nothing itself: it builds the request from the arguments given and
@@ -22,7 +24,7 @@ from typing import Any, TYPE_CHECKING
 if TYPE_CHECKING:
     from .organization import Organization
 
-from ..errors import ApiError, ValidationError
+from ..errors import ApiError, AuthenticationError, ValidationError
 from .extensions import Extensions
 from .hive import Hive, HiveRecord, is_record_not_found
 
@@ -41,6 +43,22 @@ LAYERS = ("read", "modify", "delete", "use")
 DROP_FORMS = ("url", "qr", "hostname", "document")
 DOCUMENT_FORMATS = ("docx", "svg")
 PLATFORMS = ("windows", "linux", "macos")
+#: The fleet board's sorts, "show only" filters, states and issue types
+#: (``/deception/fleet/summary``). The API refuses anything else.
+FLEET_SORTS = ("name", "status", "hits24h", "hits7d", "lastHit", "paths", "rollout", "drops", "selfCheck")
+FLEET_ONLY = ("partial", "rollout", "hostsMissing", "noFileEvents", "observing", "liveHits24h", "hits24h", "hits7d")
+FLEET_STATUSES = (
+    "uninstalling", "config_disabled", "not_configured", "broken", "needs_attention",
+    "unavailable", "rolling_out", "hosts_missing", "observing", "protected",
+    "pending", "site_unavailable", "no_deception",
+)
+FLEET_ISSUES = (
+    "hosts_no_file_events", "pack_rule_broken", "hosts_not_protected", "alert_path_broken",
+    "rule_edited", "rule_unverified", "rules_unchecked", "paths_partial", "nothing_deployed",
+    "templates_unavailable", "source_quiet", "drop_form_broken", "alert_rule_off",
+    "no_alert_path_works", "only_delete_alerts", "test_rule_off", "hosts_unknown",
+    "rollout_incomplete", "rollout_unknown",
+)
 
 
 def _put(data: dict[str, Any], key: str, value: Any) -> None:
@@ -64,6 +82,9 @@ class Deception:
 
     def __init__(self, org: Organization) -> None:
         self._org = org
+        # Request-scoped thin user token for the fleet board, cached across
+        # pages; the client's own token is never touched by fleet calls.
+        self._fleet_jwt: str | None = None
 
     @property
     def oid(self) -> str:
@@ -833,6 +854,142 @@ class Deception:
         if document:
             data["document"] = document
         return self._request("draft_drop_document", data)
+
+    # ------------------------------------------------------------------
+    # Fleet (multi-org)
+    # ------------------------------------------------------------------
+
+    def fleet_summary(
+        self,
+        *,
+        group: str | None = None,
+        sort: str | None = None,
+        direction: str | None = None,
+        statuses: list[str] | None = None,
+        only: list[str] | None = None,
+        sites: list[str] | None = None,
+        include_no_deception: bool = False,
+        query: str | None = None,
+        issue: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+        all_orgs: bool = True,
+    ) -> dict[str, Any]:
+        """Read the cross-tenant Deception board: one row per organization.
+
+        The organizations are every one the caller can access (or an org
+        group's members), keeping those where the caller holds
+        ``ext.request``; any other is left out, never an error. Rows are
+        keyset-paged by organization; the first page also carries the
+        rollups over the whole scope. Not scoped to this client's
+        organization.
+
+        Args:
+            group: An org-group id: only the group's member organizations
+                (the caller must be a member or owner of the group).
+            sort: Board mode: name, status, hits24h, hits7d, lastHit, paths,
+                rollout, drops or selfCheck (the whole scope is ordered and
+                filtered by the API, then paged in that order). Any other
+                board-mode argument given without a sort sorts by hits24h, as
+                the console does: the API applies filters only in board mode.
+            direction: Board mode: asc or desc (default desc).
+            statuses: Board mode: only organizations in any of these states.
+            only: Board mode: "show only" filters, all of which must match.
+            sites: Board mode: only these datacenter aliases.
+            include_no_deception: Board mode: also list organizations without
+                Deception.
+            query: Board mode: part of the organization's name, id or
+                datacenter alias (case-insensitive).
+            issue: Board mode: only organizations having this issue.
+            cursor: The ``next_cursor`` of the previous page.
+            limit: Organizations per page (default 200, at most 500).
+            all_orgs: With user credentials, mint a thin user token for this
+                call so the API resolves the user's current organizations
+                (the client's own token is scoped to one organization). It is
+                cached across pages and minted again once on a 401. Ignored
+                for an organization API key.
+
+        Returns:
+            dict: ``orgs``, ``pending``, ``pending_failed``,
+                ``not_subscribed``, ``unavailable_sites``, ``next_cursor``,
+                ``total_orgs``, ``skipped``, ``partial`` and, on the first
+                page, ``rollups``. In board mode also ``sorted`` (always true
+                here), ``order``, ``matched``, ``issue_filter_supported`` and,
+                on the first page, ``sites``.
+
+        Raises:
+            AuthenticationError: If the thin user token is refused twice.
+            ApiError: In board mode, if a datacenter cannot sort or filter
+                the board (its extension predates board mode), or the answer
+                does not say it applied ``issue``: the board is never
+                returned unfiltered in place of the filtered one.
+        """
+        board = bool(
+            sort or direction or statuses or only or sites or include_no_deception
+            or query or issue
+        )
+        if board and not sort:
+            sort = "hits24h"
+        qp: list[tuple[str, str]] = []
+        for key, value in (
+            ("group", group), ("sort", sort), ("dir", direction),
+            ("status", ",".join(statuses) if statuses else None),
+            ("only", ",".join(only) if only else None),
+            ("site", ",".join(sites) if sites else None),
+            ("nodec", "1" if include_no_deception else None),
+            ("q", query), ("issue", issue), ("cursor", cursor or None),
+            ("limit", str(limit) if limit is not None else None),
+        ):
+            if value is not None:
+                qp.append((key, value))
+
+        page = self._fleet_get(qp, all_orgs)
+        if board and isinstance(page, dict):
+            if page.get("sorted") is not True:
+                unsupported = page.get("sort_unsupported_sites") or []
+                where = f" ({', '.join(str(x) for x in unsupported)})" if unsupported else ""
+                raise ApiError(
+                    "the board's filters and sort could not be applied: a datacenter's "
+                    f"Deception extension predates board mode{where}. Nothing filtered was "
+                    "returned; list without a sort or filter to page every organization",
+                    response_body=page,
+                )
+            if issue and page.get("issue_filter_supported") is not True:
+                raise ApiError(
+                    "the issue filter was not applied by every datacenter: its rows would be "
+                    "the whole scope's, not the filtered list",
+                    response_body=page,
+                )
+        return page
+
+    def _fleet_get(self, qp: list[tuple[str, str]], all_orgs: bool) -> Any:
+        client = self._org.client
+        path = "deception/fleet/summary"
+        is_user_scoped = (
+            getattr(client, "_uid", None) is not None
+            or getattr(client, "_oauth_creds", None) is not None
+        )
+        if not (all_orgs and is_user_scoped):
+            return client.request("GET", path, query_params=qp or None)
+
+        # Sent as an explicit Authorization header with is_no_auth, so the
+        # client's own (organization-scoped) token and its refresh on a 401
+        # stay out of the call: that refresh would mint an organization token
+        # and silently narrow the board to one organization.
+        if self._fleet_jwt is None:
+            self._fleet_jwt = client.mint_jwt(oid="-")
+        for attempt in range(2):
+            try:
+                return client.request(
+                    "GET", path, query_params=qp or None, is_no_auth=True,
+                    extra_headers={"Authorization": f"Bearer {self._fleet_jwt}"},
+                )
+            except AuthenticationError:
+                self._fleet_jwt = None
+                if attempt == 1:
+                    raise
+                self._fleet_jwt = client.mint_jwt(oid="-")
+        raise AssertionError("unreachable")
 
     # ------------------------------------------------------------------
     # Uninstall

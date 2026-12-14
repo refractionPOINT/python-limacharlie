@@ -133,6 +133,18 @@ print(drop["paste"]["url"])
 
 `set_config()` keeps an existing record's metadata unless `enabled` or `usr_mtd` is given, and creates a missing record enabled (conditionally, so a record created meanwhile is not replaced). `update_drop()` and `rotate_drop()` are compare-and-set on the drop's `version`; with `version=None` they read the current one first. Lists return one page: pass `next_page_token` back as `page_token` until it is empty. Requests need `ext.request`; the configuration record needs `ext.conf.get` and `ext.conf.set`. See the [Deception CLI reference](../cli/deception.md).
 
+`fleet_summary()` reads the cross-tenant board (`GET /deception/fleet/summary`, not scoped to the client's organization): one row per organization the caller can access and holds `ext.request` on, optionally an org `group`'s members, keyset-paged with `cursor`; the first page carries `rollups`. `sort`, `direction`, `statuses`, `only`, `sites`, `include_no_deception`, `query` and `issue` turn on board mode (the API orders and filters the whole scope; `sort` defaults to `hits24h`). In board mode it raises `ApiError` when a datacenter can't sort or filter the board, or doesn't confirm it applied `issue`, so an unfiltered board is never returned as the filtered one. With user credentials it mints a thin user token for the call (cached across pages, minted again once on a 401) and never touches the client's own token.
+
+```python
+page = dec.fleet_summary(sort="status", statuses=["broken", "needs_attention"])
+while True:
+    for row in page["orgs"]:
+        print(row["oid"], row.get("status"))
+    if not page.get("next_cursor"):
+        break
+    page = dec.fleet_summary(sort="status", statuses=["broken", "needs_attention"], cursor=page["next_cursor"])
+```
+
 ## Mitigation
 
 `Mitigation` wraps the `ext-mitigation` extension (subscribe with `limacharlie extension subscribe --name ext-mitigation`). Each method sends one impersonated extension request, so it runs with the caller's own `mitigation.*` permissions, and returns its `data`. Arguments left as `None` (or `False`, or an empty list) are left out of the request.
@@ -152,7 +164,38 @@ mit.promote(p["id"], p["hash"], sids=[sid], expect_holds=[])
 mit.remove("my-mitigation", sids=[sid])
 ```
 
-`catalog()` and `catalog_status()` return lists. Paged reads return `cursor` while more match: pass it back until it is absent. See the [Mitigation CLI reference](../cli/mitigation.md) for the permissions each call needs.
+`catalog()` and `catalog_status()` return lists. `install_catalog_record(id, replace_edited=False)` writes a catalog record into the org's `mitigation` hive the way the console does: a new record as a draft (create-only), an `update_available` one replaced conditionally on its etag while keeping its status and metadata, an `edited` one only with `replace_edited`; it returns the `outcome` (`installed`, `updated`, `current`, `exists` or `changed`). `set_record_status(id, "active" | "draft")` changes only a record's `data.status`, conditionally on its etag. Paged reads return `cursor` while more match: pass it back until it is absent. See the [Mitigation CLI reference](../cli/mitigation.md) for the permissions each call needs.
+
+## Application Control
+
+`AppControl` (`limacharlie.sdk.app_control`) wraps the user-facing requests of the `ext-app-control` extension. Policies and rules are Hive records (`app_control_policy`, `app_control_rule`, and the preview `network_control_policy`, `network_control_rule`): use `Hive` or the `app-control` / `network-control` CLI groups. Network Control has no extension request of its own.
+
+```python
+from limacharlie.sdk.app_control import AppControl, build_filters, build_selection
+
+ac = AppControl(org)
+print(ac.get_status()["event_collection"])          # do sensors send the APP_CONTROL_* events?
+print(ac.get_observation_summary())
+page = ac.list_observations(filters=build_filters(status=["new"], disposition=["would_block"]),
+                            sort_by="hosts", limit=200)
+app_id = page["observations"][0]["app_id"]
+print(ac.get_observation(app_id), ac.list_observation_hosts(app_id))
+print(ac.get_readiness("workstations"), ac.list_signers(prefix="micro"))
+
+sel = build_selection(app_ids=[app_id])
+plan = ac.allow_observations(sel, dry_run=True)
+ac.allow_observations(sel, plan_digest=plan["plan_digest"])   # refused if the plan changed
+
+sel = build_selection(filter=build_filters(signer="Example Corp", status=["new"]))
+cursor = None
+while True:
+    r = ac.set_observation_status(sel, "ignored", cursor=cursor)
+    if r.get("done", True):
+        break
+    cursor = r["next_cursor"]
+```
+
+`get_status()` runs with the extension's own key and needs `ext.request`. The observation calls are impersonated: reads need `app_control.get`, `set_observation_status()` and `allow_observations()` need `app_control.set`, all with `ext.request`. A selection takes explicit `app_ids` (at most 500) or a `filter` the extension resolves; `{}` as the filter selects every observed application. See the [Application Control CLI reference](../cli/app-control.md).
 
 ## Pagination and filters
 

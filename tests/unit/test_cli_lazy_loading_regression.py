@@ -50,7 +50,7 @@ EXPECTED_TOP_LEVEL_COMMANDS = frozenset({
     "deception", "detection", "download", "dr", "endpoint-policy", "event",
     "extension", "external-adapter", "feedback", "fp", "group", "help", "hive", "host-posture",
     "ingestion-key", "installation-key", "investigate", "ioc",
-    "lookup", "mailsec", "mitigation", "note", "org", "output", "payload", "playbook", "pricing", "replay",
+    "lookup", "mailsec", "mitigation", "network-control", "note", "org", "output", "payload", "playbook", "pricing", "replay",
     "schema", "search", "secret", "sensor", "sop", "stream",
     "sync", "tag", "task", "user", "usp", "vulnerability", "workflow",
 })
@@ -96,6 +96,7 @@ EXPECTED_MODULE_MAP = {
     "ioc": ("group", "ioc"),
     "mailsec": ("group", "mailsec"),
     "mitigation": ("group", "mitigation"),
+    "network_control": ("group", "network-control"),
     "lookup": ("group", "lookup"),
     "note": ("group", "note"),
     "org": ("group", "org"),
@@ -134,7 +135,7 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "ai-skill": frozenset({"delete", "disable", "enable", "get", "list", "set", "tag"}),
     "api-key": frozenset({"create", "delete", "list"}),
     "app": frozenset({"delete", "disable", "enable", "get", "list", "set", "tag"}),
-    "app-control": frozenset({"policy", "rule"}),
+    "app-control": frozenset({"policy", "rule", "status", "readiness", "signers", "observations"}),
     "arl": frozenset({"get"}),
     "artifact": frozenset({"download", "list", "upload"}),
     "audit": frozenset({"list"}),
@@ -160,7 +161,7 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
         "provider", "policy", "simulate", "export",
     }),
     "deception": frozenset({
-        "config", "coverage", "deploy", "drops", "kinds", "list", "list-hits", "list-hosts",
+        "config", "coverage", "deploy", "drops", "fleet", "kinds", "list", "list-hits", "list-hosts",
         "list-readers", "list-test-paths", "list-test-runs", "plan", "remove", "restore-rules",
         "rollout-status", "rotate", "test-fire", "uninstall", "uninstall-status", "verify",
     }),
@@ -200,8 +201,8 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "investigate": frozenset({"actions", "answer", "kit", "operators", "pack", "packs", "queue", "runs", "settings", "templates", "wave", "stats"}),
     "ioc": frozenset({"batch-enrich", "batch-search", "enrich", "hosts", "search"}),
     "mitigation": frozenset({
-        "approve", "audit", "authoring-kit", "catalog", "catalog-status", "exposure",
-        "exposure-summary", "pipeline", "promote", "proposals", "propose", "reject", "remove",
+        "approve", "audit", "authoring-kit", "catalog", "catalog-install", "catalog-status", "exposure",
+        "exposure-summary", "pipeline", "promote", "proposals", "propose", "record", "reject", "remove",
         "request-draft", "request-precheck", "status", "test-monitor", "tick", "validate",
     }),
     "mailsec": frozenset({
@@ -210,6 +211,7 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
         "group", "submission",
     }),
     "lookup": frozenset({"delete", "disable", "enable", "get", "list", "set", "tag"}),
+    "network-control": frozenset({"policy", "rule"}),
     "note": frozenset({"delete", "disable", "enable", "get", "list", "set", "tag"}),
     "org": frozenset({
         "check-name", "config-get", "config-set", "create", "delete",
