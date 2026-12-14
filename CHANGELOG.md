@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### Workflows: monthly run usage and caps (experimental)
+
+- `workflow usage` (`Workflows.get_run_usage`, `list_run_usage`) shows a UTC
+  month's run usage per organization and workflow (started, credited, units,
+  counts by trigger) with the cap in force, its version, and a local
+  assessment: runs available, an 80% `alert`, `reached`, `stopped` or
+  `unlimited`, and a labelled estimate for the current month. Counts only, no
+  prices.
+- `workflow budget set` (`Workflows.set_run_budget`) sets the organization's
+  or one workflow's monthly cap (-1 unlimited, 0 stop new starts, up to
+  1,000,000,000), fenced by the cap's version and sent once.
+- `workflow budget plan|apply|verify|report`
+  (`limacharlie.sdk.workflow_budgets`) manage declared caps across many
+  organizations from an allocation file: explicit organization ids, optional
+  per-organization credentials, finite shares that must fit an optional fleet
+  total, a plan that lists every write with the version it read, an apply that
+  sends exactly those writes once each and reports conflicts, and a verify and
+  a usage report with totals and partial results.
+- A start refused because a cap is reached now reads
+  `run_budget_exceeded: No run was started: a monthly run cap is reached ...`
+  with a suggestion to check `workflow usage` and not to repeat it
+  (`error_code` `run_budget_exceeded`, HTTP 409, for `run start`,
+  `Workflows.start_run` and `send_webhook`). `CAPABILITIES` adds
+  `run_budgets`.
+
+### New permissions: Workflows run caps
+
+- `workflow usage` and `workflow budget report|verify|plan` need
+  `workflow.run.get`. `workflow budget set` and `workflow budget apply` need
+  `workflow.run.get`, `workflow_policy.get` and `workflow_policy.set`. For the
+  fleet commands, the credentials need them in every organization the
+  allocation file names.
+
 ### Workflows: governance, sharing and private integrations
 
 - `build_policy` / `workflow policy set` take the new optional policy fields:

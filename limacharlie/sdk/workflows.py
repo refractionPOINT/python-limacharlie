@@ -69,11 +69,13 @@ Permissions (explicit grants; no default role has them):
 - ``workflow_connection`` and ``workflow_table`` records use the
   ``workflow_policy.*`` permissions; ``workflow_library`` records use
   ``workflow.*``.
+- ``workflow.run.get``: read the monthly run usage and caps. With
+  ``workflow_policy.get`` + ``workflow_policy.set``: set a monthly run cap.
 
 Retries: reads (catalog, validate, simulate, replay, story import, run reads,
-operations, review lists, inspection, record searches, monitors) may be
+operations, run usage, review lists, inspection, record searches, monitors) may be
 re-sent. Writes (start, decide, cancel, recover, signal, reconcile, review
-writes, record changes, hive record writes) are sent once: a gateway
+writes, record changes, hive record writes, run caps) are sent once: a gateway
 timeout or a rate-limit answer is raised to the caller, never retried
 silently. Impact, connection checks and read previews change nothing but
 count against the run quota, so they are sent once too. A start carries the caller's own
@@ -146,12 +148,28 @@ SIMULATION_STATES = ("completed", "blocked", "denied", "invalid")
 CAPABILITIES = (
     "impact", "operations", "reviews", "recovery", "signals", "tables", "approval_quorum", "connection_check",
     "contextual_launch", "inspection", "preview_read", "records", "governance", "monitoring",
-    "shared_connections", "team_library", "private_actions", "requests", "ai_answers",
+    "shared_connections", "team_library", "private_actions", "requests", "ai_answers", "run_budgets",
 )
 #: Sample inputs one impact call takes, keyed ``"0"`` to ``"31"``.
 MAX_IMPACT_SAMPLES = 32
 #: Windows the operations summary covers (``24h`` by default).
 OPERATIONS_WINDOWS = ("1h", "24h", "7d", "30d")
+#: A start refused because a monthly run cap is reached (HTTP 409). No run is
+#: inserted; runs already started continue. Never retried.
+RUN_BUDGET_EXCEEDED = "run_budget_exceeded"
+#: A monthly run cap: ``-1`` is unlimited, ``0`` stops new starts, otherwise
+#: 1 to :data:`MAX_RUN_LIMIT` runs per UTC calendar month.
+UNLIMITED_RUNS = -1
+MAX_RUN_LIMIT = 1_000_000_000
+#: The version of a cap that was never set (the ``expected_version`` of a first write).
+UNSET_BUDGET_VERSION = "0"
+#: Usage rows one page holds at most, and how many months back usage reaches.
+MAX_USAGE_PAGE = 100
+MAX_USAGE_MONTHS_BACK = 12
+#: The largest count a usage answer holds (exact in JSON).
+MAX_USAGE_COUNT = 2**53 - 1
+#: The trigger counts of a usage row; they add up to ``started``.
+USAGE_TRIGGERS = ("manual", "dr", "schedule", "webhook")
 #: What a review entry does.
 REVIEW_ACTIONS = ("request", "comment", "resolve", "withdraw")
 #: A reviewer's decision on a revision.
@@ -265,6 +283,9 @@ _LAUNCH_SUGGESTIONS = {
 
 #: The service's refusal codes (the ``error`` of a refused call).
 ERROR_CODES = ("bad_request", "forbidden", "not_found", "conflict", "unavailable")
+#: Every code a refused call can carry: :data:`ERROR_CODES` and, on a start,
+#: :data:`RUN_BUDGET_EXCEEDED`.
+REFUSAL_CODES = ERROR_CODES + (RUN_BUDGET_EXCEEDED,)
 
 # The gateway's id shape (run ids, approval ids).
 _ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -328,7 +349,7 @@ class WorkflowsError(ApiError):
         body = self.response_body
         if isinstance(body, dict):
             error = body.get("error")
-            if isinstance(error, str) and error in ERROR_CODES:
+            if isinstance(error, str) and error in REFUSAL_CODES:
                 return error
         return super().error_code
 
@@ -380,10 +401,29 @@ _MEANINGS = {
     "not_found": "No such workflow, run or pending approval.",
     "conflict": "The request conflicts with the current state (for example an idempotency key reused with other inputs, or an approval already decided).",
     "unavailable": "The Workflows service is unavailable.",
+    RUN_BUDGET_EXCEEDED: (
+        "No run was started: a monthly run cap is reached, the organization's or this workflow's (a cap of 0 "
+        "stops every new start). Runs already started continue."
+    ),
 }
+
+#: What to do about a start refused with :data:`RUN_BUDGET_EXCEEDED`.
+RUN_BUDGET_HINT = (
+    "Do not send it again: every start of this workflow is refused until a cap is raised or the month ends. "
+    "`limacharlie workflow usage --workflow <name>` shows both caps, the runs counted and when they reset "
+    "(the start of the next UTC month). Someone with workflow_policy.set can raise a cap with "
+    "`limacharlie workflow budget set`. Start it again only once a cap allows it."
+)
+
+_BUDGET_CONFLICT_HINT = (
+    "The cap changed since its version was read. Nothing was written: read the usage again "
+    "(`limacharlie workflow usage`), check the new limit, and send the change with the new version."
+)
 
 
 def _run_recovery(path: str) -> str:
+    if path == "budgets/set":
+        return "Read the usage (the cap's limit and version) before setting it again."
     if path.startswith("records"):
         return "Search the table for the key before acting again."
     if path == "runs":
@@ -420,7 +460,7 @@ def _wrap_error(exc: LimaCharlieError, write: bool, path: str, once: bool = Fals
         return exc
     body = getattr(exc, "response_body", None)
     error = body.get("error") if isinstance(body, dict) else None
-    code = error if isinstance(error, str) and error in ERROR_CODES else None
+    code = error if isinstance(error, str) and error in REFUSAL_CODES else None
     # Only relay the public diagnostic fields. An issue may include unrelated
     # values such as the source or inputs that should not appear on stderr.
     issues = []
@@ -442,7 +482,11 @@ def _wrap_error(exc: LimaCharlieError, write: bool, path: str, once: bool = Fals
         message = exc.raw_message
 
     suggestion: str | None = None
-    if status == 404 and code is None:
+    if code == RUN_BUDGET_EXCEEDED:
+        suggestion = RUN_BUDGET_HINT
+    elif code == "conflict" and path == "budgets/set":
+        suggestion = _BUDGET_CONFLICT_HINT
+    elif status == 404 and code is None:
         suggestion = _DISABLED_HINT
     elif status == 403 and code is None:
         suggestion = _PERMISSION_HINT
@@ -1707,7 +1751,11 @@ class Workflows:
 
         Raises:
             ValidationError: If an argument has the wrong shape or size.
-            WorkflowsError: On any API failure.
+            WorkflowsError: On any API failure. ``error_code``
+                :data:`RUN_BUDGET_EXCEEDED` (409) when the organization's or
+                the workflow's monthly run cap is reached: no run started,
+                and it is not worth repeating until a cap is raised or the
+                month ends (:meth:`get_run_usage`).
         """
         body: dict[str, Any] = {
             "workflow": check_name(workflow),
@@ -2021,6 +2069,140 @@ class Workflows:
                 raise ValidationError(f"window must be one of {', '.join(OPERATIONS_WINDOWS)}")
             body["window"] = window
         return self._call("POST", "operations", body)
+
+    # ------------------------------------------------------------------
+    # Monthly run usage and caps
+    # ------------------------------------------------------------------
+
+    def get_run_usage(
+        self,
+        month: str | None = None,
+        workflow: str | None = None,
+        after: str | None = None,
+    ) -> dict[str, Any]:
+        """Read one UTC month's run usage and the current caps. Needs ``workflow.run.get``.
+
+        One unit is one accepted new root run (manual, D&R, schedule or
+        signed webhook). Child steps, waits, retries, recoveries, approvals,
+        previews, simulations and tests are not counted; a run lost to a
+        confirmed platform failure is ``credited`` back. ``limit`` is always
+        the cap in force now, also for an earlier month.
+
+        Without ``workflow`` the answer is one page (at most
+        :data:`MAX_USAGE_PAGE` rows, sorted by name) of every workflow that
+        has a cap or usage that month, deleted ones included; pass the
+        answer's ``next`` as ``after`` for the next page
+        (:meth:`list_run_usage` follows them). With ``workflow`` it holds that
+        one row, zeros and ``limit`` -1 when nothing is known of it.
+
+        Args:
+            month: ``YYYY-MM`` (UTC): the current month (default) or one of
+                the :data:`MAX_USAGE_MONTHS_BACK` before it.
+            workflow: Only this workflow.
+            after: The ``next`` of the previous page (not with ``workflow``).
+
+        Returns:
+            dict: ``month``, ``resets_at`` (the start of the next month,
+                RFC 3339 UTC), ``organization`` and ``workflows`` (usage rows:
+                ``workflow``, ``started``, ``credited``, ``units`` =
+                started - credited, the trigger counts ``manual``, ``dr``,
+                ``schedule`` and ``webhook``, ``limit`` and ``version``), and
+                ``next`` when another page exists.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure, or if the answer is not a
+                consistent usage document.
+        """
+        body: dict[str, Any] = {}
+        if month is not None:
+            body["month"] = check_usage_month(month)
+        if workflow is not None and after is not None:
+            raise ValidationError("give workflow or after, not both")
+        if workflow is not None:
+            body["workflow"] = check_name(workflow)
+        if after is not None:
+            body["after"] = check_name(after)
+        return _check_usage(self._call("POST", "usage", body), month=month, workflow=workflow, after=after)
+
+    def list_run_usage(self, month: str | None = None, *, max_pages: int = 1000) -> dict[str, Any]:
+        """Read one month's usage of every workflow, following every page. Needs ``workflow.run.get``.
+
+        Args:
+            month: As for :meth:`get_run_usage`.
+            max_pages: The most pages read (1 to 10000).
+
+        Returns:
+            dict: As :meth:`get_run_usage` without ``next``: ``month``,
+                ``resets_at``, ``organization`` (from the first page) and
+                every ``workflows`` row.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure, if a page is inconsistent, or
+                if there are more than ``max_pages`` pages.
+        """
+        if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= 10000:
+            raise ValidationError("max_pages must be 1 to 10000")
+        first = self.get_run_usage(month)
+        rows = list(first["workflows"])
+        page, after = first, first.get("next")
+        pages = 1
+        while after is not None:
+            if pages >= max_pages:
+                raise WorkflowsError(f"The usage has more than {max_pages} pages", status_code=200)
+            page = self.get_run_usage(first["month"], after=after)
+            pages += 1
+            if page["month"] != first["month"]:
+                raise WorkflowsError("A usage page answered for another month", status_code=200)
+            rows.extend(page["workflows"])
+            after = page.get("next")
+        return {"month": first["month"], "resets_at": first["resets_at"],
+                "organization": first["organization"], "workflows": rows}
+
+    def set_run_budget(
+        self,
+        limit: int | str,
+        expected_version: str,
+        workflow: str | None = None,
+    ) -> dict[str, Any]:
+        """Set a monthly run cap. Needs ``workflow.run.get``, ``workflow_policy.get`` and ``workflow_policy.set``.
+
+        Without ``workflow`` it sets the organization's cap. The write is
+        fenced by the cap's ``version`` as read from :meth:`get_run_usage`
+        (``"0"`` for a cap never set): if the cap changed since, the
+        service answers ``conflict`` and writes nothing. It is sent once and
+        never retried. A cap lasts every month until it is changed, and stays
+        with the name if the workflow is deleted and created again. A lower
+        cap never stops a run that already started.
+
+        Args:
+            limit: -1 (unlimited), 0 (stop new starts) or 1 to
+                :data:`MAX_RUN_LIMIT` runs per UTC month.
+            expected_version: The cap's current ``version``.
+            workflow: The workflow name; the organization when omitted.
+
+        Returns:
+            dict: ``workflow`` (empty for the organization), ``limit`` and the
+                new ``version``.
+
+        Raises:
+            ValidationError: If an argument has the wrong shape.
+            WorkflowsError: On any API failure (``conflict`` when the version
+                is stale), or if the outcome is unknown.
+        """
+        value = check_run_limit(limit)
+        body: dict[str, Any] = {
+            "limit": str(value),
+            "expected_version": check_budget_version(expected_version, "expected_version"),
+        }
+        if workflow is not None:
+            body["workflow"] = check_name(workflow)
+        result = self._call("POST", "budgets/set", body, write=True)
+        if (result.get("workflow") != (workflow or "") or _usage_int(result.get("limit")) != value
+                or not isinstance(result.get("version"), str) or not _HEX64_RE.fullmatch(result["version"])):
+            raise _unknown_outcome("budgets/set")
+        return {"workflow": result["workflow"], "limit": value, "version": result["version"]}
 
     def list_reviews(self, workflow: str, sha256: str) -> dict[str, Any]:
         """Read the review discussion of one revision. Needs ``workflow.get``.
@@ -3087,6 +3269,147 @@ def _answer_error(exc: WorkflowsError, token: str) -> WorkflowsError:
     )
 
 
+_MONTH_RE = re.compile(r"^([0-9]{4})-(0[1-9]|1[0-2])$")
+_RESETS_AT_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-01T00:00:00(?:\.0+)?(?:Z|\+00:00)$")
+_LIMIT_TEXT_RE = re.compile(r"^(-1|0|[1-9][0-9]{0,9})$")
+_USAGE_COUNTS = ("started", "credited", "units") + USAGE_TRIGGERS
+
+
+def check_usage_month(month: Any) -> str:
+    """Check a usage month.
+
+    Args:
+        month: ``YYYY-MM`` (UTC).
+
+    Returns:
+        str: The month.
+
+    Raises:
+        ValidationError: If it is not ``YYYY-MM``.
+    """
+    if not isinstance(month, str) or not _MONTH_RE.fullmatch(month):
+        raise ValidationError(f"month must be YYYY-MM (UTC), got {month!r}")
+    return month
+
+
+def check_run_limit(limit: Any) -> int:
+    """Check a monthly run cap.
+
+    Args:
+        limit: An integer, or its canonical decimal text: -1 (unlimited), 0
+            (stop new starts) or 1 to :data:`MAX_RUN_LIMIT`.
+
+    Returns:
+        int: The cap.
+
+    Raises:
+        ValidationError: If it is not a cap.
+    """
+    if isinstance(limit, str) and _LIMIT_TEXT_RE.fullmatch(limit):
+        limit = int(limit)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not UNLIMITED_RUNS <= limit <= MAX_RUN_LIMIT:
+        raise ValidationError(
+            f"a run cap is -1 (unlimited), 0 (stop new starts) or 1 to {MAX_RUN_LIMIT}, got {limit!r}")
+    return limit
+
+
+def check_budget_version(version: Any, field: str = "version") -> str:
+    """Check a cap's version: ``"0"`` (never set) or 64 lowercase hex characters.
+
+    Args:
+        version: The version, as :meth:`Workflows.get_run_usage` returned it.
+        field: The name used in the error.
+
+    Returns:
+        str: The version.
+
+    Raises:
+        ValidationError: If it is not a version.
+    """
+    if version != UNSET_BUDGET_VERSION and (not isinstance(version, str) or not _HEX64_RE.fullmatch(version)):
+        raise ValidationError(f"{field} must be \"0\" (never set) or the 64 hex characters usage returned")
+    return version
+
+
+def next_month(month: str) -> str:
+    """Return the ``YYYY-MM`` after a month.
+
+    Args:
+        month: ``YYYY-MM``.
+
+    Returns:
+        str: The following month.
+    """
+    year, mon = (int(x) for x in check_usage_month(month).split("-"))
+    return f"{year + mon // 12:04d}-{mon % 12 + 1:02d}"
+
+
+def _usage_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _usage_row(row: Any, organization: bool) -> dict[str, Any]:
+    bad = WorkflowsError("Invalid run usage answer", status_code=200)
+    if not isinstance(row, dict):
+        raise bad
+    name = row.get("workflow")
+    if organization:
+        if name != "":
+            raise bad
+    elif not isinstance(name, str) or not WORKFLOW_NAME_RE.fullmatch(name):
+        raise bad
+    out: dict[str, Any] = {"workflow": name}
+    for field in _USAGE_COUNTS:
+        value = _usage_int(row.get(field))
+        if value is None or not 0 <= value <= MAX_USAGE_COUNT:
+            raise bad
+        out[field] = value
+    if (out["units"] != out["started"] - out["credited"]
+            or sum(out[t] for t in USAGE_TRIGGERS) != out["started"]):
+        raise bad
+    limit = _usage_int(row.get("limit"))
+    if limit is None or not UNLIMITED_RUNS <= limit <= MAX_RUN_LIMIT:
+        raise bad
+    out["limit"] = limit
+    version = row.get("version")
+    if version != UNSET_BUDGET_VERSION and (not isinstance(version, str) or not _HEX64_RE.fullmatch(version)):
+        raise bad
+    out["version"] = version
+    return out
+
+
+def _check_usage(result: dict[str, Any], *, month: str | None, workflow: str | None,
+                 after: str | None) -> dict[str, Any]:
+    """Check a usage answer is complete and consistent, and keep only its documented fields."""
+    bad = WorkflowsError("Invalid run usage answer", status_code=200)
+    answered = result.get("month")
+    if not isinstance(answered, str) or not _MONTH_RE.fullmatch(answered) or (month is not None and answered != month):
+        raise bad
+    resets = result.get("resets_at")
+    match = _RESETS_AT_RE.fullmatch(resets) if isinstance(resets, str) else None
+    if match is None or f"{match.group(1)}-{match.group(2)}" != next_month(answered):
+        raise bad
+    rows = result.get("workflows")
+    if not isinstance(rows, list) or len(rows) > MAX_USAGE_PAGE:
+        raise bad
+    out_rows = [_usage_row(r, False) for r in rows]
+    names = [r["workflow"] for r in out_rows]
+    if names != sorted(set(names)) or (after is not None and names and names[0] <= after):
+        raise bad
+    if workflow is not None and names != [workflow]:
+        raise bad
+    out: dict[str, Any] = {"month": answered, "resets_at": resets,
+                           "organization": _usage_row(result.get("organization"), True), "workflows": out_rows}
+    nxt = result.get("next")
+    if nxt is not None and nxt != "":
+        if workflow is not None or not names or nxt != names[-1]:
+            raise bad
+        out["next"] = nxt
+    return out
+
+
 def _check_inputs_size(inputs: dict[str, Any]) -> None:
     size = len(_encode(inputs))
     if size > MAX_INPUTS_BYTES:
@@ -3230,14 +3553,19 @@ def send_webhook(
         except (ValueError, UnicodeDecodeError, OSError):
             parsed = None
         error = parsed.get("error") if isinstance(parsed, dict) else None
-        code = error if isinstance(error, str) and error in ERROR_CODES else None
+        code = error if isinstance(error, str) and error in REFUSAL_CODES else None
         uncertain = exc.code == 408 or exc.code >= 500
+        if code == RUN_BUDGET_EXCEEDED:
+            suggestion = RUN_BUDGET_HINT
+        elif uncertain:
+            suggestion = "The run may or may not have started. Send it again with the same delivery id."
+        else:
+            suggestion = ""
         raise WorkflowsError(
             f"{code}: {_MEANINGS[code]}" if code else f"the webhook was refused (HTTP {exc.code})",
             status_code=exc.code,
             response_body={"error": code} if code else None,
-            suggestion=("The run may or may not have started. Send it again with the same delivery id."
-                        if uncertain else ""),
+            suggestion=suggestion,
         ) from exc
     except (OSError, HTTPException) as exc:
         raise WorkflowsError(
