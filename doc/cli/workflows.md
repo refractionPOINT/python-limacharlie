@@ -567,9 +567,113 @@ The catalog lists the actions a step can `use` and, in `capabilities`, which of
 these the service supports: `impact`, `operations`, `reviews`, `recovery`,
 `signals`, `tables`, `approval_quorum`, `connection_check`,
 `contextual_launch`, `inspection`, `preview_read`, `records`, `governance`,
-`monitoring`, `shared_connections`, `team_library` and `private_actions`. Simulate a
+`monitoring`, `shared_connections`, `team_library`, `private_actions` and
+`run_budgets`. Simulate a
 `signal` or `table` step with a mock object for its step id; simulations never
 write a table.
+
+## Monthly run caps
+
+Where the catalog announces `run_budgets`, each organization counts its
+workflow runs per UTC calendar month and can cap them, for the whole
+organization and per workflow. These are run counts, not prices: nothing is
+billed, and AI, Replay and other separately metered services are not part of
+these caps.
+
+One unit is one accepted new root run: a manual or contextual launch, a D&R
+start, a schedule or a signed webhook. Steps, waits, retries, subflows,
+recoveries, approvals, previews, simulations and tests are not counted, and
+repeating a start with the same idempotency key (or a webhook with the same
+delivery id) is the same run. A run that later fails, times out or is
+cancelled still counts; one lost to a confirmed platform failure is credited
+back in the month it started.
+
+```sh
+limacharlie workflow usage                                 # organization + first page of workflows
+limacharlie workflow usage --all                           # every workflow, following pages
+limacharlie workflow usage --workflow triage --month 2026-11
+```
+
+Each row has `started`, `credited`, `units` (started - credited), the counts
+by trigger (`manual`, `dr`, `schedule`, `webhook`), the `limit` in force now
+(also when reading an earlier month: earlier limits are not kept) and the cap's
+`version`. `limit` is -1 for unlimited, 0 to stop every new start, or 1 to
+1,000,000,000 runs a month. The CLI adds an `assessment`: `status`
+(`unlimited`, `stopped`, `reached`, `alert` from 80%, or `ok`), the runs
+`available`, `used_percent` and, for the current month only, a `forecast`
+labelled as an estimate (the pace so far over the whole month). `--month`
+reaches back 12 months. Reading usage needs `workflow.run.get`.
+
+A cap lasts every month until changed and stays with a workflow's name if it
+is deleted and created again. Setting one needs `workflow.run.get`,
+`workflow_policy.get` and `workflow_policy.set`, and is fenced by the cap's
+`version` (`"0"` for a cap never set):
+
+```sh
+limacharlie workflow budget set --workflow triage --limit 5000 --expected-version <version>
+limacharlie workflow budget set --limit unlimited --expected-version 0     # the organization's cap
+```
+
+If the cap changed since you read it, the answer is `conflict` and nothing is
+written: read the usage again and decide with the new value. Neither command
+retries.
+
+When a cap is reached, a new start is refused with `run_budget_exceeded`
+(HTTP 409) and no run is created. Either cap stops it: the organization's or
+the workflow's. Runs already started continue. Do not repeat the start; it
+keeps being refused until someone raises a cap or the month ends at
+`resets_at`. Starts-per-hour, concurrency and AI limits are separate and keep
+their own errors.
+
+### Caps across many organizations
+
+An MSSP declares the caps of the organizations it manages in an allocation
+file. Only the organizations and workflows the file names are read or written,
+each with its own credentials:
+
+```json
+{"total": 50000,
+ "orgs": [{"oid": "<oid>", "label": "acme", "limit": 20000,
+           "workflows": {"triage": 5000, "enrich": -1}},
+          {"oid": "<oid>", "label": "globex", "environment": "globex", "limit": 30000}]}
+```
+
+`total` is optional. When it is given, every organization needs a finite
+`limit` and the limits must add up to at most `total`; the file is refused
+otherwise. The total checks the allocation file. Each organization enforces its own
+cap independently. Lowering a cap cannot undo usage already incurred this month.
+A cap left out of the file stays unchanged. `environment` names configured credentials
+(`limacharlie auth`) to use for that organization, for example a key per
+organization; without it, the default credentials are used, and they need the
+permissions above in every organization listed. At most 1,000 organizations
+and 500 workflow caps per organization.
+
+```sh
+limacharlie workflow budget plan --allocations caps.json --out plan.json
+limacharlie workflow budget apply --allocations caps.json --plan plan.json
+limacharlie workflow budget verify --allocations caps.json
+limacharlie workflow budget report --allocations caps.json --month 2026-11 --workflows
+```
+
+- `plan` reads only. For each cap that differs it lists the new `limit`, the
+  `current_limit`, the `expected_version` it read, the month's `units`, and
+  `below_usage` when the new cap is under what is already used (new starts
+  then stop at once).
+- `apply` requires a complete plan from the same allocation file and checks
+  each requested limit against that file. With a fleet total, it lowers organization
+  caps first. If a reduction fails, it skips the remaining phase. Each change
+  uses the version the plan read and is sent once. A changed cap returns
+  `conflict` and a lost reply returns `unknown`. Successful writes remain in
+  effect. Run `verify` and make a new plan before trying again.
+- `verify` reads the declared caps and lists each that differs from the file.
+- `report` adds up one month's usage over the listed organizations, with each
+  organization's assessment. `--month` defaults to the current UTC month by
+  this computer's clock. `partial` is true when an organization could not be
+  read; its usage is left out of the totals.
+
+Each exits 4 when an organization could not be read, a cap differs (verify)
+or a write was not applied (apply). `--concurrency` (1-16, default 8) sets how
+many organizations are handled at once.
 
 ## Sync
 
@@ -586,7 +690,8 @@ connections and tables first. Table rows are never synced. A source record's
 
 A refusal from the Workflows service carries its code in `error_code`:
 `bad_request` (400), `forbidden` (403), `not_found` (404), `conflict` (409) or
-`unavailable` (503). A 404 without a code means the region does not serve
+`unavailable` (503), and for a start `run_budget_exceeded` (409, see
+[Monthly run caps](#monthly-run-caps)). A 404 without a code means the region does not serve
 Workflows. With `--output json` the failure is written to stderr as a document.
 
 When a refusal includes diagnostics, the CLI prints the path, code and message

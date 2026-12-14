@@ -120,6 +120,8 @@ PROFILES = {
             "workflow library set", "workflow library delete", "workflow table list",
             "workflow table get", "workflow table set", "workflow table delete",
             "workflow private check", "workflow private run", "workflow answer",
+            "workflow usage", "workflow budget set", "workflow budget plan", "workflow budget apply",
+            "workflow budget verify", "workflow budget report",
         ],
     },
     "fleet_management": {

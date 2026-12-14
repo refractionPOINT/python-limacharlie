@@ -105,6 +105,10 @@ recover` / `run signal` resume a failed run or feed a waiting signal step;
 `workflow connection check` tests a granted connection. None of these is
 retried automatically, and none prints an input, mock or output value.
 
+`workflow usage` shows the month's run usage against the monthly run caps;
+`workflow budget set` changes one cap, and `workflow budget plan / apply /
+verify / report` manage declared caps across many organizations from a file.
+
 `workflow answer` is what an `ai.ask` step's AI Session runs to answer its run,
 once (run, step and one-time token from LC_WF_*; needs workflow.run.get).
 
@@ -112,7 +116,8 @@ Permissions: workflow.set (save, validate, simulate, catalog, import-story),
 workflow.get / workflow.del (read / delete sources), workflow_policy.get / .set /
 .del (policies), workflow.exec (start), workflow.run.get (read runs),
 workflow.approve + workflow.run.get (approve / deny), workflow.cancel (cancel),
-workflow.run.get + workflow.set (replay). Replacing or rolling back a source also
+workflow.run.get + workflow.set (replay), workflow.run.get (usage), workflow.run.get +
+workflow_policy.get + workflow_policy.set (budget set). Replacing or rolling back a source also
 reads it (workflow.get).
 """
 
@@ -262,6 +267,11 @@ Start a run of a published workflow. --idempotency-key is required and is your
 own: if the answer is lost, run the same command again with the same key and
 inputs to get the same run (the same key with other inputs is a conflict). The
 start is sent once and never retried. Needs workflow.exec.
+
+`run_budget_exceeded` means a monthly run cap (the organization's or the
+workflow's) is reached: no run started. Do not repeat it; `workflow usage
+--workflow <name>` shows the caps and when they reset, and `workflow budget
+set` raises one.
 
   limacharlie workflow run start my-flow --idempotency-key enrollment-42 \\
       --inputs-json '{"sid": "...", "register": true}'
@@ -1891,3 +1901,259 @@ def answer_cmd(ctx, run_id, step, answer_json, answer_file) -> None:
     else:
         answer = _answer_object(answer_json, "--answer")
     command_output(ctx, _get_workflows(ctx).submit_answer(run_id, step, token, answer))
+
+
+# ---------------------------------------------------------------------------
+# Monthly run usage and caps
+# ---------------------------------------------------------------------------
+
+_EXPLAIN_USAGE = """\
+Show a UTC month's run usage and the monthly run caps (experimental; where the
+service announces `run_budgets`). Reads only. Needs workflow.run.get.
+
+One unit is one accepted new root run: a manual or contextual launch, a D&R
+start, a schedule or a signed webhook. Steps, waits, retries, subflows,
+recoveries, approvals, previews, simulations and tests are not counted, nor
+the same start repeated with its idempotency key. A run that later fails,
+times out or is cancelled still counts; a run lost to a confirmed platform
+failure is `credited` back, so `units` = started - credited. Each row also
+counts starts by trigger (manual, dr, schedule, webhook).
+
+`limit` is the cap in force now, also when reading an earlier month: -1 is
+unlimited, 0 stops every new start, otherwise the runs allowed per UTC month.
+A start is refused with `run_budget_exceeded` when either the organization's
+or the workflow's cap is reached; runs already started continue. Usage resets
+at `resets_at` (the start of the next UTC month); caps stay until changed.
+Other limits (starts per hour, concurrency, AI budgets) are separate. These
+are run counts, not prices: nothing here is billed.
+
+Each row gets an `assessment`: status (unlimited, stopped, reached, alert at
+80%, ok), runs `available`, `used_percent` and, for the current month, a
+`forecast` labelled as an estimate (the pace so far, over the whole month).
+
+  limacharlie workflow usage                          (organization + first page)
+  limacharlie workflow usage --all                    (every workflow)
+  limacharlie workflow usage --workflow triage --month 2026-11
+"""
+
+_EXPLAIN_BUDGET = """\
+Set monthly run caps (experimental). Needs workflow.run.get,
+workflow_policy.get and workflow_policy.set.
+
+`budget set` changes one cap in the current organization. It is fenced by the
+cap's version from `workflow usage` ("0" for a cap never set): if anyone
+changed the cap since, the service answers `conflict` and writes nothing. It
+is sent once and never retried.
+
+  limacharlie workflow usage --workflow triage        (read limit and version)
+  limacharlie workflow budget set --workflow triage --limit 5000 --expected-version <version>
+  limacharlie workflow budget set --limit unlimited --expected-version 0   (the organization)
+
+A cap lasts every month until changed, and stays with a workflow's name when
+it is deleted and created again. Lowering a cap below what is used stops new
+starts at once; it never stops a run already started.
+
+For many organizations, declare the caps in an allocation file. Only the
+organizations and workflows it names are read or written; nothing is
+selected for you:
+
+  {"total": 50000,
+   "orgs": [{"oid": "<oid>", "label": "acme", "limit": 20000,
+             "workflows": {"triage": 5000, "enrich": -1}},
+            {"oid": "<oid>", "label": "globex", "environment": "globex", "limit": 30000}]}
+
+`total` is optional; when given, every organization needs a finite limit and
+the limits must add up to at most `total`. A cap left out of the file is
+neither read nor changed. `environment` names the configured credentials
+(`limacharlie auth`) to use for that organization; without it the default
+credentials are used. The credentials need the permissions above in every
+organization listed (workflow.run.get alone for report and verify).
+
+  limacharlie workflow budget plan --allocations caps.json --out plan.json
+  limacharlie workflow budget apply --allocations caps.json --plan plan.json
+  limacharlie workflow budget verify --allocations caps.json
+  limacharlie workflow budget report --allocations caps.json [--month 2026-11] [--workflows]
+
+`plan` reads only and lists each write with the version it read and whether
+the new cap is below what is already used. `apply` sends exactly the writes
+of a plan made from the same file, once each: a cap changed since the plan is
+a `conflict` and left alone, a lost answer is `unknown` (run verify), and one
+failure never stops the others. Nothing is retried: plan again and apply the
+new plan. `verify` reports every declared cap that differs. `report` adds up
+the month's usage over the listed organizations; `partial` is true when one
+could not be read. Each exits 4 when something is not as declared, not
+applied or not read.
+"""
+
+for _path, _text in {
+    "workflow.usage": _EXPLAIN_USAGE,
+    "workflow.budget": _EXPLAIN_BUDGET,
+    "workflow.budget.set": _EXPLAIN_BUDGET,
+    "workflow.budget.plan": _EXPLAIN_BUDGET,
+    "workflow.budget.apply": _EXPLAIN_BUDGET,
+    "workflow.budget.verify": _EXPLAIN_BUDGET,
+    "workflow.budget.report": _EXPLAIN_BUDGET,
+}.items():
+    register_explain(_path, _text)
+
+
+def _assessed(answer: dict[str, Any]) -> dict[str, Any]:
+    from ..sdk.workflow_budgets import assess
+
+    month = answer["month"]
+    out = dict(answer)
+    out["organization"] = {**answer["organization"], "assessment": assess(answer["organization"], month)}
+    out["workflows"] = [{**row, "assessment": assess(row, month)} for row in answer["workflows"]]
+    return out
+
+
+def _cli_limit(value: str) -> int:
+    from ..sdk.workflows import UNLIMITED_RUNS, check_run_limit
+
+    if value == "unlimited":
+        return UNLIMITED_RUNS
+    try:
+        return check_run_limit(value)
+    except ValidationError as exc:
+        raise ValidationError(f"--limit: {exc} (or 'unlimited')") from None
+
+
+def _fleet(ctx: click.Context, allocations_file: str) -> tuple[dict[str, Any], Callable[[dict[str, Any]], Workflows]]:
+    """Read an allocation file and build the per-organization client factory."""
+    from ..config import list_environments
+    from ..sdk.workflow_budgets import check_allocations
+
+    allocations = check_allocations(_read_json_object(allocations_file, "--allocations"))
+    named = {o["environment"] for o in allocations["orgs"] if o["environment"]}
+    if named:
+        known = set(list_environments())
+        missing = sorted(named - known)
+        if missing:
+            raise ValidationError(f"--allocations names environments that are not configured: {', '.join(missing)}")
+
+    def workflows_for(org: dict[str, Any]) -> Workflows:
+        client = Client(
+            oid=org["oid"],
+            environment=org.get("environment") or ctx.obj.environment,
+            print_debug_fn=ctx.obj.debug_fn,
+            debug_full_response=ctx.obj.debug_full,
+            debug_curl=ctx.obj.debug_curl,
+            debug_verbose=ctx.obj.debug_verbose,
+        )
+        return Workflows(Organization(client))
+
+    return allocations, workflows_for
+
+
+def _concurrency_option(fn: Callable[..., Any]) -> Callable[..., Any]:
+    return click.option("--concurrency", type=int, default=8, show_default=True,
+                        help="Organizations handled at once (1-16).")(fn)
+
+
+@group.command("usage")
+@click.option("--month", default=None, help="YYYY-MM (UTC): the current month (default) or one of the 12 before.")
+@click.option("--workflow", default=None, help="Only this workflow (also when it has no usage or cap).")
+@click.option("--after", default=None, help="The `next` of the previous page.")
+@click.option("--all", "fetch_all", is_flag=True, default=False, help="Follow every page.")
+@pass_context
+@_errors
+def usage_cmd(ctx, month, workflow, after, fetch_all) -> None:
+    """Show a month's run usage and the monthly run caps (reads only)."""
+    workflows = _get_workflows(ctx)
+    if fetch_all:
+        if workflow is not None or after is not None:
+            raise ValidationError("--all takes neither --workflow nor --after")
+        answer = workflows.list_run_usage(month)
+    else:
+        answer = workflows.get_run_usage(month, workflow=workflow, after=after)
+    command_output(ctx, _assessed(answer))
+
+
+@group.group("budget")
+def budget_group() -> None:
+    """Set monthly run caps, for one organization or many from a file."""
+
+
+@budget_group.command("set")
+@click.option("--workflow", default=None, help="The workflow; the organization's cap when omitted.")
+@click.option("--limit", "limit", required=True,
+              help="Runs per UTC month: 1-1000000000, 0 (stop new starts) or 'unlimited' (-1).")
+@click.option("--expected-version", required=True, help="The cap's version from `workflow usage` (\"0\" if never set).")
+@pass_context
+@_errors
+def budget_set(ctx, workflow, limit, expected_version) -> None:
+    """Set one monthly run cap, fenced by its version (sent once)."""
+    command_output(ctx, _get_workflows(ctx).set_run_budget(_cli_limit(limit), expected_version, workflow=workflow))
+
+
+@budget_group.command("plan")
+@click.option("--allocations", "allocations_file", required=True, help="The allocation file (JSON).")
+@click.option("--out", "out_file", default=None, help="Also write the plan to this file, for `budget apply`.")
+@_concurrency_option
+@pass_context
+@_errors
+def budget_plan(ctx, allocations_file, out_file, concurrency) -> None:
+    """Read the declared caps and list the writes that would match the file (reads only)."""
+    from ..sdk.workflow_budgets import plan_budgets
+
+    allocations, workflows_for = _fleet(ctx, allocations_file)
+    plan = plan_budgets(workflows_for, allocations, concurrency=concurrency)
+    if out_file is not None:
+        _write_bytes(out_file, json.dumps(plan, indent=2) + "\n")
+    command_output(ctx, plan)
+    if plan["errors"]:
+        ctx.exit(EXIT_REFUSED)
+
+
+@budget_group.command("apply")
+@click.option("--allocations", "allocations_file", required=True, help="The allocation file the plan was made from.")
+@click.option("--plan", "plan_file", required=True, help="The plan `budget plan --out` wrote.")
+@_concurrency_option
+@pass_context
+@_errors
+def budget_apply(ctx, allocations_file, plan_file, concurrency) -> None:
+    """Send a plan's writes once each, fenced by the versions it read (never retried)."""
+    from ..sdk.workflow_budgets import apply_plan, check_plan
+
+    allocations, workflows_for = _fleet(ctx, allocations_file)
+    planned = check_plan(_read_json_object(plan_file, "--plan"), allocations)
+    result = apply_plan(workflows_for, planned, concurrency=concurrency)
+    command_output(ctx, result)
+    if result["conflicts"] or result["unknown"] or result["failed"]:
+        ctx.exit(EXIT_REFUSED)
+
+
+@budget_group.command("verify")
+@click.option("--allocations", "allocations_file", required=True, help="The allocation file (JSON).")
+@_concurrency_option
+@pass_context
+@_errors
+def budget_verify(ctx, allocations_file, concurrency) -> None:
+    """Report every declared cap that differs from the file (reads only)."""
+    from ..sdk.workflow_budgets import verify_budgets
+
+    allocations, workflows_for = _fleet(ctx, allocations_file)
+    result = verify_budgets(workflows_for, allocations, concurrency=concurrency)
+    command_output(ctx, result)
+    if not result["in_sync"]:
+        ctx.exit(EXIT_REFUSED)
+
+
+@budget_group.command("report")
+@click.option("--allocations", "allocations_file", required=True, help="The allocation file naming the organizations.")
+@click.option("--month", default=None, help="YYYY-MM (UTC); default the current month by this computer's clock.")
+@click.option("--workflows", "include_workflows", is_flag=True, default=False,
+              help="Also list every workflow of each organization.")
+@_concurrency_option
+@pass_context
+@_errors
+def budget_report(ctx, allocations_file, month, include_workflows, concurrency) -> None:
+    """Add up a month's run usage over the listed organizations (reads only)."""
+    from ..sdk.workflow_budgets import fleet_report
+
+    allocations, workflows_for = _fleet(ctx, allocations_file)
+    report = fleet_report(workflows_for, allocations, month=month, include_workflows=include_workflows,
+                          concurrency=concurrency)
+    command_output(ctx, report)
+    if report["partial"]:
+        ctx.exit(EXIT_REFUSED)
