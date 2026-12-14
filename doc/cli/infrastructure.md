@@ -102,10 +102,14 @@ the set permission also covers deletes.
 | `secret` | `--hive-secret` | `secret.get.mtd`, `secret.get` | `secret.set` (+ `secret.set.mtd`), `secret.del` |
 | `workflow` | `--hive-workflow` (never in `--all`) | `workflow.get.mtd`, `workflow.get` | `workflow.set` (+ `workflow.set.mtd`), `workflow.del` |
 | `workflow_policy` | `--hive-workflow-policy` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; an `identity`, a connection's `secret` or a `webhook_secret` also needs access to that secret |
+| `workflow_connection` | `--hive-workflow-connection` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; each `secret` and `test_secret` also needs access to that secret |
+| `workflow_library` | `--hive-workflow-library` (never in `--all`) | `workflow.get.mtd`, `workflow.get` | `workflow.set` (+ `workflow.set.mtd`), `workflow.del` |
+| `workflow_table` | `--hive-workflow-table` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
 | `yara` | `--hive-yara` | `yara.get.mtd`, `yara.get` | `yara.set` (+ `yara.set.mtd`), `yara.del` |
 
 The `investigation_*` hives exist only where the Investigation Engine is
-enabled. The `workflow` and `workflow_policy` hives exist only where Workflows
+enabled. The `workflow`, `workflow_policy`, `workflow_connection`,
+`workflow_library` and `workflow_table` hives exist only where Workflows
 (experimental) are enabled, and are synced only when their flag is given:
 `--all` and `--all-available` never include them, so enabling Workflows never
 changes what an existing backup job reads. A pushed policy pins the SHA-256 of

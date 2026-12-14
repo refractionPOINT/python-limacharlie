@@ -86,6 +86,12 @@ _SYNC_FLAGS = [
                  help="Sync workflow sources (hive; experimental). Never part of --all."),
     click.option("--hive-workflow-policy", is_flag=True, default=False,
                  help="Sync workflow policies (hive; experimental). Never part of --all."),
+    click.option("--hive-workflow-connection", is_flag=True, default=False,
+                 help="Sync shared workflow connections (hive; experimental). Never part of --all."),
+    click.option("--hive-workflow-library", is_flag=True, default=False,
+                 help="Sync the workflow team library (hive; experimental). Never part of --all."),
+    click.option("--hive-workflow-table", is_flag=True, default=False,
+                 help="Sync shared workflow table schemas (hive; experimental). Never part of --all."),
 ]
 
 # Maps CLI flag name -> hive name sent to the backend
@@ -293,6 +299,9 @@ Hive flags (for syncing hive-based resources):
 Experimental hives, synced only when named (never by --all or --all-available):
   --hive-workflow        Workflow sources (each source and kept revision byte for byte)
   --hive-workflow-policy  Workflow policies (each pins its source's SHA-256)
+  --hive-workflow-connection  Shared workflow connections (secret names only)
+  --hive-workflow-library  Workflow team tests, templates and canvases
+  --hive-workflow-table  Shared workflow table schemas (not their rows)
 
 Examples:
   limacharlie sync pull --config-file org.yaml --all
@@ -325,7 +334,8 @@ def pull(ctx, config_file, all_available, sync_all, outputs, integrity,
          hive_playbook, hive_ai_agent, hive_ai_skill, hive_ai_memory,
          hive_cloudsec_policy, hive_cloudsec_provider, hive_cloudsec_query, hive_cloudsec_code_rule, hive_mailsec_provider,
          hive_external_adapter, hive_acl, investigation_policy, investigation_pack, investigation_plan,
-         hive_workflow, hive_workflow_policy) -> None:
+         hive_workflow, hive_workflow_policy, hive_workflow_connection, hive_workflow_library,
+         hive_workflow_table) -> None:
     if sync_all and all_available:
         click.echo(
             "Error: --all and --all-available cannot be used together.\n"
@@ -370,6 +380,9 @@ def pull(ctx, config_file, all_available, sync_all, outputs, integrity,
         hive_external_adapter=hive_external_adapter,
         hive_workflow=hive_workflow,
         hive_workflow_policy=hive_workflow_policy,
+        hive_workflow_connection=hive_workflow_connection,
+        hive_workflow_library=hive_workflow_library,
+        hive_workflow_table=hive_workflow_table,
     )
 
     if not any(flags.values()):
@@ -445,6 +458,10 @@ sources and --hive-workflow-policy for the policies, which need separate
 permissions (workflow.set; workflow_policy.set). Push the policies only from a
 file whose sources you reviewed: a policy pins the SHA-256 of its source's exact
 text and grants what that workflow may do. Sources are applied before policies.
+--hive-workflow-connection and --hive-workflow-table (workflow_policy.set) and
+--hive-workflow-library (workflow.set) are named the same way. A policy that
+names a connection or table that does not exist yet is refused, so push
+connections and tables in their own push first, then the policies.
 A source record's `revisions` (earlier exact sources) are pulled and pushed
 unchanged: keep them, since the approved source may be one of them.
 
@@ -479,7 +496,8 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
          hive_playbook, hive_ai_agent, hive_ai_skill, hive_ai_memory,
          hive_cloudsec_policy, hive_cloudsec_provider, hive_cloudsec_query, hive_cloudsec_code_rule, hive_mailsec_provider,
          hive_external_adapter, hive_acl, investigation_policy, investigation_pack, investigation_plan,
-         hive_workflow, hive_workflow_policy) -> None:
+         hive_workflow, hive_workflow_policy, hive_workflow_connection, hive_workflow_library,
+         hive_workflow_table) -> None:
     flags = _resolve_sync_flags(
         sync_all, outputs, integrity, exfil,
         artifact, resources, extensions, org_values,
@@ -515,6 +533,9 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
         hive_external_adapter=hive_external_adapter,
         hive_workflow=hive_workflow,
         hive_workflow_policy=hive_workflow_policy,
+        hive_workflow_connection=hive_workflow_connection,
+        hive_workflow_library=hive_workflow_library,
+        hive_workflow_table=hive_workflow_table,
     )
 
     if not any(flags.values()):

@@ -180,6 +180,53 @@ existing runs; re-enable one with
 `limacharlie hive enable --hive-name workflow --key NAME` (or `workflow_policy`),
 which needs `workflow.set.mtd` (or `workflow_policy.set.mtd`).
 
+### Governance, inspection and sharing in the policy
+
+Where the catalog announces `governance`, `inspection`, `shared_connections`,
+`records`, `monitoring` or `private_actions`, a policy can also say:
+
+| Flag (`policy set`) | Policy field | What it does |
+|---|---|---|
+| `--inspect-seconds N --inspect-field P` | `inspect_seconds`, `inspect_fields` | For N seconds (60 to 604800) after a run is created, `run inspect` shows those exact scalar fields (1 to 64 dotted paths that start with a step id or `input`, then slugs or zero-based array indexes). Both or neither. |
+| `--shared-connection ALIAS=RECORD` | `shared_connections` | Use a `workflow_connection` record under ALIAS. Aliases never repeat an inline connection; at most 16 connections in all. Its hosts must also be in `http_hosts`, and you must be able to read the record and its secrets. A change or deletion takes effect at the next step, and a missing one fails closed. |
+| `--require-review` / `--require-tests` | `require_review`, `require_tests` | Admit new starts only of a digest with an independent review approval / whose team tests the service ran and passed. |
+| `--owner TEXT` | `owner` | Who owns it (1 to 128 bytes; display only). |
+| `--max-active N` / `--max-starts-per-hour N` | `max_active`, `max_starts_per_hour` | At most 1 to 1000 active runs / 1 to 10000 starts an hour. |
+| `--paused` | `paused` | Refuse new starts. |
+| `--monitor-json '{...}'` | `monitor` | `failures`, `silence_seconds` (300 to 2592000), `slow_seconds` (1 to 86400), `volume_per_hour` (1 to 10000), `channel`. Alerts show in `workflow monitors`. |
+| `--table T=read\|write` | `tables` | Grant a shared typed table (write includes read; at most 16). |
+| `--ai-agent A --ai-max-budget-usd X --ai-max-steps N` | `ai_agents`, `ai_max_budget_usd`, `ai_max_steps` | AI agents it may call, the per-run budget (above 0, at most 100 USD) and steps (1 to 16). All three or none. |
+| `--private-action A` | `private_actions` | Private actions a signal step may wait on (1 to 16; see [Private integrations](#private-integrations)). |
+
+None of these fields can be set from a source. Any new grant has to be pinned
+again by a policy writer.
+
+### Contextual launch
+
+A source may declare a root `launch` list (1 to 6 entries, one per kind):
+which declared inputs a selected item fills.
+
+```json
+"launch": [{"kind": "detection", "bindings": {"detection_id": "detect_id", "sid": "sid"}}]
+```
+
+Kinds and their fields: `detection` (`detect_id`, `cat`, `sid` strings;
+`detection` object), `sensor` (`sid`, `hostname`; `sensor`), `sensors`
+(`sids` array), `case` (`case_number` number, `case_id` string, `case`),
+`event` (`event` object, `sid`, `event_type`), `artifact` (`artifact_id`,
+`sid`, `path`; `artifact`). Types must match exactly. Nothing starts on its
+own:
+
+```sh
+limacharlie workflow launch inputs --file wf.json --kind detection --item-file det.json \
+    --input reason=triage > inputs.json
+limacharlie workflow run start my-flow --idempotency-key k1 --inputs-file inputs.json
+```
+
+`launch suggest --kind K` proposes bindings for inputs named `detection_id`,
+`detect_id`, `sid`, `sids`, `case_number`, `case_id` or `artifact_id`. Both
+commands are local.
+
 ## Runs
 
 | Command | Permission |
@@ -193,6 +240,9 @@ which needs `workflow.set.mtd` (or `workflow_policy.set.mtd`).
 | `workflow run cancel RUN_ID` | `workflow.cancel` |
 | `workflow run recover RUN_ID --step S --expected-seq N` | `workflow.run.get`, `workflow.exec`, `workflow.approve` |
 | `workflow run signal RUN_ID --step S --signal-id ID --data-file F` | `workflow.run.get`, `workflow.exec` |
+| `workflow run inspect RUN_ID` | `workflow.run.get`, `workflow.get`, `workflow_policy.get`, `workflow_policy.set` |
+| `workflow run reconcile RUN_ID --expected-seq N --outcome applied\|not_applied` | `workflow.run.get`, `workflow.exec`, `workflow.approve` |
+| `workflow answer (--answer JSON \| --answer-file F) [--run-id R] [--step S]` | `workflow.run.get` |
 
 Writes (start, approve, deny, cancel, recover, signal) are sent once and never retried by the
 CLI. `--idempotency-key` is required and is yours: if a start's answer is lost,
@@ -215,6 +265,52 @@ outcome or an expired run is refused. `--expected-seq` is the run's `seq` from
 `run signal` delivers a JSON object to a run waiting on a `signal` step (`run
 get` shows its `signal_id`); the object becomes the step's output. A signal
 never fulfils an approval. Recover and signal count against the run quota.
+
+`run inspect` shows only the policy's `inspect_fields` that hold a scalar, only
+while the run's inspection window lasts, and only with the run's policy still
+granting them. A field may be missing. It is the only way to read a run's
+values.
+
+`run reconcile` records, after you checked the external system, whether a
+write that ended `unknown` was applied. The run keeps its state and gains one
+event (`reconciled_applied` or `reconciled_not_applied`). Sent once.
+
+`run get` also shows, where the service has them, `private_action` while the
+run waits on a private signal step, `prompt` (`question` and optional
+`fields`, `assignees`, `deadline`) and `usage` (`cost_usd`, `input_tokens`,
+`output_tokens`).
+
+### Answering an `ai.ask` step from its AI Session
+
+An `ai.ask` step starts one of the org's AI agents as an AI Session and waits
+for its answer. The session's environment holds `LC_WF_RUN_ID`, `LC_WF_STEP`
+and a one-time `LC_WF_ANSWER_TOKEN`, and its LimaCharlie identity is the
+`ai_agent` record's own key, which needs `workflow.run.get`. The session
+answers once:
+
+```bash
+limacharlie workflow answer --answer-file answer.json
+```
+
+- The answer is a JSON object holding exactly the fields the step declared
+  (every one, no others), at most 16 KiB. Duplicate keys, `NaN` and
+  `Infinity` are refused locally.
+- The token is read from `LC_WF_ANSWER_TOKEN` only. There is no flag for it,
+  so it never lands in a command line, a shell history or the session
+  transcript. An answer that contains the token is refused before sending.
+- The answer is sent once and never retried. The CLI prints the receipt
+  (`run_id`, `state`, `sha256`); neither the token nor the answer appears in
+  output, errors or debug output.
+- Refusals: `bad_request` (400) means the answer does not match the declared
+  fields; nothing was recorded and the step still waits, so fix it and send
+  it again before the step's timeout. `forbidden` (403) is a wrong token,
+  `not_found` (404) an unknown run, and `conflict` (409) a step that was
+  already answered, timed out or whose run is over. A 403 without a code
+  means the key lacks `workflow.run.get` (or is an API key without a key id).
+- An answer is the step's output, never an approval. A key that answered a
+  run cannot decide that run's approvals.
+
+SDK: `Workflows(org).submit_answer(run_id, step, token, answer)`.
 
 `run get` includes, where the service has it, a `trace`: per step its `use`,
 `state`, `reason`, `duration_ms` and the names of its output `fields`, never
@@ -331,6 +427,102 @@ the answer is a status, `ok`, `unsupported`, `denied` or `unavailable` (exit
 code 4 unless `ok`). Sent once; counts against the run quota. Needs
 `workflow_policy.get`, `workflow_policy.set` and `secret.get`.
 
+### Read previews
+
+`workflow preview NAME --step S --source-file wf.json [--input ...]` runs one
+read step of the approved source once and prints its declared fields. Nothing
+is stored and no run is made. Only an eligible read (a sensor read, a read-only
+LimaCharlie call or a typed connector read) with arguments from inputs or
+literals; no HTTP step, write, table, subflow or fan-out. `--environment test`
+(the default) uses the shared connection's `test_secret`; `live` the real
+credential. Sent once; counts against the run quota. Needs `workflow.get`,
+`workflow.set`, `workflow_policy.get`, `workflow_policy.set`, `workflow.exec`
+and `secret.get`.
+
+### Shared records
+
+| Command | Hive | Permission |
+|---|---|---|
+| `workflow connection list\|get\|set\|delete` | `workflow_connection` | `workflow_policy.get` / `.set` / `.del`, and access to each secret named |
+| `workflow library list\|get\|set\|delete` | `workflow_library` | `workflow.get` / `.set` / `.del` |
+| `workflow table list\|get\|set\|delete` | `workflow_table` | `workflow_policy.get` / `.set` / `.del` |
+
+Writes create only, unless `--etag` names the revision to replace.
+
+- A connection is `{host, secret, kind, header?, token_url?, test_secret?}`,
+  the same rules as a policy's inline connection. It names secrets and never
+  holds one. Rotate by replacing the secret's bytes.
+- A library record is `{kind, content, workflow?}`: `tests` (named after its
+  workflow), `template` or `canvas` (with `workflow`). `content` is JSON text of
+  an object, at most 256 KiB, no duplicate keys and no Hive secret reference.
+  It is data and never runs. Tests are
+  `{"version": 1, "cases": [{"name", "inputs", "mocks", "expect": {"state", "steps"}}], "canvas"?, "suites"?}`,
+  at most 32 cases.
+- A table is `{columns: {column: type}, ttl_seconds}`: 1 to 32 columns of
+  `string`, `number`, `boolean`, `timestamp`, `detection`, `case` or `run`,
+  and a row TTL of 60 to 2592000 seconds. A `table` step uses it with
+  `"table": "shared.<name>"` when the policy grants it.
+
+`workflow records search TABLE [--all]` lists rows, 50 a page (`--all` reads at
+most `--max-pages`, 20 by default). `records put` creates a row, or replaces it
+with `--etag`; `records delete` needs `--etag` and `--confirm`. Search needs
+`workflow.run.get`, `workflow_policy.get` and `workflow_policy.set`; put and
+delete add `workflow.exec`, and are sent once.
+
+`workflow monitors [--workflow NAME]` lists recent alerts (at most 100): the
+workflow, a fixed `kind`, the time, `state` and, when there is one, the run.
+Needs `workflow.run.get`.
+
+### Private integrations
+
+A `signal` step with `"private_action": "<slug>"` and
+`"responder": "apikey:<key id>"` waits for a runner inside your network. The
+policy must grant the action (`--private-action`). The runner reads a run only
+when its workflow, approved digest, step and private action all match an action
+in its local config. It then sends that action's one fixed HTTPS GET to one
+fixed private address and signals back only the scalar fields the config maps.
+Nothing from the cloud chooses an address, path, header or method, and the
+runner never writes to the private service.
+
+```sh
+limacharlie workflow private check --config /etc/lc-private/runner.json   # local, no network
+limacharlie workflow private run --config /etc/lc-private/runner.json     # or --once for a scheduler
+```
+
+```json
+{"version": 1, "oid": "<oid>", "api_key_file": "/etc/lc-private/api_key", "poll_seconds": 30,
+ "actions": [{"workflow": "enrich-asset", "sha256": "<approved digest>", "step": "asset",
+   "action": "cmdb-asset",
+   "endpoint": {"address": "10.20.30.40", "port": 443, "server_name": "cmdb.corp.internal",
+     "ca_file": "/etc/lc-private/cmdb-ca.pem", "path": "/api/v2/summary",
+     "credential_file": "/etc/lc-private/cmdb-token", "credential_header": "Authorization",
+     "credential_prefix": "Bearer ", "timeout_seconds": 10, "max_response_bytes": 65536},
+   "fields": {"owner": "data.owner", "open_tickets": "data.tickets.0.count"}}]}
+```
+
+- **Key.** `api_key_file` holds a dedicated org API key with exactly
+  `workflow.run.get` and `workflow.exec`. The runner refuses a user key, a key
+  for another org, or a key with any other permission, and checks again on
+  every cycle. Its key id (`kid` in its token) is the signal step's
+  `responder`. Its token is never written to the shared token cache.
+- **Files.** Use regular files for the configuration, CA bundle and credentials.
+  Symbolic links are refused. The API key and `credential_file` must be readable by the runner's
+  user only; the config and `ca_file` must not be writable by others. No secret
+  goes in the config, an argument or the environment.
+- **Network.** `address` is an IP literal in 10/8, 172.16/12, 192.168/16 or
+  fc00::/7. Loopback, link-local, metadata, multicast and IPv4-mapped addresses
+  are refused. No DNS lookup, no proxy and no redirect. TLS 1.2 or later,
+  verified against `ca_file` alone and `server_name`. The answer must be JSON,
+  at most `max_response_bytes` (up to 1 MiB) within `timeout_seconds` (up to 30).
+- **Data.** Each `fields` entry maps an output name to a dotted path in the
+  answer. Only strings (up to 1 KiB), finite numbers, booleans and null are
+  sent; anything else, or a missing path, is left out.
+- **Bounds.** At most 4 pages of waiting runs per workflow and 50 answers per
+  cycle. A failed private request is tried at most 3 times, with backoff; a
+  signal is sent once.
+- **Logs.** Run ids, workflow and action names, counts and fixed error codes.
+  Never a token, a credential, an answer or signal data.
+
 ### Preflight and staged rollouts
 
 `workflow preflight NAME` reads the source and policy and reports whether they
@@ -368,15 +560,20 @@ roll back, pins the previous one. Your credentials need `workflow.get` and
 
 The catalog lists the actions a step can `use` and, in `capabilities`, which of
 these the service supports: `impact`, `operations`, `reviews`, `recovery`,
-`signals`, `tables`, `approval_quorum` and `connection_check`. Simulate a
+`signals`, `tables`, `approval_quorum`, `connection_check`,
+`contextual_launch`, `inspection`, `preview_read`, `records`, `governance`,
+`monitoring`, `shared_connections`, `team_library` and `private_actions`. Simulate a
 `signal` or `table` step with a mock object for its step id; simulations never
 write a table.
 
 ## Sync
 
-`limacharlie sync pull|push` handles the two hives only when named:
-`--hive-workflow` and `--hive-workflow-policy`. `--all` and `--all-available`
-never include them. Sources are applied before policies. A source record's
+`limacharlie sync pull|push` handles the Workflows hives only when named:
+`--hive-workflow`, `--hive-workflow-policy`, `--hive-workflow-connection`,
+`--hive-workflow-library` and `--hive-workflow-table`. `--all` and
+`--all-available` never include them. Sources are applied before policies. A
+policy naming a connection or table that does not exist is refused, so push
+connections and tables first. Table rows are never synced. A source record's
 `revisions` and every policy field are pulled and pushed unchanged. See
 [Infrastructure](infrastructure.md#permissions-each-hive-needs).
 

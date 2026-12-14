@@ -166,6 +166,9 @@ class Configs:
     EXPLICIT_HIVES = {
         "workflow",
         "workflow_policy",
+        "workflow_connection",
+        "workflow_library",
+        "workflow_table",
     }
 
     def __init__(self, org: Organization) -> None:
