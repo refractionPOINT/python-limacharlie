@@ -451,6 +451,39 @@ class TestFleet:
         assert plan["errors"] == 1 and "error" in plan["orgs"][0]
         assert plan["orgs"][1]["changes"][0]["limit"] == 400
 
+    def test_live_reduction_precedes_increase_even_with_edited_plan(self, monkeypatch):
+        acme = FakeOrg(OID, {"": (500, V1), "triage": (100, V1)})
+        globex = FakeOrg(OID2, {"": (500, V1)})
+        alloc = self._alloc()
+        clients = _fleet([acme, globex])[0]
+        plan = wb.plan_budgets(clients, alloc)
+        plan["orgs"][1]["changes"][0]["current_limit"] = 1
+        sent = []
+        write = FakeOrg.set_run_budget
+
+        def record(org, *args, **kwargs):
+            sent.append(org.oid)
+            return write(org, *args, **kwargs)
+
+        monkeypatch.setattr(FakeOrg, "set_run_budget", record)
+        result = wb.apply_plan(clients, wb.check_plan(plan, alloc), concurrency=1)
+        assert result["applied"] == 2
+        assert sent == [OID2, OID]
+
+    def test_unchanged_fleet_member_must_still_match_and_be_readable(self):
+        acme = FakeOrg(OID, {"": (500, V1), "triage": (100, V1)})
+        globex = FakeOrg(OID2, {"": (400, V1)})
+        clients = _fleet([acme, globex])[0]
+        alloc = self._alloc()
+        planned = wb.check_plan(wb.plan_budgets(clients, alloc), alloc)
+        globex.caps[""] = (550, V2)
+        with pytest.raises(ValidationError, match="plan again"):
+            wb.apply_plan(clients, planned)
+        globex.fail = error_from_status_code(403, "denied")
+        with pytest.raises(ValidationError, match="cannot verify"):
+            wb.apply_plan(clients, planned)
+        assert not any(c[0] == "set" for c in acme.calls + globex.calls)
+
     def test_no_reallocation_after_incomplete_read_or_conflicting_reduction(self):
         acme = FakeOrg(OID, {"": (500, V1), "triage": (100, V1)})
         globex = FakeOrg(OID2, {"": (500, V1)})
@@ -490,6 +523,8 @@ class TestFleet:
         globex = FakeOrg(OID2, {"": (1, V1)})
         alloc = self._alloc()
         planned = wb.check_plan(wb.plan_budgets(_fleet([acme, globex])[0], alloc), alloc)
+        # Fail only the write so the live allocation preflight still succeeds.
+        acme.get_run_usage = lambda: {"organization": acme._row("")}
         acme.fail = failure
         out = wb.apply_plan(_fleet([acme, globex])[0], planned)
         assert out["orgs"][0]["results"][0]["result"] == result
