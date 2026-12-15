@@ -49,7 +49,7 @@ limacharlie auth whoami
 # Explore
 limacharlie org info
 limacharlie sensor list
-limacharlie discover
+limacharlie help discover
 ```
 
 ## First Steps
@@ -67,8 +67,8 @@ limacharlie sensor list
 limacharlie dr list
 
 # Browse all commands by use-case
-limacharlie discover
-limacharlie discover --profile detection_engineering
+limacharlie help discover
+limacharlie help discover --profile detection_engineering
 
 # Get help on any command
 limacharlie dr create --help

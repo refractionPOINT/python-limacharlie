@@ -30,7 +30,7 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..discovery import register_explain
-from ..errors import ApiError, ValidationError
+from ..errors import LimaCharlieError
 from ..sdk.mitigation import (
     ENFORCEMENTS,
     EXPOSURE_FILTERS,
@@ -469,7 +469,7 @@ def catalog_install(ctx, record_ids, replace_edited) -> None:
             results.append(mit.install_catalog_record(
                 rid, replace_edited=replace_edited, catalog=catalog, catalog_states=states,
             ))
-        except (ValidationError, ApiError) as exc:
+        except LimaCharlieError as exc:
             failed = True
             results.append({"id": rid, "outcome": "refused", "error": str(exc)})
     _out(ctx, "", results)
