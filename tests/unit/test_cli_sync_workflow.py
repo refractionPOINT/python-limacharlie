@@ -8,7 +8,7 @@ from click.testing import CliRunner
 
 from limacharlie.cli import cli
 from limacharlie.commands.sync import _HIVE_FLAG_MAP, _resolve_sync_flags
-from limacharlie.sdk.configs import Configs, _dump_push_config, _load_config_text
+from limacharlie.sdk.configs import Configs, _dump_push_config
 from tests.unit.test_cli_sync_acl import sync_transport, decode_request  # noqa: F401
 
 # Text a YAML round trip could alter: CRLF, tabs, leading and trailing spaces,
@@ -102,7 +102,7 @@ def test_pull_push_keeps_the_source_bytes(tmp_path, sync_transport, source):  # 
                                           "--hive-workflow", "--hive-workflow-policy"])
         assert result.exit_code == 0, result.output
     assert seen == ["fetch", "push"]
-    stored = _load_config_text(destination.read_text())
+    stored = yaml.safe_load(destination.read_text())
     assert stored["hives"]["workflow"]["inventory"]["data"]["source"].encode("utf-8") == source.encode("utf-8")
 
 
@@ -178,7 +178,7 @@ def test_pull_push_keeps_revisions_and_policy_grants(tmp_path, sync_transport, s
         result = CliRunner().invoke(cli, ["sync", action, "--config-file", str(destination),
                                           "--hive-workflow", "--hive-workflow-policy"])
         assert result.exit_code == 0, result.output
-    stored = _load_config_text(destination.read_text())
+    stored = yaml.safe_load(destination.read_text())
     data = stored["hives"]["workflow"]["inventory"]["data"]
     assert data["source"].encode("utf-8") == source.encode("utf-8")
     assert [r.encode("utf-8") for r in data["revisions"]] == [r.encode("utf-8") for r in revisions]

@@ -53,8 +53,7 @@ Available hive flags: `--hive-cloudsec-policy`, `--hive-cloudsec-provider`,
 `--hive-fp`, `--hive-cloud-sensor`, `--hive-extension-config`, `--hive-yara`,
 `--hive-lookup`, `--hive-secret`, `--hive-query`, `--hive-playbook`,
 `--hive-ai-agent`, `--hive-ai-skill`, `--hive-ai-memory`,
-`--hive-external-adapter`, `--investigation-policy`, `--investigation-pack`,
-`--investigation-plan`.
+`--hive-external-adapter`.
 The table below lists the permission each one needs.
 
 ### Permissions each hive needs
@@ -91,9 +90,6 @@ the set permission also covers deletes.
 | `extension_config` | `--hive-extension-config` | `ext.conf.get.mtd`, `ext.conf.get` | `ext.conf.set` (+ `ext.conf.set.mtd`), `ext.conf.del` |
 | `fp` | `--hive-fp` | `fp.ctrl` | `fp.ctrl` |
 | `host_posture_rule` | `--hive-host-posture-rule` | `host_posture.get` | `host_posture.set` and `sensor.task` (delete: `host_posture.set`) |
-| `investigation_pack` | `--investigation-pack` | `investigation_plan.get.mtd`, `investigation_plan.get` | `investigation_plan.set` (+ `investigation_plan.set.mtd`), `investigation_plan.del` |
-| `investigation_plan` | `--investigation-plan` | `investigation_plan.get.mtd`, `investigation_plan.get` | `investigation_plan.set` (+ `investigation_plan.set.mtd`), `investigation_plan.del` |
-| `investigation_policy` | `--investigation-policy` | `investigation_policy.get.mtd`, `investigation_policy.get` | `investigation_policy.set` (+ `investigation_policy.set.mtd`), `investigation_policy.del` |
 | `lookup` | `--hive-lookup` | `lookup.get.mtd`, `lookup.get` | `lookup.set` (+ `lookup.set.mtd`), `lookup.del` |
 | `mailsec_policy` | `--hive-mailsec-policy` | `mailsec.get` | `mailsec.set` |
 | `mailsec_provider` | `--hive-mailsec-provider` | `mailsec_provider.get.mtd`, `mailsec_provider.get` | `mailsec_provider.set` (+ `mailsec_provider.set.mtd`), `mailsec_provider.del` |
@@ -107,8 +103,7 @@ the set permission also covers deletes.
 | `workflow_table` | `--hive-workflow-table` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
 | `yara` | `--hive-yara` | `yara.get.mtd`, `yara.get` | `yara.set` (+ `yara.set.mtd`), `yara.del` |
 
-The `investigation_*` hives exist only where the Investigation Engine is
-enabled. The `workflow`, `workflow_policy`, `workflow_connection`,
+The `workflow`, `workflow_policy`, `workflow_connection`,
 `workflow_library` and `workflow_table` hives exist only where Workflows
 (experimental) are enabled, and are synced only when their flag is given:
 `--all` and `--all-available` never include them, so enabling Workflows never
@@ -227,19 +222,3 @@ its contents. Policy, query and code-rule reads need `cloudsec.get`, writes
 Provider records require `cloudsec_provider.get` / `cloudsec_provider.set` and
 corresponding metadata permissions (plus `.del` for deletions).
 See [Configuring Code Security](cloud-security.md#configuring-code-security).
-
-### Investigation configuration sync
-
-`sync pull` and `sync push` accept `--investigation-policy`,
-`--investigation-pack` and `--investigation-plan`; `--all` includes all three.
-Native records live at `hives.investigation_policy.<record>`,
-`hives.investigation_pack.<record>` and `hives.investigation_plan.<record>`
-with `data` and `usr_mtd` fields (a pack's `data` is `{"yaml": "<source>"}`).
-The Infrastructure extension applies the settings record first, then the packs,
-then the templates that use them, so a template and its pack can travel in one
-push; with `--force`, removals of these three hives run after everything is
-applied, in the reverse order. The
-packs use the `investigation_plan` permissions (the table above), and hive adds two rules for packs: an API key (as opposed to a person) can write a pack only when the enabled `investigation_policy/default` record carries the tag `allow-api-key-promotion` (setting it needs `investigation_policy.set.mtd`), and a changed pack source must carry a higher `version` than the stored one. Because the settings record is applied first, remove the
-tag in a separate push, after the pack changes. Keep unknown
-data fields and user metadata when editing exports. Apply reads native versions for CAS; Git is not a source
-of unconditional ETags. Force deletion respects selected hives and tags.
