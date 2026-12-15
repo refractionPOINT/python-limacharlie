@@ -677,7 +677,7 @@ class TestRedactBody:
         client, log = _make_client(**client_kwargs)
         client._jwt = "jwt"
         body = ('{"token": "%s", "answer": {"verdict": "benign"}}' % self.SECRET).encode()
-        client._rest_call("investigate/o/runs/r/agent-answers/q", "POST", raw_body=body,
+        client._rest_call("workflow/o/runs/r/answers/q", "POST", raw_body=body,
                           content_type="application/json", redact_body=True)
         return "\n".join(log)
 

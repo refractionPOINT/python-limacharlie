@@ -22,7 +22,6 @@
 | [Application Control and Network Control](cli/app-control.md) | app-control (policies, rules, status, observations, triage, allow rules, readiness, signers), network-control (preview) |
 | [Infrastructure](cli/infrastructure.md) | sync, output, artifact, payload |
 | [Cloud Security & Code Security](cli/cloud-security.md) | cloudsec (findings, inventory, graph, compliance, CAASM, code lane, container images, fleet, exports) |
-| [Investigation Engine](cli/investigation-engine.md) | investigate (authoring kit, templates, dry runs on past alerts, runs, waves, approvals, policy) |
 | [Email Security](cli/email-security.md) | mailsec (onboarding, coverage, triage, EML, remediation, campaigns, reports, sample submission, rules, tenant purge) |
 | [Other Commands](cli/other-commands.md) | api, arl, usp, schema, completion, help/discover |
 

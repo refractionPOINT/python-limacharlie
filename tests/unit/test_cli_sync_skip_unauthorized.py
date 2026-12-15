@@ -180,9 +180,9 @@ def test_push_rejects_all_available(tmp_path, transport):
 
 
 UNKNOWN = [
-    {"hive": "investigation_policy", "reason": "unknown_hive", "error": "UNKNOWN_HIVE"},
+    {"hive": "mailsec_policy", "reason": "unknown_hive", "error": "UNKNOWN_HIVE"},
 ]
-UNKNOWN_NOTE = ("Note: skipped hive investigation_policy: it is not available for this "
+UNKNOWN_NOTE = ("Note: skipped hive mailsec_policy: it is not available for this "
                 "organization, so there is nothing to back up.")
 
 

@@ -148,7 +148,6 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "ingestion-key": ("ingestion_key", "group"),
     "host-posture": ("host_posture", "group"),
     "installation-key": ("installation_key", "group"),
-    "investigate": ("investigate", "group"),
     "ioc": ("ioc", "group"),
     "lookup": ("lookup", "group"),
     "note": ("note", "group"),

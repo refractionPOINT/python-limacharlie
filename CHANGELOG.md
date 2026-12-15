@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 5.21.0
+
+### Removed: the experimental Investigation Engine
+
+`limacharlie investigate` never worked against the production API.
+
+- Removed the `limacharlie investigate` command group, the
+  `investigation_engine` discovery profile and the `investigation-engine` help
+  topic.
+- Removed the `limacharlie.sdk.investigation` module (`Investigation`,
+  `InvestigationError`).
+- `sync pull` and `sync push` no longer accept `--investigation-policy`,
+  `--investigation-pack` or `--investigation-plan`, and `--all` and
+  `Configs.ALL_HIVES` no longer include those three hives.
+- `hive set`, `hive validate`, `hive import` and `sync push` no longer have a
+  special YAML 1.2 boolean rule; it applied only to those hives.
+
+Not affected: the `investigation` hive, cases, the `live_investigation` and
+`investigation_management` discovery profiles, and the `investigation.*`
+permissions.
+
 ## 5.20.0
 
 ### Application Control observations and Network Control (preview)

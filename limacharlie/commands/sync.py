@@ -52,9 +52,6 @@ _SYNC_FLAGS = [
     click.option("--org-values", is_flag=True, default=False, help="Sync org config values."),
     click.option("--installation-keys", is_flag=True, default=False, help="Sync installation keys."),
     click.option("--yara", is_flag=True, default=False, help="Sync YARA rules and sources."),
-    click.option("--investigation-policy", is_flag=True, help="Sync investigation_policy records."),
-    click.option("--investigation-pack", is_flag=True, help="Sync investigation_pack records (packs of shared checks)."),
-    click.option("--investigation-plan", is_flag=True, help="Sync investigation_plan records."),
     # Hive flags
     click.option("--hive-cloudsec-policy", is_flag=True, default=False, help="Sync cloudsec_policy records."),
     click.option("--hive-cloudsec-provider", is_flag=True, default=False, help="Sync cloudsec_provider records."),
@@ -96,9 +93,6 @@ _SYNC_FLAGS = [
 
 # Maps CLI flag name -> hive name sent to the backend
 _HIVE_FLAG_MAP = {
-    "investigation_policy": "investigation_policy",
-    "investigation_pack": "investigation_pack",
-    "investigation_plan": "investigation_plan",
     "hive_cloudsec_policy": "cloudsec_policy",
     "hive_cloudsec_provider": "cloudsec_provider",
     "hive_cloudsec_query": "cloudsec_query",
@@ -292,9 +286,6 @@ Hive flags (for syncing hive-based resources):
   --hive-ai-skill        AI skills (Claude Code skill definitions)
   --hive-ai-memory       AI agent memories (partial-merge updates)
   --hive-external-adapter  External adapters
-  --investigation-policy  Investigation Engine settings record
-  --investigation-pack   Investigation Engine packs of shared checks
-  --investigation-plan   Investigation Engine templates
 
 Experimental hives, synced only when named (never by --all or --all-available):
   --hive-workflow        Workflow sources (each source and kept revision byte for byte)
@@ -333,7 +324,7 @@ def pull(ctx, config_file, all_available, sync_all, outputs, integrity,
          hive_yara, hive_lookup, hive_secret, hive_query,
          hive_playbook, hive_ai_agent, hive_ai_skill, hive_ai_memory,
          hive_cloudsec_policy, hive_cloudsec_provider, hive_cloudsec_query, hive_cloudsec_code_rule, hive_mailsec_provider,
-         hive_external_adapter, hive_acl, investigation_policy, investigation_pack, investigation_plan,
+         hive_external_adapter, hive_acl,
          hive_workflow, hive_workflow_policy, hive_workflow_connection, hive_workflow_library,
          hive_workflow_table) -> None:
     if sync_all and all_available:
@@ -349,9 +340,6 @@ def pull(ctx, config_file, all_available, sync_all, outputs, integrity,
         sync_all or all_available, outputs, integrity, exfil,
         artifact, resources, extensions, org_values,
         installation_keys, yara,
-        investigation_policy=investigation_policy,
-        investigation_pack=investigation_pack,
-        investigation_plan=investigation_plan,
         hive_acl=hive_acl,
         hive_cloudsec_policy=hive_cloudsec_policy,
         hive_cloudsec_provider=hive_cloudsec_provider,
@@ -495,16 +483,13 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
          hive_yara, hive_lookup, hive_secret, hive_query,
          hive_playbook, hive_ai_agent, hive_ai_skill, hive_ai_memory,
          hive_cloudsec_policy, hive_cloudsec_provider, hive_cloudsec_query, hive_cloudsec_code_rule, hive_mailsec_provider,
-         hive_external_adapter, hive_acl, investigation_policy, investigation_pack, investigation_plan,
+         hive_external_adapter, hive_acl,
          hive_workflow, hive_workflow_policy, hive_workflow_connection, hive_workflow_library,
          hive_workflow_table) -> None:
     flags = _resolve_sync_flags(
         sync_all, outputs, integrity, exfil,
         artifact, resources, extensions, org_values,
         installation_keys, yara,
-        investigation_policy=investigation_policy,
-        investigation_pack=investigation_pack,
-        investigation_plan=investigation_plan,
         hive_acl=hive_acl,
         hive_cloudsec_policy=hive_cloudsec_policy,
         hive_cloudsec_provider=hive_cloudsec_provider,

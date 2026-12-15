@@ -232,23 +232,6 @@ PROFILES = {
             "artifact list", "artifact upload", "artifact download",
         ],
     },
-    "investigation_engine": {
-        "description": "Investigation Engine: build, test and tune investigation templates, run investigations and waves, approve actions",
-        "commands": [
-            "investigate kit", "investigate operators", "investigate packs", "investigate pack get", "investigate pack save", "investigate pack delete",
-            "investigate templates list", "investigate templates get",
-            "investigate templates validate", "investigate templates test",
-            "investigate templates save", "investigate templates promote",
-            "investigate templates delete", "investigate templates install-defaults",
-            "investigate runs start", "investigate runs get", "investigate runs list",
-            "investigate runs events", "investigate runs steps", "investigate runs case",
-            "investigate runs cancel", "investigate runs delete",
-            "investigate queue", "investigate queue flush", "investigate answer",
-            "investigate wave", "investigate stats",
-            "investigate actions list", "investigate actions approve", "investigate actions deny",
-            "investigate settings get", "investigate settings pause", "investigate settings resume",
-        ],
-    },
     "cloud_security": {
         "description": "Cloud and Code Security: onboarding, posture, identity, findings, code-to-cloud risk, and remediation",
         "commands": [
