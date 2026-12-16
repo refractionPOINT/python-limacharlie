@@ -1,4 +1,4 @@
-"""Network Control commands for LimaCharlie CLI v2 (preview).
+"""Network Control commands for LimaCharlie CLI v2.
 
 Wraps the two Network Control hives, which the ``ext-app-control`` extension
 reads to build the host firewall policy each sensor enforces:
@@ -12,8 +12,9 @@ Both hives are partitioned per organization and reuse the Application Control
 permissions (``app_control.get`` / ``app_control.set``). The server validates
 every record, so the CLI does no client-side validation.
 
-Network Control is a preview: the hives exist only where it is enabled, and
-elsewhere every command here is refused with ``UNKNOWN_HIVE``.
+Network Control is available in every region and comes with
+``ext-app-control``. Sensors enforce it on Windows, macOS and Linux from
+endpoint agent 5.6.0 (on Windows, with kernel driver 5.6.0 as well).
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from ..discovery import register_explain
 
 group = click.Group(
     "network-control",
-    help="Manage Network Control (host firewall) policies and rules. Preview.",
+    help="Manage Network Control (host firewall) policies and rules.",
 )
 
 policy_group = make_hive_group(
@@ -39,10 +40,10 @@ rule_group = make_hive_group(
 group.add_command(policy_group)
 group.add_command(rule_group)
 
-_PREVIEW = """\
-Network Control is a preview: no released sensor enforces it yet.  The
-hives exist only where Network Control is enabled; elsewhere every read
-and write is refused with UNKNOWN_HIVE.
+_REQUIREMENTS = """\
+Network Control comes with the 'ext-app-control' extension.  Sensors
+enforce it on Windows, macOS and Linux from endpoint agent 5.6.0; on
+Windows they also need kernel driver 5.6.0.
 """
 
 register_explain("network-control", """\
@@ -63,7 +64,7 @@ reading needs app_control.get and writing needs app_control.set.  The
 server validates every record, so an invalid policy or rule is rejected
 with the reason.
 
-""" + _PREVIEW + """
+""" + _REQUIREMENTS + """
 Examples:
   limacharlie network-control policy list
   limacharlie network-control policy set --key servers --input-file policy.yaml
@@ -75,14 +76,14 @@ Manage Network Control policies (hive 'network_control_policy').  One
 record per policy.  See 'limacharlie network-control policy set
 --ai-help' for the record format.
 
-""" + _PREVIEW)
+""" + _REQUIREMENTS)
 
 register_explain("network-control.rule", """\
 Manage Network Control rules (hive 'network_control_rule').  One record
 per rule, keyed by rule id.  See 'limacharlie network-control rule set
 --ai-help' for the record format.
 
-""" + _PREVIEW)
+""" + _REQUIREMENTS)
 
 register_explain("network-control.policy.list", """\
 List all Network Control policies stored in the organization.  Each
@@ -137,7 +138,7 @@ Fields:
 Only enabled records apply.  A sensor that stops matching any policy keeps
 what it last received: set mode: off to stand enforcement down.
 
-""" + _PREVIEW + """
+""" + _REQUIREMENTS + """
 The server validates the record and rejects invalid values with the
 reason.  A new record sent with no metadata is enabled.  Passing --tag
 or --comment without --enabled keeps an existing record's enabled state;
@@ -217,7 +218,7 @@ contents are copied into the signed policy.
 
 Use --comment for a note and the record expiry for a temporary rule.
 
-""" + _PREVIEW + """
+""" + _REQUIREMENTS + """
 The server validates the record and rejects invalid values with the
 reason.  A new record sent with no metadata is enabled.  Passing --tag
 or --comment without --enabled keeps an existing record's enabled state;

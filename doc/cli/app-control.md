@@ -2,7 +2,7 @@
 
 # Application Control and Network Control
 
-Application Control decides which programs may run on endpoints (Windows, macOS and Linux). Network Control (preview) is the host firewall the sensor enforces itself. Both are authored as Hive records and delivered to the sensors by the `ext-app-control` extension (`limacharlie extension subscribe --name ext-app-control`).
+Application Control decides which programs may run on endpoints (Windows, macOS and Linux). Network Control is the host firewall the sensor enforces itself. Both are authored as Hive records and delivered to the sensors by the `ext-app-control` extension (`limacharlie extension subscribe --name ext-app-control`).
 
 | Command | What it does |
 |---|---|
@@ -14,8 +14,8 @@ Application Control decides which programs may run on endpoints (Windows, macOS 
 | `app-control observations allow` | Write allow rules for observed applications (dry run first). |
 | `app-control readiness` | What enforcing a policy now would block. |
 | `app-control signers` | The signers observed in the org. |
-| `network-control policy ...` | Network Control policies (hive `network_control_policy`). Preview. |
-| `network-control rule ...` | Network Control rules (hive `network_control_rule`). Preview. |
+| `network-control policy ...` | Network Control policies (hive `network_control_policy`). |
+| `network-control rule ...` | Network Control rules (hive `network_control_rule`). |
 
 The server validates every record and every request; the CLI does not, so an invalid value is rejected with the reason. `--ai-help` on any command prints its full reference, including every record field.
 
@@ -98,9 +98,9 @@ limacharlie app-control observations allow --all-matching --status new --signer 
 
 `allow` writes `app_control_rule` allow rules. The extension picks each rule's kind (signer, signing ID, signer root, SHA-256 or path, in that order of preference; on Linux the exact path when only root can write there, else SHA-256) and refuses user-writable paths and invalid signatures. `--override APP_ID=KIND` forces a kind. `--scope` sets which policies the rules name: `observed` (default: the policies each application was seen under), `all`, or `policies` with `--scope-policy`. Rules that trust a whole signer or certificate root, and installer rules (`--installer APP_ID=KIND`), need `--confirm-broad`. Run `--dry-run` first, then apply with the dry run's `--plan-digest` and `--confirm`. The CLI requires both to write, so it never applies a plan nobody reviewed. The apply is refused, writing nothing, if the plan changed since.
 
-## Network Control (preview)
+## Network Control
 
-Network Control is a preview: no released sensor enforces it yet. Its hives exist only where Network Control is enabled; elsewhere every `network-control` command is refused with `UNKNOWN_HIVE`.
+Network Control is available in every region. It comes with the `ext-app-control` extension and reuses its permissions, `app_control.get` and `app_control.set`. Sensors enforce it on Windows, macOS and Linux from endpoint agent 5.6.0; on Windows they also need kernel driver 5.6.0. See the [Network Control documentation](https://docs.limacharlie.io/5-integrations/extensions/limacharlie/network-control/).
 
 ```bash
 limacharlie network-control policy set --key servers --input-file policy.yaml --enabled

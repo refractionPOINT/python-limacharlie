@@ -85,9 +85,12 @@ class TestNetworkControlHelp:
             assert get_explain(f"network-control.{sub}.{cmd}"), f"network-control.{sub}.{cmd}"
         assert get_explain(f"network-control.{sub}")
 
-    def test_group_says_it_is_a_preview(self):
-        assert "preview" in get_explain("network-control").lower()
-        assert "UNKNOWN_HIVE" in get_explain("network-control")
+    @pytest.mark.parametrize("topic", ["network-control", "network-control.policy", "network-control.rule"])
+    def test_help_states_what_enforcement_needs(self, topic):
+        text = get_explain(topic)
+        for needle in ("ext-app-control", "agent 5.6.0", "driver 5.6.0"):
+            assert needle in text, needle
+        assert "preview" not in text.lower()
 
     @pytest.mark.parametrize("sub,needles", [
         ("policy", ["default_inbound", "default_outbound", "max_age_sec", "linux"]),
