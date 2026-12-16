@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fleet plans reject missing or malformed targeted actions before inspecting
+  an organization. Verifying isolation uses the same target and follows the
+  approved isolation step directly.
+
 ### Multi-organization Workflows (experimental)
 
 Where the service announces the `multi_org` capability, a workflow in one

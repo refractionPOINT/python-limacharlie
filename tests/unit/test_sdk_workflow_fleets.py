@@ -312,6 +312,13 @@ class TestLint:
                  APPROVE, {"id": "iso", "use": "sensor.isolate", "organization": ORG, "with": {}}]
         assert fl.lint_source(_src(steps)) == []
 
+    def test_verify_follows_isolation_in_the_same_organization(self):
+        isolate = {"id": "isolate", "use": "sensor.isolate", "organization": ORG}
+        verify = {"id": "verify", "use": "sensor.verify", "organization": ORG}
+        assert fl.lint_source(_src([APPROVE, isolate, verify])) == []
+        verify["organization"] = dict(ORG, oid=T2)
+        assert fl.lint_source(_src([APPROVE, isolate, verify]))[0]["code"] == "invalid_step"
+
     def test_write_without_approval_or_with_conditional_approval(self):
         cond = dict(APPROVE, when={"ref": "$input.x", "equals": True})
         for steps in ([{"id": "x", "use": "extension", "action": "ext-cases/create_case", "organization": ORG}],
@@ -674,6 +681,19 @@ class TestPlan:
             assert all(t["grant"]["state"] == "unknown" for t in plan["steps"][0]["targets"]), step
             assert "_pinned" not in plan["steps"][0] and "_valid_org" not in plan["steps"][0]
             assert calls == [], step
+
+    @pytest.mark.parametrize("use", ["lc", "extension"])
+    @pytest.mark.parametrize("fields", [{}, {"action": []}, {"action": ""}, {"action": "$input.action"}])
+    def test_invalid_action_never_inspects_a_target(self, use, fields):
+        step = {"id": "read", "use": use, "organization": ORG, **fields}
+        calls = []
+        with patch.object(Workflows, "get_run_usage", return_value=self._usage()):
+            plan = fl.WorkflowFleets(self._controller()).plan(
+                "fanout", source=_src([APPROVE, step]), inputs={"customer": T1}, target_access=calls.append)
+        assert not plan["ok"]
+        assert any(i["path"].endswith(".action") and i["code"] == "invalid_step" for i in plan["issues"])
+        assert plan["steps"][0]["targets"][0]["grant"]["state"] == "unknown"
+        assert calls == []
 
     def test_malformed_direct_and_remote_steps(self):
         steps = [APPROVE, {"id": "g", "use": "sensor.get", "organization": {"fleet": ["x"], "role": "r", "oid": T1}},

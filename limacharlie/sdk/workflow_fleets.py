@@ -467,11 +467,11 @@ def required_action(step: dict[str, Any]) -> str | None:
     """
     use = step.get("use")
     action = step.get("action")
-    if use == "lc" and isinstance(action, str):
+    if use == "lc" and isinstance(action, str) and _BARE_ACTION_RE.fullmatch(action):
         return f"lc.{action}"
     if use in SENSOR_ACTIONS:
         return use
-    if use == "extension" and isinstance(action, str):
+    if use == "extension" and isinstance(action, str) and _EXT_ACTION_RE.fullmatch(f"extension:{action}"):
         return f"extension:{action}"
     return None
 
@@ -541,7 +541,13 @@ def lint_source(source: str) -> list[dict[str, str]]:
         if coordinator:
             issues.append(_issue(path, "invalid_step", "a fleet coordinator holds no other organization-targeted step"))
         _check_org_block(f"{path}.organization", step["organization"], oid="required", issues=issues)
-        if use in ("extension", "sensor.isolate", "sensor.verify") and not _approval_before(steps, i):
+        if use in ("lc", "extension") and required_action(step) is None:
+            issues.append(_issue(f"{path}.action", "invalid_step", "expected a literal action name"))
+        if use == "sensor.verify" and i and isinstance(steps[i - 1], dict):
+            previous = steps[i - 1]
+            if previous.get("use") == "sensor.isolate" and previous.get("organization") != step["organization"]:
+                issues.append(_issue(f"{path}.organization", "invalid_step", "verify must target the isolated organization"))
+        if use in ("extension", "sensor.isolate") and not _approval_before(steps, i):
             issues.append(_issue(path, "approval_required",
                                  "a targeted write needs an unconditional approval immediately before it"))
     return issues
@@ -801,7 +807,7 @@ def _unknown_entry(reason: str) -> dict[str, Any]:
 # endpoint's answer.
 _TARGET_UNREADABLE = "cannot inspect: the organization could not be read"
 _TARGET_NO_ACCESS = "cannot inspect: no access to this organization"
-_TARGET_INVALID_STEP = "cannot inspect: the step's organization block or pin is invalid"
+_TARGET_INVALID_STEP = "cannot inspect: the step's organization block, action or pin is invalid"
 
 
 def _is_slug(value: Any) -> bool:
@@ -1321,7 +1327,7 @@ class WorkflowFleets:
                         workflow: str) -> dict[str, Any]:
         """One target's grant, isolated: whatever goes wrong reading it makes only it ``unknown``."""
         pinned_use = entry.get("use") in ("remote_workflow", "for_each_org")
-        if not entry.get("_valid_org") or (pinned_use and not entry.get("_pinned")):
+        if not entry.get("_valid_org") or not entry.get("_pinned" if pinned_use else "action"):
             return _unknown_entry(_TARGET_INVALID_STEP)
         try:
             target = access(oid)
