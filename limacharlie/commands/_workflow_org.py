@@ -30,7 +30,11 @@ organization granted it, with a key that stays in that organization.
   controller: workflow fleet set customers --oid <oid> ...   (workflow_policy.set)
               workflow policy set hunt ... --fleet customers=investigate
   each target: workflow delegation set investigate --file grant.json
-              (workflow_policy.set and secret.get on the identity, run there)
+              (workflow_policy.set and secret.get on the identity, run there;
+              a remote workflow grant also needs read access to that
+              workflow's enabled policy and every secret it uses, shared
+              connections included, on create, widen, re-enable and expiry
+              extension)
 
 A fleet is an explicit OID list. `fleet import-group` writes a one-time
 snapshot of an Organization Group's members; the group itself grants nothing,
@@ -239,7 +243,8 @@ def register(group: click.Group, errors: Any, inputs_options: Any, inputs: Any, 
     @click.option("--action", "actions", multiple=True,
                   help="lc.<action>, sensor.get|verify|isolate or extension:<ext>/<action> (repeatable).")
     @click.option("--remote-workflow", "remote_workflows", multiple=True,
-                  help="WORKFLOW=SHA256: a local workflow the source may start (repeatable).")
+                  help="WORKFLOW=SHA256: a local workflow the source may start (repeatable). Needs read "
+                       "access to its enabled policy and every secret it uses, shared connections included.")
     @click.option("--etag", default=None, help="Revision to replace whole; omit to create only.")
     @pass_context
     @errors

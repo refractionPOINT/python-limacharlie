@@ -740,9 +740,13 @@ limacharlie workflow fleet import-group customers --group <group-id> --etag <eta
 
 A fleet is an explicit list. `import-group` copies the Organization Group's
 current members (other than the controller) into the fleet once and shows what
-it `added` and `removed`. Group membership grants nothing: a later change to
-the group has no effect until you import it again. Replacing an existing fleet
-needs its `--etag`, so a list is never enlarged by accident. The service
+it `added` and `removed`, compared with the fleet as it is now. Group
+membership grants nothing: a later change to the group has no effect until you
+import it again. Replacing an existing fleet needs its `--etag`, so a list is
+never enlarged by accident. On an existing fleet, `--dry-run` without `--etag`
+prints the current `etag` and says a write would be refused; without it,
+`import-group` refuses and writes nothing. If you cannot read the fleet,
+`added` and `removed` are left empty (`null`) rather than guessed. The service
 checks membership again when a run dispatches, and refuses organizations that
 were removed.
 
@@ -773,6 +777,13 @@ limacharlie workflow delegation set investigate --file grant.json
 - `remote_workflows`: 1 to 64 workflows of this organization that the source
   may start, each pinned to the exact digest approved. The target workflow's
   own policy must also approve that digest and set `--allow-subflow`.
+  Granting one needs read access, in this organization, to that workflow's
+  enabled policy (`workflow_policy.get`) and to every secret it uses
+  (`secret.get`): its identity and each secret it references, including the
+  secrets of shared connections. The service checks this when you create a
+  grant, widen it (a new workflow or digest), re-enable it
+  (`delegation enable`) or extend its expiry. A key that cannot read them is
+  refused, so a grant never lends a workflow more than its writer could see.
 
 Give `actions`, `remote_workflows` or both. Changing `identity`, `actions` or
 `workflows` revokes the authority of runs already under way. The target's
@@ -857,7 +868,11 @@ coordinator uses one unit per tenant started, with no extra controller unit. Wit
 credentials and marks it `eligible`, `refused` (with the reason) or `unknown`
 when you cannot read it. A plan never claims more than it could read, and the
 service checks the effective authority again on dispatch. Exits 4 when
-something it read blocks the run.
+something it read blocks the run, including a run whose maximum units exceed
+what is left of the workflow's or the organization's monthly cap
+(`over_budget`). A target that cannot be read for any reason (permissions,
+sign-in, network or a server error) is `unknown` on its own and the others are
+still checked; the reason is a fixed message, never the error's text.
 
 ### During and after a run
 

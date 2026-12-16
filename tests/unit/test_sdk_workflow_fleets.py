@@ -1,13 +1,17 @@
 """Multi-organization Workflows: fleet and delegation records, policy fleets, lint, plan, status and retry."""
 
 import hashlib
+import io
 import json
+from email.message import Message
 from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 from urllib.parse import unquote
 
 import pytest
 
-from limacharlie.errors import ApiError, ValidationError
+from limacharlie.client import Client
+from limacharlie.errors import ApiError, AuthenticationError, LimaCharlieError, ValidationError
 from limacharlie.sdk import workflow_fleets as fl
 from limacharlie.sdk.workflows import Workflows, WorkflowsError, build_policy
 
@@ -244,8 +248,39 @@ class TestGroupImport:
 
     def test_existing_fleet_is_not_overwritten_without_etag(self):
         org = self._org(existing=[T1])
-        fl.WorkflowFleets(org).import_group("customers", "g1")
-        assert org.writes[0][4]["etag"].startswith("create-only")
+        with pytest.raises(WorkflowsError, match="give its etag") as err:
+            fl.WorkflowFleets(org).import_group("customers", "g1")
+        assert err.value.status_code == 409 and ETAG in str(err.value)
+        assert org.writes == []
+
+    def test_dry_run_without_etag_shows_the_real_change(self):
+        # The documented flow: preview first, then write with --etag. The preview must
+        # show the organizations the write would drop.
+        org = self._org(existing=[T1, T3])
+        out = fl.WorkflowFleets(org).import_group("customers", "g1", dry_run=True)
+        assert (out["added"], out["removed"], out["exists"]) == ([T2], [T3], True)
+        assert out["etag"] == ETAG and "give its etag" in out["refused"]
+        assert org.writes == []
+
+    def test_dry_run_of_a_new_fleet(self):
+        out = fl.WorkflowFleets(self._org()).import_group("customers", "g1", dry_run=True)
+        assert (out["added"], out["removed"], out["exists"]) == ([T1, T2], [], False)
+        assert "refused" not in out and "etag" not in out
+
+    def test_etag_for_a_missing_fleet_is_refused(self):
+        org = self._org()
+        with pytest.raises(WorkflowsError, match="does not exist"):
+            fl.WorkflowFleets(org).import_group("customers", "g1", etag=ETAG)
+        assert org.writes == []
+
+    def test_unreadable_fleet_shows_no_guessed_change(self):
+        org = self._org(existing=[T1])
+        org.denied.add("workflow_fleet")
+        out = fl.WorkflowFleets(org).import_group("customers", "g1", dry_run=True)
+        assert out["added"] is None and out["removed"] is None and out["exists"] is None
+        assert out["current"]["state"] == "unknown"
+        with pytest.raises(WorkflowsError, match="cannot read"):
+            fl.WorkflowFleets(org).import_group("customers", "g1", etag=ETAG)
 
     def test_empty_group(self):
         org = FakeHive(CTRL, groups={"g": {"group": {"orgs": [{"org_id": CTRL, "org_name": "c"}]}}})
@@ -302,6 +337,32 @@ class TestLint:
         paths = {i["path"] for i in fl.lint_source(_src(steps))}
         assert {"steps[0].organization", "steps[1].do", "steps[2].branches[0]", "steps[3]"} <= paths
 
+    def test_deeply_nested_children(self):
+        remote = {"id": "r", "use": "remote_workflow", "organization": ORG, "workflow": "w", "sha256": SHA}
+        steps = [
+            {"id": "fe", "use": "foreach", "items": "$input.x", "do": {
+                "id": "p", "use": "parallel", "branches": [
+                    {"id": "b0", "use": "transform"},
+                    {"id": "b1", "use": "sensor.get", "organization": ORG}]}},
+            {"id": "p2", "use": "parallel", "branches": [
+                {"id": "x", "use": "transform"},
+                {"id": "fe2", "use": "foreach", "do": {"id": "fe3", "use": "foreach", "do": remote}}]},
+            {"id": "fe4", "use": "foreach", "do": {"id": "s", "use": "subflow", "organization": ORG}},
+        ]
+        paths = {i["path"] for i in fl.lint_source(_src(steps)) if i["code"] == "invalid_step"}
+        assert paths == {"steps[0].do.branches[1]", "steps[1].branches[1].do.do", "steps[2].do"}
+
+    def test_malformed_nesting_is_not_a_crash(self):
+        steps = [{"id": "p", "use": "parallel", "branches": {"a": ORG}},
+                 {"id": "f", "use": "foreach", "do": [ORG]},
+                 {"id": "q", "use": "parallel", "branches": ["x", None, [ORG]]}]
+        assert fl.lint_source(_src(steps)) == []
+
+    def test_untargeted_nested_children_have_no_issue(self):
+        steps = [{"id": "fe", "use": "foreach", "do": {"id": "p", "use": "parallel", "branches": [
+            {"id": "a", "use": "sensor.get"}, {"id": "b", "use": "lc", "action": "x"}]}}]
+        assert fl.lint_source(_src(steps)) == []
+
     def test_top_level_fleets_forbidden(self):
         assert fl.lint_source(_src([], fleets={"c": ["r"]}))[0]["path"] == "fleets"
 
@@ -348,6 +409,12 @@ class TestLint:
                       {"id": "b", "use": "foreach", "do": {"id": "c", "use": "extension", "action": "ext-cases/create_case"}},
                       {"id": "d", "use": "sensor.isolate"}, {"id": "e", "use": "transform"}])
         assert fl.delegated_actions(child) == ["extension:ext-cases/create_case", "lc.entity.search", "sensor.isolate"]
+
+    def test_delegated_actions_at_depth(self):
+        child = _src([{"id": "p", "use": "parallel", "branches": [
+            {"id": "f", "use": "foreach", "do": {"id": "g", "use": "sensor.get"}},
+            {"id": "q", "use": "transform"}]}])
+        assert fl.delegated_actions(child) == ["sensor.get"]
 
 
 # ---------------------------------------------------------------------------
@@ -448,6 +515,29 @@ class TestPlan:
     def test_over_budget_is_shown(self):
         plan, _ = self._plan(self._controller(), {"targets": [T1, T2]}, usage=self._usage(limit=9))
         assert plan["budget"]["workflow"]["fits"] is False
+        assert [i["code"] for i in plan["issues"]] == ["over_budget"]
+        assert plan["ok"] is False
+
+    def test_organization_cap_also_blocks(self):
+        usage = self._usage()
+        usage["organization"] = {"limit": 5, "units": 5}
+        plan, _ = self._plan(self._controller(), {"targets": [T1]}, usage=usage)
+        assert plan["budget"]["organization"]["fits"] is False
+        assert any(i["code"] == "over_budget" and "organization" in i["message"] for i in plan["issues"])
+        assert plan["ok"] is False
+
+    def test_malformed_usage_is_unknown_not_a_crash(self):
+        usage = {"month": "2026-12", "workflows": ["x"], "organization": {"limit": 5, "units": "lots"}}
+        plan, _ = self._plan(self._controller(), {"targets": [T1]}, usage=usage)
+        assert plan["budget"]["organization"]["state"] == "unknown"
+
+    @pytest.mark.parametrize("targets", [
+        [[T1]], [{"oid": T1}], {"oid": T1}, [T1, [T2, [T3]]], "x", 7, [None], [True],
+    ])
+    def test_malformed_input_selection(self, targets):
+        plan, _ = self._plan(self._controller(), {"targets": targets})
+        assert any(i["code"] == "invalid_target" for i in plan["issues"])
+        assert plan["ok"] is False and plan["steps"][0]["oids"] is None
 
     def test_no_silent_intersection(self):
         plan, _ = self._plan(self._controller(fleet=(T1,)), {"targets": [T1, T2]})
@@ -513,6 +603,102 @@ class TestPlan:
         grants = {t["oid"]: t["grant"]["state"] for t in plan["steps"][0]["targets"]}
         assert grants == {T1: "refused", T2: "unknown"}
 
+    def _good_grant(self):
+        return {"source_oid": CTRL, "workflows": ["fanout"], "identity": "hive://secret/k",
+                "actions": ["lc.entity.search"]}
+
+    @pytest.mark.parametrize("failure", [
+        ApiError("upstream private-detail", status_code=500, response_body={"error": "private-detail"}),
+        AuthenticationError("token private-detail", code=None),
+        AuthenticationError("token private-detail", code=500),
+        OSError("private-detail"),
+        TimeoutError("private-detail"),
+    ])
+    def test_one_failing_target_is_unknown_and_others_are_evaluated(self, failure):
+        bad = FakeHive(T2)
+        bad.client.request.side_effect = failure
+        targets = {T1: FakeHive(T1, {("workflow_delegation", "investigate"): _raw(self._good_grant())}),
+                   T2: bad, T3: FakeHive(T3)}
+        plan, _ = self._plan(self._controller(fleet=(T1, T2, T3)), {"targets": [T1, T2, T3]},
+                             access=lambda oid: fl.WorkflowFleets(targets[oid]))
+        grants = {t["oid"]: t["grant"] for t in plan["steps"][0]["targets"]}
+        assert grants[T1] == {"state": "eligible"}
+        assert grants[T2] == {"state": "unknown", "reason": "cannot inspect: the organization could not be read"}
+        assert grants[T3]["state"] == "refused"
+        assert "private-detail" not in json.dumps(plan)
+
+    def test_access_failure_is_unknown_without_its_text(self):
+        def access(oid):
+            if oid == T1:
+                raise AuthenticationError("private-detail")
+            return None
+        plan, _ = self._plan(self._controller(), {"targets": [T1, T2]}, access=access)
+        grants = {t["oid"]: t["grant"] for t in plan["steps"][0]["targets"]}
+        assert grants[T1]["reason"] == "cannot inspect: the organization could not be read"
+        assert grants[T2]["reason"] == "cannot inspect: no access to this organization"
+        assert "private-detail" not in json.dumps(plan)
+
+    @pytest.mark.parametrize("record", [
+        {"data": "x", "usr_mtd": {"enabled": True}, "sys_mtd": {"etag": ETAG}},
+        _raw({"source_oid": CTRL, "workflows": "fanout", "actions": {"lc.entity.search": 1}}),
+        _raw({"source_oid": CTRL, "workflows": ["fanout"], "actions": "lc.entity.search"}),
+    ])
+    def test_malformed_target_grant_is_never_eligible(self, record):
+        target = FakeHive(T1, {("workflow_delegation", "investigate"): record})
+        plan, _ = self._plan(self._controller(), {"targets": [T1]},
+                             access=lambda oid: fl.WorkflowFleets(target))
+        grant = plan["steps"][0]["targets"][0]["grant"]
+        assert grant["state"] in ("refused", "unknown")
+        assert plan["ok"] is (grant["state"] == "unknown")
+
+    def test_malformed_organization_blocks_are_reported_not_crashed(self):
+        # Each is a lint issue; plan reports it and skips lookups that assume a slug.
+        bad = [
+            dict(FOR_EACH, organization={"fleet": ["customers"], "role": "investigate"}, oids=[T1]),
+            dict(FOR_EACH, organization={"fleet": "customers"}, oids=[T1]),
+            {k: v for k, v in dict(FOR_EACH, oids=[T1]).items() if k != "sha256"},
+            dict(FOR_EACH, organization={"fleet": {"a": 1}, "role": ["r"]}, oids=[T1], workflow=["hunt"]),
+        ]
+        for step in bad:
+            source = _src([APPROVE, step])
+            org = self._controller()
+            org.records[("workflow_policy", "fanout")]["data"]["sha256"] = hashlib.sha256(source.encode()).hexdigest()
+            calls = []
+
+            def access(oid):
+                calls.append(oid)
+                return fl.WorkflowFleets(FakeHive(oid))
+            with patch.object(Workflows, "get_run_usage", return_value=self._usage()):
+                plan = fl.WorkflowFleets(org).plan("fanout", source=source, target_access=access)
+            assert plan["ok"] is False and plan["issues"], step
+            assert all(t["grant"]["state"] == "unknown" for t in plan["steps"][0]["targets"]), step
+            assert "_pinned" not in plan["steps"][0] and "_valid_org" not in plan["steps"][0]
+            assert calls == [], step
+
+    def test_malformed_direct_and_remote_steps(self):
+        steps = [APPROVE, {"id": "g", "use": "sensor.get", "organization": {"fleet": ["x"], "role": "r", "oid": T1}},
+                 APPROVE, {"id": "r", "use": "remote_workflow", "organization": ORG, "workflow": "w"}]
+        source = _src(steps)
+        with patch.object(Workflows, "get_run_usage", return_value=self._usage()):
+            plan = fl.WorkflowFleets(self._controller()).plan(
+                "fanout", source=source, inputs={"customer": T1},
+                target_access=lambda oid: fl.WorkflowFleets(FakeHive(oid)))
+        assert plan["ok"] is False
+        for entry in plan["steps"]:
+            assert entry["targets"][0]["grant"]["reason"] == fl._TARGET_INVALID_STEP
+
+    def test_child_with_string_prompt_or_bad_source(self):
+        for child in (_src([{"id": "a", "use": "approval", "prompt": "go"}]), "not json", json.dumps({"steps": {}})):
+            org = self._controller()
+            org.records[("workflow", "hunt")]["data"]["source"] = child
+            org.records[("workflow_policy", "hunt")]["data"]["sha256"] = hashlib.sha256(child.encode()).hexdigest()
+            source = self.SOURCE.replace(CHILD_SHA, hashlib.sha256(child.encode()).hexdigest())
+            org.records[("workflow_policy", "fanout")]["data"]["sha256"] = hashlib.sha256(source.encode()).hexdigest()
+            with patch.object(Workflows, "get_run_usage", return_value=self._usage()):
+                plan = fl.WorkflowFleets(org).plan("fanout", source=source, inputs={"targets": [T1]},
+                                                   target_access=lambda oid: None)
+            assert plan["steps"][0]["child"]["state"] in ("checked", "unknown"), child
+
     def test_remote_workflow_grant(self):
         source = _src([APPROVE, {"id": "inv", "use": "remote_workflow", "organization": ORG,
                                  "workflow": "investigate", "sha256": SHA}])
@@ -529,3 +715,32 @@ class TestPlan:
         grant = plan["steps"][0]["targets"][0]["grant"]
         assert grant["state"] == "refused" and "allow_subflow" in grant["reason"]
         assert plan["max_units"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Debug output
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("path", ["hive/workflow_fleet/oid/customers", "hive/workflow_delegation/oid/investigate"])
+def test_full_debug_omits_fleet_and_delegation_payloads(path):
+    lines = []
+    client = Client(oid=CTRL, jwt="test-jwt", print_debug_fn=lines.append)
+    client._debug_full_response = True
+    with patch("limacharlie.client.urlopen") as send:
+        send.return_value.getheaders.return_value = []
+        send.return_value.read.return_value = b'{"data":{"identity":"hive://secret/private-key"}}'
+        client.request("POST", path, raw_body=b'{"source_oid":"private-source"}')
+    assert "[redacted]" in "\n".join(lines)
+    assert "private-" not in "\n".join(lines)
+
+
+@pytest.mark.parametrize("path", ["hive/workflow_fleet/oid/customers", "hive/workflow_delegation/oid/investigate"])
+def test_full_debug_omits_fleet_and_delegation_error_bodies(path):
+    lines = []
+    client = Client(oid=CTRL, jwt="test-jwt", print_debug_fn=lines.append)
+    client._debug_full_response = True
+    error = HTTPError("https://api", 400, "bad", Message(), io.BytesIO(b'{"error":"private-identity"}'))
+    with patch("limacharlie.client.urlopen", side_effect=error), pytest.raises(LimaCharlieError):
+        client.request("GET", path)
+    assert "[redacted]" in "\n".join(lines)
+    assert "private-" not in "\n".join(lines)

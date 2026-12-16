@@ -113,7 +113,9 @@ _fleet_errors = _record_errors(
 _delegation_errors = _record_errors(
     "Delegations are the hive 'workflow_delegation' of the target organization: reading needs "
     "workflow_policy.get, writing workflow_policy.set and secret.get on the identity, deleting "
-    "workflow_policy.del.")
+    "workflow_policy.del. Granting remote_workflows also needs workflow_policy.get on each named "
+    "workflow's enabled policy and secret.get on its identity and every secret it references, "
+    "including shared connections' secrets.")
 
 
 # ---------------------------------------------------------------------------
@@ -432,8 +434,24 @@ def _nested_steps(step: dict[str, Any]) -> list[tuple[str, Any]]:
     out: list[tuple[str, Any]] = []
     if isinstance(step.get("do"), dict):
         out.append(("do", step["do"]))
-    for j, branch in enumerate(step.get("branches") or [] if isinstance(step.get("branches"), list) else []):
+    branches = step.get("branches")
+    for j, branch in enumerate(branches if isinstance(branches, list) else []):
         out.append((f"branches[{j}]", branch))
+    return out
+
+
+def _targeted_descendants(step: dict[str, Any], prefix: str = "", depth: int = 0) -> list[str]:
+    """Paths of every nested child, at any depth, that targets another organization."""
+    out: list[str] = []
+    if depth > 64:  # the service refuses deeper sources; stop rather than recurse without end
+        return out
+    for sub, child in _nested_steps(step):
+        if not isinstance(child, dict):
+            continue
+        path = f"{prefix}{sub}"
+        if "organization" in child or child.get("use") in ("remote_workflow", "for_each_org"):
+            out.append(path)
+        out.extend(_targeted_descendants(child, f"{path}.", depth + 1))
     return out
 
 
@@ -496,10 +514,9 @@ def lint_source(source: str) -> list[dict[str, str]]:
             continue
         path = f"steps[{i}]"
         use = step.get("use")
-        for sub, child in _nested_steps(step):
-            if isinstance(child, dict) and ("organization" in child or child.get("use") in ("remote_workflow", "for_each_org")):
-                issues.append(_issue(f"{path}.{sub}", "invalid_step",
-                                     "a nested foreach or parallel child cannot target another organization"))
+        for sub in _targeted_descendants(step):
+            issues.append(_issue(f"{path}.{sub}", "invalid_step",
+                                 "a nested foreach or parallel child cannot target another organization"))
         if use == "subflow" and "organization" in step:
             issues.append(_issue(path, "invalid_step", "a subflow child cannot target another organization; "
                                  "use remote_workflow"))
@@ -640,17 +657,17 @@ def delegated_actions(source: str) -> list[str]:
     doc = _loose(source)
     found: set[str] = set()
 
-    def walk(step: Any) -> None:
-        if not isinstance(step, dict):
+    def walk(step: Any, depth: int) -> None:
+        if not isinstance(step, dict) or depth > 64:
             return
         name = required_action(step)
         if name:
             found.add(name)
         for _, child in _nested_steps(step):
-            walk(child)
+            walk(child, depth + 1)
 
     for step in doc.get("steps") if isinstance(doc.get("steps"), list) else []:
-        walk(step)
+        walk(step, 0)
     return sorted(found)
 
 
@@ -777,6 +794,30 @@ def retry_subset(run: dict[str, Any], source: str | None = None, *, step: str | 
 
 def _unknown_entry(reason: str) -> dict[str, Any]:
     return {"state": "unknown", "reason": reason}
+
+
+# Fixed reasons for a target that could not be inspected. They never carry an
+# exception's text: that can hold another organization's response or a token
+# endpoint's answer.
+_TARGET_UNREADABLE = "cannot inspect: the organization could not be read"
+_TARGET_NO_ACCESS = "cannot inspect: no access to this organization"
+_TARGET_INVALID_STEP = "cannot inspect: the step's organization block or pin is invalid"
+
+
+def _is_slug(value: Any) -> bool:
+    return isinstance(value, str) and bool(_SLUG_RE.fullmatch(value))
+
+
+def _is_digest(value: Any) -> bool:
+    return isinstance(value, str) and bool(SHA256_RE.fullmatch(value))
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _readable(fn: Callable[[], Any]) -> tuple[Any, str | None]:
@@ -914,25 +955,50 @@ class WorkflowFleets:
             dry_run: Show the change without writing it.
 
         Returns:
-            dict: ``name``, ``group_id``, ``oids``, ``added``, ``removed``,
-                ``written`` and, when written, ``created``.
+            dict: ``name``, ``group_id``, ``oids``, ``exists``, ``added``
+                and ``removed`` (against the fleet as it is now, always read),
+                ``etag`` (the current revision, when the fleet exists),
+                ``refused`` (why a write would be refused, on a dry run),
+                ``written`` and, when written, ``created``. When the fleet
+                cannot be read, ``exists``, ``added`` and ``removed`` are None
+                and ``current`` says why.
+
+        Raises:
+            WorkflowsError: If the fleet exists and ``etag`` is missing or
+                stale (exit code 1), or ``etag`` is given for a fleet that
+                does not exist or cannot be read.
         """
         check_name(name)
         oids = self.group_snapshot(group_id)
-        current: list[str] = []
-        if etag is not None:
-            record = self.get_fleet(name)
-            if record.get("etag") != etag:
-                raise WorkflowsError(f"the fleet {name!r} changed since revision {etag}; read it again",
+        record, why = _readable(lambda: self.get_fleet(name))
+        out: dict[str, Any] = {"name": name, "group_id": group_id, "oids": oids}
+        if record is None and why != "missing":
+            # Without the current list the change cannot be shown; never guess it.
+            if etag is not None:
+                raise WorkflowsError(f"cannot read the fleet {name!r} to compare revision {etag}",
+                                     status_code=403, exit_code=1)
+            out.update({"exists": None, "current": _unknown_entry(f"workflow_fleet/{name} {why}"),
+                        "added": None, "removed": None})
+        else:
+            exists = record is not None
+            current = [o for o in _as_list(_as_dict(_as_dict(record).get("data")).get("oids")) if isinstance(o, str)]
+            out.update({"exists": exists, "added": sorted(set(oids) - set(current)),
+                        "removed": sorted(set(current) - set(oids))})
+            if exists:
+                out["etag"] = record.get("etag")
+                if etag is None:
+                    out["refused"] = f"the fleet {name!r} exists: give its etag to replace it"
+                elif record.get("etag") != etag:
+                    raise WorkflowsError(f"the fleet {name!r} changed since revision {etag}; read it again",
+                                         status_code=409, exit_code=1)
+            elif etag is not None:
+                raise WorkflowsError(f"the fleet {name!r} does not exist; omit the etag to create it",
                                      status_code=409, exit_code=1)
-            current = list(record.get("data", {}).get("oids") or [])
-        out: dict[str, Any] = {
-            "name": name, "group_id": group_id, "oids": oids,
-            "added": sorted(set(oids) - set(current)), "removed": sorted(set(current) - set(oids)),
-            "written": False,
-        }
+        out["written"] = False
         if dry_run:
             return out
+        if "refused" in out:
+            raise WorkflowsError(f"{out['refused']} (current revision {out['etag']})", status_code=409, exit_code=1)
         written = self.set_fleet(name, {"oids": oids}, etag=etag)
         out["written"] = True
         out["created"] = written["created"]
@@ -966,8 +1032,15 @@ class WorkflowFleets:
         """Create a grant in this (target) organization, or replace it at a known revision.
 
         Needs ``workflow_policy.set`` and, with ``identity``, ``secret.get``
-        on that secret. Changing ``identity``, ``actions`` or ``workflows``
-        revokes the authority of runs already under way.
+        on that secret. With ``remote_workflows``, the writer must also be
+        able to read, in this organization, each named workflow's enabled
+        policy (``workflow_policy.get``) and the secrets it uses
+        (``secret.get``): its identity and every secret it references,
+        including those of shared connections. The service checks this when
+        a grant is created or widened (a new workflow or digest), and when
+        it is re-enabled (:meth:`set_enabled`) or its expiry is extended.
+        Changing ``identity``, ``actions`` or ``workflows`` revokes the
+        authority of runs already under way.
 
         Args:
             role: The role slug.
@@ -998,7 +1071,9 @@ class WorkflowFleets:
         """Enable or disable a fleet or delegation record, keeping its data and other metadata.
 
         Disabling a delegation is the target's emergency stop: no source can
-        act through it from then on. Sent once, fenced by the record's etag.
+        act through it from then on. Re-enabling a delegation that grants
+        ``remote_workflows`` needs the same read access as writing it (see
+        :meth:`set_delegation`). Sent once, fenced by the record's etag.
 
         Args:
             hive: :data:`FLEET_HIVE` or :data:`DELEGATION_HIVE`.
@@ -1081,8 +1156,8 @@ class WorkflowFleets:
             out["policy"] = _unknown_entry(f"workflow_policy {why}")
             grants: dict[str, list[str]] | None = None
         else:
-            data = policy.get("policy", {})
-            grants = data.get("fleets") or {}
+            data = _as_dict(policy.get("policy"))
+            grants = {k: v for k, v in _as_dict(data.get("fleets")).items() if isinstance(v, list)}
             out["policy"] = {"approved": data.get("sha256") == digest, "sha256": data.get("sha256"),
                              "enabled": policy.get("enabled"), "fleets": grants}
             if not policy.get("enabled", True) or data.get("paused"):
@@ -1106,13 +1181,23 @@ class WorkflowFleets:
         out["max_units"] = units
         out["budget"] = (self._budget(workflow, units) if units is not None
                          else _unknown_entry("the targets are not known before the run"))
+        for label in ("workflow", "organization"):
+            cap = out["budget"].get(label)
+            if isinstance(cap, dict) and cap.get("fits") is False:
+                issues.append(_issue("budget", "over_budget",
+                                     f"{units} units do not fit the {label}'s remaining monthly cap "
+                                     f"({cap.get('remaining')} of {cap.get('limit')})"))
 
         if target_access is not None:
             for entry in steps:
-                if entry.get("mode") == "delegated" and entry.get("workflow"):
-                    entry["child"] = self._child_check(entry)
+                if entry.get("use") == "for_each_org" and entry.get("mode") == "delegated":
+                    entry["child"] = (self._child_check(entry) if entry.get("_pinned")
+                                      else _unknown_entry("the child workflow or digest is invalid"))
                 for target in entry.get("targets", []):
-                    target["grant"] = self._target_grant(target_access, target["oid"], entry, workflow)
+                    target["grant"] = self._inspect_target(target_access, target["oid"], entry, workflow)
+        for entry in steps:
+            entry.pop("_pinned", None)
+            entry.pop("_valid_org", None)
         grants_seen = [t.get("grant", {}).get("state") for e in steps for t in e.get("targets", [])]
         out["refused_targets"] = grants_seen.count("refused")
         out["unknown_targets"] = grants_seen.count("unknown") + (
@@ -1129,19 +1214,29 @@ class WorkflowFleets:
             elif not record.get("enabled", True):
                 cache[name] = (None, f"workflow_fleet/{name} is disabled")
             else:
-                cache[name] = (list(record.get("data", {}).get("oids") or []), None)
+                oids = _as_dict(record.get("data")).get("oids")
+                if isinstance(oids, list) and all(isinstance(o, str) for o in oids):
+                    cache[name] = (list(oids), None)
+                else:
+                    cache[name] = (None, f"workflow_fleet/{name} has an invalid oids list")
         return cache[name]
 
     def _plan_step(self, step: dict[str, Any], inputs: dict[str, Any], grants: dict[str, list[str]] | None,
                    fleets: dict[str, Any], issues: list[dict[str, str]]) -> dict[str, Any]:
-        org = step.get("organization") if isinstance(step.get("organization"), dict) else {}
+        org = _as_dict(step.get("organization"))
         fleet, role = org.get("fleet"), org.get("role")
-        path = f"step {step.get('id')}"
-        entry: dict[str, Any] = {"step": step.get("id"), "use": step.get("use"), "fleet": fleet, "role": role}
-        if grants is not None and role not in (grants.get(fleet) or []):
+        step_id = step.get("id") if isinstance(step.get("id"), str) else None
+        path = f"step {step_id}"
+        valid_org = _is_slug(fleet) and _is_slug(role)
+        # A malformed block is already a lint issue; keep it out of lookups that assume a slug.
+        entry: dict[str, Any] = {"step": step_id, "use": step.get("use"),
+                                 "fleet": fleet if _is_slug(fleet) else None,
+                                 "role": role if _is_slug(role) else None,
+                                 "_valid_org": valid_org}
+        if valid_org and grants is not None and role not in grants.get(fleet, []):
             issues.append(_issue(path, "not_granted",
                                  f"the policy's fleets does not grant role {role!r} in fleet {fleet!r}"))
-        members, why = self._fleet(fleet, fleets) if isinstance(fleet, str) else (None, "no fleet")
+        members, why = self._fleet(fleet, fleets) if _is_slug(fleet) else (None, "invalid fleet")
         if why:
             entry["fleet_state"] = "unknown"
             entry["reason"] = why
@@ -1154,6 +1249,7 @@ class WorkflowFleets:
                 "max_organizations": step.get("max_organizations"),
                 "concurrency": step.get("concurrency", DEFAULT_CONCURRENCY),
                 "stop_after_failures": step.get("stop_after_failures", DEFAULT_STOP_AFTER_FAILURES),
+                "_pinned": _is_slug(step.get("workflow")) and _is_digest(step.get("sha256")),
             })
             selector = step.get("oids")
             if selector is None:
@@ -1161,13 +1257,15 @@ class WorkflowFleets:
             else:
                 selected = self._resolve(selector, inputs, path, issues, many=True)
             limit = step.get("max_organizations")
-            if selected is not None and isinstance(limit, int) and len(selected) > limit:
+            if selected is not None and isinstance(limit, int) and not isinstance(limit, bool) \
+                    and len(selected) > limit:
                 issues.append(_issue(path, "too_many",
                                      f"{len(selected)} organizations selected; max_organizations is {limit} "
                                      "(nothing is truncated)"))
         else:
             if step.get("use") == "remote_workflow":
-                entry.update({"workflow": step.get("workflow"), "sha256": step.get("sha256")})
+                entry.update({"workflow": step.get("workflow"), "sha256": step.get("sha256"),
+                              "_pinned": _is_slug(step.get("workflow")) and _is_digest(step.get("sha256"))})
             else:
                 entry["action"] = required_action(step)
             selected = self._resolve(org.get("oid"), inputs, path, issues, many=False)
@@ -1202,45 +1300,56 @@ class WorkflowFleets:
         usage, why = _readable(lambda: self._wf.get_run_usage(workflow=workflow))
         if usage is None:
             return _unknown_entry(f"run usage {why}")
-        rows = usage.get("workflows") or []
-        row = rows[0] if rows else {}
-        org = usage.get("organization") or {}
+        usage = _as_dict(usage)
+        rows = _as_list(usage.get("workflows"))
+        row = _as_dict(rows[0]) if rows else {}
+        org = _as_dict(usage.get("organization"))
         out: dict[str, Any] = {"month": usage.get("month"), "max_units": units}
         for label, r in (("workflow", row), ("organization", org)):
             limit, used = r.get("limit"), r.get("units", 0)
-            if isinstance(limit, int) and limit >= 0:
-                remaining = max(0, limit - (used or 0))
+            if not isinstance(used, int) or isinstance(used, bool):
+                out[label] = _unknown_entry("the usage it read has the wrong shape")
+            elif isinstance(limit, int) and not isinstance(limit, bool) and limit >= 0:
+                remaining = max(0, limit - used)
                 out[label] = {"limit": limit, "units": used, "remaining": remaining,
                               "fits": units <= remaining}
             else:
                 out[label] = {"limit": limit, "units": used, "remaining": None, "fits": True}
         return out
 
-    def _target_grant(self, access: Callable[[str], Any], oid: str, entry: dict[str, Any],
-                      workflow: str) -> dict[str, Any]:
+    def _inspect_target(self, access: Callable[[str], Any], oid: str, entry: dict[str, Any],
+                        workflow: str) -> dict[str, Any]:
+        """One target's grant, isolated: whatever goes wrong reading it makes only it ``unknown``."""
+        pinned_use = entry.get("use") in ("remote_workflow", "for_each_org")
+        if not entry.get("_valid_org") or (pinned_use and not entry.get("_pinned")):
+            return _unknown_entry(_TARGET_INVALID_STEP)
         try:
             target = access(oid)
-        except LimaCharlieError as exc:
-            return _unknown_entry(f"cannot inspect: {exc.raw_message}")
-        if target is None or target.oid != oid:
-            return _unknown_entry("cannot inspect: no access to this organization")
+            if target is None or getattr(target, "oid", None) != oid:
+                return _unknown_entry(_TARGET_NO_ACCESS)
+            return self._target_grant(target, entry, workflow)
+        except Exception:  # noqa: BLE001 - per target: auth, network, 5xx or a malformed answer
+            # Fixed text only: the exception may hold the target's response.
+            return _unknown_entry(_TARGET_UNREADABLE)
+
+    def _target_grant(self, target: WorkflowFleets, entry: dict[str, Any], workflow: str) -> dict[str, Any]:
         record, why = _readable(lambda: target.get_delegation(entry["role"]))
         if record is None:
             if why == "missing":
                 return {"state": "refused", "reason": f"no workflow_delegation/{entry['role']}"}
             return _unknown_entry(f"workflow_delegation {why}")
-        data = record.get("data") or {}
+        data = _as_dict(record.get("data"))
         reasons: list[str] = []
         if not record.get("enabled", True):
             reasons.append("the grant is disabled")
         if data.get("source_oid") != self.oid:
             reasons.append("the grant names another source organization")
-        if workflow not in (data.get("workflows") or []):
+        if workflow not in _as_list(data.get("workflows")):
             reasons.append(f"the grant does not list workflow {workflow!r}")
         mode = entry.get("mode")
         use = entry.get("use")
         if use == "remote_workflow" or mode == "remote":
-            pinned = (data.get("remote_workflows") or {}).get(entry.get("workflow"))
+            pinned = _as_dict(data.get("remote_workflows")).get(entry.get("workflow"))
             if pinned != entry.get("sha256"):
                 reasons.append(f"remote_workflows does not approve {entry.get('workflow')!r} at this digest")
             else:
@@ -1249,7 +1358,7 @@ class WorkflowFleets:
                     if not reasons:
                         return _unknown_entry(f"target workflow_policy {pwhy}")
                 else:
-                    pdata = policy.get("policy", {})
+                    pdata = _as_dict(policy.get("policy"))
                     if not policy.get("enabled", True) or pdata.get("paused"):
                         reasons.append("the target policy is disabled or paused")
                     if not pdata.get("allow_subflow"):
@@ -1260,19 +1369,19 @@ class WorkflowFleets:
             check = entry.get("child", {})
             if check.get("state") == "refused":
                 reasons.append(check["reason"])
-            if not data.get("actions"):
+            if not _as_list(data.get("actions")):
                 reasons.append("the role has no action grants")
             needed = check.get("actions")
             if needed is None:
                 if not reasons:
                     return _unknown_entry("cannot verify the child workflow source and policy")
             else:
-                missing = [a for a in needed if a not in (data.get("actions") or [])]
+                missing = [a for a in needed if a not in _as_list(data.get("actions"))]
                 if missing:
                     reasons.append(f"actions does not grant {', '.join(missing)}")
         else:
             action = entry.get("action")
-            if action and action not in (data.get("actions") or []):
+            if action and action not in _as_list(data.get("actions")):
                 reasons.append(f"actions does not grant {action}")
         if reasons:
             return {"state": "refused", "reason": "; ".join(reasons)}
@@ -1284,18 +1393,24 @@ class WorkflowFleets:
         policy, why = _readable(lambda: self._wf.get_policy(name))
         if policy is None:
             return _unknown_entry(f"child policy {why}")
-        data = policy.get("policy") or {}
+        data = _as_dict(policy.get("policy"))
         if (not policy.get("enabled", True) or data.get("paused") or not data.get("allow_subflow")
                 or data.get("sha256") != digest or data.get("max_active") or data.get("max_starts_per_hour")):
             return {"state": "refused", "reason": "the child policy does not permit this delegated version"}
         record, why = _readable(lambda: self._wf.get_revision(name, digest))
         if not record:
             return _unknown_entry(f"child source {why}")
-        source = record["source"]
-        for step in _loose(source).get("steps", []):
+        source = _as_dict(record).get("source")
+        try:
+            steps = _loose(source).get("steps") if isinstance(source, str) else None
+        except ValidationError:
+            steps = None
+        if not isinstance(steps, list):
+            return _unknown_entry("the child source has the wrong shape")
+        for step in steps:
             if not isinstance(step, dict):
                 return _unknown_entry("invalid child step")
-            prompt = step.get("prompt") or {}
+            prompt = _as_dict(step.get("prompt"))
             if ("organization" in step or prompt.get("channel") or prompt.get("escalate_channel")
                     or (not required_action(step) and step.get("use") not in
                         ("transform", "map", "filter", "branch", "jump", "approval", "wait"))):
