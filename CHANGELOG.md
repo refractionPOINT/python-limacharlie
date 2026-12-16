@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.23.0
 
 - Network Control is generally available in every region. The `network-control`
   help and documentation no longer call it a preview. Sensors enforce it on
