@@ -724,6 +724,8 @@ def policy_get(ctx, name) -> None:
 @click.option("--ai-max-steps", type=int, default=None, help="Per-run AI step ceiling (1-16).")
 @click.option("--private-action", "private_actions", multiple=True,
               help="A private action a signal step may wait on (repeatable).")
+@click.option("--fleet", "fleets", multiple=True,
+              help="FLEET=ROLE[,ROLE...]: let it target that fleet's members with these roles (repeatable; experimental).")
 @click.option("--etag", default=None, help="Revision to replace whole; omit to create only.")
 @pass_context
 @_errors
@@ -731,7 +733,7 @@ def policy_set(ctx, name, source_file, sha256, allow_manual, dr_rules, identity,
                connections_json, connections_file, webhook_secret, allow_schedule, allow_subflow,
                inspect_seconds, inspect_fields, shared_connections, require_review, require_tests, owner,
                max_active, max_starts_per_hour, paused, monitor_json, monitor_file, tables, ai_agents,
-               ai_max_budget_usd, ai_max_steps, private_actions, etag) -> None:
+               ai_max_budget_usd, ai_max_steps, private_actions, fleets, etag) -> None:
     """Write a whole policy (create, or replace a revision with --etag)."""
     policy = build_policy(
         _digest_from(source_file, sha256),
@@ -759,6 +761,7 @@ def policy_set(ctx, name, source_file, sha256, allow_manual, dr_rules, identity,
         ai_max_budget_usd=ai_max_budget_usd,
         ai_max_steps=ai_max_steps,
         private_actions=list(private_actions) or None,
+        fleets={k: v.split(",") for k, v in _pairs(fleets, "--fleet").items()} or None,
     )
     command_output(ctx, _get_workflows(ctx).set_policy(name, policy, etag=etag))
 
@@ -2158,3 +2161,8 @@ def budget_report(ctx, allocations_file, month, include_workflows, concurrency) 
     command_output(ctx, report)
     if report["partial"]:
         ctx.exit(EXIT_REFUSED)
+
+
+from . import _workflow_org  # noqa: E402
+
+_workflow_org.register(group, _errors, _inputs_options, _inputs, _read_source)

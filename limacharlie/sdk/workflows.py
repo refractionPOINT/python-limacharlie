@@ -20,6 +20,9 @@ regional Workflows service, and the two Hive types a workflow is made of:
   (where the service announces ``shared_connections``, ``team_library`` and
   ``records``): connections a policy can share by alias, team tests, templates
   and canvases, and the schemas of shared typed tables.
+- ``workflow_fleet`` and ``workflow_delegation`` (where the service announces
+  ``multi_org``): explicit organization lists in a controller and the grants
+  each target gives it; see :mod:`limacharlie.sdk.workflow_fleets`.
 
 The runtime runs exactly the source whose digest is ``policy.sha256``, taken
 from ``source`` or from ``revisions``. Saving a draft never approves it and
@@ -66,7 +69,8 @@ Permissions (explicit grants; no default role has them):
   search a shared table's records; with ``workflow.exec``: change one.
 - ``workflow.run.get`` + ``workflow.exec`` + ``workflow.approve``: reconcile a
   run's unknown write. ``workflow.run.get``: list monitor alerts.
-- ``workflow_connection`` and ``workflow_table`` records use the
+- ``workflow_connection``, ``workflow_table``, ``workflow_fleet`` and
+  ``workflow_delegation`` records use the
   ``workflow_policy.*`` permissions; ``workflow_library`` records use
   ``workflow.*``.
 - ``workflow.run.get``: read the monthly run usage and caps. With
@@ -310,7 +314,7 @@ _POLICY_FIELDS = (
     + ("connections", "webhook_secret", "allow_schedule", "allow_subflow")
     + ("inspect_seconds", "inspect_fields", "shared_connections", "require_review", "require_tests",
        "owner", "max_active", "max_starts_per_hour", "paused", "monitor", "tables",
-       "ai_agents", "ai_max_budget_usd", "ai_max_steps", "private_actions")
+       "ai_agents", "ai_max_budget_usd", "ai_max_steps", "private_actions", "fleets")
 )
 _SECRET_REF_RE = re.compile(r"^hive://secret/[^/\s]+$")
 _CONNECTION_NAME_RE = WORKFLOW_NAME_RE
@@ -958,6 +962,7 @@ def build_policy(
     ai_max_budget_usd: float | None = None,
     ai_max_steps: int | None = None,
     private_actions: list[str] | None = None,
+    fleets: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Build the data of a ``workflow_policy`` record.
 
@@ -1014,6 +1019,13 @@ def build_policy(
         ai_max_steps: 1 to 16. The three AI fields go together.
         private_actions: 1 to 16 private action slugs a signal step may
             wait on (answered by a customer-hosted runner).
+        fleets: Multi-organization grant (experimental, where the service
+            announces ``multi_org``): fleet slug -> 1 to 32 role slugs, at
+            most 32 fleets. The workflow may target a fleet's members only
+            with these roles, and only where each target's own
+            ``workflow_delegation/<role>`` allows it. The writer must be able
+            to read each enabled ``workflow_fleet`` record named; the Hive
+            checks it. Omitted: the workflow targets no other organization.
 
     Returns:
         dict: The record data.
@@ -1058,6 +1070,9 @@ def build_policy(
         "tables": tables, "ai_agents": ai_agents, "ai_max_budget_usd": ai_max_budget_usd,
         "ai_max_steps": ai_max_steps, "private_actions": private_actions,
     })
+    if fleets is not None:
+        from .workflow_fleets import check_policy_fleets
+        data["fleets"] = check_policy_fleets(fleets)
     return data
 
 

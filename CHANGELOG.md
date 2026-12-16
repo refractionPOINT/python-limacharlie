@@ -2,6 +2,62 @@
 
 ## Unreleased
 
+### Multi-organization Workflows (experimental)
+
+Where the service announces the `multi_org` capability, a workflow in one
+organization can act in other organizations of the same region that granted
+it. Existing single-organization workflows, policies and sync jobs are
+unchanged.
+
+- New `workflow fleet list|get|set|import-group|delete|enable|disable`
+  (`WorkflowFleets`, hive `workflow_fleet`, in the controller): named, explicit
+  OID lists. `import-group` writes a one-time snapshot of an Organization
+  Group's members; the group itself grants nothing, and replacing a fleet needs
+  its `--etag`.
+- New `workflow delegation list|get|set|delete|enable|disable` (hive
+  `workflow_delegation`, written in each target with that organization's own
+  credentials): which source organization's workflows may act there, with
+  which local identity, exact actions and digest-pinned target workflows.
+  `delegation disable` is the target's emergency stop.
+- `workflow policy set --fleet FLEET=ROLE,...` and `build_policy(fleets=...)`
+  add the policy's `fleets` grant.
+- `workflow fleet lint` checks a source's organization-targeted,
+  `remote_workflow` and `for_each_org` steps locally; `workflow fleet plan`
+  shows a run's exact targets, role, digest, concurrency, failure stop and
+  maximum units against the monthly cap, and with `--inspect-targets` each
+  target's grant (unknown where it cannot be read). A run over a monthly cap
+  is an `over_budget` issue and exits 4. A target that fails to read for any
+  reason is `unknown` on its own, with a fixed reason, and the plan goes on.
+  Malformed organization blocks, pins and inputs are reported, not crashed on.
+- `workflow fleet import-group --dry-run` always compares with the current
+  fleet, so `removed` is real without `--etag`, and prints the current `etag`.
+  Without `--etag`, importing over an existing fleet is refused before any
+  write.
+- `workflow fleet lint` checks targeted children at any depth of `foreach`,
+  `parallel` and `subflow` nesting.
+- `--debug-full` hides request and response bodies of the `workflow_fleet` and
+  `workflow_delegation` hives, as for the other Workflows hives.
+- `workflow fleet status RUN` reads `organization_scope`, `organization_runs`
+  and `delegated_from`; `workflow fleet retry RUN` prints the explicit OID
+  subset (and inputs) of a new run for tenants that did not finish, and never
+  includes one whose outcome is `unknown`.
+
+### New permissions: `workflow_fleet` and `workflow_delegation` hives
+
+- `sync pull --hive-workflow-fleet` and `--hive-workflow-delegation` read the
+  new hives with `workflow_policy.get`; `sync push` writes them with
+  `workflow_policy.set` (a delegation's `identity` also needs `secret.get` on
+  that secret) and deletes with `workflow_policy.del`. A delegation with
+  `remote_workflows` also needs, in the target, `workflow_policy.get` on each
+  named workflow's enabled policy and `secret.get` on its identity and every
+  secret it references, including shared connections' secrets. This is checked
+  when the grant is created, widened, re-enabled or has its expiry extended,
+  so `sync push --hive-workflow-delegation` and `delegation enable` need them
+  too. Neither hive is part of
+  `--all` or `--all-available`, so existing backup jobs are not affected.
+- `workflow fleet import-group` also reads the Organization Group, as
+  `group get` does.
+
 ## 5.21.0
 
 ### Removed: the experimental Investigation Engine

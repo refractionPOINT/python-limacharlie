@@ -101,10 +101,13 @@ the set permission also covers deletes.
 | `workflow_connection` | `--hive-workflow-connection` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; each `secret` and `test_secret` also needs access to that secret |
 | `workflow_library` | `--hive-workflow-library` (never in `--all`) | `workflow.get.mtd`, `workflow.get` | `workflow.set` (+ `workflow.set.mtd`), `workflow.del` |
 | `workflow_table` | `--hive-workflow-table` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
+| `workflow_fleet` | `--hive-workflow-fleet` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
+| `workflow_delegation` | `--hive-workflow-delegation` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; an `identity` also needs `secret.get` on that secret; `remote_workflows` also needs `workflow_policy.get` on each named workflow's enabled policy and `secret.get` on its identity and every secret it references, shared connections included |
 | `yara` | `--hive-yara` | `yara.get.mtd`, `yara.get` | `yara.set` (+ `yara.set.mtd`), `yara.del` |
 
 The `workflow`, `workflow_policy`, `workflow_connection`,
-`workflow_library` and `workflow_table` hives exist only where Workflows
+`workflow_library`, `workflow_table`, `workflow_fleet` and
+`workflow_delegation` hives exist only where Workflows
 (experimental) are enabled, and are synced only when their flag is given:
 `--all` and `--all-available` never include them, so enabling Workflows never
 changes what an existing backup job reads. A pushed policy pins the SHA-256 of
