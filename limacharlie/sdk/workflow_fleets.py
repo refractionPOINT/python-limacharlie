@@ -115,7 +115,7 @@ _delegation_errors = _record_errors(
     "workflow_policy.get, writing workflow_policy.set and secret.get on the identity, deleting "
     "workflow_policy.del. Granting remote_workflows also needs workflow_policy.get on each named "
     "workflow's enabled policy and secret.get on its identity and every secret it references, "
-    "including shared connections' secrets.")
+    "including shared connections' secrets, plus read access to referenced connections, tables, AI agents and fleets.")
 
 
 # ---------------------------------------------------------------------------
@@ -543,10 +543,13 @@ def lint_source(source: str) -> list[dict[str, str]]:
         _check_org_block(f"{path}.organization", step["organization"], oid="required", issues=issues)
         if use in ("lc", "extension") and required_action(step) is None:
             issues.append(_issue(f"{path}.action", "invalid_step", "expected a literal action name"))
-        if use == "sensor.verify" and i and isinstance(steps[i - 1], dict):
-            previous = steps[i - 1]
-            if previous.get("use") == "sensor.isolate" and previous.get("organization") != step["organization"]:
-                issues.append(_issue(f"{path}.organization", "invalid_step", "verify must target the isolated organization"))
+        if use == "sensor.isolate":
+            verify = steps[i + 1] if i + 1 < len(steps) else None
+            if not isinstance(verify, dict) or verify.get("use") != "sensor.verify" or "when" in verify:
+                issues.append(_issue(path, "invalid_step", "follow isolation immediately with unconditional sensor.verify"))
+            elif verify.get("organization") != step["organization"]:
+                issues.append(_issue(f"steps[{i + 1}].organization", "invalid_step",
+                                     "verify must target the isolated organization"))
         if use in ("extension", "sensor.isolate") and not _approval_before(steps, i):
             issues.append(_issue(path, "approval_required",
                                  "a targeted write needs an unconditional approval immediately before it"))
@@ -665,8 +668,10 @@ def delegated_actions(source: str) -> list[str]:
 
     def walk(step: Any, depth: int) -> None:
         if not isinstance(step, dict) or depth > 64:
-            return
+            raise ValidationError("invalid delegated step or nesting depth")
         name = required_action(step)
+        if step.get("use") in ("lc", "extension") and not name:
+            raise ValidationError("invalid delegated action name")
         if name:
             found.add(name)
         for _, child in _nested_steps(step):
@@ -1042,7 +1047,8 @@ class WorkflowFleets:
         able to read, in this organization, each named workflow's enabled
         policy (``workflow_policy.get``) and the secrets it uses
         (``secret.get``): its identity and every secret it references,
-        including those of shared connections. The service checks this when
+        including those of shared connections, plus read access to its
+        connections, tables, AI agents and fleets. The service checks this when
         a grant is created or widened (a new workflow or digest), and when
         it is re-enabled (:meth:`set_enabled`) or its expiry is extended.
         Changing ``identity``, ``actions`` or ``workflows`` revokes the
@@ -1417,7 +1423,9 @@ class WorkflowFleets:
             if not isinstance(step, dict):
                 return _unknown_entry("invalid child step")
             prompt = _as_dict(step.get("prompt"))
-            if ("organization" in step or prompt.get("channel") or prompt.get("escalate_channel")
+            # Only foreach and parallel can own nested steps. Neither is
+            # supported in a delegated child, including under a branch.
+            if ("do" in step or "branches" in step or "organization" in step or prompt.get("channel") or prompt.get("escalate_channel")
                     or (not required_action(step) and step.get("use") not in
                         ("transform", "map", "filter", "branch", "jump", "approval", "wait"))):
                 return {"state": "refused", "reason": "the child contains an unsupported delegated step"}

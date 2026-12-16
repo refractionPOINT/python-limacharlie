@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 5.22.0
 
 - Fleet plans reject missing or malformed targeted actions before inspecting
-  an organization. Verifying isolation uses the same target and follows the
+  an organization. Standalone verification is a read with no approval.
+  Verifying isolation uses the same target and follows the
   approved isolation step directly.
 
 ### Multi-organization Workflows (experimental)
@@ -54,7 +55,8 @@ unchanged.
   that secret) and deletes with `workflow_policy.del`. A delegation with
   `remote_workflows` also needs, in the target, `workflow_policy.get` on each
   named workflow's enabled policy and `secret.get` on its identity and every
-  secret it references, including shared connections' secrets. This is checked
+  secret it references, including shared connections' secrets. Read access to
+  referenced connections, tables, AI agents and fleets is also required. This is checked
   when the grant is created, widened, re-enabled or has its expiry extended,
   so `sync push --hive-workflow-delegation` and `delegation enable` need them
   too. Neither hive is part of

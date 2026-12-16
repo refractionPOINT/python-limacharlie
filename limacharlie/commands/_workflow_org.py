@@ -32,8 +32,8 @@ organization granted it, with a key that stays in that organization.
   each target: workflow delegation set investigate --file grant.json
               (workflow_policy.set and secret.get on the identity, run there;
               a remote workflow grant also needs read access to that
-              workflow's enabled policy and every secret it uses, shared
-              connections included, on create, widen, re-enable and expiry
+              workflow's enabled policy and its secrets, connections, tables,
+              AI agents and fleets, on create, widen, re-enable and expiry
               extension)
 
 A fleet is an explicit OID list. `fleet import-group` writes a one-time
@@ -244,7 +244,7 @@ def register(group: click.Group, errors: Any, inputs_options: Any, inputs: Any, 
                   help="lc.<action>, sensor.get|verify|isolate or extension:<ext>/<action> (repeatable).")
     @click.option("--remote-workflow", "remote_workflows", multiple=True,
                   help="WORKFLOW=SHA256: a local workflow the source may start (repeatable). Needs read "
-                       "access to its enabled policy and every secret it uses, shared connections included.")
+                       "access to its enabled policy and its secrets, connections, tables, AI agents and fleets.")
     @click.option("--etag", default=None, help="Revision to replace whole; omit to create only.")
     @pass_context
     @errors
