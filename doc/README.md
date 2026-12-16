@@ -19,7 +19,7 @@
 | [Host Posture](cli/host-posture.md) | host-posture |
 | [Deception](cli/deception.md) | deception (configuration, plan, deploy, decoys, hosts, coverage, test-fire, hits, readers, drops, uninstall, fleet board) |
 | [Mitigation](cli/mitigation.md) | mitigation (status, pipeline, proposals, catalog, catalog install, records, exposure, audit, propose, approve, test-monitor, promote, remove) |
-| [Application Control and Network Control](cli/app-control.md) | app-control (policies, rules, status, observations, triage, allow rules, readiness, signers), network-control (preview) |
+| [Application Control and Network Control](cli/app-control.md) | app-control (policies, rules, status, observations, triage, allow rules, readiness, signers), network-control |
 | [Infrastructure](cli/infrastructure.md) | sync, output, artifact, payload |
 | [Cloud Security & Code Security](cli/cloud-security.md) | cloudsec (findings, inventory, graph, compliance, CAASM, code lane, container images, fleet, exports) |
 | [Email Security](cli/email-security.md) | mailsec (onboarding, coverage, triage, EML, remediation, campaigns, reports, sample submission, rules, tenant purge) |

@@ -69,8 +69,8 @@ There is no dedicated command for Stories or ACL resources; to accept a partial 
 | `dr-mail` | Email detection and verdict rules |
 | `app_control_policy` | Application Control policies |
 | `app_control_rule` | Application Control allow, deny and installer rules |
-| `network_control_policy` | Network Control policies (preview; see [Application Control and Network Control](app-control.md)) |
-| `network_control_rule` | Network Control rules (preview) |
+| `network_control_policy` | Network Control policies (see [Application Control and Network Control](app-control.md)) |
+| `network_control_rule` | Network Control rules |
 | `mitigation` | Mitigation records (see [Mitigation](mitigation.md)) |
 | `host_posture_rule` | Host Posture rules (see [Host Posture](host-posture.md)) |
 
@@ -189,7 +189,7 @@ limacharlie app delete --key my-app --confirm
 ### app-control and network-control
 
 Application Control (`app_control_policy`, `app_control_rule`) and Network
-Control (`network_control_policy`, `network_control_rule`, preview) have their
+Control (`network_control_policy`, `network_control_rule`) have their
 own groups, `limacharlie app-control` and `limacharlie network-control`, with
 the usual hive verbs plus the Application Control extension's status and
 observations. See [Application Control and Network Control](app-control.md).

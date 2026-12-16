@@ -357,7 +357,7 @@ PROFILES = {
         ],
     },
     "app_control": {
-        "description": "Application Control and Network Control (preview): policies and rules, event collection status, observed applications (triage, allow rules), enforcement readiness and signers",
+        "description": "Application Control and Network Control: policies and rules, event collection status, observed applications (triage, allow rules), enforcement readiness and signers",
         "commands": [
             "app-control policy list", "app-control policy get", "app-control policy set",
             "app-control policy delete", "app-control policy enable", "app-control policy disable",

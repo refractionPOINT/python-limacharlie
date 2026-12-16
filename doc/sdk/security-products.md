@@ -168,7 +168,7 @@ mit.remove("my-mitigation", sids=[sid])
 
 ## Application Control
 
-`AppControl` (`limacharlie.sdk.app_control`) wraps the user-facing requests of the `ext-app-control` extension. Policies and rules are Hive records (`app_control_policy`, `app_control_rule`, and the preview `network_control_policy`, `network_control_rule`): use `Hive` or the `app-control` / `network-control` CLI groups. Network Control has no extension request of its own.
+`AppControl` (`limacharlie.sdk.app_control`) wraps the user-facing requests of the `ext-app-control` extension. Policies and rules are Hive records (`app_control_policy`, `app_control_rule`, and `network_control_policy`, `network_control_rule`): use `Hive` or the `app-control` / `network-control` CLI groups. Network Control has no extension request of its own.
 
 ```python
 from limacharlie.sdk.app_control import AppControl, build_filters, build_selection

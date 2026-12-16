@@ -159,7 +159,7 @@ limacharlie schema dr create
 | [Data & Query](data-query.md) | search, ioc, event, stream |
 | [Platform Administration](platform-admin.md) | org, user, group, api-key, ingestion-key, billing, pricing, audit |
 | [Hive & Data Stores](hive-data.md) | hive, secret, lookup, playbook, note, sop, adapter, cloud-sensor, extension |
-| [Application Control and Network Control](app-control.md) | app-control (policies, rules, event collection status, observations, triage, allow rules, readiness, signers), network-control (preview) |
+| [Application Control and Network Control](app-control.md) | app-control (policies, rules, event collection status, observations, triage, allow rules, readiness, signers), network-control |
 | [Host Posture](host-posture.md) | host-posture (rules, default pack, scans and sweeps, per-host results) |
 | [Deception](deception.md) | deception (configuration, plan, deploy, decoys, hosts, coverage, test-fire, hits, readers, drops, uninstall, fleet board) |
 | [Mitigation](mitigation.md) | mitigation (status, pipeline, proposals, catalog, records, exposure, audit, propose, approve, promote, remove) |
