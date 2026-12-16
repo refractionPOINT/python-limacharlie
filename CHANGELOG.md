@@ -1,11 +1,17 @@
 # Changelog
 
-## Unreleased
+## 5.23.0
 
 - Network Control is generally available in every region. The `network-control`
   help and documentation no longer call it a preview. Sensors enforce it on
   Windows, macOS and Linux from endpoint agent 5.6.0 (on Windows, with kernel
   driver 5.6.0 as well).
+- `mitigation propose --in-scope` (SDK: `Mitigation.propose(in_scope=True)`)
+  proposes every host that the extension's `scope` selects. It is for an
+  organization that is not subscribed to Vulnerability Reporting, where there
+  is no exposure data to choose hosts from.
+- The `task send` help no longer says that a task waits for an offline sensor:
+  it fails. Use `task reliable-send` for a sensor that may be offline.
 
 ## 5.22.0
 

@@ -263,7 +263,12 @@ Choose the hosts explicitly:
   --sid <sid> (repeatable)  exactly these hosts;
   --all-exposed             every eligible exposed host (requires --confirm);
   --auto-excluded           the hosts automatic proposals will not propose
-                            again (requires --confirm; not with --replaces).
+                            again (requires --confirm; not with --replaces);
+  --in-scope                every host the extension's 'scope' selects, with no
+                            exposure check (requires --confirm; not with
+                            --replaces). Only in an org not subscribed to
+                            ext-vulnerability-reporting, where --all-exposed
+                            is refused (vuln_not_subscribed).
 
 --dry-run creates nothing: it answers how many hosts the proposal would hold,
 its canaries, every host left out and why, and the state it would start in.
@@ -274,7 +279,8 @@ blocked until a promotion; --monitor-for sets the window. --replaces <proposal>
 supersedes a proposal of the same mitigation waiting for approval
 (--exclude-sid leaves some of its hosts out).
 
-Needs mitigation.set, mitigation.get and sensor.get.
+Needs mitigation.set, mitigation.get and sensor.get (and sensor.list with
+--in-scope).
 """)
 
 register_explain("mitigation.approve", """\
@@ -551,6 +557,9 @@ def audit(ctx, mitigation_id, sids, enforcement) -> None:
               help="Every eligible exposed host (requires --confirm unless --dry-run).")
 @click.option("--auto-excluded", is_flag=True, default=False,
               help="The hosts automatic proposals will not propose again (requires --confirm unless --dry-run).")
+@click.option("--in-scope", is_flag=True, default=False,
+              help="Every host the extension's scope selects, with no exposure check (requires --confirm unless --dry-run). "
+                   "Only in an org not subscribed to ext-vulnerability-reporting.")
 @click.option("--canary", "canaries", multiple=True,
               help="A canary host (repeatable); none: rollout.canary_tag, else a 5% sample.")
 @click.option("--enforcement", type=click.Choice(ENFORCEMENTS), default=None,
@@ -561,25 +570,27 @@ def audit(ctx, mitigation_id, sids, enforcement) -> None:
               help="With --replaces: a host of the replaced proposal to leave out (repeatable).")
 @click.option("--note", default=None, help="Why.")
 @click.option("--dry-run", is_flag=True, default=False, help="Create nothing: show what the proposal would hold.")
-@click.option("--confirm", is_flag=True, default=False, help="Confirm a proposal for every exposed or auto-excluded host.")
+@click.option("--confirm", is_flag=True, default=False, help="Confirm a proposal for every exposed, auto-excluded or in-scope host.")
 @pass_context
-def propose(ctx, mitigation_id, sids, all_exposed, auto_excluded, canaries, enforcement, monitor_for,
+def propose(ctx, mitigation_id, sids, all_exposed, auto_excluded, in_scope, canaries, enforcement, monitor_for,
             replaces, exclude_sids, note, dry_run, confirm) -> None:
     """Propose a mitigation for hosts (nothing applies until approved)."""
-    targets = sum(1 for t in (bool(sids), all_exposed, auto_excluded) if t)
+    targets = sum(1 for t in (bool(sids), all_exposed, auto_excluded, in_scope) if t)
     if targets != 1:
-        raise click.UsageError("Choose the hosts: exactly one of --sid, --all-exposed or --auto-excluded.")
+        raise click.UsageError("Choose the hosts: exactly one of --sid, --all-exposed, --auto-excluded or --in-scope.")
     if auto_excluded and replaces:
         raise click.UsageError("--auto-excluded is not used with --replaces.")
+    if in_scope and replaces:
+        raise click.UsageError("--in-scope is not used with --replaces.")
     if exclude_sids and not replaces:
         raise click.UsageError("--exclude-sid needs --replaces.")
-    if (all_exposed or auto_excluded) and not dry_run:
+    if (all_exposed or auto_excluded or in_scope) and not dry_run:
         _require_confirm(confirm, "This proposes the mitigation for every eligible host it selects "
                                   "(run it with --dry-run first to see them).")
     _out(ctx, None, _get_mit(ctx).propose(
         mitigation_id, sids=list(sids), canaries=list(canaries), note=note, enforcement=enforcement,
         monitor_for=monitor_for, replaces=replaces, exclude_sids=list(exclude_sids),
-        auto_excluded=auto_excluded, dry_run=dry_run,
+        auto_excluded=auto_excluded, in_scope=in_scope, dry_run=dry_run,
     ))
 
 
