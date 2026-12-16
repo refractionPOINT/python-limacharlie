@@ -780,7 +780,8 @@ limacharlie workflow delegation set investigate --file grant.json
   Granting one needs read access, in this organization, to that workflow's
   enabled policy (`workflow_policy.get`) and to every secret it uses
   (`secret.get`): its identity and each secret it references, including the
-  secrets of shared connections. The service checks this when you create a
+  secrets of shared connections. You also need read access to referenced
+  connections, tables, AI agents and fleets. The service checks this when you create a
   grant, widen it (a new workflow or digest), re-enable it
   (`delegation enable`) or extend its expiry. A key that cannot read them is
   refused, so a grant never lends a workflow more than its writer could see.
@@ -813,7 +814,9 @@ step may carry:
 `fleet` and `role` are literal. `oid` is a literal OID or a `$input` / prior
 output reference. The step's output returns to the controller, limited by the
 target's grant. Each targeted write must come immediately after an
-unconditional approval, which shows the OID, role and fleet. Nested `foreach`,
+unconditional approval, which shows the OID, role and fleet. The read-only
+`sensor.verify` can stand alone without approval. After `sensor.isolate`,
+it must follow immediately with the same sensor and organization. Nested `foreach`,
 `parallel` and `subflow` children cannot target another organization.
 
 `remote_workflow` starts one workflow in the target, pinned by digest, and

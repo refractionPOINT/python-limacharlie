@@ -309,8 +309,20 @@ class TestLint:
 
     def test_targeted_read_and_approved_write(self):
         steps = [{"id": "g", "use": "sensor.get", "organization": ORG, "with": {}},
-                 APPROVE, {"id": "iso", "use": "sensor.isolate", "organization": ORG, "with": {}}]
+                 APPROVE, {"id": "iso", "use": "sensor.isolate", "organization": ORG, "with": {}},
+                 {"id": "check", "use": "sensor.verify", "organization": ORG, "with": {}}]
         assert fl.lint_source(_src(steps)) == []
+
+    def test_verify_follows_isolation_in_the_same_organization(self):
+        isolate = {"id": "isolate", "use": "sensor.isolate", "organization": ORG}
+        verify = {"id": "verify", "use": "sensor.verify", "organization": ORG}
+        assert fl.lint_source(_src([APPROVE, isolate, verify])) == []
+        assert fl.lint_source(_src([verify])) == []
+        verify["organization"] = dict(ORG, oid=T2)
+        issues = fl.lint_source(_src([APPROVE, isolate, verify]))
+        assert any(i["path"] == "steps[2].organization" and "isolated organization" in i["message"] for i in issues)
+        issues = fl.lint_source(_src([APPROVE, isolate, dict(APPROVE, id="again"), verify]))
+        assert any(i["path"] == "steps[1]" and "immediately" in i["message"] for i in issues)
 
     def test_write_without_approval_or_with_conditional_approval(self):
         cond = dict(APPROVE, when={"ref": "$input.x", "equals": True})
@@ -675,6 +687,19 @@ class TestPlan:
             assert "_pinned" not in plan["steps"][0] and "_valid_org" not in plan["steps"][0]
             assert calls == [], step
 
+    @pytest.mark.parametrize("use", ["lc", "extension"])
+    @pytest.mark.parametrize("fields", [{}, {"action": []}, {"action": ""}, {"action": "$input.action"}])
+    def test_invalid_action_never_inspects_a_target(self, use, fields):
+        step = {"id": "read", "use": use, "organization": ORG, **fields}
+        calls = []
+        with patch.object(Workflows, "get_run_usage", return_value=self._usage()):
+            plan = fl.WorkflowFleets(self._controller()).plan(
+                "fanout", source=_src([APPROVE, step]), inputs={"customer": T1}, target_access=calls.append)
+        assert not plan["ok"]
+        assert any(i["path"].endswith(".action") and i["code"] == "invalid_step" for i in plan["issues"])
+        assert plan["steps"][0]["targets"][0]["grant"]["state"] == "unknown"
+        assert calls == []
+
     def test_malformed_direct_and_remote_steps(self):
         steps = [APPROVE, {"id": "g", "use": "sensor.get", "organization": {"fleet": ["x"], "role": "r", "oid": T1}},
                  APPROVE, {"id": "r", "use": "remote_workflow", "organization": ORG, "workflow": "w"}]
@@ -686,6 +711,18 @@ class TestPlan:
         assert plan["ok"] is False
         for entry in plan["steps"]:
             assert entry["targets"][0]["grant"]["reason"] == fl._TARGET_INVALID_STEP
+
+    @pytest.mark.parametrize("use,action", [("lc", "$input.a"), ("lc", "Entity.Search"), ("extension", "bad")])
+    def test_nested_invalid_child_action_does_not_disappear(self, use, action):
+        self.CHILD = _src([{"use": "branch", "branches": [{"use": use, "action": action}]}])
+        with pytest.raises(fl.ValidationError, match="invalid delegated action"):
+            fl.delegated_actions(self.CHILD)
+        target = FakeHive(T1, {("workflow_delegation", "investigate"): _raw(
+            {"source_oid": CTRL, "workflows": ["fanout"], "identity": "hive://secret/k", "actions": ["sensor.get"]})})
+        plan, _ = self._plan(self._controller(), {"targets": [T1]}, lambda oid: fl.WorkflowFleets(target))
+        assert not plan["ok"]
+        assert plan["steps"][0]["child"]["state"] == "refused"
+        assert plan["steps"][0]["targets"][0]["grant"]["state"] == "refused"
 
     def test_child_with_string_prompt_or_bad_source(self):
         for child in (_src([{"id": "a", "use": "approval", "prompt": "go"}]), "not json", json.dumps({"steps": {}})):

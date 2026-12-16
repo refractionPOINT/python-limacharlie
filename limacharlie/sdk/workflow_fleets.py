@@ -115,7 +115,7 @@ _delegation_errors = _record_errors(
     "workflow_policy.get, writing workflow_policy.set and secret.get on the identity, deleting "
     "workflow_policy.del. Granting remote_workflows also needs workflow_policy.get on each named "
     "workflow's enabled policy and secret.get on its identity and every secret it references, "
-    "including shared connections' secrets.")
+    "including shared connections' secrets, plus read access to referenced connections, tables, AI agents and fleets.")
 
 
 # ---------------------------------------------------------------------------
@@ -467,11 +467,11 @@ def required_action(step: dict[str, Any]) -> str | None:
     """
     use = step.get("use")
     action = step.get("action")
-    if use == "lc" and isinstance(action, str):
+    if use == "lc" and isinstance(action, str) and _BARE_ACTION_RE.fullmatch(action):
         return f"lc.{action}"
     if use in SENSOR_ACTIONS:
         return use
-    if use == "extension" and isinstance(action, str):
+    if use == "extension" and isinstance(action, str) and _EXT_ACTION_RE.fullmatch(f"extension:{action}"):
         return f"extension:{action}"
     return None
 
@@ -541,7 +541,16 @@ def lint_source(source: str) -> list[dict[str, str]]:
         if coordinator:
             issues.append(_issue(path, "invalid_step", "a fleet coordinator holds no other organization-targeted step"))
         _check_org_block(f"{path}.organization", step["organization"], oid="required", issues=issues)
-        if use in ("extension", "sensor.isolate", "sensor.verify") and not _approval_before(steps, i):
+        if use in ("lc", "extension") and required_action(step) is None:
+            issues.append(_issue(f"{path}.action", "invalid_step", "expected a literal action name"))
+        if use == "sensor.isolate":
+            verify = steps[i + 1] if i + 1 < len(steps) else None
+            if not isinstance(verify, dict) or verify.get("use") != "sensor.verify" or "when" in verify:
+                issues.append(_issue(path, "invalid_step", "follow isolation immediately with unconditional sensor.verify"))
+            elif verify.get("organization") != step["organization"]:
+                issues.append(_issue(f"steps[{i + 1}].organization", "invalid_step",
+                                     "verify must target the isolated organization"))
+        if use in ("extension", "sensor.isolate") and not _approval_before(steps, i):
             issues.append(_issue(path, "approval_required",
                                  "a targeted write needs an unconditional approval immediately before it"))
     return issues
@@ -659,8 +668,10 @@ def delegated_actions(source: str) -> list[str]:
 
     def walk(step: Any, depth: int) -> None:
         if not isinstance(step, dict) or depth > 64:
-            return
+            raise ValidationError("invalid delegated step or nesting depth")
         name = required_action(step)
+        if step.get("use") in ("lc", "extension") and not name:
+            raise ValidationError("invalid delegated action name")
         if name:
             found.add(name)
         for _, child in _nested_steps(step):
@@ -801,7 +812,7 @@ def _unknown_entry(reason: str) -> dict[str, Any]:
 # endpoint's answer.
 _TARGET_UNREADABLE = "cannot inspect: the organization could not be read"
 _TARGET_NO_ACCESS = "cannot inspect: no access to this organization"
-_TARGET_INVALID_STEP = "cannot inspect: the step's organization block or pin is invalid"
+_TARGET_INVALID_STEP = "cannot inspect: the step's organization block, action or pin is invalid"
 
 
 def _is_slug(value: Any) -> bool:
@@ -1036,7 +1047,8 @@ class WorkflowFleets:
         able to read, in this organization, each named workflow's enabled
         policy (``workflow_policy.get``) and the secrets it uses
         (``secret.get``): its identity and every secret it references,
-        including those of shared connections. The service checks this when
+        including those of shared connections, plus read access to its
+        connections, tables, AI agents and fleets. The service checks this when
         a grant is created or widened (a new workflow or digest), and when
         it is re-enabled (:meth:`set_enabled`) or its expiry is extended.
         Changing ``identity``, ``actions`` or ``workflows`` revokes the
@@ -1321,7 +1333,7 @@ class WorkflowFleets:
                         workflow: str) -> dict[str, Any]:
         """One target's grant, isolated: whatever goes wrong reading it makes only it ``unknown``."""
         pinned_use = entry.get("use") in ("remote_workflow", "for_each_org")
-        if not entry.get("_valid_org") or (pinned_use and not entry.get("_pinned")):
+        if not entry.get("_valid_org") or not entry.get("_pinned" if pinned_use else "action"):
             return _unknown_entry(_TARGET_INVALID_STEP)
         try:
             target = access(oid)
@@ -1411,7 +1423,9 @@ class WorkflowFleets:
             if not isinstance(step, dict):
                 return _unknown_entry("invalid child step")
             prompt = _as_dict(step.get("prompt"))
-            if ("organization" in step or prompt.get("channel") or prompt.get("escalate_channel")
+            # Only foreach and parallel can own nested steps. Neither is
+            # supported in a delegated child, including under a branch.
+            if ("do" in step or "branches" in step or "organization" in step or prompt.get("channel") or prompt.get("escalate_channel")
                     or (not required_action(step) and step.get("use") not in
                         ("transform", "map", "filter", "branch", "jump", "approval", "wait"))):
                 return {"state": "refused", "reason": "the child contains an unsupported delegated step"}
