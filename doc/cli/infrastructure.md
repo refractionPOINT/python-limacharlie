@@ -97,17 +97,14 @@ the set permission also covers deletes.
 | `query` | `--hive-query` | `query.get.mtd`, `query.get` | `query.set` (+ `query.set.mtd`), `query.del` |
 | `secret` | `--hive-secret` | `secret.get.mtd`, `secret.get` | `secret.set` (+ `secret.set.mtd`), `secret.del` |
 | `workflow` | `--hive-workflow` (never in `--all`) | `workflow.get.mtd`, `workflow.get` | `workflow.set` (+ `workflow.set.mtd`), `workflow.del` |
-| `workflow_policy` | `--hive-workflow-policy` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; an `identity`, a connection's `secret` or a `webhook_secret` also needs access to that secret |
+| `workflow_policy` | `--hive-workflow-policy` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; binding `identity`, a connection's `secret`, `webhook_secret` or `organization_keys` requires `secret.get` on the corresponding controller Secrets |
 | `workflow_connection` | `--hive-workflow-connection` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; each `secret` and `test_secret` also needs access to that secret |
 | `workflow_library` | `--hive-workflow-library` (never in `--all`) | `workflow.get.mtd`, `workflow.get` | `workflow.set` (+ `workflow.set.mtd`), `workflow.del` |
 | `workflow_table` | `--hive-workflow-table` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
-| `workflow_fleet` | `--hive-workflow-fleet` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
-| `workflow_delegation` | `--hive-workflow-delegation` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; an `identity` also needs `secret.get` on that secret; `remote_workflows` also needs `workflow_policy.get` on each named workflow's enabled policy and `secret.get` on its identity and every secret it references, shared connections included, plus read access to referenced connections, tables, AI agents and fleets |
 | `yara` | `--hive-yara` | `yara.get.mtd`, `yara.get` | `yara.set` (+ `yara.set.mtd`), `yara.del` |
 
 The `workflow`, `workflow_policy`, `workflow_connection`,
-`workflow_library`, `workflow_table`, `workflow_fleet` and
-`workflow_delegation` hives exist only where Workflows
+`workflow_library` and `workflow_table` hives exist only where Workflows
 (experimental) are enabled, and are synced only when their flag is given:
 `--all` and `--all-available` never include them, so enabling Workflows never
 changes what an existing backup job reads. A pushed policy pins the SHA-256 of

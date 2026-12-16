@@ -122,11 +122,8 @@ PROFILES = {
             "workflow private check", "workflow private run", "workflow answer",
             "workflow usage", "workflow budget set", "workflow budget plan", "workflow budget apply",
             "workflow budget verify", "workflow budget report",
-            "workflow fleet list", "workflow fleet get", "workflow fleet set", "workflow fleet import-group",
-            "workflow fleet delete", "workflow fleet enable", "workflow fleet disable", "workflow fleet lint",
-            "workflow fleet plan", "workflow fleet status", "workflow fleet retry",
-            "workflow delegation list", "workflow delegation get", "workflow delegation set",
-            "workflow delegation delete", "workflow delegation enable", "workflow delegation disable",
+            "workflow organizations lint", "workflow organizations plan",
+            "workflow organizations status", "workflow organizations retry",
         ],
     },
     "fleet_management": {
