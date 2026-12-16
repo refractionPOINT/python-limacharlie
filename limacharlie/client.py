@@ -827,8 +827,7 @@ class Client:
         path = url.lstrip("/")
         sensitive_payload = path.startswith((
             "workflows/", "hive/workflow/", "hive/workflow_policy/", "hive/workflow_connection/",
-            "hive/workflow_library/", "hive/workflow_table/", "hive/workflow_fleet/",
-            "hive/workflow_delegation/")) or (
+            "hive/workflow_library/", "hive/workflow_table/")) or (
             path == "extension/request/ext-infrastructure" and params.get("action") in ("fetch", "push")
         )
         redact_body = redact_body or sensitive_payload

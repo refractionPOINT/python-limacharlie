@@ -20,9 +20,9 @@ regional Workflows service, and the two Hive types a workflow is made of:
   (where the service announces ``shared_connections``, ``team_library`` and
   ``records``): connections a policy can share by alias, team tests, templates
   and canvases, and the schemas of shared typed tables.
-- ``workflow_fleet`` and ``workflow_delegation`` (where the service announces
-  ``multi_org``): explicit organization lists in a controller and the grants
-  each target gives it; see :mod:`limacharlie.sdk.workflow_fleets`.
+- For ``multi_org``, a step names the destination OID and a controller
+  Secret reference. The controller policy grants ``organization_keys``.
+  See :mod:`limacharlie.sdk.workflow_organizations` for planning and status.
 
 The runtime runs exactly the source whose digest is ``policy.sha256``, taken
 from ``source`` or from ``revisions``. Saving a draft never approves it and
@@ -47,7 +47,8 @@ Permissions (explicit grants; no default role has them):
   import (none of these four store or run anything).
 - ``workflow.get`` / ``workflow.del``: read / delete a source record.
 - ``workflow_policy.get`` / ``.set`` / ``.del``: read / write / delete a
-  policy. Binding an ``identity`` also needs access to that secret.
+  policy. Binding an ``identity`` or granting organization keys also needs
+  ``secret.get`` on the corresponding controller Secrets.
 - ``workflow.exec``: start a run. ``workflow.run.get``: read and list runs.
 - ``workflow.run.get`` + ``workflow.set``: replay a run offline.
 - ``workflow.approve`` + ``workflow.run.get``: decide a pending approval.
@@ -69,8 +70,7 @@ Permissions (explicit grants; no default role has them):
   search a shared table's records; with ``workflow.exec``: change one.
 - ``workflow.run.get`` + ``workflow.exec`` + ``workflow.approve``: reconcile a
   run's unknown write. ``workflow.run.get``: list monitor alerts.
-- ``workflow_connection``, ``workflow_table``, ``workflow_fleet`` and
-  ``workflow_delegation`` records use the
+- ``workflow_connection`` and ``workflow_table`` records use the
   ``workflow_policy.*`` permissions; ``workflow_library`` records use
   ``workflow.*``.
 - ``workflow.run.get``: read the monthly run usage and caps. With
@@ -314,7 +314,7 @@ _POLICY_FIELDS = (
     + ("connections", "webhook_secret", "allow_schedule", "allow_subflow")
     + ("inspect_seconds", "inspect_fields", "shared_connections", "require_review", "require_tests",
        "owner", "max_active", "max_starts_per_hour", "paused", "monitor", "tables",
-       "ai_agents", "ai_max_budget_usd", "ai_max_steps", "private_actions", "fleets")
+       "ai_agents", "ai_max_budget_usd", "ai_max_steps", "private_actions", "organization_keys")
 )
 _SECRET_REF_RE = re.compile(r"^hive://secret/[^/\s]+$")
 _CONNECTION_NAME_RE = WORKFLOW_NAME_RE
@@ -398,7 +398,7 @@ _SOURCE_RECORD_HINT = (
 _POLICY_RECORD_HINT = (
     "Workflow policies are the hive 'workflow_policy': reading needs workflow_policy.get, writing "
     "workflow_policy.set, deleting workflow_policy.del. Binding an identity, a connection's secret or a "
-    "webhook_secret also needs access to that secret."
+    "webhook_secret and granting organization_keys also need secret.get on the named Secrets."
 )
 
 _MEANINGS = {
@@ -687,6 +687,7 @@ def _encode(body: dict[str, Any]) -> bytes:
 
 def _check_mocks(mocks: dict[str, Any]) -> dict[str, Any]:
     _check_object("mocks", mocks)
+    _reject_secret_data(mocks, "mocks")
     for step, mock in mocks.items():
         if not isinstance(mock, dict):
             raise ValidationError(f"mocks[{step!r}] must be a JSON object (an action's output, or {{\"decision\": \"approve\"|\"deny\"}})")
@@ -962,7 +963,7 @@ def build_policy(
     ai_max_budget_usd: float | None = None,
     ai_max_steps: int | None = None,
     private_actions: list[str] | None = None,
-    fleets: dict[str, list[str]] | None = None,
+    organization_keys: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build the data of a ``workflow_policy`` record.
 
@@ -1019,13 +1020,10 @@ def build_policy(
         ai_max_steps: 1 to 16. The three AI fields go together.
         private_actions: 1 to 16 private action slugs a signal step may
             wait on (answered by a customer-hosted runner).
-        fleets: Multi-organization grant (experimental, where the service
-            announces ``multi_org``): fleet slug -> 1 to 32 role slugs, at
-            most 32 fleets. The workflow may target a fleet's members only
-            with these roles, and only where each target's own
-            ``workflow_delegation/<role>`` allows it. The writer must be able
-            to read each enabled ``workflow_fleet`` record named; the Hive
-            checks it. Omitted: the workflow targets no other organization.
+        organization_keys: Up to 2000 distinct literal controller Secret
+            references (``hive://secret/<name>``) for cross-organization
+            actions. Approving a new source digest requires ``secret.get``
+            on every grant. Omission grants no destinations.
 
     Returns:
         dict: The record data.
@@ -1070,9 +1068,9 @@ def build_policy(
         "tables": tables, "ai_agents": ai_agents, "ai_max_budget_usd": ai_max_budget_usd,
         "ai_max_steps": ai_max_steps, "private_actions": private_actions,
     })
-    if fleets is not None:
-        from .workflow_fleets import check_policy_fleets
-        data["fleets"] = check_policy_fleets(fleets)
+    if organization_keys is not None:
+        from .workflow_organizations import check_organization_keys
+        data["organization_keys"] = check_organization_keys(organization_keys)
     return data
 
 
@@ -1506,6 +1504,7 @@ def check_library_record(name: str, data: Any) -> dict[str, Any]:
         raise ValidationError(f"library content is not valid JSON: {exc}") from exc
     if not isinstance(doc, dict):
         raise ValidationError("library content must be a JSON object")
+    _reject_secret_data(doc, "library content")
     out: dict[str, Any] = {"kind": kind, "content": content}
     workflow = data.get("workflow")
     if kind in ("tests", "canvas"):
@@ -1804,7 +1803,10 @@ class Workflows:
                 waits on a private signal step, answered by a private runner
                 (:mod:`limacharlie.sdk.workflow_private`), ``prompt`` (``question`` and optional ``fields``,
                 ``assignees`` and ``deadline``) and ``usage`` (``cost_usd``,
-                ``input_tokens``, ``output_tokens``).
+                ``input_tokens``, ``output_tokens``). Cross-organization runs
+                may include ``organization_scope`` (step and target pairs),
+                ``organization_runs`` receipts, or ``organization_parent`` on
+                a child. Every run ID belongs to this controller.
 
         Raises:
             WorkflowsError: On any API failure.
@@ -2100,7 +2102,9 @@ class Workflows:
         """Read one UTC month's run usage and the current caps. Needs ``workflow.run.get``.
 
         One unit is one accepted new root run (manual, D&R, schedule or
-        signed webhook). Child steps, waits, retries, recoveries, approvals,
+        signed webhook), including direct organization actions. A for_each_org
+        coordinator instead counts one unit per started target in the controller.
+        Other child steps, waits, retries, recoveries, approvals,
         previews, simulations and tests are not counted; a run lost to a
         confirmed platform failure is ``credited`` back. ``limit`` is always
         the cap in force now, also for an earlier month.
@@ -2369,6 +2373,7 @@ class Workflows:
         ``workflow_policy.set``, ``workflow.exec`` and ``secret.get``. Only
         an eligible read step of the approved source (``sha256`` must be the
         digest the policy pins) whose arguments are inputs or literals.
+        Organization-targeted steps are mock-only. For local reads,
         ``test`` uses the shared connection's ``test_secret``. Sent once and
         counts against the run quota: call it only on an explicit request.
 
@@ -2645,6 +2650,14 @@ class Workflows:
         gets the hive's default (both workflow hives create records enabled),
         so a write needs only the hive's ``.set`` permission.
         """
+        if hive == WORKFLOW_HIVE:
+            from .workflow_organizations import lint_source
+            for index, source in enumerate([data["source"], *data.get("revisions", [])]):
+                issues = lint_source(source, controller_oid=self.oid)
+                if issues:
+                    field = "source" if not index else f"revisions[{index - 1}]"
+                    issue = issues[0]
+                    raise ValidationError(f"{field} {issue['path']}: {issue['message']}")
         req: dict[str, Any] = {"etag": etag, "data": json.dumps(data)}
         return self._mutate_record(
             "POST", f"hive/{hive}/{_quote(self.oid, safe='')}/{_quote(name, safe='')}/data", params=req,
@@ -2977,6 +2990,8 @@ class Workflows:
         unknown = sorted(set(policy) - set(_POLICY_FIELDS))
         if unknown:
             raise ValidationError(f"unknown policy field(s): {', '.join(unknown)}")
+        if "organization_keys" in policy and policy["organization_keys"] is None:
+            raise ValidationError("organization_keys must be a list")
         data = build_policy(
             policy.get("sha256"),  # type: ignore[arg-type]
             allow_manual=policy.get("allow_manual", False),
@@ -3022,6 +3037,11 @@ class Workflows:
             raise ValidationError("etag must not be empty")
         record = Hive(self._org, POLICY_HIVE).get(name)
         current = dict(record.data or {})
+        if "fleets" in current:
+            raise ValidationError("replace the retired policy with explicit organization_keys before pinning")
+        if "organization_keys" in current:
+            from .workflow_organizations import check_organization_keys
+            check_organization_keys(current["organization_keys"])
         if etag is not None and etag != record.etag:
             raise WorkflowsError(
                 f"the policy {name!r} changed since revision {etag}; read it again", status_code=409, exit_code=1)
@@ -3427,8 +3447,15 @@ def _check_usage(result: dict[str, Any], *, month: str | None, workflow: str | N
     return out
 
 
+def _reject_secret_data(value: dict[str, Any], field: str) -> None:
+    from .workflow_organizations import _SECRET_URI, _unsafe
+    if _unsafe(value, pattern=_SECRET_URI):
+        raise ValidationError(f"remove API keys and Secret references from {field}")
+
+
 def _check_inputs_size(inputs: dict[str, Any]) -> None:
     size = len(_encode(inputs))
+    _reject_secret_data(inputs, "inputs")
     if size > MAX_INPUTS_BYTES:
         raise ValidationError(f"inputs are {size} bytes; the limit is {MAX_INPUTS_BYTES}")
 

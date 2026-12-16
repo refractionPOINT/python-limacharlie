@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+### Cross-organization Workflows (experimental replacement)
+
+- Set a destination OID and a controller API-key Secret reference on an
+  action or declare explicit `for_each_org.targets`. Grant distinct references
+  with repeatable `workflow policy set --organization-key` or
+  `build_policy(organization_keys=...)`. The experimental fleet, delegation,
+  import and sync commands, policy roles and `remote_workflow` are removed.
+  Re-author old targeted workflows and provision controller Secrets explicitly.
+  No credentials are copied. The engine rejects incompatible WF6 targeted
+  snapshots. Single-organization workflows and existing `--all` jobs are unchanged.
+- Use `workflow organizations lint|plan|status|retry` and the SDK's
+  `workflow_organizations` module. Plans never verify target API keys.
+  Runs, children, approvals and usage belong to the controller. A batch
+  consumes one unit per destination started. Retry prints a subset for
+  review and excludes unknown write outcomes.
+
+### New permissions for organization targeting
+
+- Policy creation, widening, digest changes, re-enabling and expiry extension
+  require `secret.get` on all granted controller Secrets in addition to
+  existing policy permissions (`workflow_policy.set` for data,
+  `workflow_policy.set.mtd` for metadata, `workflow_policy.get` to pin).
+  This includes `sync push --hive-workflow-policy`. Workflow sync copies
+  references only.
+- Lint is offline. Plan reads controller records with `workflow.get`,
+  `workflow_policy.get` and `workflow.run.get`. Status and retry need
+  `workflow.run.get`, plus `workflow.get` for retry without `--file`.
+  The destination API key needs the permissions of the requested actions.
+
 ## 5.23.0
 
 - Network Control is generally available in every region. The `network-control`

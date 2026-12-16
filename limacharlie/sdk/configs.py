@@ -147,8 +147,6 @@ class Configs:
         "workflow_connection",
         "workflow_library",
         "workflow_table",
-        "workflow_fleet",
-        "workflow_delegation",
     }
 
     def __init__(self, org: Organization) -> None:

@@ -4,7 +4,7 @@ Use `limacharlie workflow` to author, publish and run automations. Start them
 manually, from a D&R rule, by signed webhook, on a schedule or as a child
 of another workflow. The service is experimental and available to selected
 organizations. Local commands such as `workflow digest` work without access.
-This guide covers CLI 5.19.0. Run `limacharlie workflow catalog` to see
+This guide includes unreleased organization targeting. Run `limacharlie workflow catalog` to see
 which features your organization has.
 
 Workflows commands accept up to 64 levels of nested JSON objects and arrays,
@@ -601,7 +601,7 @@ these the service supports: `impact`, `operations`, `reviews`, `recovery`,
 `signals`, `tables`, `approval_quorum`, `connection_check`,
 `contextual_launch`, `inspection`, `preview_read`, `records`, `governance`,
 `monitoring`, `shared_connections`, `team_library`, `private_actions` and
-`run_budgets`. Simulate a
+`run_budgets` and `multi_org`. Simulate a
 `signal` or `table` step with a mock object for its step id; simulations never
 write a table.
 
@@ -614,7 +614,11 @@ billed, and AI, Replay and other separately metered services are not part of
 these caps.
 
 One unit is one accepted new root run: a manual or contextual launch, a D&R
-start, a schedule or a signed webhook. Steps, waits, retries, subflows,
+start, a schedule or a signed webhook. Direct cross-organization actions
+stay within that unit. A `for_each_org` coordinator instead uses one controller
+unit for each started destination. Refused dispatches and the coordinator
+itself cost zero units. The target consumes no workflow units.
+Other steps, waits, retries, subflows,
 recoveries, approvals, previews, simulations and tests are not counted, and
 repeating a start with the same idempotency key (or a webhook with the same
 delivery id) is the same run. A run that later fails, times out or is
@@ -713,217 +717,168 @@ many organizations are handled at once.
 
 ## Multiple organizations (experimental)
 
-Where `workflow catalog` lists the `multi_org` capability, a workflow in one
-organization (the controller) can act in other organizations in the same
-region. It can act only where each of those organizations has granted it
-access. A grant adds no permission, and the key a workflow uses in a target
-stays in that target as a secret. Workflows without an `organization` field
-behave as before.
+The controller is the organization where you author and run the workflow.
+Omit `organization` to run a step there. To act in another organization, store
+an API key issued by that destination in a **controller Secret**. Give the
+key only the permissions needed for the actions. No workflow setup is
+required in the destination.
 
-| Record | Hive | Where | Holds |
-|---|---|---|---|
-| Fleet | `workflow_fleet/<slug>` | controller | `{"oids": [...]}`: 1 to 2000 other organizations |
-| Grant | `workflow_delegation/<role>` | each target | which source organization and workflows, with which local identity, exact actions and pinned target workflows |
-| Policy | `workflow_policy/<workflow>` | controller | `fleets`: fleet slug -> the roles the workflow may use |
+### Direct steps
 
-All three use the `workflow_policy.*` permissions. No new permission name is
-needed. Record files are strict JSON: unknown fields, `null`, duplicate keys,
-repeated list entries and wildcards are refused. OIDs are lowercase UUIDs.
-
-### Fleets
-
-```sh
-limacharlie workflow fleet set customers --oid <oid> --oid <oid>
-limacharlie workflow fleet import-group customers --group <group-id> --dry-run
-limacharlie workflow fleet import-group customers --group <group-id> --etag <etag>
-```
-
-A fleet is an explicit list. `import-group` copies the Organization Group's
-current members (other than the controller) into the fleet once and shows what
-it `added` and `removed`, compared with the fleet as it is now. Group
-membership grants nothing: a later change to the group has no effect until you
-import it again. Replacing an existing fleet needs its `--etag`, so a list is
-never enlarged by accident. On an existing fleet, `--dry-run` without `--etag`
-prints the current `etag` and says a write would be refused; without it,
-`import-group` refuses and writes nothing. If you cannot read the fleet,
-`added` and `removed` are left empty (`null`) rather than guessed. The service
-checks membership again when a run dispatches, and refuses organizations that
-were removed.
-
-### Grants, in each target
-
-Run these with the target organization's own credentials:
+Add an `organization` pair to a top-level `lc`, `extension`, `sensor.get`,
+`sensor.isolate` or `sensor.verify` step. For example, this step reads a
+sensor in the organization selected by a string input named `customer`.
 
 ```json
 {
-  "source_oid": "<controller oid>",
-  "workflows": ["hunt"],
-  "identity": "hive://secret/target-key",
-  "actions": ["lc.entity.search", "sensor.get", "extension:ext-cases/create_case"],
-  "remote_workflows": {"investigate": "<sha256>"}
+  "id": "device",
+  "use": "sensor.get",
+  "organization": {"oid": "$input.customer", "api_key": "hive://secret/customer-read"},
+  "with": {"sid": "$input.sensor"}
 }
 ```
 
-```sh
-limacharlie workflow delegation set investigate --file grant.json
-```
+Use a lowercase, nonzero UUID or a reference to an input or earlier step.
+The OID must resolve to another organization. The Secret URI must be a literal.
+Different steps can use different keys for the same organization. Anyone
+reading or exporting the source can see the references. Never put a raw
+key, token or credential in source, inputs, mocks or team library content.
 
-- `workflows`: 1 to 64 workflow slugs of the source organization that may use
-  this role.
-- `actions`: 1 to 128 exact names: `lc.<action>` (including extension-backed
-  `lc` actions), `sensor.get`, `sensor.verify`, `sensor.isolate` or
-  `extension:<extension>/<action>`. With `actions`, `identity` is required: a
-  secret of this organization. Writing it needs `secret.get` on that secret.
-- `remote_workflows`: 1 to 64 workflows of this organization that the source
-  may start, each pinned to the exact digest approved. The target workflow's
-  own policy must also approve that digest and set `--allow-subflow`.
-  Granting one needs read access, in this organization, to that workflow's
-  enabled policy (`workflow_policy.get`) and to every secret it uses
-  (`secret.get`): its identity and each secret it references, including the
-  secrets of shared connections. You also need read access to referenced
-  connections, tables, AI agents and fleets. The service checks this when you create a
-  grant, widen it (a new workflow or digest), re-enable it
-  (`delegation enable`) or extend its expiry. A key that cannot read them is
-  refused, so a grant never lends a workflow more than its writer could see.
+A targeted write needs an unconditional human approval immediately before
+it. For isolation, use the same sensor in the approval, isolation and
+immediately following verification. Use the same destination pair for
+isolation and verification. Standalone verification is a read. Simulate
+targeted steps with mocks. Live read previews cannot exercise target keys.
 
-Give `actions`, `remote_workflows` or both. Changing `identity`, `actions` or
-`workflows` revokes the authority of runs already under way. The target's
-audit shows each delegated run with `delegated_from`, without keys, payloads
-or results.
+### A bounded batch
 
-### The source policy
-
-```sh
-limacharlie workflow policy set fanout --source-file fanout.json --allow-manual \
-    --fleet customers=investigate,respond
-```
-
-`--fleet` maps a fleet to 1 to 32 roles (at most 32 fleets). Granting a fleet
-requires that you can read the enabled fleet record. Nothing turns this on by
-default.
-
-### Steps that target another organization
-
-A top-level `lc`, `sensor.get`, `sensor.verify`, `sensor.isolate` or `extension`
-step may carry:
+One `for_each_org` step can run a pinned reusable workflow in the controller
+for each selected organization. Replace the example digest with the SHA-256
+of the exact reusable source you reviewed. This example assumes that
+`inventory` takes no inputs. Use `with` to supply reusable inputs.
 
 ```json
-"organization": {"fleet": "customers", "role": "investigate", "oid": "$input.customer"}
+{
+  "schema": 1,
+  "inputs": {"customers": "array"},
+  "steps": [
+    {"id": "review", "use": "approval", "timeout_seconds": 3600},
+    {
+      "id": "collect",
+      "use": "for_each_org",
+      "workflow": "inventory",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "targets": [
+        {"oid": "aaaaaaaa-0000-4000-8000-000000000001", "api_key": "hive://secret/customer-one"},
+        {"oid": "aaaaaaaa-0000-4000-8000-000000000002", "api_key": "hive://secret/customer-two"}
+      ],
+      "oids": "$input.customers",
+      "max_organizations": 2,
+      "concurrency": 2,
+      "stop_after_failures": 1
+    }
+  ]
+}
 ```
 
-`fleet` and `role` are literal. `oid` is a literal OID or a `$input` / prior
-output reference. The step's output returns to the controller, limited by the
-target's grant. Each targeted write must come immediately after an
-unconditional approval, which shows the OID, role and fleet. The read-only
-`sensor.verify` can stand alone without approval. After `sensor.isolate`,
-it must follow immediately with the same sensor and organization. Nested `foreach`,
-`parallel` and `subflow` children cannot target another organization.
+- Declare 1–2000 unique literal destination OIDs and their controller
+  Secret references. The whole source must still fit in 128 KiB and 64 steps.
+- Omit `oids` to use all declared targets. A literal list or a reference may
+  select a nonempty, unique subset in the supplied order. An undeclared OID
+  or a selection above `max_organizations` fails the entire selection.
+- Set `max_organizations` to 1–2000. Concurrency is 1–32 (default 4).
+  The failure threshold is 1–2000 (default 1). Reaching it stops new
+  dispatches. Started children remain under the controller's control.
+- Put the approval immediately before the batch. Only `transform`, `map`
+  and `filter` may precede that approval. Local steps may follow. Use no
+  other targeted steps in the coordinator.
+- Enable the reusable workflow, approve its exact digest and grant
+  `--allow-subflow` and the required extension actions in its own policy.
+  Omit its active and hourly admission limits. Use local computation,
+  approvals, waits and supported platform actions. Nested targeting,
+  subflows, further fan-out and notification channels are unsupported.
 
-`remote_workflow` starts one workflow in the target, pinned by digest, and
-waits for it to finish. It returns `{oid, run_id, state, reason}` and none of
-the child's data. It needs an unconditional approval immediately before it.
-
-`for_each_org` runs one approved workflow once per destination:
-
-```json
-{"id": "scan", "use": "for_each_org",
- "organization": {"fleet": "customers", "role": "investigate"},
- "workflow": "hunt", "sha256": "<digest>", "with": {"indicator": "$input.value"},
- "oids": "$input.targets", "max_organizations": 500, "concurrency": 8, "stop_after_failures": 10}
-```
-
-- Default `mode` `delegated`: a workflow in the controller, with
-  `--allow-subflow` and pinned by digest, runs as the target role in each
-  target. Every `lc`, sensor and extension step in it needs its exact action in
-  the target's grant. `"mode": "remote"` instead starts each target's own
-  approved workflow, like `remote_workflow`.
-- `oids` (optional): a literal list or a `$input` path that selects a subset of
-  the fleet. An OID outside the fleet is refused, and no list is truncated.
-  `max_organizations` (1 to 2000) is required. `concurrency` is 1 to 32
-  (default 4). `stop_after_failures` is 1 to 2000 (default 1); it stops further
-  dispatch, and runs already started finish.
-- One `for_each_org` per workflow, immediately after an unconditional approval.
-  Only `transform`, `map` and `filter` steps may come before that approval.
-  Ordinary local steps may follow, for example to aggregate or notify. A fleet
-  workflow holds no other step that targets an organization.
-- Output: `{count, completed, failed, skipped, items: [{oid, state}]}`. The
-  counts cover every selected organization, and `failed` includes `unknown`,
-  `blocked` and `cancelled`.
-- Units: one per tenant actually started, charged to the controller workflow's
-  monthly cap. Direct targeted steps and `remote_workflow` count as part of the
-  controller run.
-
-`simulate` takes mocks for targeted steps and sends nothing to a target.
-
-### Before a run
+### Grant keys and review the plan
 
 ```sh
-limacharlie workflow fleet lint --file fanout.json
-limacharlie workflow fleet plan fanout --inputs-json '{"targets": ["<oid>"]}' --inspect-targets
+limacharlie workflow organizations lint --file batch.json
+limacharlie workflow policy set batch --source-file batch.json --allow-manual \
+  --organization-key hive://secret/customer-one \
+  --organization-key hive://secret/customer-two
+limacharlie workflow organizations plan batch --file batch.json \
+  --inputs-json '{"customers":["aaaaaaaa-0000-4000-8000-000000000001"]}'
 ```
 
-`lint` checks these rules locally and exits 4 on an issue. `plan` reads only.
-It shows the exact OIDs, role, digest, concurrency, failure stop and maximum
-units against the workflow's and the organization's monthly cap. A direct
-action or remote workflow uses the one unit for the controller run. A fleet
-coordinator uses one unit per tenant started, with no extra controller unit. With
-`--inspect-targets` it also reads each target's grant with your own
-credentials and marks it `eligible`, `refused` (with the reason) or `unknown`
-when you cannot read it. A plan never claims more than it could read, and the
-service checks the effective authority again on dispatch. Exits 4 when
-something it read blocks the run, including a run whose maximum units exceed
-what is left of the workflow's or the organization's monthly cap
-(`over_budget`). A target that cannot be read for any reason (permissions,
-sign-in, network or a server error) is `unknown` on its own and the others are
-still checked; the reason is a fixed message, never the error's text.
+The example creates a policy. To replace one, pass its `--etag` and repeat
+every grant to keep. The policy's `organization_keys` list allows up to 2000
+distinct references and must cover **all declared keys**, including those
+outside a selected subset. Saving a draft grants nothing. To approve only
+a new digest and retain existing rights, use `workflow policy pin`.
 
-### During and after a run
+Writing a policy needs `workflow_policy.set`. Pinning also needs
+`workflow_policy.get`. Creating or widening authority, changing the digest,
+re-enabling or extending expiry requires `secret.get` on all remaining
+granted Secrets. Removing a grant can revoke pending dispatches.
+
+Lint runs offline. Supply the global `--oid` to check for the controller's
+own OID. Plan defaults to the stored draft and reads only controller sources
+(`workflow.get`), policies (`workflow_policy.get`) and usage
+(`workflow.run.get`). It reports selected pairs, the pinned reusable,
+limits and maximum controller units. Invalid or unresolved destinations,
+missing grants, failed checks and insufficient monthly caps cause exit 4.
+**Target API-key access is always unverified.** Planning never reads Secret
+values, exchanges target tokens or contacts a destination. The service
+validates the complete source, checks authority again and enforces caps
+when dispatching.
+
+The Python SDK exposes the same checks. Here `controller` is an authenticated
+`Organization` and `text` is the exact reviewed source.
+
+```python
+from limacharlie.sdk.workflow_organizations import WorkflowOrganizations, lint_source
+from limacharlie.sdk.workflows import build_policy, source_sha256
+
+issues = lint_source(text, controller_oid=controller.oid)
+policy = build_policy(source_sha256(text), allow_manual=True, organization_keys=[
+    "hive://secret/customer-one", "hive://secret/customer-two",
+])
+report = WorkflowOrganizations(controller).plan(
+    "batch", source=text, inputs={"customers": ["aaaaaaaa-0000-4000-8000-000000000001"]},
+)
+```
+
+### Review outcomes and retries
 
 ```sh
-limacharlie workflow fleet status <run-id>
-limacharlie workflow fleet retry <run-id>
+limacharlie workflow organizations status RUN_ID
+limacharlie workflow organizations retry RUN_ID
 ```
 
-`status` shows `organization_scope` (the frozen targets of a pending approval)
-and `organization_runs` (each target's state, run ID and reason). A target's
-own run shows `delegated_from`. Reading a target's run needs permissions in
-that target.
+Both read controller runs with `workflow.run.get`. Status shows the pending
+`organization_scope` as `scope` with `step` and `targets`, and
+`organization_runs` as `targets` with `step`, destination `oid`, `state`
+and optional `run_id` and `reason`. A child may have `organization_parent`
+with `run_id`, `workflow`, `step` and destination `oid`. Open every run ID
+in the controller. To stop further dispatch and cancel outstanding children,
+use `workflow run cancel RUN_ID` there. Completed effects remain.
 
-`retry` starts nothing. It prints the OIDs to give a new run: targets that were
-`skipped`, `blocked`, `failed`, `cancelled` or `expired`. It also prints
-`inputs` when the source selects `oids` from an input. Targets whose outcome is
-`unknown` are listed under `reconcile` and never retried, because a write may
-have been applied. Check each one in its organization first. `denied` targets
-are left out.
-
-### Unattended onboarding with infrastructure as code
-
-1. In each new target, with that organization's own API key: create the
-   identity secret, then `sync push --hive-workflow-delegation` the grant.
-2. In the controller: add the OID to the fleet file and
-   `sync push --hive-workflow-fleet`, then push the policies that name the fleet
-   (`--hive-workflow-policy`).
-3. Check with `workflow fleet plan ... --inspect-targets`.
-
-Neither hive is part of `--all` or `--all-available`. Push the target grant
-before adding the OID to the fleet, so the first run finds it.
-
-### Emergency stop
-
-- Stop a run: `limacharlie workflow run cancel <run-id>`. This stops further
-  dispatch and cancels child runs already started. Nothing is rolled back.
-- Cut off a source from a target: no source can act through a disabled grant:
-  `limacharlie workflow delegation disable <role>` in the target, or
-  `delegation delete --confirm`.
-- Stop new runs in the controller: `workflow policy set ... --paused` (with
-  `--etag`), or `workflow fleet disable <fleet>`.
+Retry reads the finished batch's exact revision (`workflow.get`, or provide
+`--file` with matching bytes). It prints the original `run_id`, `workflow`
+and `sha256` with the candidates for review and starts nothing. Confirm the
+policy still pins that digest before using the suggested inputs. Review
+partial effects before re-running failed or cancelled
+destinations. Reconcile every `unknown` separately because a write may have
+succeeded. Only a direct `$input.name` selector produces a partial `inputs`
+object. Keep other required inputs and review the resulting plan before
+launching a new run. Never rerun an entire batch to retry one destination.
+In Python use `organization_status(run)` and `retry_subset(run, text)` in
+`limacharlie.sdk.workflow_organizations`.
 
 ## Sync
 
 `limacharlie sync pull|push` handles the Workflows hives only when named:
 `--hive-workflow`, `--hive-workflow-policy`, `--hive-workflow-connection`,
-`--hive-workflow-library`, `--hive-workflow-table`, `--hive-workflow-fleet` and
-`--hive-workflow-delegation`. `--all` and
+`--hive-workflow-library` and `--hive-workflow-table`. `--all` and
 `--all-available` never include them. Sources are applied before policies. A
 policy naming a connection or table that does not exist is refused, so push
 connections and tables first. Table rows are never synced. A source record's

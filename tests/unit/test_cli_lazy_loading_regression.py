@@ -247,8 +247,8 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
         "cve", "dashboard", "finding", "host", "scan", "snapshot",
     }),
     "workflow": frozenset({
-        "answer", "budget", "catalog", "connection", "delegation", "delete", "digest", "fleet", "get", "impact", "import-story",
-        "launch", "library", "list", "monitors", "operations", "policy", "preflight", "preview", "private",
+        "answer", "budget", "catalog", "connection", "delete", "digest", "get", "impact", "import-story",
+        "launch", "library", "list", "monitors", "operations", "organizations", "policy", "preflight", "preview", "private",
         "records", "review", "revisions", "rollback", "run", "save", "simulate", "stages", "table",
         "test", "usage", "validate", "webhook",
     }),

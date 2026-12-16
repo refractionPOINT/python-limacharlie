@@ -64,7 +64,7 @@ A workflow is two records under the same slug (^[a-z][a-z0-9_-]{0,63}$):
   - the policy, hive `workflow_policy`: the SHA-256 of the exact source it
     approves and what the workflow may do (allow_manual, dr_rules, identity,
     http_hosts, extensions, connections, webhook_secret, allow_schedule,
-    allow_subflow), plus optional governance, inspection, sharing, AI and
+    allow_subflow, organization_keys), plus optional governance, inspection, sharing, AI and
     private action settings. Use workflow policy set --help for all options.
 
 The two have separate permissions on purpose. Saving a source never touches the
@@ -73,7 +73,8 @@ digest. Until then the approved source keeps running from `revisions`: the
 runtime always runs exactly the source whose digest the policy pins. The digest
 covers the file's exact bytes, final newline included: reformatting the JSON
 changes it (`workflow digest` computes it locally). Credentials never go in a
-source: HTTP and connector steps name a policy `connection`.
+source. Cross-organization steps name controller Secret references only.
+Use workflow organizations lint, plan, status and retry to review them.
 
 Authoring loop (steps 1-4 store and run nothing; they need workflow.set):
 
@@ -253,7 +254,9 @@ source's webhook trigger; --allow-schedule lets its schedule trigger start runs;
 --allow-subflow lets another workflow start it as a subflow.
 
 Binding --identity, a connection's secret or --webhook-secret also needs access
-to that secret.
+to that secret. Repeat --organization-key hive://secret/<name> to grant
+controller Secrets for other organizations. Creating or widening this grant
+or approving another digest requires secret.get on all retained keys.
 """
 
 _EXPLAIN_POLICY_PIN = """\
@@ -368,7 +371,7 @@ for _path, _text in {
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _get_workflows(ctx: click.Context) -> Workflows:
+def _get_controller(ctx: click.Context) -> Organization:
     client = Client(
         oid=ctx.obj.oid,
         environment=ctx.obj.environment,
@@ -377,7 +380,11 @@ def _get_workflows(ctx: click.Context) -> Workflows:
         debug_curl=ctx.obj.debug_curl,
         debug_verbose=ctx.obj.debug_verbose,
     )
-    return Workflows(Organization(client))
+    return Organization(client)
+
+
+def _get_workflows(ctx: click.Context) -> Workflows:
+    return Workflows(_get_controller(ctx))
 
 
 def _fmt(ctx: click.Context) -> str:
@@ -450,7 +457,7 @@ def _reject_constant(name: str) -> Any:
 
 def _json_object(text: str, flag: str) -> dict[str, Any]:
     try:
-        value = load_json(text, parse_constant=_reject_constant)
+        value = load_json(text, object_pairs_hook=_wf_mod._no_duplicate_keys, parse_constant=_reject_constant)
     except ValueError as exc:
         raise ValidationError(f"{flag}: invalid JSON: {exc}") from exc
     if not isinstance(value, dict):
@@ -724,8 +731,8 @@ def policy_get(ctx, name) -> None:
 @click.option("--ai-max-steps", type=int, default=None, help="Per-run AI step ceiling (1-16).")
 @click.option("--private-action", "private_actions", multiple=True,
               help="A private action a signal step may wait on (repeatable).")
-@click.option("--fleet", "fleets", multiple=True,
-              help="FLEET=ROLE[,ROLE...]: let it target that fleet's members with these roles (repeatable; experimental).")
+@click.option("--organization-key", "organization_keys", multiple=True,
+              help="Grant a controller Secret for organization targets (hive://secret/<name>, repeatable).")
 @click.option("--etag", default=None, help="Revision to replace whole; omit to create only.")
 @pass_context
 @_errors
@@ -733,7 +740,7 @@ def policy_set(ctx, name, source_file, sha256, allow_manual, dr_rules, identity,
                connections_json, connections_file, webhook_secret, allow_schedule, allow_subflow,
                inspect_seconds, inspect_fields, shared_connections, require_review, require_tests, owner,
                max_active, max_starts_per_hour, paused, monitor_json, monitor_file, tables, ai_agents,
-               ai_max_budget_usd, ai_max_steps, private_actions, fleets, etag) -> None:
+               ai_max_budget_usd, ai_max_steps, private_actions, organization_keys, etag) -> None:
     """Write a whole policy (create, or replace a revision with --etag)."""
     policy = build_policy(
         _digest_from(source_file, sha256),
@@ -761,7 +768,7 @@ def policy_set(ctx, name, source_file, sha256, allow_manual, dr_rules, identity,
         ai_max_budget_usd=ai_max_budget_usd,
         ai_max_steps=ai_max_steps,
         private_actions=list(private_actions) or None,
-        fleets={k: v.split(",") for k, v in _pairs(fleets, "--fleet").items()} or None,
+        organization_keys=list(organization_keys) or None,
     )
     command_output(ctx, _get_workflows(ctx).set_policy(name, policy, etag=etag))
 
@@ -1914,7 +1921,9 @@ Show a UTC month's run usage and the monthly run caps (experimental; where the
 service announces `run_budgets`). Reads only. Needs workflow.run.get.
 
 One unit is one accepted new root run: a manual or contextual launch, a D&R
-start, a schedule or a signed webhook. Steps, waits, retries, subflows,
+start, a schedule or a signed webhook. Direct targeting counts once. A
+for_each_org batch instead counts one controller unit per started target.
+Other steps, waits, retries, subflows,
 recoveries, approvals, previews, simulations and tests are not counted, nor
 the same start repeated with its idempotency key. A run that later fails,
 times out or is cancelled still counts; a run lost to a confirmed platform
@@ -2165,4 +2174,4 @@ def budget_report(ctx, allocations_file, month, include_workflows, concurrency) 
 
 from . import _workflow_org  # noqa: E402
 
-_workflow_org.register(group, _errors, _inputs_options, _inputs, _read_source)
+_workflow_org.register(group, _errors, _inputs_options, _inputs, _read_source, _get_controller)
