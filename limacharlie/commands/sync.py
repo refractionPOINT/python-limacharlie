@@ -89,6 +89,10 @@ _SYNC_FLAGS = [
                  help="Sync the workflow team library (hive; experimental). Never part of --all."),
     click.option("--hive-workflow-table", is_flag=True, default=False,
                  help="Sync shared workflow table schemas (hive; experimental). Never part of --all."),
+    click.option("--hive-workflow-fleet", is_flag=True, default=False,
+                 help="Sync multi-organization workflow fleets (hive; experimental). Never part of --all."),
+    click.option("--hive-workflow-delegation", is_flag=True, default=False,
+                 help="Sync the workflow grants this org gives other orgs (hive; experimental). Never part of --all."),
 ]
 
 # Maps CLI flag name -> hive name sent to the backend
@@ -293,6 +297,8 @@ Experimental hives, synced only when named (never by --all or --all-available):
   --hive-workflow-connection  Shared workflow connections (secret names only)
   --hive-workflow-library  Workflow team tests, templates and canvases
   --hive-workflow-table  Shared workflow table schemas (not their rows)
+  --hive-workflow-fleet  Multi-organization fleets (explicit OID lists)
+  --hive-workflow-delegation  Grants this org gives source orgs (secret names only)
 
 Examples:
   limacharlie sync pull --config-file org.yaml --all
@@ -326,7 +332,7 @@ def pull(ctx, config_file, all_available, sync_all, outputs, integrity,
          hive_cloudsec_policy, hive_cloudsec_provider, hive_cloudsec_query, hive_cloudsec_code_rule, hive_mailsec_provider,
          hive_external_adapter, hive_acl,
          hive_workflow, hive_workflow_policy, hive_workflow_connection, hive_workflow_library,
-         hive_workflow_table) -> None:
+         hive_workflow_table, hive_workflow_fleet, hive_workflow_delegation) -> None:
     if sync_all and all_available:
         click.echo(
             "Error: --all and --all-available cannot be used together.\n"
@@ -371,6 +377,8 @@ def pull(ctx, config_file, all_available, sync_all, outputs, integrity,
         hive_workflow_connection=hive_workflow_connection,
         hive_workflow_library=hive_workflow_library,
         hive_workflow_table=hive_workflow_table,
+        hive_workflow_fleet=hive_workflow_fleet,
+        hive_workflow_delegation=hive_workflow_delegation,
     )
 
     if not any(flags.values()):
@@ -450,6 +458,10 @@ text and grants what that workflow may do. Sources are applied before policies.
 --hive-workflow-library (workflow.set) are named the same way. A policy that
 names a connection or table that does not exist yet is refused, so push
 connections and tables in their own push first, then the policies.
+--hive-workflow-fleet (in the controller) and --hive-workflow-delegation (in
+each target, with that org's own key) use workflow_policy.set too; push fleets
+before the policies that name them. A delegation's identity secret must already
+exist in the target. A pushed fleet replaces the stored OID list whole.
 A source record's `revisions` (earlier exact sources) are pulled and pushed
 unchanged: keep them, since the approved source may be one of them.
 
@@ -485,7 +497,7 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
          hive_cloudsec_policy, hive_cloudsec_provider, hive_cloudsec_query, hive_cloudsec_code_rule, hive_mailsec_provider,
          hive_external_adapter, hive_acl,
          hive_workflow, hive_workflow_policy, hive_workflow_connection, hive_workflow_library,
-         hive_workflow_table) -> None:
+         hive_workflow_table, hive_workflow_fleet, hive_workflow_delegation) -> None:
     flags = _resolve_sync_flags(
         sync_all, outputs, integrity, exfil,
         artifact, resources, extensions, org_values,
@@ -521,6 +533,8 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
         hive_workflow_connection=hive_workflow_connection,
         hive_workflow_library=hive_workflow_library,
         hive_workflow_table=hive_workflow_table,
+        hive_workflow_fleet=hive_workflow_fleet,
+        hive_workflow_delegation=hive_workflow_delegation,
     )
 
     if not any(flags.values()):

@@ -711,11 +711,201 @@ Each exits 4 when an organization could not be read, a cap differs (verify)
 or a write was not applied (apply). `--concurrency` (1-16, default 8) sets how
 many organizations are handled at once.
 
+## Multiple organizations (experimental)
+
+Where `workflow catalog` lists the `multi_org` capability, a workflow in one
+organization (the controller) can act in other organizations in the same
+region. It can act only where each of those organizations has granted it
+access. A grant adds no permission, and the key a workflow uses in a target
+stays in that target as a secret. Workflows without an `organization` field
+behave as before.
+
+| Record | Hive | Where | Holds |
+|---|---|---|---|
+| Fleet | `workflow_fleet/<slug>` | controller | `{"oids": [...]}`: 1 to 2000 other organizations |
+| Grant | `workflow_delegation/<role>` | each target | which source organization and workflows, with which local identity, exact actions and pinned target workflows |
+| Policy | `workflow_policy/<workflow>` | controller | `fleets`: fleet slug -> the roles the workflow may use |
+
+All three use the `workflow_policy.*` permissions. No new permission name is
+needed. Record files are strict JSON: unknown fields, `null`, duplicate keys,
+repeated list entries and wildcards are refused. OIDs are lowercase UUIDs.
+
+### Fleets
+
+```sh
+limacharlie workflow fleet set customers --oid <oid> --oid <oid>
+limacharlie workflow fleet import-group customers --group <group-id> --dry-run
+limacharlie workflow fleet import-group customers --group <group-id> --etag <etag>
+```
+
+A fleet is an explicit list. `import-group` copies the Organization Group's
+current members (other than the controller) into the fleet once and shows what
+it `added` and `removed`. Group membership grants nothing: a later change to
+the group has no effect until you import it again. Replacing an existing fleet
+needs its `--etag`, so a list is never enlarged by accident. The service
+checks membership again when a run dispatches, and refuses organizations that
+were removed.
+
+### Grants, in each target
+
+Run these with the target organization's own credentials:
+
+```json
+{
+  "source_oid": "<controller oid>",
+  "workflows": ["hunt"],
+  "identity": "hive://secret/target-key",
+  "actions": ["lc.entity.search", "sensor.get", "extension:ext-cases/create_case"],
+  "remote_workflows": {"investigate": "<sha256>"}
+}
+```
+
+```sh
+limacharlie workflow delegation set investigate --file grant.json
+```
+
+- `workflows`: 1 to 64 workflow slugs of the source organization that may use
+  this role.
+- `actions`: 1 to 128 exact names: `lc.<action>` (including extension-backed
+  `lc` actions), `sensor.get`, `sensor.verify`, `sensor.isolate` or
+  `extension:<extension>/<action>`. With `actions`, `identity` is required: a
+  secret of this organization. Writing it needs `secret.get` on that secret.
+- `remote_workflows`: 1 to 64 workflows of this organization that the source
+  may start, each pinned to the exact digest approved. The target workflow's
+  own policy must also approve that digest and set `--allow-subflow`.
+
+Give `actions`, `remote_workflows` or both. Changing `identity`, `actions` or
+`workflows` revokes the authority of runs already under way. The target's
+audit shows each delegated run with `delegated_from`, without keys, payloads
+or results.
+
+### The source policy
+
+```sh
+limacharlie workflow policy set fanout --source-file fanout.json --allow-manual \
+    --fleet customers=investigate,respond
+```
+
+`--fleet` maps a fleet to 1 to 32 roles (at most 32 fleets). Granting a fleet
+requires that you can read the enabled fleet record. Nothing turns this on by
+default.
+
+### Steps that target another organization
+
+A top-level `lc`, `sensor.get`, `sensor.verify`, `sensor.isolate` or `extension`
+step may carry:
+
+```json
+"organization": {"fleet": "customers", "role": "investigate", "oid": "$input.customer"}
+```
+
+`fleet` and `role` are literal. `oid` is a literal OID or a `$input` / prior
+output reference. The step's output returns to the controller, limited by the
+target's grant. Each targeted write must come immediately after an
+unconditional approval, which shows the OID, role and fleet. Nested `foreach`,
+`parallel` and `subflow` children cannot target another organization.
+
+`remote_workflow` starts one workflow in the target, pinned by digest, and
+waits for it to finish. It returns `{oid, run_id, state, reason}` and none of
+the child's data. It needs an unconditional approval immediately before it.
+
+`for_each_org` runs one approved workflow once per destination:
+
+```json
+{"id": "scan", "use": "for_each_org",
+ "organization": {"fleet": "customers", "role": "investigate"},
+ "workflow": "hunt", "sha256": "<digest>", "with": {"indicator": "$input.value"},
+ "oids": "$input.targets", "max_organizations": 500, "concurrency": 8, "stop_after_failures": 10}
+```
+
+- Default `mode` `delegated`: a workflow in the controller, with
+  `--allow-subflow` and pinned by digest, runs as the target role in each
+  target. Every `lc`, sensor and extension step in it needs its exact action in
+  the target's grant. `"mode": "remote"` instead starts each target's own
+  approved workflow, like `remote_workflow`.
+- `oids` (optional): a literal list or a `$input` path that selects a subset of
+  the fleet. An OID outside the fleet is refused, and no list is truncated.
+  `max_organizations` (1 to 2000) is required. `concurrency` is 1 to 32
+  (default 4). `stop_after_failures` is 1 to 2000 (default 1); it stops further
+  dispatch, and runs already started finish.
+- One `for_each_org` per workflow, immediately after an unconditional approval.
+  Only `transform`, `map` and `filter` steps may come before that approval.
+  Ordinary local steps may follow, for example to aggregate or notify. A fleet
+  workflow holds no other step that targets an organization.
+- Output: `{count, completed, failed, skipped, items: [{oid, state}]}`. The
+  counts cover every selected organization, and `failed` includes `unknown`,
+  `blocked` and `cancelled`.
+- Units: one per tenant actually started, charged to the controller workflow's
+  monthly cap. Direct targeted steps and `remote_workflow` count as part of the
+  controller run.
+
+`simulate` takes mocks for targeted steps and sends nothing to a target.
+
+### Before a run
+
+```sh
+limacharlie workflow fleet lint --file fanout.json
+limacharlie workflow fleet plan fanout --inputs-json '{"targets": ["<oid>"]}' --inspect-targets
+```
+
+`lint` checks these rules locally and exits 4 on an issue. `plan` reads only.
+It shows the exact OIDs, role, digest, concurrency, failure stop and maximum
+units against the workflow's and the organization's monthly cap. A direct
+action or remote workflow uses the one unit for the controller run. A fleet
+coordinator uses one unit per tenant started, with no extra controller unit. With
+`--inspect-targets` it also reads each target's grant with your own
+credentials and marks it `eligible`, `refused` (with the reason) or `unknown`
+when you cannot read it. A plan never claims more than it could read, and the
+service checks the effective authority again on dispatch. Exits 4 when
+something it read blocks the run.
+
+### During and after a run
+
+```sh
+limacharlie workflow fleet status <run-id>
+limacharlie workflow fleet retry <run-id>
+```
+
+`status` shows `organization_scope` (the frozen targets of a pending approval)
+and `organization_runs` (each target's state, run ID and reason). A target's
+own run shows `delegated_from`. Reading a target's run needs permissions in
+that target.
+
+`retry` starts nothing. It prints the OIDs to give a new run: targets that were
+`skipped`, `blocked`, `failed`, `cancelled` or `expired`. It also prints
+`inputs` when the source selects `oids` from an input. Targets whose outcome is
+`unknown` are listed under `reconcile` and never retried, because a write may
+have been applied. Check each one in its organization first. `denied` targets
+are left out.
+
+### Unattended onboarding with infrastructure as code
+
+1. In each new target, with that organization's own API key: create the
+   identity secret, then `sync push --hive-workflow-delegation` the grant.
+2. In the controller: add the OID to the fleet file and
+   `sync push --hive-workflow-fleet`, then push the policies that name the fleet
+   (`--hive-workflow-policy`).
+3. Check with `workflow fleet plan ... --inspect-targets`.
+
+Neither hive is part of `--all` or `--all-available`. Push the target grant
+before adding the OID to the fleet, so the first run finds it.
+
+### Emergency stop
+
+- Stop a run: `limacharlie workflow run cancel <run-id>`. This stops further
+  dispatch and cancels child runs already started. Nothing is rolled back.
+- Cut off a source from a target: no source can act through a disabled grant:
+  `limacharlie workflow delegation disable <role>` in the target, or
+  `delegation delete --confirm`.
+- Stop new runs in the controller: `workflow policy set ... --paused` (with
+  `--etag`), or `workflow fleet disable <fleet>`.
+
 ## Sync
 
 `limacharlie sync pull|push` handles the Workflows hives only when named:
 `--hive-workflow`, `--hive-workflow-policy`, `--hive-workflow-connection`,
-`--hive-workflow-library` and `--hive-workflow-table`. `--all` and
+`--hive-workflow-library`, `--hive-workflow-table`, `--hive-workflow-fleet` and
+`--hive-workflow-delegation`. `--all` and
 `--all-available` never include them. Sources are applied before policies. A
 policy naming a connection or table that does not exist is refused, so push
 connections and tables first. Table rows are never synced. A source record's
