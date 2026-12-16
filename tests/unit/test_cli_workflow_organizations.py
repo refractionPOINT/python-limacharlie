@@ -75,7 +75,10 @@ def test_status_retry_only_read_run_and_exact_revision(controller):
         result = run("workflow", "organizations", "status", "parent")
         assert result.exit_code == 0 and json.loads(result.stdout)["counts"] == {"failed": 1}
         result = run("workflow", "organizations", "retry", "parent")
-        assert result.exit_code == 0 and json.loads(result.stdout)["inputs"] == {"customers": [OID]}
+        assert result.exit_code == 0
+        output = json.loads(result.stdout)
+        assert output["inputs"] == {"customers": [OID]}
+        assert (output["run_id"], output["workflow"], output["sha256"]) == ("parent", "batch", doc["sha256"])
         wf.get_revision.assert_called_once_with("batch", source_sha256(SOURCE))
         assert run("workflow", "organizations", "retry", "parent", "-f", "-", stdin=SOURCE + " ").exit_code == 4
         assert {c[0] for c in wf.method_calls} == {"get_run", "get_revision"}

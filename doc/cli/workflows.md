@@ -863,8 +863,10 @@ in the controller. To stop further dispatch and cancel outstanding children,
 use `workflow run cancel RUN_ID` there. Completed effects remain.
 
 Retry reads the finished batch's exact revision (`workflow.get`, or provide
-`--file` with matching bytes). It prints candidates for review and starts
-nothing. Review partial effects before re-running failed or cancelled
+`--file` with matching bytes). It prints the original `run_id`, `workflow`
+and `sha256` with the candidates for review and starts nothing. Confirm the
+policy still pins that digest before using the suggested inputs. Review
+partial effects before re-running failed or cancelled
 destinations. Reconcile every `unknown` separately because a write may have
 succeeded. Only a direct `$input.name` selector produces a partial `inputs`
 object. Keep other required inputs and review the resulting plan before

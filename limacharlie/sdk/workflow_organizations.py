@@ -33,6 +33,7 @@ _TARGETED_USES = ("lc", "extension", *_SENSOR_ACTIONS)
 _PREPARATION = ("transform", "map", "filter")
 _BATCH_FIELDS = {"targets", "oids", "max_organizations", "concurrency", "stop_after_failures"}
 _RETIRED = {"fleet", "fleets", "role", "delegation", "delegations", "remote_workflow", "remote_workflows"}
+_ORG_FIELDS = (_RETIRED - {"role"}) | {"organization", "organizations", "organization_keys"}
 _OID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _SECRET = re.compile(r"hive://secret/([^/\\${}\s\x00-\x1f\x7f-\x9f\ud800-\udfff]+)")
 _REF = re.compile(r"\$[a-z][a-z0-9_-]{0,63}(?:\.[A-Za-z0-9_-]{1,64}){1,15}")
@@ -42,6 +43,7 @@ _RESPONDER = re.compile(r"apikey:[0-9a-f]{64}")
 _ROUTING = {"oid", "org", "org_id", "organization", "organization_id", "target_oid", "region", "gateway", "route"}
 _SENSITIVE = re.compile(r"secret|passw(?:or)?d|api[-_ ]?key|token|authorization|credential|private[-_ ]?key|"
                         r"cookie|identity|jwt|oauth|passphrase", re.I)
+_SECRET_URI = re.compile(r"hive://secret/", re.I)
 _CREDENTIAL = re.compile(
     r"hive://secret|^(?:basic|bearer)\s+\S+|\b[a-z][a-z0-9+.-]*://[^/\s@]+@|"
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\beyJ[\w-]{10,}\.[\w-]{10,}\.|"
@@ -148,14 +150,16 @@ def _parse(source: str) -> dict[str, Any]:
     return doc
 
 
-def _unsafe(value: Any, *, targeted: bool = False) -> bool:
+def _unsafe(value: Any, *, pattern: re.Pattern[str] = _CREDENTIAL, targeted: bool = False) -> bool:
+    # Inputs, mocks and library content may contain phishing URLs and other
+    # evidence. Only apply the credential heuristic to organization workflows.
     if isinstance(value, str):
-        return bool(_CREDENTIAL.search(value))
-    if isinstance(value, list):
-        return any(_unsafe(v, targeted=targeted) for v in value)
+        return bool(pattern.search(value))
+    if isinstance(value, (list, tuple)):
+        return any(_unsafe(v, pattern=pattern, targeted=targeted) for v in value)
     if isinstance(value, dict):
-        return any(not isinstance(k, str) or _CREDENTIAL.search(k) or re.fullmatch("api[-_ ]?key", k, re.I)
-                   or (targeted and _SENSITIVE.search(k)) or _unsafe(v, targeted=targeted)
+        return any(not isinstance(k, str) or pattern.search(k) or re.fullmatch("api[-_ ]?key", k, re.I)
+                   or (targeted and _SENSITIVE.search(k)) or _unsafe(v, pattern=pattern, targeted=targeted)
                    for k, v in value.items())
     return False
 
@@ -184,7 +188,7 @@ def _arguments(args: Any) -> None:
 
 
 def _batch(step: dict[str, Any], controller: str | None) -> dict[str, dict[str, str]]:
-    if set(step) - _BATCH_FIELDS - {"id", "use", "workflow", "sha256", "with"}:
+    if set(step) - _BATCH_FIELDS - {"id", "use", "workflow", "sha256", "with", "when"}:
         raise ValidationError("for_each_org takes explicit targets, a pinned workflow, with and batch options only")
     if not _matches(WORKFLOW_NAME_RE, step.get("workflow")) or not _matches(SHA256_RE, step.get("sha256")):
         raise ValidationError("pin a literal controller workflow name and lowercase SHA-256")
@@ -200,12 +204,24 @@ def _batch(step: dict[str, Any], controller: str | None) -> dict[str, dict[str, 
     return declared
 
 
+def _organization_step(step: Any) -> bool:
+    # Inspect step positions only. Event payloads can themselves describe
+    # organizations, and local steps can use fields such as mode or role.
+    return isinstance(step, dict) and (
+        step.get("use") in ("remote_workflow", "for_each_org")
+        or bool(_ORG_FIELDS.intersection(step)) or _nested(step))
+
+
 def _nested(step: dict[str, Any]) -> bool:
     branches = step.get("branches")
-    children = [step.get("do"), *(branches if isinstance(branches, list) else [])]
-    return any(isinstance(c, dict) and (
-        c.get("use") in ("remote_workflow", "for_each_org") or "organization" in c
-        or _BATCH_FIELDS.intersection(c) or _RETIRED.intersection(c) or _nested(c)) for c in children)
+    return _organization_step(step.get("do")) or (
+        isinstance(branches, list) and any(_organization_step(c) for c in branches))
+
+
+def _uses_organizations(doc: dict[str, Any]) -> bool:
+    steps = doc.get("steps")
+    return bool(_ORG_FIELDS.intersection(doc)) or (
+        isinstance(steps, list) and any(_organization_step(step) for step in steps))
 
 
 def _approval(steps: list[Any], i: int) -> None:
@@ -232,30 +248,38 @@ def _approval(steps: list[Any], i: int) -> None:
             raise ValidationError("approve the exact email preview and destination before execution")
 
 
-def _lint(doc: dict[str, Any], controller: str | None) -> list[dict[str, str]]:
+def _lint(doc: dict[str, Any], controller: str | None, *, reusable: bool = False) -> list[dict[str, str]]:
     issues = []
     steps = doc.get("steps")
     if not isinstance(steps, list) or not 1 <= len(steps) <= 64:
         return [_issue("steps", "invalid_source", "provide 1 to 64 steps")]
+    if isinstance(doc.get("policy"), dict) and "organization_keys" in doc["policy"]:
+        return [_issue("policy.organization_keys", "invalid_field", "grant keys only in the controller policy")]
+    for i, step in enumerate(steps):
+        if not isinstance(step, dict):
+            return [_issue(f"steps[{i}]", "invalid_step", "expected a step object")]
+    # A pinned reusable can act on a target without targeting syntax of
+    # its own. Only the batch planner knows when it needs those checks.
+    if not reusable and not _uses_organizations(doc):
+        if _unsafe(doc, pattern=_SECRET_URI):
+            return [_issue("source", "invalid_source", "remove API keys and Secret references outside destination pairs")]
+        return []
     if doc.get("schema") != 1 or type(doc.get("schema")) is not int or not isinstance(doc.get("inputs"), dict):
         issues.append(_issue("source", "invalid_source", "use schema 1 and declare an inputs object"))
     if set(doc) & (_RETIRED | _BATCH_FIELDS | {"organization_keys", "organization", "organizations", "mode"}):
         issues.append(_issue("source", "invalid_field", "target steps explicitly and grant keys only in policy"))
     if _unsafe({k: v for k, v in doc.items() if k != "steps"}):
         issues.append(_issue("source", "invalid_source", "remove credentials outside destination pairs"))
-    batch = [i for i, step in enumerate(steps) if isinstance(step, dict) and step.get("use") == "for_each_org"]
+    batch = [i for i, step in enumerate(steps) if step.get("use") == "for_each_org"]
     if len(batch) > 1:
         issues.append(_issue("steps", "invalid_step", "use at most one for_each_org"))
     seen = {"input"}
     for i, step in enumerate(steps):
         path = f"steps[{i}]"
-        if not isinstance(step, dict):
-            issues.append(_issue(path, "invalid_step", "expected a step object"))
-            continue
         use = step.get("use")
         if not isinstance(use, str) or not use:
             issues.append(_issue(path + ".use", "invalid_step", "expected a step kind"))
-        if (use == "remote_workflow" or set(step) & (_RETIRED | {"mode", "organization_keys"})
+        if (use == "remote_workflow" or set(step) & (_RETIRED | {"mode", "organization_keys", "organizations"})
                 or (use != "for_each_org" and _BATCH_FIELDS.intersection(step))):
             issues.append(_issue(path, "invalid_step", "use organization on direct steps or targets on for_each_org"))
         if _nested(step):
@@ -393,8 +417,9 @@ def retry_subset(run: dict[str, Any], source: str) -> dict[str, Any]:
         source: Exact source revision used by this run.
 
     Returns:
-        dict: Retry candidates, unknown outcomes to reconcile, other states and
-            a partial inputs object only for a direct input selector.
+        dict: Original run_id, workflow and sha256, retry candidates, unknown
+            outcomes to reconcile, other states and a partial inputs object
+            only for a direct input selector.
 
     Raises:
         ValidationError: For active runs, mismatched sources or inconsistent subsets.
@@ -403,7 +428,10 @@ def retry_subset(run: dict[str, Any], source: str) -> dict[str, Any]:
     status = organization_status(run)
     if status["state"] not in TERMINAL_RUN_STATES:
         raise ValidationError("wait for a finished run before reviewing retries")
-    if run.get("sha256") != source_sha256(source):
+    run_id = _check_id("run_id", status["run_id"])
+    workflow = check_name(run.get("workflow"))
+    digest = source_sha256(source)
+    if run.get("sha256") != digest:
         raise ValidationError("source digest does not match this run")
     doc = _parse(source)
     if _lint(doc, None):
@@ -418,7 +446,10 @@ def retry_subset(run: dict[str, Any], source: str) -> dict[str, Any]:
     _select(declared, received, batch["max_organizations"])
     if isinstance(selector, list) and any(oid not in selector for oid in received):
         raise ValidationError("receipt outside the declared subset")
-    out: dict[str, Any] = {"retry": [], "reconcile": [], "completed": [], "denied": [], "pending": []}
+    out: dict[str, Any] = {
+        "run_id": run_id, "workflow": workflow, "sha256": digest,
+        "retry": [], "reconcile": [], "completed": [], "denied": [], "pending": [],
+    }
     for row in rows:
         state = row["state"]
         if state == "unknown":
@@ -431,7 +462,8 @@ def retry_subset(run: dict[str, Any], source: str) -> dict[str, Any]:
             group = "pending"
         out[group].append(row["oid"])
     out["inputs"] = None
-    out["note"] = ("Review partial effects before retrying. Reconcile unknown outcomes separately. "
+    out["note"] = ("Verify the policy still pins this digest. Review partial effects before retrying. "
+                   "Reconcile unknown outcomes separately. "
                    "No run was started.")
     if isinstance(selector, str) and re.fullmatch(r"\$input\.[a-z][a-z0-9_-]{0,63}", selector):
         if out["retry"]:
@@ -510,7 +542,7 @@ class WorkflowOrganizations:
         if source is None:
             raise ValidationError("the pinned controller revision is missing")
         doc = _parse(source)
-        if _lint(doc, self._wf.oid):
+        if _lint(doc, self._wf.oid, reusable=True):
             raise ValidationError("invalid reusable source")
         actions = []
         for child in doc["steps"]:
@@ -583,6 +615,8 @@ class WorkflowOrganizations:
             if not isinstance(inputs, dict):
                 raise ValidationError("expected an inputs object")
             _check_inputs_size(inputs)
+            if _uses_organizations(doc) and _unsafe(inputs):
+                raise ValidationError("remove credentials from organization workflow inputs")
         except ValidationError as exc:
             issues.append(_issue("source", "invalid_source", exc.raw_message))
             return out

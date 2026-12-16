@@ -3448,9 +3448,9 @@ def _check_usage(result: dict[str, Any], *, month: str | None, workflow: str | N
 
 
 def _reject_secret_data(value: dict[str, Any], field: str) -> None:
-    from .workflow_organizations import _unsafe
-    if _unsafe(value):
-        raise ValidationError(f"remove credentials and Secret references from {field}")
+    from .workflow_organizations import _SECRET_URI, _unsafe
+    if _unsafe(value, pattern=_SECRET_URI):
+        raise ValidationError(f"remove API keys and Secret references from {field}")
 
 
 def _check_inputs_size(inputs: dict[str, Any]) -> None:
