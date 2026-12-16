@@ -19,7 +19,7 @@ Subscribe first: `limacharlie extension subscribe --name ext-mitigation`.
 | `mitigation exposure` | Hosts exposed to a CVE (`--cve`) or a mitigation's CVEs (`--id`). |
 | `mitigation exposure-summary` | Known-exploited CVEs, what covers each, hosts not covered. |
 | `mitigation audit` | Ask up to 50 hosts what applying would change. Nothing changes on the host. |
-| `mitigation propose` | Propose a mitigation for named hosts or every exposed host. `--dry-run` shows what it would hold. |
+| `mitigation propose` | Propose a mitigation for named hosts, every exposed host or every host in scope. `--dry-run` shows what it would hold. |
 | `mitigation approve` / `reject` | Decide a proposal by its exact hash and digest. |
 | `mitigation test-monitor` | Check that monitoring hosts report what they would block (a harmless probe). |
 | `mitigation promote` | Move monitoring hosts to enforce. |
@@ -30,8 +30,8 @@ Subscribe first: `limacharlie extension subscribe --name ext-mitigation`.
 
 Each command sends one impersonated extension request: it runs with your own permissions. `extension request --name ext-mitigation --action <action> --impersonate` does the same with raw JSON. The extension validates every request. The CLI checks only its own flags:
 
-- Every command that acts on hosts needs an explicit target. `propose` takes `--sid`, `--all-exposed` or `--auto-excluded`. `promote` takes `--sid` or `--include clean|all`. `remove` takes `--sid` or `--all`.
-- `approve`, `promote` and `remove` require `--confirm`. So does `propose --all-exposed` or `--auto-excluded`, unless it is a `--dry-run`.
+- Every command that acts on hosts needs an explicit target. `propose` takes `--sid`, `--all-exposed`, `--auto-excluded` or `--in-scope`. `--in-scope` is for an organization without Vulnerability Reporting. `promote` takes `--sid` or `--include clean|all`. `remove` takes `--sid` or `--all`.
+- `approve`, `promote` and `remove` require `--confirm`. So does `propose --all-exposed`, `--auto-excluded` or `--in-scope`, unless it is a `--dry-run`.
 - `approve` and `reject` take the proposal's `--hash` and `--digest`. Read them from `mitigation proposals` or `mitigation status --proposal-id <id>`. The extension refuses a decision whose hash or digest is not the proposal's, so you approve exactly what you reviewed.
 - `promote --expect-holds-file` (or `--expect-no-holds`) passes back the holds you read in `status --proposal-id`. The extension refuses the promotion (`holds_changed`) if they changed since.
 

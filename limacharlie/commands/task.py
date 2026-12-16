@@ -63,10 +63,9 @@ def group() -> None:
 # ---------------------------------------------------------------------------
 
 _EXPLAIN_SEND = """\
-Send a task command to a sensor (fire-and-forget).  The task is queued
-for delivery to the sensor.  If the sensor is online, the task is
-delivered immediately; if offline, it will be delivered when the sensor
-next connects.
+Send a task command to a sensor (fire-and-forget).  The sensor must be
+online: a task to an offline sensor fails and is not kept for later.  To
+reach a sensor that may be offline, use 'limacharlie task reliable-send'.
 
 The --task value is the full command string.  Common task commands:
 

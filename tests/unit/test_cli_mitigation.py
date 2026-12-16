@@ -165,6 +165,18 @@ class TestPropose:
         assert run(["mitigation", "propose", "--id", "m1", "--auto-excluded", "--confirm"]).exit_code == 0
         assert ext.calls == [("propose", {"id": "m1", "auto_excluded": True})]
 
+    def test_in_scope(self, ext):
+        assert run(["mitigation", "propose", "--id", "m1", "--in-scope"]).exit_code != 0
+        for other in (["--sid", SID1], ["--all-exposed"], ["--auto-excluded"], ["--replaces", "p0"]):
+            assert run(["mitigation", "propose", "--id", "m1", "--in-scope", "--confirm", *other]).exit_code != 0
+        assert ext.calls == []
+        assert run(["mitigation", "propose", "--id", "m1", "--in-scope", "--dry-run"]).exit_code == 0
+        assert run(["mitigation", "propose", "--id", "m1", "--in-scope", "--confirm"]).exit_code == 0
+        assert ext.calls == [
+            ("propose", {"id": "m1", "in_scope": True, "dry_run": True}),
+            ("propose", {"id": "m1", "in_scope": True}),
+        ]
+
     def test_exclude_sid_needs_replaces(self, ext):
         assert run(["mitigation", "propose", "--id", "m1", "--sid", SID1, "--exclude-sid", SID2]).exit_code != 0
         assert ext.calls == []

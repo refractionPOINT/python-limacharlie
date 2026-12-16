@@ -518,6 +518,7 @@ class Mitigation:
         replaces: str | None = None,
         exclude_sids: list[str] | None = None,
         auto_excluded: bool = False,
+        in_scope: bool = False,
         dry_run: bool = False,
     ) -> dict[str, Any]:
         """Propose a mitigation for hosts (canaries first).
@@ -536,6 +537,11 @@ class Mitigation:
             exclude_sids: With ``replaces``: hosts of the replaced proposal to leave out.
             auto_excluded: Propose the hosts automatic proposals will not
                 propose again (not with ``sids`` or ``replaces``).
+            in_scope: Propose every host the extension's ``scope`` selects,
+                with no exposure check. Only in an org that is not subscribed
+                to ext-vulnerability-reporting, where an empty ``sids`` is
+                refused (not with ``sids``, ``replaces`` or ``auto_excluded``).
+                Also needs ``sensor.list``.
             dry_run: Create nothing: answer what the proposal would hold.
 
         Returns:
@@ -550,6 +556,7 @@ class Mitigation:
         _put(data, "replaces", replaces)
         _put(data, "exclude_sids", exclude_sids)
         _put(data, "auto_excluded", auto_excluded)
+        _put(data, "in_scope", in_scope)
         _put(data, "dry_run", dry_run)
         return self._request("propose", data)
 
