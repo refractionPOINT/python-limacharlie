@@ -1499,12 +1499,16 @@ class WorkflowRoutes:
     def test_package(self,
         *,
         artifact_sha256: str,
+        children: dict[str, str] | None = None,
+        config: dict[str, Any] | None = None,
         idempotency_key: str,
     ) -> m.Build:
-        """Test package with workflow.get, workflow.set.
+        """Test package with workflow.get, workflow.set, workflow_policy.get.
 
         Args:
             artifact_sha256: Artifact sha256.
+            children: Declared child aliases mapped to exact release IDs. Omitted means empty.
+            config: Non-secret configuration to test for this release. Omitted means empty.
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
 
         Returns:
@@ -1516,5 +1520,7 @@ class WorkflowRoutes:
         """
         return self._invoke("test_package", {
             "artifact_sha256": artifact_sha256,
+            **({"children": children} if children is not None else {}),
+            **({"config": config} if config is not None else {}),
             "idempotency_key": idempotency_key,
         })

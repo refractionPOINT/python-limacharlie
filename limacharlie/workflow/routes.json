@@ -648,7 +648,8 @@
     "path": "/packages/{artifact_sha256}/test",
     "permission": [
       "workflow.get",
-      "workflow.set"
+      "workflow.set",
+      "workflow_policy.get"
     ],
     "request": "TestPackageRequest",
     "response": "Build",

@@ -131,7 +131,12 @@ def methods():
         if fields:
             out.extend(["", "        Args:"])
             for k in fields:
-                out.append(f"            {k}: " + HINTS.get(k, k.replace("_", " ").capitalize() + "."))
+                hint = HINTS.get(k, k.replace("_", " ").capitalize() + ".")
+                if op == "test_package" and k == "config":
+                    hint = "Non-secret configuration to test for this release. Omitted means empty."
+                elif op == "test_package" and k == "children":
+                    hint = "Declared child aliases mapped to exact release IDs. Omitted means empty."
+                out.append(f"            {k}: " + hint)
         response = (
             "Accepted job or delivery, pending completion."
             if r["success_status"] == 202

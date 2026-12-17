@@ -243,7 +243,11 @@ def _put(url, data, expires):
     if timeout <= 0:
         raise WorkflowsError("upload_expired")
     try:
-        status, _ = _http(url, "PUT", data, {"Content-Length": str(len(data))}, 65536, timeout)
+        status, _ = _http(
+            url, "PUT", data,
+            {"Content-Length": str(len(data)), "x-goog-if-generation-match": "0"},
+            65536, timeout,
+        )
     except (ValueError, OSError, http.client.HTTPException):
         raise WorkflowsError("upload_outcome_unknown") from None
     # Only validated, create-only upload slots reach this function. On resume

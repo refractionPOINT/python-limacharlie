@@ -4760,6 +4760,15 @@
         "artifact_sha256": {
           "$ref": "#/$defs/hash"
         },
+        "children": {
+          "additionalProperties": {
+            "$ref": "#/$defs/hash"
+          },
+          "type": "object"
+        },
+        "config": {
+          "$ref": "#/$defs/obj"
+        },
         "idempotency_key": {
           "$ref": "#/$defs/key"
         }

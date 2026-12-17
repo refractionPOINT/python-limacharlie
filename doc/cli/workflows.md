@@ -116,7 +116,13 @@ Allow direct access to the API and your configured upload origin.
    accepting any content. A 202 response only acknowledges submission.
    Resume with `builds get --build-id "$BUILD"`
    and compare the completed artifact digest with `digest`. Run hosted
-   `package test` separately when required.
+   `package test` separately when required. Its request file contains
+   `artifact_sha256`, `idempotency_key`, optional non-secret `config`, and
+   optional `children` mapping declared aliases to exact child release IDs.
+   Omitted configuration and children mean empty objects. The service runs
+   the authored suite and tests the supplied binding separately; both must
+   pass. Changing configuration or a child release requires a matching test
+   proof. Do not put credentials in configuration.
 2. `save demo --artifact-sha256 "$HASH" --bindings-file profiles.json --etag 0`
    creates a candidate with `workflow.set`. For the decision example use
    `{"default":{}}` as the profiles document. For edits read `get demo`
@@ -237,7 +243,7 @@ A page limit or repeated cursor raises an error.
 | `package export` | `export_package` | `ExportPackageRequest` | 202 `Transfer` | `workflow.get`, `workflow.package.distribute` |
 | `package get` | `get_package` | `GetPackageRequest` | 200 `Artifact` | `workflow.get` |
 | `package import` | `import_package` | `ImportPackageRequest` | 202 `Transfer` | `workflow.set`, `workflow.package.distribute` |
-| `package test` | `test_package` | `TestPackageRequest` | 202 `Build` | `workflow.get`, `workflow.set` |
+| `package test` | `test_package` | `TestPackageRequest` | 202 `Build` | `workflow.get`, `workflow.set`, `workflow_policy.get` |
 | `package transfer` | `get_transfer` | `GetTransferRequest` | 200 `Transfer` | `workflow.package.distribute` |
 | `package upload` | `create_upload` | `CreateUploadRequest` | 200 `Upload` | `workflow.set` |
 | `policy clear` | `clear_revocation` | `ClearRevocationRequest` | 200 `Fence` | `workflow.revoke` |

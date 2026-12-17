@@ -111,6 +111,32 @@ def test_no_credentials_required_for_local_schema(monkeypatch):
     assert loads(result.output)["$ref"] == "#/$defs/StartRunRequest"
 
 
+def test_hosted_suite_preserves_binding_inputs(sdk, send):
+    send.return_value = (
+        202,
+        canonical({"state": "queued", "build_id": "tests", "revision": "1"}),
+    )
+    config = {"enabled": False, "threshold": 0, "labels": []}
+    children = {"enrichment": "c" * 64}
+    assert (
+        sdk.test_package(
+            artifact_sha256=ARTIFACT,
+            config=config,
+            children=children,
+            idempotency_key="bound-test",
+        )["state"]
+        == "queued"
+    )
+    assert send.call_args.args[0].endswith(f"/packages/{ARTIFACT}/test")
+    request = loads(send.call_args.args[2])
+    assert request == {
+        "config": config,
+        "children": children,
+        "idempotency_key": "bound-test",
+    }
+    assert "workflow_policy.get" in ROUTES["test_package"]["permission"]
+
+
 def test_paging_and_routing(send, sdk):
     send.side_effect = [(200, b'{"items":[],"cursor":"one"}'), (200, b'{"items":[]}')]
     assert len(list(sdk.pages("list_events", run_id=ID, limit=5))) == 2
@@ -401,6 +427,8 @@ def test_publish_real_put_transport(monkeypatch, sdk):
     assert len(calls) == len(data)
     for (path, headers, raw), slot in zip(calls, upload["slots"]):
         assert "Authorization" not in headers and "Cookie" not in headers
+        assert headers["x-goog-if-generation-match"] == "0"
+        assert headers["Content-Length"] == str(slot["size"])
         assert path.endswith(slot["sha256"] + "?sig=private") and raw == data[slot["sha256"]]
 
 
@@ -710,6 +738,7 @@ def test_resume_interrupted_publish(sdk, gateway):
     for (path, headers, body), slot in zip(calls[4:-1], upload["slots"], strict=True):
         assert origin + path == slot["url"] and body == data[slot["sha256"]]
         assert "Authorization" not in headers
+        assert headers["x-goog-if-generation-match"] == "0"
     assert calls[-1][0].endswith("/packages/builds")
     assert loads(calls[-1][2]) == dict(build, upload_id="up", idempotency_key="publish")
 

@@ -22,6 +22,10 @@
   `workflow.evidence.del`. Emergency revocation uses `workflow.revoke`.
 - `workflow release current --workflow NAME` and SDK `get_current_release`
   read the matching release, live policy and etag with `workflow_policy.get`.
+- Hosted `workflow package test` and SDK `test_package` require
+  `workflow_policy.get` in addition to `workflow.get` and `workflow.set`.
+  They test the supplied configuration and pinned child releases. Offline
+  project tests do not need account permissions.
 - Existing authoring, policy, execution, approval, cancellation and run-read
   permissions remain separate. Secret references require the applicable
   `secret.get` grants. The SDK never grants permissions automatically.

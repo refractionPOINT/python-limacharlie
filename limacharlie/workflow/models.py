@@ -1317,6 +1317,8 @@ Target = TypedDict("Target", {
 
 TestPackageRequest = TypedDict("TestPackageRequest", {
     'artifact_sha256': 'str',
+    'children': NotRequired['dict[str, str]'],
+    'config': NotRequired['dict[str, Any]'],
     'idempotency_key': 'str',
 })
 
