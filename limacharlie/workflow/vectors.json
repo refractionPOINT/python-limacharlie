@@ -1,0 +1,228 @@
+{
+  "canonical": [
+    {
+      "input": "1e0",
+      "canonical": "1",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "input": "1.0",
+      "canonical": "1",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "input": "-0.0",
+      "canonical": "0",
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "input": "0.000001",
+      "canonical": "0.000001",
+      "sha256": "159fb29a827ad04b260aa6c8ab6d8637f8f2b38af5c4f3cb49d6a21205e040f8"
+    },
+    {
+      "input": "5e-324",
+      "canonical": "5e-324",
+      "sha256": "c46e7ca1be4c8734f373a56530787288fa2058d73d07855e9247e949f811a42a"
+    },
+    {
+      "input": "333333333.33333329",
+      "canonical": "333333333.3333333",
+      "sha256": "6bd9be1c141028789cc35db62f1b43e80d5d4ee24d6d542e775deb16799ff4c7"
+    },
+    {
+      "input": "{\"z\": -0, \"é\":1.0,\"a\":\"<&>\"}",
+      "canonical": "{\"a\":\"<&>\",\"z\":0,\"é\":1}",
+      "sha256": "4efe69fd684b1c34a5f5c0cdb0b23fa2caac146f7ba53e55d5af04516bdb9b62"
+    },
+    {
+      "input": "{\"\":0,\"😀\":1}",
+      "canonical": "{\"😀\":1,\"\":0}",
+      "sha256": "f800f7747f2c9d5673d4f9327392e02ca892ff1ac2f0f2c5b609b752b85418ee"
+    },
+    {
+      "input": "1.20e-7",
+      "canonical": "1.2e-7",
+      "sha256": "7944316ca5bf5a5ef6d7df222716b04b42380361f87d79c913b9fbb41b5d62cb"
+    },
+    {
+      "input": "{\"entry\":\"choose\",\"nodes\":[{\"id\":\"choose\",\"use\":\"value\",\"with\":{\"value\":{\"pointer\":\"/choice\",\"ref\":\"input\"}}}],\"returns\":{\"pointer\":\"\",\"ref\":\"choose\"},\"version\":2}",
+      "canonical": "{\"entry\":\"choose\",\"nodes\":[{\"id\":\"choose\",\"use\":\"value\",\"with\":{\"value\":{\"pointer\":\"/choice\",\"ref\":\"input\"}}}],\"returns\":{\"pointer\":\"\",\"ref\":\"choose\"},\"version\":2}",
+      "sha256": "f2c026d343ea6f4cf31752a1c57b23ff9ead4e31aff9a450741f7ec1f1371edc"
+    },
+    {
+      "input": "{\"format\":\"limacharlie.workflow-tests\",\"suites\":[{\"cases\":[{\"baseline\":{\"state\":\"completed\",\"steps\":[{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"state\":\"completed\"}]},\"clock_ms\":10,\"config\":{},\"expect\":{\"assertions\":[{\"equals\":true,\"kind\":\"output\"},{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"equals\":\"completed\",\"kind\":\"step_state\"}],\"state\":\"completed\"},\"id\":\"yes\",\"inputs\":{\"choice\":true},\"name\":\"Accepted\",\"observations\":[],\"seed\":1}],\"id\":\"decisions\",\"name\":\"Decisions\"}],\"version\":2}",
+      "canonical": "{\"format\":\"limacharlie.workflow-tests\",\"suites\":[{\"cases\":[{\"baseline\":{\"state\":\"completed\",\"steps\":[{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"state\":\"completed\"}]},\"clock_ms\":10,\"config\":{},\"expect\":{\"assertions\":[{\"equals\":true,\"kind\":\"output\"},{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"equals\":\"completed\",\"kind\":\"step_state\"}],\"state\":\"completed\"},\"id\":\"yes\",\"inputs\":{\"choice\":true},\"name\":\"Accepted\",\"observations\":[],\"seed\":1}],\"id\":\"decisions\",\"name\":\"Decisions\"}],\"version\":2}",
+      "sha256": "69550c3ed530938cb3c986bdc5513a1dbac514559e5ec6a325f422e4014cfdd2"
+    },
+    {
+      "input": "[\"lc.release.v1\",\"tenant\",\"sample\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"]",
+      "canonical": "[\"lc.release.v1\",\"tenant\",\"sample\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"]",
+      "sha256": "caef084b400cc804d4321cd7374b3b3349589029a242a8f677a13dfd1e1e82d3"
+    },
+    {
+      "input": "[\"job/v2\",\"tenant\",\"run\",\"root\",\"choose\",[],\"\"]",
+      "canonical": "[\"job/v2\",\"tenant\",\"run\",\"root\",\"choose\",[],\"\"]",
+      "sha256": "ef6477e9c99da7a7cb036071fa95ad599a098bf3b0903aea0029cd5561669f66"
+    }
+  ],
+  "invalid_json": [
+    "{\"x\":1,\"\\u0078\":2}",
+    "9007199254740992",
+    "1e1000",
+    "\"\\udfff\"",
+    "1 2"
+  ],
+  "plan": {
+    "version": 2,
+    "entry": "choose",
+    "nodes": [
+      {
+        "id": "choose",
+        "use": "value",
+        "with": {
+          "value": {
+            "ref": "input",
+            "pointer": "/choice"
+          }
+        }
+      }
+    ],
+    "returns": {
+      "ref": "choose",
+      "pointer": ""
+    }
+  },
+  "suite": {
+    "format": "limacharlie.workflow-tests",
+    "version": 2,
+    "suites": [
+      {
+        "id": "decisions",
+        "name": "Decisions",
+        "cases": [
+          {
+            "id": "yes",
+            "name": "Accepted",
+            "inputs": {
+              "choice": true
+            },
+            "config": {},
+            "clock_ms": 10,
+            "seed": 1,
+            "observations": [],
+            "expect": {
+              "state": "completed",
+              "assertions": [
+                {
+                  "kind": "output",
+                  "equals": true
+                },
+                {
+                  "kind": "step_state",
+                  "at": {
+                    "step_id": "choose",
+                    "attempt": 1,
+                    "path": []
+                  },
+                  "equals": "completed"
+                }
+              ]
+            },
+            "baseline": {
+              "state": "completed",
+              "steps": [
+                {
+                  "at": {
+                    "step_id": "choose",
+                    "attempt": 1,
+                    "path": []
+                  },
+                  "state": "completed"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "invalid_plan": [
+    {
+      "version": 1,
+      "entry": "choose",
+      "nodes": [
+        {
+          "id": "choose",
+          "use": "value",
+          "with": {
+            "value": {
+              "ref": "input",
+              "pointer": "/choice"
+            }
+          }
+        }
+      ],
+      "returns": {
+        "ref": "choose",
+        "pointer": ""
+      }
+    },
+    {
+      "version": 2,
+      "entry": "choose",
+      "nodes": [
+        {
+          "id": "choose",
+          "use": "value",
+          "with": {
+            "value": {
+              "ref": "input",
+              "pointer": "/choice"
+            }
+          },
+          "kind": "python"
+        }
+      ],
+      "returns": {
+        "ref": "choose",
+        "pointer": ""
+      }
+    },
+    {
+      "version": 2,
+      "entry": "choose",
+      "nodes": [
+        {
+          "id": "choose",
+          "use": "value",
+          "with": {
+            "value": {
+              "ref": "input",
+              "pointer": "/choice"
+            }
+          }
+        }
+      ],
+      "returns": {
+        "literal": {},
+        "ref": "choose",
+        "pointer": ""
+      }
+    }
+  ],
+  "source": [
+    {
+      "bytes": "# café\n",
+      "sha256": "e669cd745bedfeb5690602f1738d57792f29630bc33bee571000e8199fe668d6"
+    },
+    {
+      "bytes": "# café\r\n",
+      "sha256": "4d1a1b2d2b5cbb1c7fe1b4bdd8b787524395872ae74604f056061a2626839091"
+    },
+    {
+      "bytes": "# café",
+      "sha256": "9d9a873d6f91b608a579687465437c46202338a17f7db87a6ac1079b818191fd"
+    }
+  ]
+}

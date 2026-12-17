@@ -26,6 +26,10 @@ classifiers = [
 ]
 dependencies = [
     "requests==2.33.0",
+    "rfc8785>=0.1.4,<1",
+    "packaging>=24.2",
+    "typing-extensions>=4.8",
+    "tomli>=2.0; python_version < '3.11'",
     "passlib==1.7.4",
     "pyyaml==6.0.2",
     "tabulate==0.9.0",
@@ -93,3 +97,6 @@ include = ["limacharlie*"]
 
 [tool.setuptools_scm]
 version_file = "limacharlie/_version.py"
+
+[tool.setuptools.package-data]
+"limacharlie.workflow" = ["*.json"]

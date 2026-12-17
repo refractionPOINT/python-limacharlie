@@ -1,0 +1,246 @@
+{
+  "capture_selectors": [
+    "input.<leaf>",
+    "config.<leaf>",
+    "<step_id>.<leaf>",
+    "activity.log"
+  ],
+  "classes": {
+    "large": {
+      "memory_mib": 4096,
+      "millicpu": 2000,
+      "timeout_seconds": 120
+    },
+    "small": {
+      "memory_mib": 1024,
+      "millicpu": 500,
+      "timeout_seconds": 120
+    },
+    "standard": {
+      "memory_mib": 2048,
+      "millicpu": 1000,
+      "timeout_seconds": 120
+    }
+  },
+  "limits": {
+    "activity_log_bytes": 16384,
+    "assertions": 100,
+    "cases": 200,
+    "cases_per_suite": 50,
+    "child_levels": 4,
+    "chunk_bytes": 262144,
+    "expanded_bytes": 402653184,
+    "expansion_ratio": 100,
+    "input_bytes": 65536,
+    "installed_files": 32768,
+    "live_bytes": 524288,
+    "logical_operations": 4096,
+    "map_items": 256,
+    "max_result_bytes": 131072,
+    "observations": 512,
+    "parallel_jobs": 16,
+    "path_bytes": 256,
+    "plan_bytes": 2097152,
+    "read_keys": 8,
+    "reads_in_flight": 2,
+    "result_bytes": 65536,
+    "scopes": 8,
+    "source_bytes": 16777216,
+    "source_files": 2048,
+    "source_map_bytes": 2097152,
+    "static_operations": 512,
+    "suite_bytes": 8388608,
+    "suites": 20,
+    "wheel_bytes": 134217728,
+    "wheels": 128
+  },
+  "nodes": {
+    "approval": {
+      "optional": [
+        "quorum"
+      ],
+      "required": [
+        "intent"
+      ],
+      "timeout": true
+    },
+    "branch": {
+      "optional": [],
+      "required": [
+        "condition"
+      ],
+      "timeout": false
+    },
+    "effect": {
+      "optional": [
+        "approval"
+      ],
+      "required": [
+        "intent"
+      ],
+      "timeout": true
+    },
+    "intent": {
+      "optional": [
+        "precondition",
+        "restore",
+        "callback"
+      ],
+      "required": [
+        "operation",
+        "connection",
+        "target",
+        "args",
+        "operation_key"
+      ],
+      "timeout": false
+    },
+    "join": {
+      "optional": [],
+      "required": [
+        "group"
+      ],
+      "timeout": true
+    },
+    "map": {
+      "optional": [
+        "quorum"
+      ],
+      "required": [
+        "items",
+        "key_pointer",
+        "concurrency",
+        "mode"
+      ],
+      "timeout": true
+    },
+    "on_cancel": {
+      "optional": [],
+      "required": [
+        "intent"
+      ],
+      "timeout": false
+    },
+    "python": {
+      "optional": [],
+      "required": [],
+      "timeout": true
+    },
+    "read": {
+      "optional": [],
+      "required": [
+        "alias",
+        "args"
+      ],
+      "timeout": true
+    },
+    "restore": {
+      "optional": [],
+      "required": [
+        "intent"
+      ],
+      "timeout": true
+    },
+    "return": {
+      "optional": [],
+      "required": [
+        "value"
+      ],
+      "timeout": false
+    },
+    "signal": {
+      "optional": [],
+      "required": [
+        "name"
+      ],
+      "timeout": true
+    },
+    "sleep_until": {
+      "optional": [],
+      "required": [
+        "at_ms"
+      ],
+      "timeout": true
+    },
+    "spawn": {
+      "optional": [],
+      "required": [
+        "inputs"
+      ],
+      "timeout": true
+    },
+    "subflow": {
+      "optional": [],
+      "required": [
+        "child",
+        "inputs"
+      ],
+      "timeout": true
+    },
+    "value": {
+      "optional": [],
+      "required": [
+        "value"
+      ],
+      "timeout": false
+    }
+  },
+  "operations": {
+    "cases.create@1": {
+      "adapter": "cases",
+      "approval": false,
+      "inputs": "CaseInput",
+      "kind": "effect",
+      "lookup": "cases.receipt@1",
+      "outputs": "CaseCreateResult",
+      "receipt": "atomic",
+      "version": "1"
+    },
+    "cases.receipt@1": {
+      "adapter": "cases",
+      "approval": false,
+      "inputs": "CaseLookup",
+      "kind": "read",
+      "outputs": "CaseLookupResult",
+      "receipt": "none",
+      "version": "1"
+    },
+    "sensor.get@1": {
+      "adapter": "lc",
+      "approval": false,
+      "inputs": "SensorInput",
+      "kind": "read",
+      "outputs": "SensorOutput",
+      "receipt": "none",
+      "version": "1"
+    }
+  },
+  "operators": [
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "and",
+    "or",
+    "not",
+    "object",
+    "array"
+  ],
+  "states": [
+    "accepted",
+    "active",
+    "waiting",
+    "completed",
+    "partial",
+    "failed",
+    "blocked",
+    "timed_out",
+    "cancelled",
+    "needs_resolution",
+    "cancelling",
+    "restoring"
+  ],
+  "version": 1
+}
