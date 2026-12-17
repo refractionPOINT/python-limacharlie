@@ -64,8 +64,6 @@ dev = [
     "pytest==9.0.3",
     "pytest-rerunfailures==15.0",
     "pytest-benchmark>=5.0.0",
-    # tomllib is stdlib from 3.11; Python 3.10 still needs the tomli backport.
-    "tomli>=1.0; python_version < '3.11'",
     # Keep the optional TOON output path under test. Self-referencing the extra
     # rather than repeating its requirement keeps one version range to bump.
     "limacharlie[toon]",

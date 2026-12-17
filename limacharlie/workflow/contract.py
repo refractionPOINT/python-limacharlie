@@ -130,9 +130,11 @@ def _shape(s, value, path):
                 _shape(s["items"], item, f"{path}/{index}")
             return
     elif kind == "string" and isinstance(value, str):
-        if (s.get("minLength", 0) <= len(value) <= s.get("maxLength", math.inf)
-                and len(value.encode()) <= s.get("x-maxBytes", math.inf)
-                and ("pattern" not in s or re.fullmatch(s["pattern"], value))):
+        if (
+            s.get("minLength", 0) <= len(value) <= s.get("maxLength", math.inf)
+            and len(value.encode()) <= s.get("x-maxBytes", math.inf)
+            and ("pattern" not in s or re.fullmatch(s["pattern"], value))
+        ):
             if s.get("contentEncoding") == "base64":
                 binary(value)
             return

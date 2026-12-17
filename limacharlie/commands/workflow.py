@@ -21,18 +21,30 @@ from ._output_helpers import command_output
 
 
 def _get_workflows(ctx):
-    return Workflows(Organization(Client(oid=ctx.obj.oid, environment=ctx.obj.environment,
-        print_debug_fn=ctx.obj.debug_fn, debug_full_response=ctx.obj.debug_full,
-        debug_curl=ctx.obj.debug_curl, debug_verbose=ctx.obj.debug_verbose)))
+    return Workflows(
+        Organization(
+            Client(
+                oid=ctx.obj.oid,
+                environment=ctx.obj.environment,
+                print_debug_fn=ctx.obj.debug_fn,
+                debug_full_response=ctx.obj.debug_full,
+                debug_curl=ctx.obj.debug_curl,
+                debug_verbose=ctx.obj.debug_verbose,
+            )
+        )
+    )
 
 
 def _output(ctx, result):
     if isinstance(result, dict):
         result = {k: v for k, v in result.items() if k != "package" or "diagnostics" not in result}
     command_output(ctx, result)
-    if isinstance(result, dict) and (result.get("ok") is False or result.get("state") in {
-            "incomplete", "nondeterministic", "blocked", "failed", "timed_out", "needs_resolution"
-    } or result.get("blockers")):
+    if isinstance(result, dict) and (
+        result.get("ok") is False
+        or result.get("state")
+        in {"incomplete", "nondeterministic", "blocked", "failed", "timed_out", "needs_resolution"}
+        or result.get("blockers")
+    ):
         ctx.exit(4)
 
 
@@ -45,15 +57,26 @@ def _command(fn):
         except LimaCharlieError as exc:
             info = {"error": exc.raw_message, "status": exc.status_code}
             if isinstance(exc, WorkflowsError):
-                info.update(reason_code=exc.reason_code, retryable=exc.retryable, retry_after_ms=exc.retry_after_ms)
+                info.update(
+                    reason_code=exc.reason_code, retryable=exc.retryable, retry_after_ms=exc.retry_after_ms
+                )
             click.echo(json.dumps(info), err=True)
             ctx.exit(exc.exit_code)
-        except (ValueError, OSError, KeyError, RecursionError) as exc:
+        except (ValueError, OSError, KeyError, RecursionError, TypeError) as exc:
             # Never echo input bytes, URLs, credentials or parser excerpts.
             message = str(exc) if type(exc) is ValueError else "invalid or unreadable workflow file"
-            click.echo(json.dumps({"version": 1, "ok": False, "diagnostics": [
-                {"code": "invalid", "severity": "error", "message": message}]}), err=True)
+            click.echo(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "ok": False,
+                        "diagnostics": [{"code": "invalid", "severity": "error", "message": message}],
+                    }
+                ),
+                err=True,
+            )
             ctx.exit(4)
+
     return command
 
 
@@ -62,12 +85,15 @@ def group():
     """Build projects offline and operate explicitly authorized releases."""
 
 
-register_explain("workflow", """Use tool install with a trusted local manifest, then init, lock,
+register_explain(
+    "workflow",
+    """Use tool install with a trusted local manifest, then init, lock,
 validate, build and test without an account. Use schema NAME for exact request
 shapes. Publishing a package, saving a candidate, preparing and reviewing a
 release, applying policy and starting a run are separate actions. Every remote
 mutation is sent once. Keep its idempotency key and check the outcome before
-resubmitting. Workflows hives require explicit sync flags.""")
+resubmitting. Workflows hives require explicit sync flags.""",
+)
 
 
 def _parent(path):
@@ -81,7 +107,9 @@ def _parent(path):
 
 def _add(path, callback, params, help_text):
     prefix, _, name = path.rpartition(" ")
-    _parent(prefix).add_command(click.Command(name, params=params, help=help_text, callback=_command(callback)))
+    _parent(prefix).add_command(
+        click.Command(name, params=params, help=help_text, callback=_command(callback))
+    )
 
 
 def _file(path, limit=MAX_REQUEST):
@@ -163,9 +191,12 @@ def _project_command(name, description):
             return {"wheels": p.vendor(out)}
         p.stubs(out)
         return {"stubs": str(out)}
+
     params = [click.Option(["--project"], type=Path, default="."), click.Option(["--wheels-dir"], type=Path)]
     if name != "lock":
-        params.append(click.Option(["--locked"], is_flag=True, default=True, help="Always require an exact lock."))
+        params.append(
+            click.Option(["--locked"], is_flag=True, default=True, help="Always require an exact lock.")
+        )
     if name in {"build", "vendor", "stubs"}:
         params.append(click.Option(["--out"], type=Path, required=True))
     _add(name, run, params, description)
@@ -193,7 +224,14 @@ def digest(ctx, package):
 @_command
 def test(ctx, package, case, junit):
     """Run the embedded suite offline. Local reports never confer release authority."""
-    return WorkflowProject().test(_doc(package), case=case, junit_path=junit)
+    try:
+        return WorkflowProject().test(_doc(package), case=case, junit_path=junit)
+    except (ValueError, OSError, KeyError, RecursionError, TypeError):
+        if junit is not None:
+            from ..workflow.project import junit as harness_report
+
+            write_file(junit, harness_report({"ok": False}))
+        raise
 
 
 @group.command("simulate")
@@ -213,7 +251,9 @@ def simulate(ctx, package, case, suite):
 @_command
 def replay(ctx, package, evidence, candidate):
     """Replay a deliberately exported observation bundle offline."""
-    return WorkflowProject().replay(_doc(package), _doc(evidence), candidate=_doc(candidate) if candidate else None)
+    return WorkflowProject().replay(
+        _doc(package), _doc(evidence), candidate=_doc(candidate) if candidate else None
+    )
 
 
 @group.command("save")
@@ -246,18 +286,30 @@ def sign(ctx, workflow, secret_file, delivery_id, file):
     """Sign a webhook for the explicit --oid without sending it."""
     raw = _file(file, 65536)
     headers = webhook_headers(_file(secret_file, 65536), ctx.obj.oid, workflow, delivery_id, raw)
-    return {"workflow": workflow, "body": raw.decode(), "timestamp": headers["X-Workflow-Timestamp"],
-            "id": delivery_id, "signature": headers["X-Workflow-Signature"]}
+    return {
+        "workflow": workflow,
+        "body": raw.decode(),
+        "timestamp": headers["X-Workflow-Timestamp"],
+        "id": delivery_id,
+        "signature": headers["X-Workflow-Signature"],
+    }
 
 
 def _wait(service, receipt, seconds, expected):
     deadline = time.monotonic() + seconds
     while seconds and receipt["state"] in {"queued", "building"}:
         remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(1, remaining))
+            remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return {"ok": False, "reason": "wait_timeout", "build_id": receipt["build_id"], "state": receipt["state"]}
-        time.sleep(min(1, remaining / 2))
-        receipt = service.get_build(build_id=receipt["build_id"])
+            return {
+                "ok": False,
+                "reason": "wait_timeout",
+                "build_id": receipt["build_id"],
+                "state": receipt["state"],
+            }
+        receipt = service._invoke("get_build", {"build_id": receipt["build_id"]}, timeout=min(40, remaining))
     if receipt["state"] == "completed" and expected and receipt.get("artifact_sha256") != expected:
         raise WorkflowsError("unexpected_artifact")
     if seconds and receipt["state"] != "completed":
@@ -269,7 +321,9 @@ def _wait(service, receipt, seconds, expected):
 @click.option("--file", required=True)
 @click.option("--idempotency-key", required=True)
 @click.option("--wheels-dir", type=Path)
-@click.option("--wait", type=click.IntRange(1, 3600), help="Wait up to this many seconds for the hosted build.")
+@click.option(
+    "--wait", type=click.IntRange(1, 3600), help="Wait up to this many seconds for the hosted build."
+)
 @_command
 def publish(ctx, file, idempotency_key, wheels_dir, wait):
     """Upload an exact package and submit a build. Never save or pin a workflow."""
@@ -322,8 +376,15 @@ def _resource(prefix, hive):
     add("get", get, [click.Argument(["name"])])
     add("delete", delete, [click.Argument(["name"])])
     if hive not in {"workflow", "workflow_policy"}:
-        add("set", set_data, [click.Argument(["name"]), click.Option(["--file"], required=True),
-                               click.Option(["--etag"], required=True, help="Use 0 for create only.")])
+        add(
+            "set",
+            set_data,
+            [
+                click.Argument(["name"]),
+                click.Option(["--file"], required=True),
+                click.Option(["--etag"], required=True, help="Use 0 for create only."),
+            ],
+        )
 
 
 _resource("", "workflow")
@@ -332,23 +393,60 @@ for _hive in ("policy", "connection", "library", "table"):
 
 
 _COMMANDS = {
-    "catalog": "catalog", "change_record": "records change", "search_records": "records search",
-    "check_connection": "connection check", "preview_read": "reads preview", "create_read_session": "reads open",
-    "draft_read": "reads sample", "get_read_session": "reads get", "close_read_session": "reads close",
-    "create_upload": "package upload", "create_build": "builds create", "get_build": "builds get",
-    "cancel_build": "builds cancel", "get_package": "package get", "get_blob": "package blob",
-    "test_package": "package test", "export_package": "package export", "import_package": "package import",
-    "get_transfer": "package transfer", "prepare_release": "release prepare", "get_release": "release get",
-    "reconcile_release": "release reconcile", "add_review": "review decide", "revoke": "policy revoke",
-    "clear_revocation": "policy clear", "start_run": "run start", "get_run": "run get", "list_runs": "run list",
-    "list_jobs": "run jobs", "list_events": "run events", "inspect_run": "run inspect",
-    "get_approval": "run approval", "decide": "run decide", "cancel_run": "run cancel", "signal_run": "run signal",
-    "recover_run": "run recover", "reconcile_run": "run reconcile", "list_obligations": "run obligations",
-    "callback": "callback", "start_webhook_run": "webhook send", "get_schedule": "schedule get",
-    "list_monitors": "monitors", "operations": "operations", "run_usage": "usage", "set_run_budget": "budget set",
-    "get_run_budget": "budget get", "create_replay": "run replay", "get_replay": "replays get",
-    "search_evidence": "evidence search", "get_evidence": "evidence get", "export_evidence": "evidence export",
-    "get_export": "evidence status", "read_export": "evidence read", "delete_evidence": "evidence delete",
+    "catalog": "catalog",
+    "change_record": "records change",
+    "search_records": "records search",
+    "check_connection": "connection check",
+    "preview_read": "reads preview",
+    "create_read_session": "reads open",
+    "draft_read": "reads sample",
+    "get_read_session": "reads get",
+    "close_read_session": "reads close",
+    "create_upload": "package upload",
+    "create_build": "builds create",
+    "get_build": "builds get",
+    "cancel_build": "builds cancel",
+    "get_package": "package get",
+    "get_blob": "package blob",
+    "test_package": "package test",
+    "export_package": "package export",
+    "import_package": "package import",
+    "get_transfer": "package transfer",
+    "prepare_release": "release prepare",
+    "get_release": "release get",
+    "reconcile_release": "release reconcile",
+    "add_review": "review decide",
+    "revoke": "policy revoke",
+    "clear_revocation": "policy clear",
+    "start_run": "run start",
+    "get_run": "run get",
+    "list_runs": "run list",
+    "list_jobs": "run jobs",
+    "list_events": "run events",
+    "inspect_run": "run inspect",
+    "get_approval": "run approval",
+    "decide": "run decide",
+    "cancel_run": "run cancel",
+    "signal_run": "run signal",
+    "recover_run": "run recover",
+    "reconcile_run": "run reconcile",
+    "list_obligations": "run obligations",
+    "callback": "callback",
+    "start_webhook_run": "webhook send",
+    "get_schedule": "schedule get",
+    "list_monitors": "monitors",
+    "operations": "operations",
+    "run_usage": "usage",
+    "set_run_budget": "budget set",
+    "get_run_budget": "budget get",
+    "create_replay": "run replay",
+    "get_replay": "replays get",
+    "search_evidence": "evidence search",
+    "get_evidence": "evidence get",
+    "export_evidence": "evidence export",
+    "get_export": "evidence status",
+    "read_export": "evidence read",
+    "delete_evidence": "evidence delete",
 }
 
 
@@ -365,7 +463,9 @@ def _remote(op, path):
         hint = "Required." if key in schema["required"] else "Optional."
         option = "--" + key.replace("_", "-")
         if field.get("type") == "boolean":
-            params.append(click.Option([option], is_flag=True, default=None, help="Explicitly consent to live access."))
+            params.append(
+                click.Option([option], is_flag=True, default=None, help="Explicitly consent to live access.")
+            )
         elif field.get("type") == "integer":
             params.append(click.Option([option], type=int, help=hint))
         elif "enum" in field or field.get("type") == "string":
@@ -396,10 +496,18 @@ def _remote(op, path):
             _write(out, canonical(result))
             if private_slots:
                 return {"upload_id": result["upload_id"], "expires_at_ms": result["expires_at_ms"]}
-            return {k: result[k] for k in ("state", "ok", "blockers", "build_id", "release_sha256") if k in result} | {"saved": True}
+            return {
+                k: result[k] for k in ("state", "ok", "blockers", "build_id", "release_sha256") if k in result
+            } | {"saved": True}
         return result
-    _add(path, remote, params, getattr(Workflows, op).__doc__.splitlines()[0] +
-         (" A 202 receipt acknowledges submission only." if route["success_status"] == 202 else ""))
+
+    _add(
+        path,
+        remote,
+        params,
+        getattr(Workflows, op).__doc__.splitlines()[0]
+        + (" A 202 receipt acknowledges submission only." if route["success_status"] == 202 else ""),
+    )
 
 
 for _operation, _path in _COMMANDS.items():

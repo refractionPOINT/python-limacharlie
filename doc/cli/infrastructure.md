@@ -103,15 +103,19 @@ the set permission also covers deletes.
 | `workflow_table` | `--hive-workflow-table` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
 | `yara` | `--hive-yara` | `yara.get.mtd`, `yara.get` | `yara.set` (+ `yara.set.mtd`), `yara.del` |
 
-The `workflow`, `workflow_policy`, `workflow_connection`,
-`workflow_library` and `workflow_table` hives exist only where Workflows
-(experimental) are enabled, and are synced only when their flag is given:
-`--all` and `--all-available` never include them, so enabling Workflows never
-changes what an existing backup job reads. A pushed policy pins the SHA-256 of
-its source's exact text and grants what the workflow may do, so push policies
-only from a file whose sources you reviewed; sources are applied first. The other sections `--all` syncs (outputs, integrity, exfil,
-artifact, resources, extensions, org values, installation keys) use their usual
-permissions, which this table does not cover.
+The five [Workflows](workflows.md) hives are always opt-in. Neither
+`--all` nor `--all-available` selects them. A source-only push with
+`--hive-workflow` sends candidate artifact hashes and profile bindings.
+Unselected Workflows hives are removed from the outgoing document, even
+if the backup contains old grants. Stage the immutable package separately.
+Use `--hive-workflow-policy` only to apply a reviewed v2 policy with exact
+artifact and binding pins. Provision referenced Secrets separately with the
+required `secret.get` access. Never include credential values in profiles.
+
+An explicit Workflows push rejects missing selected sections, YAML aliases,
+merge keys, duplicate keys, forced pruning and skipping inaccessible resources.
+It sends one request. Inspect the destination before resuming after an error.
+Other sync sections use their usual permissions.
 
 ### ACL scopes
 

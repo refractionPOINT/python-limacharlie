@@ -19,8 +19,11 @@ from .contract import CATALOG, canonical, loads, sha256, validate
 # and workflow-tool executable are independently pinned in the install receipt.
 COMPILER = {
     "version": "1.0.0",
-    "blob": {"sha256": "672b36b532da552e3f8a0b553e5bff81f8e8f9804d09a6e9e1166a0bfe75eef6",
-             "media_type": "text/x-python", "size": 12567},
+    "blob": {
+        "sha256": "672b36b532da552e3f8a0b553e5bff81f8e8f9804d09a6e9e1166a0bfe75eef6",
+        "media_type": "text/x-python",
+        "size": 12567,
+    },
 }
 MAX_REQUEST = 48 << 20
 MAX_RESPONSE = 64 << 20
@@ -31,7 +34,13 @@ def read_file(path: Path, limit: int) -> bytes:
     """Read a bounded regular file without following a final symlink"""
     if path.is_symlink():
         raise ValueError("symlink not permitted")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    fd = os.open(
+        path,
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0),
+    )
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
@@ -62,9 +71,14 @@ def host_platform() -> str:
 
 
 def _verify(receipt: dict, executable: Path) -> bytes:
-    if (not isinstance(receipt, dict) or set(receipt) != {"platform", "version", "sha256", "python", "python_sha256", "pins"}
-            or receipt["platform"] != host_platform() or receipt["version"] != COMPILER["version"]
-            or not isinstance(receipt["python"], str) or not Path(receipt["python"]).is_absolute()):
+    if (
+        not isinstance(receipt, dict)
+        or set(receipt) != {"platform", "version", "sha256", "python", "python_sha256", "pins"}
+        or receipt["platform"] != host_platform()
+        or receipt["version"] != COMPILER["version"]
+        or not isinstance(receipt["python"], str)
+        or not Path(receipt["python"]).is_absolute()
+    ):
         raise ValueError("invalid toolchain version, platform or compiler path")
     if os.name != "posix":
         raise ValueError("workflow-tool requires a POSIX host")
@@ -73,7 +87,10 @@ def _verify(receipt: dict, executable: Path) -> bytes:
     if lock["compiler"] != COMPILER or lock["catalog"] != catalog_blob():
         raise ValueError("compiler or catalog pin mismatch")
     binary = read_file(executable, 128 << 20)
-    if sha256(binary) != receipt["sha256"] or sha256(read_file(Path(receipt["python"]), 128 << 20)) != receipt["python_sha256"]:
+    if (
+        sha256(binary) != receipt["sha256"]
+        or sha256(read_file(Path(receipt["python"]), 128 << 20)) != receipt["python_sha256"]
+    ):
         raise ValueError("workflow-tool or compiler Python digest mismatch")
     return binary
 
@@ -101,9 +118,16 @@ def _exchange(executable, python, raw, timeout):
         stdin.write(raw)
         stdin.seek(0)
         deadline = time.monotonic() + timeout
-        with subprocess.Popen([executable], cwd=work, stdin=stdin, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, start_new_session=True,
-                              env={"WORKFLOW_COMPILER_PYTHON": python, "LC_ALL": "C", "TZ": "UTC"}) as proc:
+        with subprocess.Popen(
+            [executable],
+            cwd=work,
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            env={"WORKFLOW_COMPILER_PYTHON": python, "LC_ALL": "C", "TZ": "UTC"},
+        ) as proc:
+            assert proc.stdout is not None
             data = bytearray()
             try:
                 with selectors.DefaultSelector() as selector:
@@ -150,7 +174,9 @@ class Toolchain:
             _private_home()
             self._raw = read_file(_HOME / "installed.json", 1 << 20)
         except FileNotFoundError:
-            raise ValueError("missing workflow-tool, run workflow tool install with trusted offline pins") from None
+            raise ValueError(
+                "missing workflow-tool, run workflow tool install with trusted offline pins"
+            ) from None
         receipt = loads(self._raw)
         if not isinstance(receipt, dict):
             raise ValueError("invalid toolchain receipt")
@@ -163,8 +189,12 @@ class Toolchain:
         """Verify the installed tool can supply the pinned catalog"""
         if self.run("catalog").get("catalog") != CATALOG:
             raise ValueError("wrong workflow-tool catalog")
-        return {"platform": host_platform(), "version": COMPILER["version"],
-                "sha256": self._binary.name, "manifest_sha256": sha256(self._raw)}
+        return {
+            "platform": host_platform(),
+            "version": COMPILER["version"],
+            "sha256": self._binary.name,
+            "manifest_sha256": sha256(self._raw),
+        }
 
     def run(self, command: str, *, timeout: float = 60, **fields: Any) -> dict:
         """Invoke one command, preserving refusal diagnostics and case reports"""

@@ -25,38 +25,65 @@ from .organization import Organization
 _HIVES = {"workflow", "workflow_policy", "workflow_connection", "workflow_library", "workflow_table"}
 _CREATE_ONLY = "create-only: the record must not exist"
 _RESERVED = set(DEFS["Policy"]["properties"]) - {"version"} | {
-    "headers", "mode", "sha256", "organization_keys", "workflow_policy", "policy", "fleet", "delegation", "source", "revisions",
+    "headers",
+    "mode",
+    "sha256",
+    "organization_keys",
+    "workflow_policy",
+    "policy",
+    "fleet",
+    "delegation",
+    "source",
+    "revisions",
 }
-_SENSITIVE = re.compile(r"authorization|password|passwd|passphrase|secret|token|api[_-]?key|cookie|credential|private[_-]?key|^(jwt|auth|oauth|session|signature)$", re.I)
+_SENSITIVE = re.compile(
+    r"authorization|password|passwd|passphrase|secret|token|api[_-]?key|cookie|credential|private[_-]?key|^(jwt|auth|oauth|session|signature)$",
+    re.I,
+)
 
 
 def _config(value):
     if isinstance(value, dict):
         for key, child in value.items():
-            _require(key.lower() not in _RESERVED and not _SENSITIVE.search(key), "credential or policy field in config")
+            _require(
+                key.lower() not in _RESERVED and not _SENSITIVE.search(key),
+                "credential or policy field in config",
+            )
             _config(key)
             _config(child)
     elif isinstance(value, list):
         for item in value:
             _config(item)
     elif isinstance(value, str):
-        _require(not re.search(r"hive://secret/|(?:^|\s)(?:bearer|basic)\s+\S|-----BEGIN .*PRIVATE KEY|://[^/\s]+@", value, re.I),
-                 "credential in candidate config")
+        _require(
+            not re.search(
+                r"hive://secret/|(?:^|\s)(?:bearer|basic)\s+\S|-----BEGIN .*PRIVATE KEY|://[^/\s]+@",
+                value,
+                re.I,
+            ),
+            "credential in candidate config",
+        )
     elif value is None:
         raise ValueError("null in candidate config")
 
 
 def _candidate(data, oid):
-    _require(isinstance(data, dict) and set(data) == {"version", "candidate_artifact_sha256", "profiles"},
-             "expected a v2 workflow candidate")
+    _require(
+        isinstance(data, dict) and set(data) == {"version", "candidate_artifact_sha256", "profiles"},
+        "expected a v2 workflow candidate",
+    )
     validate("two", data["version"])
     validate("hash", data["candidate_artifact_sha256"])
     profiles = data["profiles"]
     _require(isinstance(profiles, dict) and len(profiles) <= 32, "expected at most 32 profiles")
     for name, profile in profiles.items():
         validate("id", name)
-        _require(isinstance(profile, dict) and len(canonical(profile)) <= 65536
-                 and profile.keys() <= {"config", "connections", "tables", "children", "targets"}, "invalid profile")
+        _require(
+            isinstance(profile, dict)
+            and len(canonical(profile)) <= 65536
+            and profile.keys() <= {"config", "connections", "tables", "children", "targets"},
+            "invalid profile",
+        )
         for kind, values in profile.items():
             _require(isinstance(values, dict), "expected a profile map")
             if kind == "config":
@@ -70,8 +97,9 @@ def _candidate(data, oid):
                     validate("hash" if kind == "children" else "id", value)
 
 
-def webhook_headers(secret: bytes, oid: str, workflow: str, delivery_id: str, body: bytes, *,
-                    timestamp: int | None = None) -> dict[str, str]:
+def webhook_headers(
+    secret: bytes, oid: str, workflow: str, delivery_id: str, body: bytes, *, timestamp: int | None = None
+) -> dict[str, str]:
     """Sign the exact webhook input without sending it.
 
     Args:
@@ -91,11 +119,24 @@ def webhook_headers(secret: bytes, oid: str, workflow: str, delivery_id: str, bo
     _oid(oid)
     validate("id", workflow)
     ts = int(time.time()) if timestamp is None else timestamp
-    _require(type(ts) is int and 0 < ts < 10**12 and len(secret) >= 32 and re.fullmatch("[A-Za-z0-9_-]{1,128}", delivery_id)
-             and len(body) <= 65536 and isinstance(loads(body), dict), "invalid webhook parameters")
-    signature = hmac.new(secret, f"{ts}.{oid}.{workflow}.{delivery_id}.".encode() + body, hashlib.sha256).hexdigest()
-    return {"Content-Type": "application/json", "X-Workflow-Id": delivery_id, "X-Workflow-Timestamp": str(ts),
-            "X-Workflow-Signature": signature}
+    _require(
+        type(ts) is int
+        and 0 < ts < 10**12
+        and len(secret) >= 32
+        and re.fullmatch("[A-Za-z0-9_-]{1,128}", delivery_id)
+        and len(body) <= 65536
+        and isinstance(loads(body), dict),
+        "invalid webhook parameters",
+    )
+    signature = hmac.new(
+        secret, f"{ts}.{oid}.{workflow}.{delivery_id}.".encode() + body, hashlib.sha256
+    ).hexdigest()
+    return {
+        "Content-Type": "application/json",
+        "X-Workflow-Id": delivery_id,
+        "X-Workflow-Timestamp": str(ts),
+        "X-Workflow-Signature": signature,
+    }
 
 
 class Workflows(Packages):
@@ -110,13 +151,23 @@ class Workflows(Packages):
         """Return the immutable organization scope"""
         return self._oid
 
-    def _invoke(self, operation: str, request: dict[str, Any]) -> Any:
+    def _invoke(self, operation: str, request: dict[str, Any], *, timeout: float = 40) -> Any:
         route = ROUTES[operation]
         _require(self._org.oid == self.oid, "organization changed")
         path, body, headers = _prepare(operation, self.oid, request)
         client = None if operation == "start_webhook_run" else self._org.client
-        out = _request(client, operation, route["method"], path, body, headers=headers,
-                       mutation=route["mutation"], expected=route["success_status"], limit=_response_limit(route["response"]))
+        out = _request(
+            client,
+            operation,
+            route["method"],
+            path,
+            body,
+            headers=headers,
+            timeout=timeout,
+            mutation=route["mutation"],
+            expected=route["success_status"],
+            limit=_response_limit(route["response"]),
+        )
         try:
             _verify(operation, self.oid, request, out)
         except ValueError:
@@ -198,10 +249,19 @@ class Workflows(Packages):
         _text(etag)
         _require(etag != _CREATE_ONLY, "use 0 explicitly for create only")
         form = urlencode({"data": canonical(data), "etag": _CREATE_ONLY if etag == "0" else etag}).encode()
-        return _request(self._org.client, "hive", "POST", f"hive/{hive}/{self.oid}/{name}/data", form, mutation=True,
-                        headers={"Content-Type": "application/x-www-form-urlencoded"})
+        return _request(
+            self._org.client,
+            "hive",
+            "POST",
+            f"hive/{hive}/{self.oid}/{name}/data",
+            form,
+            mutation=True,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
 
-    def save_workflow(self, name: str, artifact_sha256: str, profiles: dict[str, dict], *, etag: str) -> dict[str, Any]:
+    def save_workflow(
+        self, name: str, artifact_sha256: str, profiles: dict[str, dict], *, etag: str
+    ) -> dict[str, Any]:
         """Save only the candidate with workflow.set. Leave existing grants and metadata untouched.
 
         Args:
@@ -240,14 +300,29 @@ class Workflows(Packages):
         """
         validate("Release", release)
         _release(self.oid, release)
-        _require(release["state"] == "prepared" and not release["blockers"] and release["policy_etag"] == etag,
-                 "need a fresh, unblocked preparation with matching etag")
+        _require(
+            release["state"] == "prepared" and not release["blockers"] and release["policy_etag"] == etag,
+            "need a fresh, unblocked preparation with matching etag",
+        )
         live = self.get_release(release_sha256=release["release_sha256"])
         # get_release reports the historical etag. Only the independent CAS
         # base supplied to prepare_release is authoritative for this write.
-        if (live["state"] != "ready" or live["blockers"]
-                or any(live[k] != release[k] for k in ("revision", "proof_sha256", "workflow", "artifact_sha256",
-                                                       "bindings_sha256", "grant_ceiling_sha256", "gate_policy_sha256"))):
+        if (
+            live["state"] != "ready"
+            or live["blockers"]
+            or any(
+                live[k] != release[k]
+                for k in (
+                    "revision",
+                    "proof_sha256",
+                    "workflow",
+                    "artifact_sha256",
+                    "bindings_sha256",
+                    "grant_ceiling_sha256",
+                    "gate_policy_sha256",
+                )
+            )
+        ):
             raise WorkflowsError("release_conflict", 409)
         return self._write("workflow_policy", release["workflow"], release["policy"], etag)
 
@@ -267,23 +342,31 @@ class Workflows(Packages):
             ValueError: Unsupported resource or malformed reference.
             WorkflowsError: Authorization failure, conflict or uncertain outcome.
         """
-        _require(hive in {"workflow_library", "workflow_connection", "workflow_table"} and isinstance(data, dict),
-                 "expected a library, connection or table")
+        _require(
+            hive in {"workflow_library", "workflow_connection", "workflow_table"} and isinstance(data, dict),
+            "expected a library, connection or table",
+        )
         if hive == "workflow_library":
             _require(isinstance(data.get("content"), str), "expected JSON library content")
             content = loads(data["content"])
             _require(isinstance(content, dict), "expected library object")
             if data.get("kind") == "tests":
-                _require(set(content) == {"version", "artifact_sha256", "suite_sha256"} and data.get("workflow") == name,
-                         "expected a package suite reference")
+                _require(
+                    set(content) == {"version", "artifact_sha256", "suite_sha256"}
+                    and data.get("workflow") == name,
+                    "expected a package suite reference",
+                )
                 validate("two", content["version"])
                 validate("hash", content["artifact_sha256"])
                 validate("hash", content["suite_sha256"])
         if hive == "workflow_connection":
             for field in ("secret", "test_secret"):
                 if field in data:
-                    _require(isinstance(data[field], str) and re.fullmatch(r"hive://secret/[^/?#\s]+", data[field]),
-                             "expected a Hive Secret reference")
+                    _require(
+                        isinstance(data[field], str)
+                        and re.fullmatch(r"hive://secret/[^/?#\s]+", data[field]),
+                        "expected a Hive Secret reference",
+                    )
         return self._write(hive, name, data, etag)
 
     def delete_record(self, hive: str, name: str) -> dict[str, Any]:
@@ -300,4 +383,6 @@ class Workflows(Packages):
             WorkflowsError: Access denied, record absent or deletion outcome uncertain.
         """
         self._hive(hive, name)
-        return _request(self._org.client, "hive", "DELETE", f"hive/{hive}/{self.oid}/{name}", None, mutation=True)
+        return _request(
+            self._org.client, "hive", "DELETE", f"hive/{hive}/{self.oid}/{name}", None, mutation=True
+        )

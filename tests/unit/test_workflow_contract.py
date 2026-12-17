@@ -29,7 +29,9 @@ def test_contract_provenance():
     assert not hasattr(WorkflowRoutes, "start_dr_run")
     for name, route in c.ROUTES.items():
         method = getattr(WorkflowRoutes, name)
-        assert set(inspect.signature(method).parameters) - {"self"} == set(c.DEFS[route["request"]]["properties"])
+        assert set(inspect.signature(method).parameters) - {"self"} == set(
+            c.DEFS[route["request"]]["properties"]
+        )
 
 
 def test_vectors():
@@ -52,12 +54,22 @@ def test_vectors():
             c.loads(bad)
 
 
-@pytest.mark.parametrize("name,value", [
-    ("one", True), ("two", 2.0), ("key", "é" * 65), ("data", "AB=="),
-    ("hash", "a" * 64 + "\n"), ("page", 0), ("page", 101), ("dec", "01"),
-    ("ProposedPolicy", {"organization_keys": []}), ("ProposedPolicy", {"allow_manual": 1}),
-    ("ProposedPolicy", {"limits": {"max_parallel_jobs": 1.0}}),
-])
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("one", True),
+        ("two", 2.0),
+        ("key", "é" * 65),
+        ("data", "AB=="),
+        ("hash", "a" * 64 + "\n"),
+        ("page", 0),
+        ("page", 101),
+        ("dec", "01"),
+        ("ProposedPolicy", {"organization_keys": []}),
+        ("ProposedPolicy", {"allow_manual": 1}),
+        ("ProposedPolicy", {"limits": {"max_parallel_jobs": 1.0}}),
+    ],
+)
 def test_strict_fields(name, value):
     with pytest.raises(ValueError):
         c.validate(name, value)

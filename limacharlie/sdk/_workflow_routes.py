@@ -699,6 +699,9 @@ class WorkflowRoutes:
     ) -> m.Release:
         """Get release with workflow_policy.get.
 
+        Read the current policy etag from Hive. A stored release can have a
+        historical etag. Prepare again with a new key for a changed CAS base.
+
         Args:
             release_sha256: Release sha256.
 
@@ -759,6 +762,9 @@ class WorkflowRoutes:
         workflow: str | None = None,
     ) -> m.Budget:
         """Get run budget with workflow_policy.get.
+
+        Revision 0 indicates no configured limit. A zero limit at a nonzero
+        revision prevents starts. Both organization and workflow caps apply.
 
         Args:
             period: Calendar month in YYYY-MM form using the service accounting clock.
@@ -1037,6 +1043,9 @@ class WorkflowRoutes:
         workflow: str,
     ) -> m.Release:
         """Prepare release with workflow_policy.set, workflow_policy.get, workflow.get.
+
+        Read the current policy etag from Hive. A stored release can have a
+        historical etag. Prepare again with a new key for a changed CAS base.
 
         Args:
             artifact_sha256: Artifact sha256.
@@ -1341,6 +1350,9 @@ class WorkflowRoutes:
         workflow: str | None = None,
     ) -> m.Budget:
         """Set run budget with workflow_policy.set.
+
+        Revision 0 indicates no configured limit. A zero limit at a nonzero
+        revision prevents starts. Both organization and workflow caps apply.
 
         Args:
             expected_revision: Decimal revision observed before this operation. Refresh on conflict.

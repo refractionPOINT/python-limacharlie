@@ -8,24 +8,48 @@ from pathlib import Path
 from typing import Any
 
 from .contract import LIMITS, binary, canonical, loads, sha256, validate
-from .files import check_path, collect, lock_bytes, wheels
-from .toolchain import Toolchain, catalog_blob, write_file
+from .files import check_path, collect, lock_bytes, toml, wheels
+from .toolchain import COMPILER, Toolchain, catalog_blob, write_file
 
 
 def _starter(pins):
     def schema(fields):
-        return canonical({"type": "object", "required": list(fields), "properties": fields, "additionalProperties": False})
+        return canonical(
+            {"type": "object", "required": list(fields), "properties": fields, "additionalProperties": False}
+        )
 
     cases = []
     for flag, label in [(True, "then"), (False, "else")]:
-        cases.append({"id": label, "name": label, "inputs": {"flag": flag}, "config": {}, "seed": 7,
-                      "clock_ms": 10, "observations": [], "expect": {"state": "completed", "assertions": [
-                          {"kind": "branch", "at": {"step_id": "respond", "path": [], "attempt": 1}, "equals": label},
-                          {"kind": "output", "equals": {"flag": flag}}, {"kind": "intent_count", "equals": 0}]}})
-    suite = {"format": "limacharlie.workflow-tests", "version": 2,
-             "suites": [{"id": "decision", "name": "Branch coverage", "cases": cases}]}
+        cases.append(
+            {
+                "id": label,
+                "name": label,
+                "inputs": {"flag": flag},
+                "config": {},
+                "seed": 7,
+                "clock_ms": 10,
+                "observations": [],
+                "expect": {
+                    "state": "completed",
+                    "assertions": [
+                        {
+                            "kind": "branch",
+                            "at": {"step_id": "respond", "path": [], "attempt": 1},
+                            "equals": label,
+                        },
+                        {"kind": "output", "equals": {"flag": flag}},
+                        {"kind": "intent_count", "equals": 0},
+                    ],
+                },
+            }
+        )
+    suite = {
+        "format": "limacharlie.workflow-tests",
+        "version": 2,
+        "suites": [{"id": "decision", "name": "Branch coverage", "cases": cases}],
+    }
     return {
-        "workflow.toml": f'''format = 1
+        "workflow.toml": f"""format = 1
 name = "decision"
 entry = "flow:decide"
 include = ["flow.py", "schemas/*.json"]
@@ -36,8 +60,8 @@ suite = "tests/workflow.json"
 runtime = {canonical(pins["runtime"]["id"]).decode()}
 target = {canonical(pins["target"]).decode()}
 triggers = ["manual"]
-'''.encode(),
-        "flow.py": b'''from limacharlie.workflow import Flow, workflow
+""".encode(),
+        "flow.py": b"""from limacharlie.workflow import Flow, workflow
 from workflow_types import Inputs
 
 
@@ -48,7 +72,7 @@ async def decide(w: Flow, event: Inputs) -> Inputs:
     else:
         w.value("skip", False)
     return event
-''',
+""",
         "schemas/event.json": schema({"flag": {"type": "boolean"}}),
         "schemas/config.json": schema({}),
         "tests/workflow.json": canonical(suite),
@@ -65,7 +89,9 @@ def _template(pins, name):
         raise ValueError("unknown built-in template")
     files = _starter(pins)
     if name == "activity@1":
-        files["workflow.toml"] = files["workflow.toml"].replace(b'"flow.py",', b'"flow.py", "decisions/*.py",') + b'''
+        files["workflow.toml"] = (
+            files["workflow.toml"].replace(b'"flow.py",', b'"flow.py", "decisions/*.py",')
+            + b"""
 [activities.classify]
 entry = "decisions.classify:activity"
 inputs = "schemas/event.json"
@@ -73,23 +99,33 @@ outputs = "schemas/event.json"
 reads = []
 timeout_seconds = 5
 class = "small"
-'''
-        files["flow.py"] = files["flow.py"].replace(
-            b"    return event", b'    answer = await w.activity("classify", "classify", event)\n    return answer')
-        files["decisions/classify.py"] = b'''def classify(flag: bool) -> dict[str, bool]:
+"""
+        )
+        files["flow.py"] = (
+            files["flow.py"]
+            .replace(
+                b"from limacharlie.workflow import Flow, workflow\nfrom workflow_types import Inputs",
+                b"from limacharlie.workflow import workflow\nfrom workflow_types import Inputs, ProjectFlow as Flow",
+            )
+            .replace(
+                b"    return event",
+                b'    answer = await w.activity("classify", "classify", event)\n    return answer',
+            )
+        )
+        files["decisions/classify.py"] = b"""def classify(flag: bool) -> dict[str, bool]:
     return {"flag": flag}
 
 
 def activity(ctx, inputs):
     return classify(inputs["flag"])
-'''
-        files["tests/test_classify.py"] = b'''from decisions.classify import classify
+"""
+        files["tests/test_classify.py"] = b"""from decisions.classify import classify
 
 
 def test_decision():
     assert classify(True) == {"flag": True}
     assert classify(False) == {"flag": False}
-'''
+"""
     return files
 
 
@@ -113,7 +149,10 @@ def _source(manifest):
         seen.add(name.casefold())
         previous = name
         paths[name] = item["blob"]
-    if not {"workflow.toml", "pyproject.toml"} <= paths.keys() or {"pylock.toml", "workflow.lock"} & paths.keys():
+    if (
+        not {"workflow.toml", "pyproject.toml"} <= paths.keys()
+        or {"pylock.toml", "workflow.lock"} & paths.keys()
+    ):
         raise ValueError("invalid source tree")
     return paths
 
@@ -124,7 +163,10 @@ def unpack(bundle: dict) -> tuple[dict[str, bytes], dict, bytes]:
     m = bundle["manifest"]
     refs = _source(m)
     data = {}
-    if len(bundle["blobs"]) > LIMITS["source_files"] + 6 or sum(map(len, bundle["blobs"].values())) > 56 << 20:
+    if (
+        len(bundle["blobs"]) > LIMITS["source_files"] + 6
+        or sum(map(len, bundle["blobs"].values())) > 56 << 20
+    ):
         raise ValueError("oversize package")
 
     def get(blob, limit):
@@ -144,10 +186,30 @@ def unpack(bundle: dict) -> tuple[dict[str, bytes], dict, bytes]:
         raw.decode()
     lock = loads(get(m["lock"], 1 << 20))
     validate("Lock", lock)
-    get(lock["pylock"], 1 << 20)
-    if (any(canonical(lock[key]) != canonical(m[key]) for key in ("adapters", "catalog", "runtime", "compiler"))
-            or lock["children"] != m["capabilities"]["children"] or m["catalog"] != catalog_blob()
-            or lock["dependency_spec_sha256"] != sha256(files["pyproject.toml"])):
+    pylock = get(lock["pylock"], 1 << 20)
+    doc = toml(files["workflow.toml"])
+    suite_path = doc.get("suite")
+    if (
+        type(doc.get("format")) is not int
+        or doc["format"] != 1
+        or not isinstance(suite_path, str)
+        or suite_path in refs
+        or not suite_path.endswith(".json")
+        or lock["compiler"] != COMPILER
+    ):
+        raise ValueError("invalid project or compiler pin")
+    check_path(suite_path)
+    if lock_bytes(doc, {**files, "pylock.toml": pylock}, lock) != canonical(lock):
+        raise ValueError("inconsistent project and lock")
+    if (
+        any(
+            canonical(lock[key]) != canonical(m[key])
+            for key in ("adapters", "catalog", "runtime", "compiler")
+        )
+        or lock["children"] != m["capabilities"]["children"]
+        or m["catalog"] != catalog_blob()
+        or lock["dependency_spec_sha256"] != sha256(files["pyproject.toml"])
+    ):
         raise ValueError("mismatched package lock")
     tree = canonical(m["source"])
     for activity in m["activities"].values():
@@ -156,6 +218,8 @@ def unpack(bundle: dict) -> tuple[dict[str, bytes], dict, bytes]:
     for field, model in [("plan", "Plan"), ("source_map", "SourceMap"), ("suite", "Suite")]:
         value = loads(get(m[field], LIMITS[field + "_bytes"]))
         validate(model, value)
+        if field != "suite" and canonical(value) != data[m[field]["sha256"]]:
+            raise ValueError("noncanonical generated document")
         if field == "source_map" and value["plan_sha256"] != m["plan"]["sha256"]:
             raise ValueError("source map references a different plan")
     if data.keys() != bundle["blobs"].keys():
@@ -168,8 +232,13 @@ def junit(report: dict) -> bytes:
     cases = report.get("reports", [])
     failed = [case for case in cases if not case["passed"]]
     error = int(not report["ok"] and not failed)
-    root = ET.Element("testsuite", name="workflow", tests=str(len(cases) + error),
-                      failures=str(len(failed)), errors=str(error))
+    root = ET.Element(
+        "testsuite",
+        name="workflow",
+        tests=str(len(cases) + error),
+        failures=str(len(failed)),
+        errors=str(error),
+    )
     for case in cases:
         element = ET.SubElement(root, "testcase", classname=case["suite_id"], name=case["case_id"])
         if not case["passed"]:
@@ -189,8 +258,10 @@ class WorkflowProject:
 
     def templates(self) -> list[dict]:
         """List built-in templates for the installed runtime with exact project hashes"""
-        return [{"id": name, "project_sha256": _template_hash(_template(self.tool.pins, name))}
-                for name in TEMPLATES]
+        return [
+            {"id": name, "project_sha256": _template_hash(_template(self.tool.pins, name))}
+            for name in TEMPLATES
+        ]
 
     def init(self, *, template: str = "decision@1", template_sha256: str | None = None) -> None:
         """Create a new synthetic project after checking the optional template pin"""
@@ -229,16 +300,28 @@ class WorkflowProject:
 
     def _compile(self, command):
         doc, files, _ = self._files()
-        result = self.tool.run(command, files={name: base64.b64encode(b).decode() for name, b in files.items()})
+        result = self.tool.run(
+            command, files={name: base64.b64encode(b).decode() for name, b in files.items()}
+        )
         if result["ok"]:
             package = result.get("package")
+            if not isinstance(package, dict):
+                raise ValueError("compiler returned no package")
             data, lock, _ = unpack(package)
             m = package["manifest"]
             expected = {name: data[ref["sha256"]] for name, ref in _source(m).items()}
-            expected.update({"workflow.lock": data[m["lock"]["sha256"]], "pylock.toml": data[lock["pylock"]["sha256"]],
-                             doc["suite"]: data[m["suite"]["sha256"]]})
-            if (expected != files or result.get("artifact_sha256") != sha256(canonical(m))
-                    or any(canonical(result.get(k)) != data[m[k]["sha256"]] for k in ("source_map", "plan"))):
+            expected.update(
+                {
+                    "workflow.lock": data[m["lock"]["sha256"]],
+                    "pylock.toml": data[lock["pylock"]["sha256"]],
+                    doc["suite"]: data[m["suite"]["sha256"]],
+                }
+            )
+            if (
+                expected != files
+                or result.get("artifact_sha256") != sha256(canonical(m))
+                or any(canonical(result.get(k)) != data[m[k]["sha256"]] for k in ("source_map", "plan"))
+            ):
                 raise ValueError("compiler returned inconsistent package")
         return result
 
@@ -289,8 +372,12 @@ class WorkflowProject:
         report = self.tool.run(command, package=package, **fields)
         if report["ok"]:
             cases = report.get("reports", [])
-            if (not cases or [t["suite_id"] + "/" + t["case_id"] for t in cases] != expected
-                    or any(not t["passed"] for t in cases) or report.get("artifact_sha256") != sha256(canonical(m))):
+            if (
+                not cases
+                or [t["suite_id"] + "/" + t["case_id"] for t in cases] != expected
+                or any(not t["passed"] for t in cases)
+                or report.get("artifact_sha256") != sha256(canonical(m))
+            ):
                 raise ValueError("incomplete workflow-tool suite result")
         if junit_path is not None:
             write_file(junit_path, junit(report))
@@ -300,7 +387,10 @@ class WorkflowProject:
         """Compare exported evidence against the baseline and an optional candidate"""
         unpack(package)
         if isinstance(evidence, dict) and "evidence" in evidence:
-            if set(evidence) != {"evidence", "activity_logs", "incomplete"} or evidence["incomplete"] is not False:
+            if (
+                set(evidence) != {"evidence", "activity_logs", "incomplete"}
+                or evidence["incomplete"] is not False
+            ):
                 raise ValueError("incomplete or invalid evidence export")
             evidence = evidence["evidence"]
         validate("Evidence", evidence)
@@ -318,5 +408,6 @@ class WorkflowProject:
     def stubs(self, out: Path, *, locked=True) -> None:
         """Generate editor hints from project schemas and declared catalog aliases"""
         from .stubs import generate
+
         doc, files, _ = self._files(locked)
         write_file(out, generate(doc, files).encode())

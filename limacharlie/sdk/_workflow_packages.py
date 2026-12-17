@@ -25,7 +25,12 @@ def _assemble(fetch: Callable, *, digest=None, size=None, export=None, limit=16 
             _require(all(chunk[k] == export[k] for k in ("export_id", "evidence_id", "expires_at_ms")))
         if digest is None:
             digest, size = chunk["sha256"], chunk["size"]
-        _require(chunk["sha256"] == digest and chunk["size"] == size and size <= limit and chunk["offset"] == len(raw))
+        _require(
+            chunk["sha256"] == digest
+            and chunk["size"] == size
+            and size <= limit
+            and chunk["offset"] == len(raw)
+        )
         raw.extend(binary(chunk["data"]))
         if chunk["eof"]:
             _require(len(raw) == size and sha256(bytes(raw)) == digest)
@@ -42,11 +47,13 @@ def _upload_data(bundle, wheels_dir):
     project = paths["workflow.toml"]
     files = []
     build = {"runtime_id": m["runtime"]["id"]}
+
     def add(kind, raw):
         key = sha256(raw)
         data[key] = raw
         files.append({"kind": kind, "sha256": key, "size": len(raw)})
         return key
+
     for blob in paths.values():
         add("source", data[blob["sha256"]])
     build["project_sha256"] = add("project", data[project["sha256"]])
@@ -113,8 +120,11 @@ class Packages(WorkflowRoutes):
             if key not in data:
                 total += blob["size"]
                 _require(total <= 40 << 20 and blob["size"] <= 16 << 20)
-                data[key] = _assemble(lambda offset: self.get_blob(
-                    artifact_sha256=artifact_sha256, sha256=key, offset=offset), digest=key, size=blob["size"])
+                data[key] = _assemble(
+                    lambda offset: self.get_blob(artifact_sha256=artifact_sha256, sha256=key, offset=offset),
+                    digest=key,
+                    size=blob["size"],
+                )
             _require(len(data[key]) == blob["size"])
             return data[key]
 

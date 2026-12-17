@@ -3,6 +3,7 @@
 Copy schema.json, vectors.json, catalog.json and routes.json from the same
 engine contract commit, update the provenance and pins, then run this script.
 """
+
 import json
 from pathlib import Path
 
@@ -60,7 +61,7 @@ def record(name, s, nested):
 
 
 def models():
-    out = [HEADER, "from typing import Any, Literal, TypedDict\nfrom typing_extensions import NotRequired\n"]
+    out = [HEADER, "from typing import Any, Literal\nfrom typing_extensions import NotRequired, TypedDict\n"]
     for name, s in DEFS.items():
         if "oneOf" in s:
             names = []
@@ -75,10 +76,13 @@ def models():
 
 
 def methods():
-    out = [HEADER, "from __future__ import annotations\nfrom typing import Any, Literal\n"
-           "from ..workflow import models as m\n\n\nclass WorkflowRoutes:",
-           '    """Call the public Workflows v2 operations once per request"""',
-           "\n    def _invoke(self, operation: str, request: dict[str, Any]) -> Any:\n        raise NotImplementedError"]
+    out = [
+        HEADER,
+        "from __future__ import annotations\nfrom typing import Any, Literal\n"
+        "from ..workflow import models as m\n\n\nclass WorkflowRoutes:",
+        '    """Call the public Workflows v2 operations once per request"""',
+        "\n    def _invoke(self, operation: str, request: dict[str, Any]) -> Any:\n        raise NotImplementedError",
+    ]
     for op, r in ROUTES.items():
         if not r["path"]:
             continue
@@ -93,17 +97,50 @@ def methods():
         signature = ", ".join(args) if not fields else ",\n        ".join(args) + ",\n    "
         permissions = ", ".join(r["permission"]) or "a valid webhook HMAC"
         summary = op.replace("_", " ").capitalize()
-        out.extend([f"\n    def {op}({signature}) -> m.{r['response']}:",
-                    f'        """{summary} with {permissions}.'])
+        out.extend(
+            [
+                f"\n    def {op}({signature}) -> m.{r['response']}:",
+                f'        """{summary} with {permissions}.',
+            ]
+        )
+        if op in {"get_run_budget", "set_run_budget"}:
+            out.extend(
+                [
+                    "",
+                    "        Revision 0 indicates no configured limit. A zero limit at a nonzero",
+                    "        revision prevents starts. Both organization and workflow caps apply.",
+                ]
+            )
+        if op in {"get_release", "prepare_release"}:
+            out.extend(
+                [
+                    "",
+                    "        Read the current policy etag from Hive. A stored release can have a",
+                    "        historical etag. Prepare again with a new key for a changed CAS base.",
+                ]
+            )
         if fields:
             out.extend(["", "        Args:"])
             for k in fields:
                 out.append(f"            {k}: " + HINTS.get(k, k.replace("_", " ").capitalize() + "."))
-        response = "Accepted job or delivery, pending completion." if r["success_status"] == 202 else "Validated response."
-        out.extend(["", "        Returns:", f"            {r['response']}: {response}", "", "        Raises:",
-                    "            ValueError: The request violates the pinned schema.",
-                    "            WorkflowsError: Access refused, revision conflict or invalid response.",
-                    '        """', f'        return self._invoke("{op}", {{'])
+        response = (
+            "Accepted job or delivery, pending completion."
+            if r["success_status"] == 202
+            else "Validated response."
+        )
+        out.extend(
+            [
+                "",
+                "        Returns:",
+                f"            {r['response']}: {response}",
+                "",
+                "        Raises:",
+                "            ValueError: The request violates the pinned schema.",
+                "            WorkflowsError: Access refused, revision conflict or invalid response.",
+                '        """',
+                f'        return self._invoke("{op}", {{',
+            ]
+        )
         for k in fields:
             assignment = f'"{k}": {k}'
             if k not in req["required"]:

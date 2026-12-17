@@ -29,7 +29,7 @@ def install(tmp_path, monkeypatch):
     exe = tmp_path / "peer"
     python = Path(sys.executable).resolve()
     response = canonical({"version": 1, "ok": True, "diagnostics": [], "catalog": CATALOG})
-    exe.write_text(f'''#!{python} -I
+    exe.write_text(f"""#!{python} -I
 import sys,json,os
 req = json.load(sys.stdin)
 assert "SHOULD_NEVER_ESCAPE" not in os.environ
@@ -43,9 +43,15 @@ elif req["command"] == "digest":
 else:
     import time
     time.sleep(30)
-''')
-    receipt = {"version": "1.0.0", "platform": toolchain.host_platform(), "sha256": sha256(exe.read_bytes()),
-               "python": str(python), "python_sha256": sha256(python.read_bytes()), "pins": LOCK}
+""")
+    receipt = {
+        "version": "1.0.0",
+        "platform": toolchain.host_platform(),
+        "sha256": sha256(exe.read_bytes()),
+        "python": str(python),
+        "python_sha256": sha256(python.read_bytes()),
+        "pins": LOCK,
+    }
     manifest = tmp_path / "manifest"
     manifest.write_bytes(canonical(receipt))
     return exe, manifest, sha256(manifest.read_bytes())
@@ -67,8 +73,13 @@ def test_install_fail_closed(install, monkeypatch):
         Toolchain()
     with pytest.raises(ValueError):
         Toolchain.install(exe, path, "a" * 64)
-    for name, value in [("version", "latest"), ("platform", "unknown"), ("python", "python3"),
-                        ("python_sha256", "0" * 64), ("sha256", "0" * 64)]:
+    for name, value in [
+        ("version", "latest"),
+        ("platform", "unknown"),
+        ("python", "python3"),
+        ("python_sha256", "0" * 64),
+        ("sha256", "0" * 64),
+    ]:
         saved = path.read_bytes()
         path.write_bytes(canonical(dict(loads(saved), **{name: value})))
         with pytest.raises(ValueError):
@@ -83,7 +94,9 @@ def test_install_fail_closed(install, monkeypatch):
 
 def test_refusal_output_deadline(project, monkeypatch):
     assert project.validate()["diagnostics"][0]["code"] == "unsupported_syntax"
-    result = CliRunner().invoke(cli, ["--output", "json", "workflow", "validate", "--project", str(project.root)])
+    result = CliRunner().invoke(
+        cli, ["--output", "json", "workflow", "validate", "--project", str(project.root)]
+    )
     assert result.exit_code == 4
     assert not json.loads(result.output)["ok"]
     monkeypatch.setattr(toolchain, "MAX_RESPONSE", 4096)
@@ -103,7 +116,9 @@ def test_template_and_canonical_bundle(project):
     m = BUNDLE["manifest"]
     assert lock == LOCK
     assert tree == canonical(m["source"])
-    assert sorted(files) == sorted([entry["path"] for entry in m["source"]] + ["workflow.lock", "pylock.toml", doc["suite"]])
+    assert sorted(files) == sorted(
+        [entry["path"] for entry in m["source"]] + ["workflow.lock", "pylock.toml", doc["suite"]]
+    )
     assert files["workflow.lock"] == canonical(lock)
     assert files[doc["suite"]] == raw[m["suite"]["sha256"]]
     for entry in m["source"]:
@@ -112,8 +127,22 @@ def test_template_and_canonical_bundle(project):
         project.init()
 
 
-@pytest.mark.parametrize("bad", ["/abc", "foo/../abc", "foo/./bar", "foo//bar", "a\\b",
-                                 "a:b", ".env", "deployment/x", "e\u0301", "a\n", "a" * 257])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "/abc",
+        "foo/../abc",
+        "foo/./bar",
+        "foo//bar",
+        "a\\b",
+        "a:b",
+        ".env",
+        "deployment/x",
+        "e\u0301",
+        "a\n",
+        "a" * 257,
+    ],
+)
 def test_bad_paths(bad):
     with pytest.raises(ValueError):
         check_path(bad)
@@ -180,11 +209,16 @@ version="1.0"
 [[packages.wheels]]
 name="{name}"
 size=7
-hashes.sha256="{sha256(b'example')}"
+hashes.sha256="{sha256(b"example")}"
 '''
-    for bad in [raw.replace("none-any", "cp310-win32"), raw.replace("size=7", "size=0"),
-                raw.replace('name="sample"', 'name="extra"'), raw.replace("1.0-py", "1.1-py"),
-                raw.replace("sha256", "md5"), raw.replace(name, "../" + name)]:
+    for bad in [
+        raw.replace("none-any", "cp310-win32"),
+        raw.replace("size=7", "size=0"),
+        raw.replace('name="sample"', 'name="extra"'),
+        raw.replace("1.0-py", "1.1-py"),
+        raw.replace("sha256", "md5"),
+        raw.replace(name, "../" + name),
+    ]:
         lock.write_text(bad)
         with pytest.raises(ValueError):
             project.lock()
@@ -197,8 +231,11 @@ hashes.sha256="{sha256(b'example')}"
 
 
 def test_junit_and_partial_report(project, monkeypatch):
-    fake = {"ok": True, "reports": [{"suite_id": "decision", "case_id": "then", "passed": True}],
-            "artifact_sha256": ARTIFACT}
+    fake = {
+        "ok": True,
+        "reports": [{"suite_id": "decision", "case_id": "then", "passed": True}],
+        "artifact_sha256": ARTIFACT,
+    }
     monkeypatch.setattr(project.tool, "run", lambda *a, **k: fake)
     with pytest.raises(ValueError, match="incomplete"):
         project.test(BUNDLE)
@@ -208,11 +245,16 @@ def test_junit_and_partial_report(project, monkeypatch):
         project.replay(BUNDLE, {"evidence": {}, "incomplete": True, "activity_logs": {}})
 
 
-@pytest.mark.skipif("LC_TEST_WORKFLOW_TOOL" not in os.environ, reason="requires externally pinned native workflow-tool")
+@pytest.mark.skipif(
+    "LC_TEST_WORKFLOW_TOOL" not in os.environ, reason="requires externally pinned native workflow-tool"
+)
 def test_native_workflow_tool(tmp_path, monkeypatch):
     monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
-    Toolchain.install(Path(os.environ["LC_TEST_WORKFLOW_TOOL"]), Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
-                      os.environ["LC_TEST_WORKFLOW_SHA256"])
+    Toolchain.install(
+        Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
+        Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
+        os.environ["LC_TEST_WORKFLOW_SHA256"],
+    )
     p = WorkflowProject(tmp_path / "local")
     p.init()
     p.lock()
@@ -243,3 +285,27 @@ def test_native_workflow_tool(tmp_path, monkeypatch):
     report = activity.test(result["package"])
     assert not report["ok"]
     assert report["diagnostics"][0]["code"] == "isolated_runtime_unavailable"
+
+
+def test_read_hints_follow_broker_projections(project):
+    from limacharlie.workflow.stubs import generate
+
+    doc, files = collect(project.root, locked=True)
+    read = {"operation": "sensor.get@1", "projection": ["/hostname"]}
+    doc["reads"] = {"host": read}
+    stub = generate(doc, files)
+    assert "'hostname': str" in stub and "'sid':" not in stub
+    assert "m.SensorInput" in stub and "m.SensorOutput" not in stub
+    read["projection"] = ["/unknown"]
+    with pytest.raises(ValueError):
+        generate(doc, files)
+
+
+def test_invalid_bundle_writes_private_junit_error(tmp_path):
+    source = tmp_path / "bad.json"
+    source.write_text("not JSON")
+    dest = tmp_path / "report.xml"
+    result = CliRunner().invoke(cli, ["workflow", "test", "--package", str(source), "--junit", str(dest)])
+    assert result.exit_code == 4
+    assert ET.parse(dest).getroot().get("errors") == "1"
+    assert "not JSON" not in result.output

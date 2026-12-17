@@ -24,15 +24,30 @@ from packaging.version import Version
 from .contract import LIMITS, canonical, loads, sha256, validate
 from .toolchain import catalog_blob
 
-EXCLUDED = {"deployment", "deployments", "__pycache__", "node_modules", "captures", "venv", "dist", "build", "wheels"}
+EXCLUDED = {
+    "deployment",
+    "deployments",
+    "__pycache__",
+    "node_modules",
+    "captures",
+    "venv",
+    "dist",
+    "build",
+    "wheels",
+}
 SPECIAL = {"workflow.toml", "pyproject.toml", "workflow.lock", "pylock.toml"}
 
 
 def check_path(name: str) -> None:
     """Require a canonical project-relative POSIX path"""
     validate("path", name)
-    if (":" in name or any(unicodedata.category(c) in ("Mn", "Cf", "Cc") for c in name)
-            or any(p.startswith(".") or p.casefold() in EXCLUDED or p.endswith((" ", ".")) for p in name.split("/"))):
+    if (
+        ":" in name
+        or any(unicodedata.category(c) in ("Mn", "Cf", "Cc") for c in name)
+        or any(
+            p.startswith(".") or p.casefold() in EXCLUDED or p.endswith((" ", ".")) for p in name.split("/")
+        )
+    ):
         raise ValueError("unsafe project path")
 
 
@@ -136,7 +151,7 @@ def collect(root: Path, *, locked: bool) -> tuple[dict, dict[str, bytes]]:
         doc = toml(raw)
         if type(doc.get("format")) is not int or doc["format"] != 1:
             raise ValueError("expected workflow.toml format 1")
-        patterns, suite = doc.get("include"), doc.get("suite")
+        patterns, suite = doc.get("include", []), doc.get("suite")
         if not isinstance(suite, str):
             raise ValueError("missing suite path")
         check_path(suite)
@@ -164,33 +179,53 @@ def collect(root: Path, *, locked: bool) -> tuple[dict, dict[str, bytes]]:
 def _wheel_specs(pylock, project, target):
     lock = toml(pylock)
     packages = lock.get("packages", [])
-    if (lock.get("lock-version") != "1.0" or type(packages) is not list or len(packages) > LIMITS["wheels"]
-            or set(lock) - {"lock-version", "packages", "created-by", "requires-python"}):
+    if (
+        lock.get("lock-version") != "1.0"
+        or type(packages) is not list
+        or len(packages) > LIMITS["wheels"]
+        or set(lock) - {"lock-version", "packages", "created-by", "requires-python"}
+    ):
         raise ValueError("unsupported pylock.toml")
     spec = toml(project)
     deps = spec.get("project", spec)
     if not isinstance(deps, dict) or deps.get("dynamic") or spec.get("build-system"):
         raise ValueError("dynamic dependencies and build hooks are unsupported")
     from packaging.specifiers import SpecifierSet
+
     for record in [lock, deps, *packages]:
-        if not isinstance(record, dict) or not SpecifierSet(record.get("requires-python", "")).contains("3.13"):
+        if not isinstance(record, dict) or not SpecifierSet(record.get("requires-python", "")).contains(
+            "3.13"
+        ):
             raise ValueError("incompatible Python requirement")
-    versions = {}
+    versions: dict[str, Version] = {}
     result = []
     edges = {}
     total = 0
     for p in packages:
         name, version = p.get("name"), p.get("version")
-        if (not isinstance(name, str) or not isinstance(version, str) or canonicalize_name(name, validate=True) != name
-                or versions and name <= next(reversed(versions)) or set(p) - {"name", "version", "wheels", "dependencies", "requires-python"}
-                or not isinstance(p.get("wheels"), list) or len(p["wheels"]) != 1):
+        if (
+            not isinstance(name, str)
+            or not isinstance(version, str)
+            or canonicalize_name(name, validate=True) != name
+            or versions
+            and name <= next(reversed(versions))
+            or set(p) - {"name", "version", "wheels", "dependencies", "requires-python"}
+            or not isinstance(p.get("wheels"), list)
+            or len(p["wheels"]) != 1
+        ):
             raise ValueError("expected sorted normalized single-wheel packages")
         versions[name] = Version(version)
         edges[name] = p.get("dependencies", [])
         wheel = p["wheels"][0]
-        if (not isinstance(wheel, dict) or set(wheel) != {"name", "size", "hashes"}
-                or type(wheel["size"]) is not int or wheel["size"] <= 0 or not isinstance(wheel["name"], str)
-                or not isinstance(wheel["hashes"], dict) or set(wheel["hashes"]) != {"sha256"}):
+        if (
+            not isinstance(wheel, dict)
+            or set(wheel) != {"name", "size", "hashes"}
+            or type(wheel["size"]) is not int
+            or wheel["size"] <= 0
+            or not isinstance(wheel["name"], str)
+            or not isinstance(wheel["hashes"], dict)
+            or set(wheel["hashes"]) != {"sha256"}
+        ):
             raise ValueError("wheel needs a local name, size and exact SHA-256")
         validate("hash", wheel["hashes"]["sha256"])
         check_path(wheel["name"])
@@ -211,8 +246,13 @@ def _wheel_specs(pylock, project, target):
             raise ValueError("invalid dependency")
         req = Requirement(dependency)
         name = canonicalize_name(req.name)
-        if (req.url or req.extras or req.marker or name not in versions
-                or not req.specifier.contains(versions[name], prereleases=True)):
+        if (
+            req.url
+            or req.extras
+            or req.marker
+            or name not in versions
+            or not req.specifier.contains(versions[name], prereleases=True)
+        ):
             raise ValueError("unresolved Python dependency")
         wanted.add(name)
     pending = list(wanted)
@@ -221,8 +261,13 @@ def _wheel_specs(pylock, project, target):
         if not isinstance(values, list):
             raise ValueError("invalid dependency graph")
         for ref in values:
-            if (not isinstance(ref, dict) or set(ref) - {"name", "version"} or not isinstance(ref.get("name"), str)
-                    or ref["name"] not in versions or ("version" in ref and ref["version"] != str(versions[ref["name"]]))):
+            if (
+                not isinstance(ref, dict)
+                or set(ref) - {"name", "version"}
+                or not isinstance(ref.get("name"), str)
+                or ref["name"] not in versions
+                or ("version" in ref and ref["version"] != str(versions[ref["name"]]))
+            ):
                 raise ValueError("unresolved wheel dependency")
             if ref["name"] not in wanted:
                 wanted.add(ref["name"])
@@ -236,9 +281,14 @@ def _compatible(tag, target):
     if tag.platform == "any":
         return tag.interpreter in {"py3", "py313", "cp313"} and tag.abi == "none"
     arch = {"linux-amd64": "x86_64", "linux-arm64": "aarch64"}.get(target)
-    return bool(arch and re.fullmatch(r"(?:manylinux(?:2014|_2_\d+)|linux)_" + arch, tag.platform)
-                and ((tag.interpreter == "cp313" and tag.abi in {"cp313", "none"})
-                     or (tag.abi == "abi3" and re.fullmatch(r"cp3(?:[2-9]|1[0-3])", tag.interpreter))))
+    return bool(
+        arch
+        and re.fullmatch(r"(?:manylinux(?:2014|_2_\d+)|linux)_" + arch, tag.platform)
+        and (
+            (tag.interpreter == "cp313" and tag.abi in {"cp313", "none"})
+            or (tag.abi == "abi3" and re.fullmatch(r"cp3(?:[2-9]|1[0-3])", tag.interpreter))
+        )
+    )
 
 
 def wheels(pylock: bytes, project: bytes, target: str, directory: Path | None) -> dict[str, bytes]:
@@ -263,8 +313,11 @@ def wheels(pylock: bytes, project: bytes, target: str, directory: Path | None) -
 
 def lock_bytes(doc, files, pins):
     """Derive a lock from externally verified platform pins and exact local inputs"""
-    if (doc.get("target") != pins["target"] or doc.get("runtime") != pins["runtime"]["id"]
-            or pins["runtime"]["abi"] != "cp313"):
+    if (
+        doc.get("target") != pins["target"]
+        or doc.get("runtime") != pins["runtime"]["id"]
+        or pins["runtime"]["abi"] != "cp313"
+    ):
         raise ValueError("runtime or target differs from the installed toolchain")
     connections = doc.get("connections", {})
     if not isinstance(connections, dict):
@@ -278,8 +331,13 @@ def lock_bytes(doc, files, pins):
             raise ValueError("missing adapter pin")
         adapters[name] = pins["adapters"][name]
     raw = files["pylock.toml"]
-    lock = dict(pins, catalog=catalog_blob(), adapters=adapters, children=doc.get("children", {}),
-                dependency_spec_sha256=sha256(files["pyproject.toml"]),
-                pylock={"sha256": sha256(raw), "size": len(raw), "media_type": "application/toml"})
+    lock = dict(
+        pins,
+        catalog=catalog_blob(),
+        adapters=adapters,
+        children=doc.get("children", {}),
+        dependency_spec_sha256=sha256(files["pyproject.toml"]),
+        pylock={"sha256": sha256(raw), "size": len(raw), "media_type": "application/toml"},
+    )
     validate("Lock", lock)
     return canonical(lock)

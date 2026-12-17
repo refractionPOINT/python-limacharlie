@@ -163,6 +163,24 @@ class Configs:
         "workflow_table",
     }
 
+    @staticmethod
+    def _workflow_response(envelope, *, push):
+        from ..errors import ValidationError
+
+        # A transport success can carry an application error. Do not turn
+        # failures into empty backups or a successful no-op restore.
+        if (not isinstance(envelope, dict) or envelope.get("error") or envelope.get("retry")
+                or not isinstance(envelope.get("data"), dict)):
+            raise ValidationError("Workflows sync did not return a successful response")
+        result = envelope["data"]
+        if push:
+            if (result.get("skipped_hives") or not isinstance(result.get("ops", []), list)
+                    or not isinstance(result.get("errors", []), list)):
+                raise ValidationError("Incomplete Workflows sync response")
+        elif not isinstance(result.get("org"), dict):
+            raise ValidationError("Missing organization in Workflows sync response")
+        return result
+
     @classmethod
     def _selected(cls, config, selected):
         hives = config.get("hives") if isinstance(config, dict) else None
@@ -267,7 +285,10 @@ class Configs:
         from .extensions import Extensions
         ext = Extensions(self._org)
         data = ext.request("ext-infrastructure", "fetch", {"options": options}, is_impersonated=True)
-        data = data.get("data", {})
+        if any(sync_hives.get(k) is True for k in self.EXPLICIT_HIVES):
+            data = self._workflow_response(data, push=False)
+        else:
+            data = data.get("data", {})
         skipped = data.get("skipped_hives") or []
         return {
             "org": self._selected(data.get("org", {}), sync_hives),
@@ -281,6 +302,10 @@ class Configs:
              sync_org_values: bool = False, sync_hives: dict[str, bool] | None = None,
              sync_installation_keys: bool = False, sync_yara: bool = False) -> tuple[list[tuple[str, str, str]], list[str]]:
         """Push configuration to the org in the cloud.
+
+        Workflows hives require explicit selection, complete record sections
+        and one attempt. A candidate-only push excludes all policy records.
+        Review policy pins and grant workflow_policy.set separately.
 
         Args:
             config: Dict of configuration data to push.
@@ -303,6 +328,10 @@ class Configs:
                 (op_type, resource_type, name) tuples and errors is a list
                 of error strings from the backend.
                 op_type is '+' (added), '-' (removed), or '=' (unchanged).
+
+        Raises:
+            ValidationError: Ambiguous Workflows input, pruning, skipped records
+                or an incomplete response. Inspect current state before retrying.
         """
         if sync_hives is None:
             sync_hives = {}
@@ -354,9 +383,7 @@ class Configs:
                 "sync_yara": sync_yara,
             },
         }, is_impersonated=True, **({"single_attempt": True} if selected else {}))
-        data = data.get("data", {})
-        if selected and (not isinstance(data, dict) or data.get("skipped_hives")):
-            raise ValidationError("Incomplete Workflows sync response")
+        data = self._workflow_response(data, push=True) if selected else data.get("data", {})
 
         results: list[tuple[str, str, str]] = []
         for op in data.get("ops", []):

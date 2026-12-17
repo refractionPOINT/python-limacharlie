@@ -18,17 +18,38 @@ from ..workflow.contract import loads, validate
 class WorkflowsError(ApiError):
     """Report a closed failure without leaking server text, inputs or signed URLs"""
 
-    def __init__(self, code: str, status: int | None = None, *, reason: str | None = None,
-                 retryable: bool = False, retry_after_ms: int | None = None):
+    def __init__(
+        self,
+        code: str,
+        status: int | None = None,
+        *,
+        reason: str | None = None,
+        retryable: bool = False,
+        retry_after_ms: int | None = None,
+    ):
         self.reason_code = reason
         self.retryable = retryable
         self.retry_after_ms = retry_after_ms
         self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 429: 5}.get(status or 0, 1)
-        hint = "Check the current state and revision before resubmitting with the original key." if code == "outcome_unknown" else None
+        hint = (
+            "Check the current state and revision before resubmitting with the original key."
+            if code == "outcome_unknown"
+            else None
+        )
         super().__init__(code, status_code=status, response_body={"error_code": code}, suggestion=hint)
 
 
 def _error(op, status, data, mutation):
+    if op == "hive" and status == 400:
+        error = data.get("error")
+        if isinstance(error, str):
+            code = error.partition(" ")[0]
+            if code == "lc_error_code:ETAG_MISMATCH":
+                return WorkflowsError("conflict", 409)
+            if code == "lc_error_code:RECORD_NOT_FOUND":
+                return WorkflowsError("not_found", 404)
+            if code == "lc_error_code:UNAUTHORIZED":
+                return WorkflowsError("denied", 403)
     if status == 403 and op == "inspect_run" and data.get("error") == "forbidden":
         reason = data.get("reason_code")
         if reason not in ("inspection_disabled", "inspection_expired", "authorization_revoked"):
@@ -37,16 +58,35 @@ def _error(op, status, data, mutation):
     try:
         validate("Error", data)
         code = data["error_code"]
-        expected = {"invalid": 400, "denied": 403, "not_found": 404, "conflict": 409,
-                    "incomplete": 409, "outcome_unknown": 409, "budget_exceeded": 429, "unavailable": 503}
+        expected = {
+            "invalid": 400,
+            "denied": 403,
+            "not_found": 404,
+            "conflict": 409,
+            "incomplete": 409,
+            "outcome_unknown": 409,
+            "budget_exceeded": 429,
+            "unavailable": 503,
+        }
         if status == expected[code] or (status in (502, 504) and code in ("unavailable", "outcome_unknown")):
-            return WorkflowsError(code, status, retryable=data["retryable"], retry_after_ms=data.get("retry_after_ms"))
+            return WorkflowsError(
+                code, status, retryable=data["retryable"], retry_after_ms=data.get("retry_after_ms")
+            )
     except ValueError:
         pass
     if status in (408, 500, 502, 503, 504) and mutation:
         return WorkflowsError("outcome_unknown", status)
-    return WorkflowsError({400: "invalid", 401: "unauthorized", 403: "denied", 404: "not_found",
-                           409: "conflict", 429: "budget_exceeded"}.get(status, "request_failed"), status)
+    return WorkflowsError(
+        {
+            400: "invalid",
+            401: "unauthorized",
+            403: "denied",
+            404: "not_found",
+            409: "conflict",
+            429: "budget_exceeded",
+        }.get(status, "request_failed"),
+        status,
+    )
 
 
 def _http(url, verb, body, headers, limit, timeout, context=None):
@@ -55,6 +95,7 @@ def _http(url, verb, body, headers, limit, timeout, context=None):
     parsed = urlsplit(url)
     if not parsed.hostname or parsed.username is not None or parsed.scheme not in ("http", "https"):
         raise ValueError("invalid origin")
+    conn: http.client.HTTPConnection
     if parsed.scheme == "https":
         conn = http.client.HTTPSConnection(parsed.hostname, parsed.port, timeout=timeout, context=context)
     else:
@@ -85,7 +126,12 @@ def _http(url, verb, body, headers, limit, timeout, context=None):
                     raise ValueError("unexpected compressed response")
                 length = response.length
                 raw = response.read(limit + 1)
-                if len(raw) > limit or length is not None and length != len(raw) or time.monotonic() >= deadline:
+                if (
+                    len(raw) > limit
+                    or length is not None
+                    and length != len(raw)
+                    or time.monotonic() >= deadline
+                ):
                     raise ValueError("oversized, late or incomplete response")
                 return response.status, raw
         finally:
@@ -94,7 +140,9 @@ def _http(url, verb, body, headers, limit, timeout, context=None):
         conn.close()
 
 
-def _request(client, op, verb, path, body, *, mutation, expected=200, limit=2 << 20, headers=None, timeout=40):
+def _request(
+    client, op, verb, path, body, *, mutation, expected=200, limit=2 << 20, headers=None, timeout=40
+):
     if headers is None:
         headers = {"Content-Type": "application/json"}
     if client is not None:
@@ -132,15 +180,25 @@ def _object_path(url):
         origin = parsed.scheme + "://" + parsed.netloc
         local = os.environ.get("WORKFLOWS_LOCAL_UPLOAD_ORIGIN")
         bucket = os.environ.get("WORKFLOWS_UPLOAD_BUCKET", "")
-        if (not parsed.hostname or parsed.username is not None or "#" in url or "\\" in url
-                or "%" in parsed.path or not re.fullmatch(r"[!-~]+", url)
-                or any(part in ("", ".", "..") for part in parsed.path.split("/")[1:])):
+        if (
+            not parsed.hostname
+            or parsed.username is not None
+            or "#" in url
+            or "\\" in url
+            or "%" in parsed.path
+            or not re.fullmatch(r"[!-~]+", url)
+            or any(part in ("", ".", "..") for part in parsed.path.split("/")[1:])
+        ):
             raise ValueError
         if local:
             if origin != local or parsed.scheme not in ("http", "https") or not parsed.port:
                 raise ValueError
-        elif (parsed.scheme != "https" or origin != os.environ.get("WORKFLOWS_UPLOAD_ORIGIN")
-              or not re.fullmatch(r"[a-zA-Z0-9._-]+", bucket) or not parsed.path.startswith("/" + bucket + "/")):
+        elif (
+            parsed.scheme != "https"
+            or origin != os.environ.get("WORKFLOWS_UPLOAD_ORIGIN")
+            or not re.fullmatch(r"[a-zA-Z0-9._-]+", bucket)
+            or not parsed.path.startswith("/" + bucket + "/")
+        ):
             raise ValueError
         return parsed.path
     except ValueError:
