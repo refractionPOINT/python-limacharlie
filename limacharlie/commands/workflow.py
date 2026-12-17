@@ -35,25 +35,29 @@ def _get_workflows(ctx):
     )
 
 
-def _output(ctx, result):
+def _output(ctx, result, *, discovery=False):
     if isinstance(result, dict):
         result = {k: v for k, v in result.items() if k != "package" or "diagnostics" not in result}
     command_output(ctx, result)
-    if isinstance(result, dict) and (
-        result.get("ok") is False
-        or result.get("state")
-        in {"incomplete", "nondeterministic", "blocked", "failed", "timed_out", "needs_resolution"}
-        or result.get("blockers")
+    if (
+        not discovery
+        and isinstance(result, dict)
+        and (
+            result.get("ok") is False
+            or result.get("state")
+            in {"incomplete", "nondeterministic", "blocked", "failed", "timed_out", "needs_resolution"}
+            or result.get("blockers")
+        )
     ):
         ctx.exit(4)
 
 
-def _command(fn):
+def _command(fn, *, discovery=False):
     @click.pass_context
     @functools.wraps(fn)
     def command(ctx, *args, **kwargs):
         try:
-            _output(ctx, fn(ctx, *args, **kwargs))
+            _output(ctx, fn(ctx, *args, **kwargs), discovery=discovery)
         except LimaCharlieError as exc:
             info = {"error": exc.raw_message, "status": exc.status_code}
             if isinstance(exc, WorkflowsError):
@@ -90,8 +94,8 @@ register_explain(
     """Use tool install with a trusted local manifest, then init, lock,
 validate, build and test without an account. Use schema NAME for exact request
 shapes. Publishing a package, saving a candidate, preparing and reviewing a
-release, applying policy and starting a run are separate actions. Every remote
-mutation is sent once. Keep its idempotency key and check the outcome before
+release, applying policy and starting a run are separate actions. Only a JWT
+rejection permits one resend. Keep the idempotency key and check the outcome before
 resubmitting. Workflows hives require explicit sync flags.""",
 )
 
@@ -105,10 +109,10 @@ def _parent(path):
     return parent
 
 
-def _add(path, callback, params, help_text):
+def _add(path, callback, params, help_text, *, discovery=False):
     prefix, _, name = path.rpartition(" ")
     _parent(prefix).add_command(
-        click.Command(name, params=params, help=help_text, callback=_command(callback))
+        click.Command(name, params=params, help=help_text, callback=_command(callback, discovery=discovery))
     )
 
 
@@ -278,7 +282,7 @@ def pin(ctx, file, etag):
 
 @_parent("webhook").command("sign")
 @click.argument("workflow")
-@click.option("--secret-file", required=True)
+@click.option("--secret-file", required=True, help="Exact secret bytes. Do not append a newline.")
 @click.option("--delivery-id", required=True)
 @click.option("--file", required=True, help="Exact input object bytes.")
 @_command
@@ -414,6 +418,7 @@ _COMMANDS = {
     "get_transfer": "package transfer",
     "prepare_release": "release prepare",
     "get_release": "release get",
+    "get_current_release": "release current",
     "reconcile_release": "release reconcile",
     "add_review": "review decide",
     "revoke": "policy revoke",
@@ -507,6 +512,7 @@ def _remote(op, path):
         params,
         getattr(Workflows, op).__doc__.splitlines()[0]
         + (" A 202 receipt acknowledges submission only." if route["success_status"] == 202 else ""),
+        discovery=op == "get_current_release",
     )
 
 

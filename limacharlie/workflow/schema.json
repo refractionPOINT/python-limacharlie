@@ -1620,6 +1620,18 @@
       ],
       "type": "object"
     },
+    "GetCurrentReleaseRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "workflow": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "workflow"
+      ],
+      "type": "object"
+    },
     "GetEvidenceRequest": {
       "additionalProperties": false,
       "properties": {

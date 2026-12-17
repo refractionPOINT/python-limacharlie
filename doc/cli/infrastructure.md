@@ -97,7 +97,7 @@ the set permission also covers deletes.
 | `query` | `--hive-query` | `query.get.mtd`, `query.get` | `query.set` (+ `query.set.mtd`), `query.del` |
 | `secret` | `--hive-secret` | `secret.get.mtd`, `secret.get` | `secret.set` (+ `secret.set.mtd`), `secret.del` |
 | `workflow` | `--hive-workflow` (never in `--all`) | `workflow.get.mtd`, `workflow.get` | `workflow.set` (+ `workflow.set.mtd`), `workflow.del` |
-| `workflow_policy` | `--hive-workflow-policy` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; binding `identity`, a connection's `secret`, `webhook_secret` or `organization_keys` requires `secret.get` on the corresponding controller Secrets |
+| `workflow_policy` | `--hive-workflow-policy` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; binding `identity`, a connection's `secret`, `webhook_secret` or a target’s `api_key` requires `secret.get` on the corresponding controller Secrets |
 | `workflow_connection` | `--hive-workflow-connection` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; each `secret` and `test_secret` also needs access to that secret |
 | `workflow_library` | `--hive-workflow-library` (never in `--all`) | `workflow.get.mtd`, `workflow.get` | `workflow.set` (+ `workflow.set.mtd`), `workflow.del` |
 | `workflow_table` | `--hive-workflow-table` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
@@ -112,10 +112,13 @@ Use `--hive-workflow-policy` only to apply a reviewed v2 policy with exact
 artifact and binding pins. Provision referenced Secrets separately with the
 required `secret.get` access. Never include credential values in profiles.
 
-An explicit Workflows push rejects missing selected sections, YAML aliases,
-merge keys, duplicate keys, forced pruning and skipping inaccessible resources.
-It sends one request. Inspect the destination before resuming after an error.
-Other sync sections use their usual permissions.
+An explicit Workflows push rejects missing selected sections, forced
+pruning and skipping inaccessible resources. The entire YAML document and
+all included files must use unique string keys without merges or aliases.
+If other sections use aliases, push Workflows separately from an alias-free
+file. Pull and push use direct connections when a Workflows hive is selected.
+Only a 401 rejection allows a single resend after authentication refresh.
+Inspect the destination before resuming after an uncertain outcome.
 
 ### ACL scopes
 

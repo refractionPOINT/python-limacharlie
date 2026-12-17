@@ -1,7 +1,7 @@
 """Workflows v2 packages, releases, durable runs and evidence.
 
-Every generated method documents its complete gateway grants. All mutations
-are single attempts. A 202 receipt means accepted. Use the returned ID to
+Every generated method documents its complete gateway grants. Only a rejected
+JWT permits one resend. A 202 receipt means accepted. Use the returned ID to
 inspect progress. After a conflict refresh and review the proposal again.
 """
 
@@ -13,13 +13,22 @@ import re
 import time
 from collections.abc import Iterator
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import unquote_plus, urlencode
 
 from ..workflow.contract import DEFS, ROUTES, canonical, loads, validate
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
-from ._workflow_wire import _oid, _prepare, _release, _require, _response_limit, _text, _verify
-from .hive import Hive
+from ._workflow_wire import (
+    _oid,
+    _prepare,
+    _release,
+    _require,
+    _response_limit,
+    _reviewed_policy,
+    _text,
+    _verify,
+)
+from .hive import HiveRecord, _split_listing
 from .organization import Organization
 
 _HIVES = {"workflow", "workflow_policy", "workflow_connection", "workflow_library", "workflow_table"}
@@ -42,29 +51,111 @@ _SENSITIVE = re.compile(
 )
 
 
-def _config(value):
+# Match Hive's authoring classifier (c7809d52). URL query names use the
+# conservative substring check above, independent of the field's JSON type.
+_CREDENTIAL_NOUNS = frozenset(
+    "password passwords passwd passphrase secret secrets token tokens credential credentials "
+    "cookie cookies session jwt authorization auth oauth signature apikey privatekey".split()
+)
+_PREDICATES = {"is", "has", "requires", "require", "use", "enable", "disable"}
+
+
+def _words(name):
+    for part in re.findall(r"[^\W_]+", name):
+        if part.lower() in _CREDENTIAL_NOUNS:
+            yield part.lower()
+            continue
+        start = 0
+        for i, char in enumerate(part):
+            if (
+                i
+                and char.isupper()
+                and (
+                    part[i - 1].islower()
+                    or part[i - 1].isdecimal()
+                    or (part[i - 1].isupper() and i + 1 < len(part) and part[i + 1].islower())
+                )
+            ):
+                yield part[start:i].lower()
+                start = i
+        yield part[start:].lower()
+
+
+def _field(name, value):
+    words = list(_words(name))
+    sensitive = terminal = False
+    for i, word in enumerate(words):
+        terminal = word in _CREDENTIAL_NOUNS or (
+            word in ("key", "keys") and i > 0 and words[i - 1] in ("api", "private")
+        )
+        sensitive |= terminal
+    if terminal and words[-1] == "tokens" and type(value) in (int, float):
+        terminal = False
+    if isinstance(value, bool) and len(words) > 1 and words[0] in _PREDICATES:
+        terminal = False
+    return sensitive, terminal
+
+
+def _check_string(text, library):
+    lower = text.lower()
+    if library:
+        auth = re.fullmatch(r"(?:bearer|basic)\s+([a-z0-9._~+/=-]+)", text.strip(), re.I)
+        has_auth = auth is not None and (
+            len(auth[1]) >= 16 or not re.fullmatch(r"[A-Z]?[a-z]+(-[A-Z]?[a-z]+)*", auth[1])
+        )
+    else:
+        has_auth = re.search(r"(?:^|\s)(?:bearer|basic)\s+\S", text, re.I) is not None
+    _require(
+        not has_auth
+        and "hive://secret/" not in lower
+        and not ("-----begin" in lower and "private key" in lower)
+        and not re.search(r"://[^/\s@]+@", text),
+        "credential in workflow content",
+    )
+    for match in re.finditer(r"[?&;]([^?&;=]*)=", text):
+        name = unquote_plus(match[1])
+        _require(name.lower() != "sig" and not _SENSITIVE.search(name), "credential in URL")
+
+
+def _config(value, *, library=False, sensitive=False):
+    # Return whether the subtree contains a value. Zero and false count, while
+    # an empty string or a container of empty placeholders does not.
+    nonempty = False
     if isinstance(value, dict):
         for key, child in value.items():
-            _require(
-                key.lower() not in _RESERVED and not _SENSITIVE.search(key),
-                "credential or policy field in config",
-            )
-            _config(key)
-            _config(child)
+            _require(library or key.lower() not in _RESERVED, "policy field in config")
+            _check_string(key, library)
+            protected, terminal = _field(key, child)
+            present = _config(child, library=library, sensitive=sensitive or protected)
+            _require(not (terminal and present), "credential field in workflow content")
+            nonempty |= present
     elif isinstance(value, list):
         for item in value:
-            _config(item)
+            nonempty |= _config(item, library=library, sensitive=sensitive)
     elif isinstance(value, str):
-        _require(
-            not re.search(
-                r"hive://secret/|(?:^|\s)(?:bearer|basic)\s+\S|-----BEGIN .*PRIVATE KEY|://[^/\s]+@",
-                value,
-                re.I,
-            ),
-            "credential in candidate config",
-        )
+        _require(not (sensitive and value), "credential in workflow content")
+        _check_string(value, library)
+        nonempty = bool(value)
     elif value is None:
-        raise ValueError("null in candidate config")
+        _require(library, "null in candidate config")
+    else:
+        nonempty = True
+    return nonempty
+
+
+def _library(name, data):
+    _require(isinstance(data.get("content"), str), "expected JSON library content")
+    content = loads(data["content"])
+    _require(isinstance(content, dict), "expected library object")
+    _config(content, library=True)
+    if data.get("kind") == "tests":
+        _require(
+            set(content) == {"version", "artifact_sha256", "suite_sha256"} and data.get("workflow") == name,
+            "expected a package suite reference",
+        )
+        validate("two", content["version"])
+        validate("hash", content["artifact_sha256"])
+        validate("hash", content["suite_sha256"])
 
 
 def _candidate(data, oid):
@@ -205,11 +296,13 @@ class Workflows(Packages):
             query["cursor"] = cursor
         raise WorkflowsError("page_limit_reached")
 
-    def _hive(self, hive, name=None):
+    def _hive_path(self, hive):
         _require(hive in _HIVES and self._org.oid == self.oid, "invalid workflow hive or organization")
-        if name is not None:
-            validate("id", name)
-        return Hive(self._org, hive)
+        return f"hive/{hive}/{self.oid}"
+
+    def _record_path(self, hive, name):
+        validate("id", name)
+        return f"{self._hive_path(hive)}/{name}"
 
     def list_records(self, hive: str, *, cursor: str | None = None, limit: int = 100) -> dict[str, Any]:
         """List one page with workflow.get or workflow_policy.get for protected records.
@@ -226,8 +319,14 @@ class Workflows(Packages):
             ApiError: Hive access or paging failed.
         """
         validate("page", limit)
-        records, after = self._hive(hive).list_page(limit=limit, cursor=cursor)
-        return {"records": {name: record.to_dict() for name, record in records.items()}, "cursor": after}
+        query = urlencode({"limit": limit, **({"cursor": cursor} if cursor else {})})
+        path = f"{self._hive_path(hive)}?{query}"
+        result = _request(self._org.client, "hive", "GET", path, None, mutation=False, limit=64 << 20)
+        records, after, _ = _split_listing(result)
+        return {
+            "records": {name: HiveRecord.from_raw(name, raw).to_dict() for name, raw in records.items()},
+            "cursor": after,
+        }
 
     def get_record(self, hive: str, name: str) -> dict[str, Any]:
         """Read data and metadata with workflow.get or workflow_policy.get.
@@ -242,10 +341,12 @@ class Workflows(Packages):
         Raises:
             ApiError: Hive access failed or record absent.
         """
-        return self._hive(hive, name).get(name).to_dict()
+        path = self._record_path(hive, name) + "/data"
+        result = _request(self._org.client, "hive", "GET", path, None, mutation=False, limit=64 << 20)
+        return HiveRecord.from_raw(name, result).to_dict()
 
     def _write(self, hive, name, data, etag):
-        self._hive(hive, name)
+        path = self._record_path(hive, name)
         _text(etag)
         _require(etag != _CREATE_ONLY, "use 0 explicitly for create only")
         form = urlencode({"data": canonical(data), "etag": _CREATE_ONLY if etag == "0" else etag}).encode()
@@ -253,7 +354,7 @@ class Workflows(Packages):
             self._org.client,
             "hive",
             "POST",
-            f"hive/{hive}/{self.oid}/{name}/data",
+            path + "/data",
             form,
             mutation=True,
             headers={"Content-Type": "application/x-www-form-urlencoded"},
@@ -299,7 +400,7 @@ class Workflows(Packages):
             WorkflowsError: Gate, authorization or CAS conflict. No automatic retry.
         """
         validate("Release", release)
-        _release(self.oid, release)
+        _release(release)
         _require(
             release["state"] == "prepared" and not release["blockers"] and release["policy_etag"] == etag,
             "need a fresh, unblocked preparation with matching etag",
@@ -307,9 +408,14 @@ class Workflows(Packages):
         live = self.get_release(release_sha256=release["release_sha256"])
         # get_release reports the historical etag. Only the independent CAS
         # base supplied to prepare_release is authoritative for this write.
+        # Staged releases cannot become active until this CAS. No other
+        # blocker (especially review_required) authorizes a policy write.
+        eligible = (live["state"] == "ready" and not live["blockers"]) or (
+            live["state"] == "blocked" and live["blockers"] == ["not_active"]
+        )
         if (
-            live["state"] != "ready"
-            or live["blockers"]
+            not eligible
+            or _reviewed_policy(live["policy"]) != _reviewed_policy(release["policy"])
             or any(
                 live[k] != release[k]
                 for k in (
@@ -347,18 +453,7 @@ class Workflows(Packages):
             "expected a library, connection or table",
         )
         if hive == "workflow_library":
-            _require(isinstance(data.get("content"), str), "expected JSON library content")
-            content = loads(data["content"])
-            _require(isinstance(content, dict), "expected library object")
-            if data.get("kind") == "tests":
-                _require(
-                    set(content) == {"version", "artifact_sha256", "suite_sha256"}
-                    and data.get("workflow") == name,
-                    "expected a package suite reference",
-                )
-                validate("two", content["version"])
-                validate("hash", content["artifact_sha256"])
-                validate("hash", content["suite_sha256"])
+            _library(name, data)
         if hive == "workflow_connection":
             for field in ("secret", "test_secret"):
                 if field in data:
@@ -382,7 +477,5 @@ class Workflows(Packages):
         Raises:
             WorkflowsError: Access denied, record absent or deletion outcome uncertain.
         """
-        self._hive(hive, name)
-        return _request(
-            self._org.client, "hive", "DELETE", f"hive/{hive}/{self.oid}/{name}", None, mutation=True
-        )
+        path = self._record_path(hive, name)
+        return _request(self._org.client, "hive", "DELETE", path, None, mutation=True)

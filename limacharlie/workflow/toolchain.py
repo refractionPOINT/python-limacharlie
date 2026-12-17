@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..file_utils import secure_makedirs
 from .contract import CATALOG, canonical, loads, sha256, validate
 
 # compiler/lower.py embedded by the pinned engine. The compiler's host Python
@@ -104,11 +105,21 @@ def catalog_blob() -> dict:
 def _private_home():
     if not _HOME.is_absolute():
         raise ValueError("absolute toolchain directory required")
-    _HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for path in (_HOME.parent, _HOME):
+
+    def check(path):
         info = path.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o022 or info.st_uid != os.getuid():
             raise ValueError("unsafe workflow-tool installation directory")
+
+    # Check both existing components before the helper can chmod through a link.
+    for path in (_HOME.parent, _HOME):
+        try:
+            check(path)
+        except FileNotFoundError:
+            pass
+    secure_makedirs(str(_HOME))
+    for path in (_HOME.parent, _HOME):
+        check(path)
 
 
 def _exchange(executable, python, raw, timeout):
@@ -146,11 +157,10 @@ def _exchange(executable, python, raw, timeout):
             except subprocess.TimeoutExpired:
                 raise ValueError("workflow-tool timed out") from None
             finally:
-                if proc.returncode is None:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 
 class Toolchain:
@@ -165,9 +175,18 @@ class Toolchain:
         receipt = loads(raw)
         binary = _verify(receipt, executable)
         _private_home()
+        # Verify a staged tool before publishing the active receipt. A rejected
+        # catalog must leave a previous working installation untouched.
+        with tempfile.TemporaryDirectory(dir=_HOME) as stage:
+            candidate = Toolchain.__new__(Toolchain)
+            candidate._raw = raw
+            candidate._binary = Path(stage) / receipt["sha256"]
+            candidate.pins = receipt["pins"]
+            write_file(candidate._binary, binary, 0o700)
+            result = candidate.verify()
         write_file(_HOME / receipt["sha256"], binary, 0o700)
         write_file(_HOME / "installed.json", raw)
-        return Toolchain().verify()
+        return result
 
     def __init__(self):
         try:

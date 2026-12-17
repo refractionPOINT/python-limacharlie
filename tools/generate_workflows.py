@@ -80,7 +80,7 @@ def methods():
         HEADER,
         "from __future__ import annotations\nfrom typing import Any, Literal\n"
         "from ..workflow import models as m\n\n\nclass WorkflowRoutes:",
-        '    """Call the public Workflows v2 operations once per request"""',
+        '    """Call the public Workflows v2 operations"""',
         "\n    def _invoke(self, operation: str, request: dict[str, Any]) -> Any:\n        raise NotImplementedError",
     ]
     for op, r in ROUTES.items():
@@ -109,6 +109,15 @@ def methods():
                     "",
                     "        Revision 0 indicates no configured limit. A zero limit at a nonzero",
                     "        revision prevents starts. Both organization and workflow caps apply.",
+                ]
+            )
+        if op == "get_current_release":
+            out.extend(
+                [
+                    "",
+                    "        Return the live policy and etag, even when paused or blocked. No prepared",
+                    "        match returns not_found. A concurrent change can return conflict.",
+                    "        Use the returned release and binding digests as opaque identifiers.",
                 ]
             )
         if op in {"get_release", "prepare_release"}:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import glob as glob_module
 from typing import Any, TYPE_CHECKING
@@ -284,8 +283,10 @@ class Configs:
 
         from .extensions import Extensions
         ext = Extensions(self._org)
-        data = ext.request("ext-infrastructure", "fetch", {"options": options}, is_impersonated=True)
-        if any(sync_hives.get(k) is True for k in self.EXPLICIT_HIVES):
+        selected = any(sync_hives.get(k) is True for k in self.EXPLICIT_HIVES)
+        data = ext.request("ext-infrastructure", "fetch", {"options": options}, is_impersonated=True,
+                           **({"single_attempt": True} if selected else {}))
+        if selected:
             data = self._workflow_response(data, push=False)
         else:
             data = data.get("data", {})
@@ -342,7 +343,7 @@ class Configs:
         if selected:
             if is_force or ignore_inaccessible:
                 raise ValidationError("Workflows sync refuses pruning or skipped resources")
-            from .workflows import _candidate
+            from .workflows import _candidate, _library
             from ._workflow_wire import _policy
             from ..workflow.contract import validate
             try:
@@ -356,6 +357,8 @@ class Configs:
                             raise ValueError("expected a workflow record envelope")
                         if key == "workflow":
                             _candidate(item["data"], self._org.oid)
+                        elif key == "workflow_library":
+                            _library(name, item["data"])
                         elif key == "workflow_policy":
                             validate("Policy", item["data"])
                             _policy(item["data"])

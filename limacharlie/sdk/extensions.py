@@ -6,6 +6,7 @@ import base64
 import gzip
 import json
 from typing import Any, TYPE_CHECKING
+from urllib.parse import urlencode
 
 if TYPE_CHECKING:
     from .organization import Organization
@@ -104,7 +105,7 @@ class Extensions:
             action: Action to invoke.
             data: Request data dict.
             is_impersonated: If True, impersonate the caller.
-            single_attempt: Send at most once, including after timeouts and quota refusals.
+            single_attempt: Use direct transport. Only a rejected JWT permits one resend.
             unwrap: If True, return just the ``data`` field of the
                 extension's ``common.Response`` envelope (``{data, error,
                 retry}``) instead of the whole envelope. Application-level
@@ -124,15 +125,27 @@ class Extensions:
             "action": action,
             "gzdata": base64.b64encode(gzip.compress(json.dumps(data).encode())),
         }
-        if is_impersonated:
-            client = self._org.client
-            if client._jwt is None:
-                client.refresh_jwt()
-            params["impersonator_jwt"] = client._jwt
-        resp = self._org.client.request(
-            "POST", f"extension/request/{extension_name}", params=params,
-            **({"max_retries": 1, "retry_gateway_timeout": False, "retry_quota_errors": False} if single_attempt else {}),
-        )
+        client = self._org.client
+        path = f"extension/request/{extension_name}"
+        if single_attempt:
+            from ._workflow_http import _request
+
+            def form(jwt):
+                fields = dict(params, impersonator_jwt=jwt) if is_impersonated else params
+                return urlencode(fields).encode()
+
+            resp = _request(
+                client, "extension", "POST", path, form,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                mutation=(extension_name, action) != ("ext-infrastructure", "fetch"),
+                limit=64 << 20, timeout=client._timeout or 40,
+            )
+        else:
+            if is_impersonated:
+                if client._jwt is None:
+                    client.refresh_jwt()
+                params["impersonator_jwt"] = client._jwt
+            resp = client.request("POST", path, params=params)
         if unwrap and isinstance(resp, dict) and "data" in resp:
             return resp["data"]
         return resp

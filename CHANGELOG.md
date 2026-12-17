@@ -9,8 +9,9 @@
   have been removed. Use the [Workflows guide](doc/cli/workflows.md) for
   the pinned offline tool, locked packages and version 2 test suites.
 - Publish a package, save a candidate, review a prepared release and pin
-  its policy explicitly. Every mutation is sent once. Workflow hives remain
-  opt-in for sync, including when using `--all` or `--all-available`.
+  its policy explicitly. Only a JWT rejection allows one resend after refresh.
+  Workflow hives remain opt-in for sync, including when using `--all` or
+  `--all-available`. Workflows requests require direct network access.
 
 ### New permissions for Workflows v2
 
@@ -19,6 +20,8 @@
 - Evidence access is split across `workflow.evidence.get`,
   `workflow.evidence.replay`, `workflow.evidence.export` and
   `workflow.evidence.del`. Emergency revocation uses `workflow.revoke`.
+- `workflow release current --workflow NAME` and SDK `get_current_release`
+  read the matching release, live policy and etag with `workflow_policy.get`.
 - Existing authoring, policy, execution, approval, cancellation and run-read
   permissions remain separate. Secret references require the applicable
   `secret.get` grants. The SDK never grants permissions automatically.

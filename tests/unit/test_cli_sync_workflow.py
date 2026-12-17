@@ -3,12 +3,17 @@
 import copy
 import hashlib
 from types import SimpleNamespace
+from urllib.parse import parse_qs
+from unittest.mock import Mock
 
 import pytest
 import yaml
 from click.testing import CliRunner
 
 from limacharlie.cli import cli
+from limacharlie.client import Client
+from limacharlie.sdk.organization import Organization
+from limacharlie.workflow.contract import canonical
 from limacharlie.commands.sync import _HIVE_FLAG_MAP, _resolve_sync_flags
 from limacharlie.sdk.configs import Configs, _dump_push_config
 from tests.unit.test_cli_sync_acl import sync_transport, decode_request  # noqa: F401
@@ -114,25 +119,41 @@ class TestSelection:
         assert "--hive-workflow" in out and "--hive-workflow-policy" in out
 
 
+@pytest.fixture
+def direct_sync(monkeypatch):
+    org = Organization(Client(oid="test-oid", jwt="sync-test-jwt"))
+    monkeypatch.setattr("limacharlie.commands.sync._get_org", lambda _ctx: org)
+    send = Mock()
+    monkeypatch.setattr("limacharlie.sdk._workflow_http._http", send)
+    return org, send
+
+
+def _decode_form(url, verb, body, headers, *args):
+    assert headers["Authorization"] == "Bearer sync-test-jwt"
+    assert url.endswith("/extension/request/ext-infrastructure")
+    params = {k: v[0] for k, v in parse_qs(body.decode()).items()}
+    return decode_request(verb, "extension/request/ext-infrastructure", params=params)
+
+
 @pytest.mark.parametrize("source", SOURCES)
-def test_pull_push_keeps_the_source_bytes(tmp_path, sync_transport, source):  # noqa: F811
+def test_pull_push_keeps_the_source_bytes(tmp_path, direct_sync, source):
     expected = {"version": 3, "hives": _hives(source)}
     seen = []
 
-    def transport(*args, **kwargs):
-        action, payload = decode_request(*args, params=kwargs["params"])
+    def transport(*args):
+        action, payload = _decode_form(*args)
         assert payload["options"]["sync_hives"] == {"workflow": True, "workflow_policy": True}
         seen.append(action)
         if action == "fetch":
-            return {"data": {"org": copy.deepcopy(expected)}}
+            return 200, canonical({"data": {"org": copy.deepcopy(expected)}})
         pushed = yaml.safe_load(payload["config"])
         assert pushed == expected
         assert pushed["hives"]["workflow"]["inventory"]["data"]["profiles"]["default"]["config"][
             "note"
         ].encode("utf-8") == source.encode("utf-8")
-        return {"data": {"ops": []}}
+        return 200, canonical({"data": {"ops": []}})
 
-    sync_transport.side_effect = transport
+    direct_sync[1].side_effect = transport
     destination = tmp_path / "workflows.yaml"
     for action in ("pull", "push"):
         result = CliRunner().invoke(
@@ -163,41 +184,32 @@ def test_push_document_is_double_quoted(source):
 @pytest.mark.parametrize("curl", [False, True])
 def test_sync_debug_redacts_both_directions(hive, curl):
     from unittest.mock import patch
-    from limacharlie.client import Client
-    from limacharlie.sdk.organization import Organization
 
     lines = []
     client = Client(
         oid="org", jwt="private-token", print_debug_fn=lines.append, debug_full_response=True, debug_curl=curl
     )
+    before = lines.copy()
     configs = Configs(Organization(client))
-    with patch("limacharlie.client.urlopen") as send:
-        send.return_value.getheaders.return_value = []
-        send.return_value.read.return_value = b'{"data":{"org":{"source":"private-result"}}}'
+    with patch("limacharlie.sdk._workflow_http._http") as send:
+        send.return_value = 200, b'{"data":{"org":{"source":"private-result"}}}'
         assert configs.fetch(sync_hives={hive: True})["source"] == "private-result"
         configs.push({"version": 3, "hives": _hives("private-input")}, sync_hives={hive: True})
         assert send.call_count == 2
     log = "\n".join(lines)
-    assert "[redacted]" in log
+    assert lines == before  # Direct Workflows transport bypasses all debug and curl tracing.
     assert "private-" not in log
     assert "gzdata=" not in log
 
 
-def test_source_only_push_strips_even_stale_policy_and_is_sent_once(sync_transport):  # noqa: F811
+def test_source_only_push_strips_even_stale_policy_and_is_sent_once(direct_sync):
     config = {"version": 3, "hives": _hives("sample")}
     config["hives"]["workflow_policy"]["inventory"]["data"] = {"sha256": "obsolete", "allow_manual": True}
-    service = Configs(
-        SimpleNamespace(oid="test-oid", client=SimpleNamespace(_jwt="sync-test-jwt", request=sync_transport))
-    )
-    sync_transport.return_value = {"data": {"ops": []}}
-    service.push(config, sync_hives={"workflow": True})
-    args, kwargs = sync_transport.call_args
-    assert (
-        kwargs["max_retries"] == 1
-        and not kwargs["retry_quota_errors"]
-        and not kwargs["retry_gateway_timeout"]
-    )
-    _, payload = decode_request(*args, params=kwargs["params"])
+    org, send = direct_sync
+    send.return_value = 200, canonical({"data": {"ops": []}})
+    Configs(org).push(config, sync_hives={"workflow": True})
+    assert send.call_count == 1
+    _, payload = _decode_form(*send.call_args.args)
     assert set(yaml.safe_load(payload["config"])["hives"]) == {"workflow"}
     assert "workflow_policy" in config["hives"]
 
@@ -226,17 +238,16 @@ def test_duplicate_workflow_yaml_refused(tmp_path, sync_transport):  # noqa: F81
 
 @pytest.mark.parametrize("response", [{}, {"error": "private", "data": {}}, {"data": {}, "retry": True}])
 @pytest.mark.parametrize("action", ["fetch", "push"])
-def test_application_error_never_looks_like_empty_sync(sync_transport, response, action):  # noqa: F811
+def test_application_error_never_looks_like_empty_sync(direct_sync, response, action):
     from limacharlie.errors import ValidationError
 
-    service = Configs(
-        SimpleNamespace(oid="test-oid", client=SimpleNamespace(_jwt="sync-test-jwt", request=sync_transport))
-    )
-    sync_transport.return_value = response
+    org, send = direct_sync
+    service = Configs(org)
+    send.return_value = 200, canonical(response)
     with pytest.raises(ValidationError) as error:
         if action == "fetch":
             service.fetch(sync_hives={"workflow": True})
         else:
             service.push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True})
     assert "private" not in str(error.value)
-    assert sync_transport.call_count == 1
+    assert send.call_count == 1

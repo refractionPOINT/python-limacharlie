@@ -109,7 +109,7 @@ def secure_makedirs(path: str) -> None:
         current = parent
     # Create from shallowest to deepest.
     for d in reversed(components):
-        os.mkdir(d)
+        os.mkdir(d, mode=0o700)
         secure_dir_permissions(d)
     # Ensure the leaf directory (and its immediate parent if we created it)
     # has correct permissions even if it already existed.

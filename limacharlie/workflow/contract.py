@@ -1,4 +1,4 @@
-"""Strict Workflows wire documents from legion_workflows 1a51866b0b9f01838ac363388636695edf92da61."""
+"""Strict Workflows wire documents from legion_workflows da87f9f11e75f0926c2d1f2ccd95dd7623aea720."""
 
 from __future__ import annotations
 
@@ -57,10 +57,21 @@ def _check(value, depth=0):
         raise ValueError("invalid JSON value")
 
 
+def _float(token: str) -> float:
+    value = float(token)
+    if value == 0 and re.search("[1-9]", token.lower().partition("e")[0]):
+        raise ValueError("nonzero number underflowed")
+    return value
+
+
 def loads(raw: bytes | str) -> Any:
     """Read one UTF-8 document without duplicate keys, unsafe numbers or surrogate replacement"""
     try:
-        value = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw, object_pairs_hook=_pairs)
+        value = json.loads(
+            raw.decode("utf-8") if isinstance(raw, bytes) else raw,
+            object_pairs_hook=_pairs,
+            parse_float=_float,
+        )
         _check(value)
         return value
     except (ValueError, RecursionError):

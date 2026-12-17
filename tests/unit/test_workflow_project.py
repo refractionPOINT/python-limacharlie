@@ -2,6 +2,7 @@
 
 import json
 import os
+import select
 import sys
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -309,3 +310,74 @@ def test_invalid_bundle_writes_private_junit_error(tmp_path):
     assert result.exit_code == 4
     assert ET.parse(dest).getroot().get("errors") == "1"
     assert "not JSON" not in result.output
+
+
+def test_install_private_from_first_mkdir(install, tmp_path, monkeypatch):
+    home = tmp_path / ".limacharlie.d" / "workflow-tool"
+    monkeypatch.setattr(toolchain, "_HOME", home)
+    previous = os.umask(0o002)
+    try:
+        receipt = Toolchain.install(*install)
+    finally:
+        os.umask(previous)
+    assert Toolchain().verify() == receipt
+    for path in (home.parent, home):
+        assert path.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("parent", [True, False])
+@pytest.mark.parametrize("symlink", [True, False])
+def test_install_refuses_unsafe_existing_path(install, tmp_path, monkeypatch, parent, symlink):
+    home = tmp_path / "config" / "tool"
+    monkeypatch.setattr(toolchain, "_HOME", home)
+    path = home.parent if parent else home
+    if not parent:
+        home.parent.mkdir(mode=0o700)
+    target = tmp_path / "elsewhere" if symlink else path
+    target.mkdir()
+    target.chmod(0o755 if symlink else 0o775)
+    before = target.stat().st_mode
+    if symlink:
+        path.symlink_to(target, target_is_directory=True)
+    with pytest.raises(ValueError, match="unsafe workflow-tool"):
+        Toolchain.install(*install)
+    assert target.stat().st_mode == before
+    assert not list(target.iterdir())
+
+
+def test_rejected_catalog_keeps_active_install(install):
+    previous = Toolchain.install(*install)
+    exe, manifest, _ = install
+    # A protocol-valid success with no catalog fails the final catalog check.
+    exe.write_text('#!/bin/sh\necho \'{"version":1,"ok":true,"diagnostics":[]}\'\n')
+    digest = sha256(exe.read_bytes())
+    manifest.write_bytes(canonical(dict(loads(manifest.read_bytes()), sha256=digest)))
+    with pytest.raises(ValueError, match="wrong workflow-tool catalog"):
+        Toolchain.install(exe, manifest, sha256(manifest.read_bytes()))
+    assert Toolchain().verify() == previous
+    assert {p.name for p in toolchain._HOME.iterdir()} == {"installed.json", previous["sha256"]}
+
+
+def test_exchange_cleans_group_after_success(tmp_path, monkeypatch):
+    monkeypatch.setattr(toolchain, "_HOME", tmp_path)
+    # The grandchild releases stdout but holds this separate pipe open.
+    # EOF proves the group was cleaned up even after the direct peer exited.
+    fifo = tmp_path / "held"
+    os.mkfifo(fifo)
+    peer = tmp_path / "peer"
+    peer.write_text(f"""#!{Path(sys.executable).resolve()} -I
+import os, signal
+if os.fork():
+    os._exit(0)
+writer = os.open({str(fifo)!r}, os.O_WRONLY)
+print(os.getpid(), flush=True)
+os.close(1)
+signal.pause()
+""")
+    peer.chmod(0o700)
+    with os.fdopen(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK), "rb") as reader:
+        status, raw = toolchain._exchange(peer, sys.executable, b"", 5)
+        if not select.select([reader], [], [], 2)[0]:
+            os.kill(int(raw), toolchain.signal.SIGKILL)
+            pytest.fail("grandchild survived the completed exchange")
+        assert status == 0 and int(raw) > 0 and reader.read() == b""

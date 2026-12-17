@@ -6,7 +6,7 @@ from ..workflow import models as m
 
 
 class WorkflowRoutes:
-    """Call the public Workflows v2 operations once per request"""
+    """Call the public Workflows v2 operations"""
 
     def _invoke(self, operation: str, request: dict[str, Any]) -> Any:
         raise NotImplementedError
@@ -611,6 +611,30 @@ class WorkflowRoutes:
         """
         return self._invoke("get_build", {
             "build_id": build_id,
+        })
+
+    def get_current_release(self,
+        *,
+        workflow: str,
+    ) -> m.Release:
+        """Get current release with workflow_policy.get.
+
+        Return the live policy and etag, even when paused or blocked. No prepared
+        match returns not_found. A concurrent change can return conflict.
+        Use the returned release and binding digests as opaque identifiers.
+
+        Args:
+            workflow: Workflow.
+
+        Returns:
+            Release: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_current_release", {
+            "workflow": workflow,
         })
 
     def get_evidence(self,

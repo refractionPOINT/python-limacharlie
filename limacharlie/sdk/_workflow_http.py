@@ -11,7 +11,7 @@ import time
 from urllib.parse import urlsplit
 
 from .. import client as api
-from ..errors import ApiError
+from ..errors import ApiError, AuthenticationError
 from ..workflow.contract import loads, validate
 
 
@@ -103,7 +103,11 @@ def _http(url, verb, body, headers, limit, timeout, context=None):
     conn.set_debuglevel(0)
     deadline = time.monotonic() + timeout
     try:
-        conn.connect()
+        try:
+            conn.connect()
+        except (OSError, http.client.HTTPException):
+            # The request has not reached the socket, even for a mutation.
+            raise WorkflowsError("unavailable") from None
         sock = conn.sock
 
         def interrupt():
@@ -114,7 +118,7 @@ def _http(url, verb, body, headers, limit, timeout, context=None):
 
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise TimeoutError
+            raise WorkflowsError("unavailable")
         timer = threading.Timer(remaining, interrupt)
         timer.daemon = True
         timer.start()
@@ -140,6 +144,18 @@ def _http(url, verb, body, headers, limit, timeout, context=None):
         conn.close()
 
 
+def _refresh(client):
+    try:
+        if client._on_refresh_auth is not None:
+            client._on_refresh_auth(client)
+        else:
+            client.refresh_jwt()
+    except AuthenticationError:
+        raise WorkflowsError("unauthorized", 401) from None
+    if not client._jwt:
+        raise WorkflowsError("unauthorized", 401)
+
+
 def _request(
     client, op, verb, path, body, *, mutation, expected=200, limit=2 << 20, headers=None, timeout=40
 ):
@@ -147,20 +163,35 @@ def _request(
         headers = {"Content-Type": "application/json"}
     if client is not None:
         if client._jwt is None:
-            if client._on_refresh_auth is not None:
-                client._on_refresh_auth(client)
-            else:
-                client.refresh_jwt()
-        if not client._jwt:
-            raise WorkflowsError("unauthorized", 401)
-        headers["Authorization"] = "Bearer " + client._jwt
-        headers["User-Agent"] = client._user_agent
+            _refresh(client)
         timeout = min(timeout, client._timeout or timeout)
     url = f"{api.ROOT_URL}/{api.API_VERSION}/{path}"
-    try:
-        status, raw = _http(url, verb, body, headers, limit, timeout, getattr(client, "_ssl_context", None))
-    except (OSError, ValueError, http.client.HTTPException):
-        raise WorkflowsError("outcome_unknown" if mutation else "unavailable") from None
+    deadline = time.monotonic() + timeout
+    for attempt in range(2):
+        attempt_headers = headers.copy()
+        payload = body
+        if client is not None:
+            jwt = client._jwt
+            if not jwt:
+                raise WorkflowsError("unauthorized", 401)
+            attempt_headers["Authorization"] = "Bearer " + jwt
+            attempt_headers["User-Agent"] = client._user_agent
+            # Impersonated extension calls must carry this same JWT in the form.
+            if callable(body):
+                payload = body(jwt)
+        try:
+            status, raw = _http(
+                url, verb, payload, attempt_headers, limit, timeout, getattr(client, "_ssl_context", None)
+            )
+        except (OSError, ValueError, http.client.HTTPException):
+            raise WorkflowsError("outcome_unknown" if mutation else "unavailable") from None
+        # Only a proven authentication rejection permits another attempt.
+        if status != 401 or client is None or attempt:
+            break
+        _refresh(client)
+        timeout = deadline - time.monotonic()
+        if timeout <= 0:
+            raise WorkflowsError("unavailable")
     try:
         data = loads(raw)
     except ValueError:
@@ -207,12 +238,15 @@ def _object_path(url):
 
 def _put(url, data, expires):
     _object_path(url)
-    timeout = min(60, expires / 1000 - time.time())
+    # Allow a minute for setup plus transfer at 256 KiB/s, within the lease.
+    timeout = min(60 + len(data) / (256 << 10), expires / 1000 - time.time())
     if timeout <= 0:
         raise WorkflowsError("upload_expired")
     try:
         status, _ = _http(url, "PUT", data, {"Content-Length": str(len(data))}, 65536, timeout)
     except (ValueError, OSError, http.client.HTTPException):
         raise WorkflowsError("upload_outcome_unknown") from None
-    if status not in (200, 201, 204) or time.time() * 1000 >= expires:
+    # Only validated, create-only upload slots reach this function. On resume
+    # a 412 means the slot exists. The build service must still seal and verify it.
+    if status not in (200, 201, 204, 412) or time.time() * 1000 >= expires:
         raise WorkflowsError("upload_refused", status)

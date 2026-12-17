@@ -15,10 +15,10 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 
 def test_contract_provenance():
-    # legion_workflows 1a51866b0b9f01838ac363388636695edf92da61
+    # legion_workflows da87f9f11e75f0926c2d1f2ccd95dd7623aea720
     for name, digest in {
-        "schema": "e13e25af56a7c9d9fcc32540ae1ccde7dfa401284406650c3edb1c60d670fe61",
-        "routes": "296a4920922890edf0fcb73d05549fe3b744526c121b75af4dba885da5f0aca6",
+        "schema": "f4470f573bec65bb017b93002dcbcd29db29b6d45c482b55718d4a5f92a2a5f8",
+        "routes": "021a6e4bdc81cfa5bc2d03acd5c9be89d3e954006b072ba1a64b0d795532dece",
         "vectors": "0e4d22cc1cd98e45c3d7cae55974f45f9a2956b462b11907dcd35bdd9bf857ba",
         "catalog": "68054d59ef6a5f664c6d6c90d8ed9ebd3d80a3ed17a026f12a3d099dc7598be5",
     }.items():
@@ -73,3 +73,18 @@ def test_vectors():
 def test_strict_fields(name, value):
     with pytest.raises(ValueError):
         c.validate(name, value)
+
+
+def test_numeric_underflow():
+    # contract.TestNumericUnderflow at cba874d91.
+    for number in ["1e-999", "-1E-999", "0.0001e-320", "-1e-324"]:
+        with pytest.raises(ValueError):
+            c.loads('{"n":' + number + "}")
+    for number, expected in {
+        "0e-999": 0,
+        "-0.000E-999": 0,
+        "1e-7": 1e-7,
+        "-1.2e-7": -1.2e-7,
+        "5e-324": 5e-324,
+    }.items():
+        assert c.loads(number) == expected

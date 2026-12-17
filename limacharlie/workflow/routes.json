@@ -252,6 +252,17 @@
     "response": "Build",
     "success_status": 200
   },
+  "get_current_release": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/releases/current/{workflow}",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "GetCurrentReleaseRequest",
+    "response": "Release",
+    "success_status": 200
+  },
   "get_evidence": {
     "method": "GET",
     "mutation": false,

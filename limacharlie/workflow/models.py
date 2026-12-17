@@ -434,6 +434,10 @@ GetBuildRequest = TypedDict("GetBuildRequest", {
     'build_id': 'str',
 })
 
+GetCurrentReleaseRequest = TypedDict("GetCurrentReleaseRequest", {
+    'workflow': 'str',
+})
+
 GetEvidenceRequest = TypedDict("GetEvidenceRequest", {
     'evidence_id': 'str',
 })

@@ -210,44 +210,22 @@ def _response_limit(model):
     return 2 << 20
 
 
-def _release(oid, out):
+def _release(out):
     policy = out["policy"]
     _policy(policy)
     _require(
         policy["approved_artifact_sha256"] == out["artifact_sha256"]
         and policy["bindings_sha256"] == out["bindings_sha256"]
     )
-    grant = {
-        k: v
-        for k, v in policy.items()
-        if k
-        not in {
-            "approved_artifact_sha256",
-            "bindings_sha256",
-            "paused",
-            "owner",
-            "max_active",
-            "max_starts_per_hour",
-            "monitor",
-            "require_tests",
-            "require_review",
-        }
-    }
-    gates = ["lc.gates.v1", policy.get("require_review", False), policy.get("require_tests", False)]
-    _require(
-        out["grant_ceiling_sha256"] == sha256(canonical(grant))
-        and out["gate_policy_sha256"] == sha256(canonical(gates))
-    )
-    identity = [
-        "lc.release.v1",
-        oid,
-        out["workflow"],
-        out["artifact_sha256"],
-        out["bindings_sha256"],
-        out["grant_ceiling_sha256"],
-        out["gate_policy_sha256"],
-    ]
-    _require(sha256(canonical(identity)) == out["release_sha256"])
+    _text(out["policy_etag"])
+    validate("id", out["workflow"])
+
+
+def _reviewed_policy(policy):
+    # Operational settings can change on a fresh preparation of the same
+    # release. Compare the reviewed fields directly, preserving false and zero.
+    operational = {"paused", "owner", "max_active", "max_starts_per_hour", "monitor"}
+    return canonical({key: value for key, value in policy.items() if key not in operational})
 
 
 def _verify(op, oid, req, out):
@@ -283,7 +261,8 @@ def _verify(op, oid, req, out):
         if op == "search_records" and row is not out:
             _scalars(row["value"], True)
     if model == "Release":
-        _release(oid, out)
+        _release(out)
+        _require("workflow" not in req or out["workflow"] == req["workflow"])
         if "proposed_policy" in req:
             proposal = {
                 k: v

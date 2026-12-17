@@ -98,13 +98,23 @@ Put `--oid "$OID"` and `--output json` before `workflow` on hosted commands.
 Use a principal with the listed permissions. Save private output in a
 protected directory and avoid logging signed URLs, evidence or inputs.
 
+Workflows API calls, Workflows Hive reads and writes, sync with any Workflows
+hive selected, and signed uploads require direct network access. These
+requests ignore `HTTPS_PROXY` and `HTTP_PROXY` and never follow redirects.
+Allow direct access to the API and your configured upload origin.
+
 1. Configure the exact trusted HTTPS origin in `WORKFLOWS_UPLOAD_ORIGIN`
    and first path segment in `WORKFLOWS_UPLOAD_BUCKET`. For a local stack
    only, set `WORKFLOWS_LOCAL_UPLOAD_ORIGIN=scheme://host:port` instead.
    `package publish --file demo.json --idempotency-key "$KEY" --wait 60`
    uploads verified bytes without forwarding API credentials or following
-   redirects. Use `--wheels-dir` for locked wheels. A 202 response only
-   acknowledges submission. Resume with `builds get --build-id "$BUILD"`
+   redirects. Use `--wheels-dir` for locked wheels. To resume an interrupted
+   upload, use the identical package and key while the slots are valid. A
+   412 for a validated create-only slot means the object already exists.
+   The SDK continues to the remaining slots and submits the build. The
+   service must verify object ownership, generation, size and digest before
+   accepting any content. A 202 response only acknowledges submission.
+   Resume with `builds get --build-id "$BUILD"`
    and compare the completed artifact digest with `digest`. Run hosted
    `package test` separately when required.
 2. `save demo --artifact-sha256 "$HASH" --bindings-file profiles.json --etag 0`
@@ -126,7 +136,10 @@ protected directory and avoid logging signed URLs, evidence or inputs.
    `workflow_policy.get`, `workflow_policy.set` and applicable `secret.get`
    permissions. The SDK verifies readiness, proof, revision and pins and
    submits one conditional Hive data write. Metadata is preserved. Read
-   the new etag for `release reconcile`. Refresh and re-evaluate on conflict.
+   the new etag for `release reconcile` with the prepared release ID.
+   A staged release blocked only by `not_active` can be pinned once the
+   proof and review checks pass. Refresh and re-evaluate on conflict.
+   Verify the result with `release current --workflow demo`.
 6. Start explicitly with `run start --workflow demo --inputs-file event.json
    --idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
    `run jobs` and `run events`. An approval is bound to its approval ID,
@@ -134,9 +147,10 @@ protected directory and avoid logging signed URLs, evidence or inputs.
    Review outstanding obligations before recovery. Reconcile unknown
    effects with evidence before attempting more work.
 
-Each mutation is sent once. Keep the key and exact request together. On an
-uncertain outcome check current state before resubmitting the original
-request. A changed command needs a different key. A 409 can indicate a
+Only an explicit 401 on a JWT-authenticated request allows one refresh and
+resend. Keep the key and exact request together. A connection failure before
+sending returns `unavailable`. On an uncertain outcome check current state
+before resubmitting the original request. A changed command needs a different key. A 409 can indicate a
 revision conflict, incomplete result or unknown outcome. The SDK exposes
 `WorkflowsError` with the status and available reason and retry guidance.
 
@@ -148,6 +162,16 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   Hive deletes have no etag precondition. See [Hive permissions and
   opt-in sync](infrastructure.md). Shared table rows use `records search`
   and `records change` with an empty etag for creation only.
+- Selecting any Workflows hive for `sync push` requires unique string keys
+  and forbids YAML aliases and merges throughout the file and every include.
+  Use a separate alias-free Workflows file if other sections rely on aliases.
+- `release current --workflow demo` (SDK `get_current_release(workflow="demo")`)
+  needs `workflow_policy.get`. It reads the matching prepared release with
+  the live policy and etag, even when paused or blocked. The lookup succeeds
+  in either state. Check the state and blockers before starting a run.
+  No prepared match returns `not_found`. A concurrent selection change can
+  return `conflict`. Use the server-issued release and binding digests as
+  opaque IDs. `release get` by digest returns the original policy and etag.
 - For artifact distribution, use `package export` as the source principal
   with an explicit target. Use `package import` as the target principal
   with the same artifact hash, source OID and issued transfer ID. Check
@@ -158,7 +182,9 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   approved release and operator. Respect approved aliases and projections.
   Close the session with its current revision. Offline tests never open one.
 - `webhook sign NAME --secret-file KEY --delivery-id ID --file INPUT`
-  signs exact object bytes locally for the explicit OID. Protect the result
+  signs exact object bytes locally for the explicit OID. The key file must
+  contain the exact secret bytes. Do not append a newline. The CLI preserves
+  every byte, including any trailing LF or CRLF. Protect the result
   and pass it to `webhook send --file FILE`. A callback requires an authorized
   principal matching the committed issuer, correlation and deadline.
 - `run inspect` can return a 403 with a closed reason. For private exports
@@ -223,6 +249,7 @@ A page limit or repeated cursor raises an error.
 | `reads sample` | `draft_read` | `DraftReadRequest` | 200 `Sample` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
 | `records change` | `change_record` | `ChangeRecordRequest` | 200 `RecordChange` | `workflow_policy.get`, `workflow_policy.set` |
 | `records search` | `search_records` | `SearchRecordsRequest` | 200 `RecordPage` | `workflow_policy.get` |
+| `release current` | `get_current_release` | `GetCurrentReleaseRequest` | 200 `Release` | `workflow_policy.get` |
 | `release get` | `get_release` | `GetReleaseRequest` | 200 `Release` | `workflow_policy.get` |
 | `release prepare` | `prepare_release` | `PrepareReleaseRequest` | 200 `Release` | `workflow_policy.set`, `workflow_policy.get`, `workflow.get` |
 | `release reconcile` | `reconcile_release` | `ReconcileReleaseRequest` | 200 `Release` | `workflow_policy.set`, `workflow_policy.get` |
