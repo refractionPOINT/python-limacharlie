@@ -1,0 +1,233 @@
+"""Operation-specific routing checks beyond the generated shapes."""
+
+from __future__ import annotations
+
+import re
+import time
+import unicodedata
+import uuid
+from collections import Counter
+from urllib.parse import urlencode
+
+from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, sha256, validate
+from ._workflow_http import _object_path
+
+_ECHOES = frozenset("""
+    artifact_sha256 bindings_sha256 release_sha256 proof_sha256 sha256 offset approval_id job_id run_id
+    evidence_id export_id replay_id revocation_id build_id transfer_id source_oid target_oid session_id
+    workflow period policy_etag table key action connection delivery_id at
+""".split())
+
+
+def _require(condition, message="inconsistent workflow response"):
+    if not condition:
+        raise ValueError(message)
+
+
+def _oid(value):
+    _require(isinstance(value, str) and str(uuid.UUID(value)) == value and uuid.UUID(value).int, "invalid organization ID")
+    return value
+
+
+def _text(value, size=512):
+    _require(isinstance(value, str) and value and len(value.encode()) <= size
+             and all(unicodedata.category(c) not in ("Cc", "Cf") for c in value), "invalid workflow identifier")
+
+
+def _segment(value):
+    _require(value not in (".", "..") and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", value), "invalid path identifier")
+    return value
+
+
+def _policy(policy):
+    refs = [policy[k] for k in ("identity", "webhook_secret") if k in policy]
+    refs.extend(c["secret"] for c in policy.get("connections", {}).values())
+    for target in policy.get("targets", {}).values():
+        _oid(target["oid"])
+        refs.append(target["api_key"])
+    for ref in refs:
+        _text(ref, 526)
+        _require(re.fullmatch(r"hive://secret/[^/?#\s]+", ref), "expected a Hive Secret reference")
+    for key, value in policy.get("limits", {}).items():
+        maximum = {"run_seconds": 2592000, "max_logical_operations": 4096, "max_parallel_jobs": 16,
+                   "max_activity_attempts": 4}.get(key, 2**63 - 1 if isinstance(value, str) else 2**31 - 1)
+        _require(0 < int(value) <= maximum, "invalid policy limit")
+    if "capture" in policy:
+        capture = policy["capture"]
+        fields = capture["fields"]
+        _require(1 <= len(fields) <= 256 and len(set(fields)) == len(fields)
+                 and 60 <= capture["retention_seconds"] <= 2592000, "invalid capture policy")
+
+
+def _scalars(fields, table=False):
+    _require((1 <= len(fields) <= 32) if table else len(fields) <= 64)
+    for k, v in fields.items():
+        _text(k, 1024)
+        if table:
+            validate("id", k)
+        _require(type(v) in (str, int, float, bool) or (v is None and not table), "invalid scalar projection")
+
+
+def _inventory(files):
+    sizes, totals, counts = {}, Counter(), Counter()
+    for f in files:
+        key, size, kind = f["sha256"], f["size"], f["kind"]
+        _require(sizes.setdefault(key, size) == size, "conflicting upload lengths")
+        counts[kind] += 1
+        totals[kind] += size
+        _require(totals[kind] <= LIMITS.get(kind + "_bytes", LIMITS["source_bytes"]), "upload size limit exceeded")
+    _require(counts["source"] <= LIMITS["source_files"] and counts["wheel"] <= LIMITS["wheels"], "upload file limit exceeded")
+    return sizes
+
+
+def _prepare(op, oid, request):
+    route = ROUTES[op]
+    validate(route["request"], request)
+    for name in ("source_oid", "target_oid"):
+        if name in request:
+            _require(_oid(request[name]) != oid, "transfer requires a distinct organization")
+    for name in ("cursor", "idempotency_key", "delivery_id", "correlation", "build_id", "upload_id",
+                 "runtime_id", "policy_etag", "reason", "operation", "state"):
+        if name in request:
+            _text(request[name], 4096 if name == "cursor" else 512)
+    if "workflow" in request:
+        validate("id", request["workflow"])
+    if "period" in request:
+        _require(re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", request["period"]), "expected YYYY-MM")
+    if "consent" in request:
+        _require(request["consent"] is True, "live access requires explicit consent")
+    if "proposed_policy" in request:
+        _policy(request["proposed_policy"])
+    if "files" in request:
+        _inventory(request["files"])
+    for name in ("inputs", "value"):
+        if name in request:
+            _require(len(canonical(request[name])) <= LIMITS["input_bytes"], "workflow input too large")
+    if op in ("change_record", "search_records") and "key" in request:
+        _text(request["key"])
+    if op == "change_record":
+        if request["etag"]:
+            validate("hash", request["etag"])
+        if request["action"] == "delete":
+            _require(request["etag"] and "value" not in request, "delete needs a current etag and no value")
+        else:
+            _scalars(request.get("value", {}), table=True)
+    if op == "revoke":
+        if request["selector"] == "org":
+            _require(request["value"] == oid, "wrong organization")
+        else:
+            validate("id" if request["selector"] == "workflow" else "hash", request["value"])
+    body = request.copy()
+    path = route["path"]
+    for field in re.findall(r"{(\w+)}", path):
+        path = path.replace("{" + field + "}", _segment(body.pop(field)))
+    path = f"workflows/{oid}" + path
+    if route["method"] == "GET":
+        return path + ("?" + urlencode(body) if body else ""), None, None
+    if op == "start_webhook_run":
+        raw = body["body"].encode()
+        _require(len(raw) <= 65536 and isinstance(loads(raw), dict) and re.fullmatch("[A-Za-z0-9_-]{1,128}", body["id"])
+                 and re.fullmatch("0|[1-9][0-9]{0,11}", body["timestamp"]), "invalid webhook")
+        return path, raw, {"Content-Type": "application/json", "X-Workflow-Id": body["id"],
+                           "X-Workflow-Signature": body["signature"], "X-Workflow-Timestamp": body["timestamp"]}
+    _require(len(canonical(request)) <= 1 << 20, "workflow request too large")
+    return path, canonical(body), None
+
+
+def _response_limit(model):
+    if model == "Upload":
+        return 8 << 20
+    if model in ("PackageChunk", "ExportChunk"):
+        return 384 << 10
+    if model in ("Inspection", "ApprovalDetail", "Sample"):
+        return 128 << 10
+    if model in ("Receipt", "Delivery", "Budget", "Transfer", "Fence", "Probe", "Usage",
+                 "Export", "Capture", "ScheduleStatus", "ReadSession", "Operations"):
+        return 16 << 10
+    return 2 << 20
+
+
+def _release(oid, out):
+    policy = out["policy"]
+    _policy(policy)
+    _require(policy["approved_artifact_sha256"] == out["artifact_sha256"]
+             and policy["bindings_sha256"] == out["bindings_sha256"])
+    grant = {k: v for k, v in policy.items() if k not in {
+        "approved_artifact_sha256", "bindings_sha256", "paused", "owner", "max_active", "max_starts_per_hour",
+        "monitor", "require_tests", "require_review"}}
+    gates = ["lc.gates.v1", policy.get("require_review", False), policy.get("require_tests", False)]
+    _require(out["grant_ceiling_sha256"] == sha256(canonical(grant)) and out["gate_policy_sha256"] == sha256(canonical(gates)))
+    identity = ["lc.release.v1", oid, out["workflow"], out["artifact_sha256"], out["bindings_sha256"],
+                out["grant_ceiling_sha256"], out["gate_policy_sha256"]]
+    _require(sha256(canonical(identity)) == out["release_sha256"])
+
+
+def _verify(op, oid, req, out):
+    model = ROUTES[op]["response"]
+    validate(model, out)
+    rows = out.get("items", [])
+    if "items" in out:
+        _require(len(rows) <= req.get("limit", 100))
+    for row in [out, *rows]:
+        for field in _ECHOES & req.keys() & row.keys():
+            _require(row[field] == req[field])
+        for field in ("run_id", "evidence_id", "export_id", "revocation_id", "replay_id", "job_id", "effect_id"):
+            if field in row:
+                validate("hash", row[field])
+        for field in ("state", "reason", "disposition"):
+            if field in row:
+                _require(re.fullmatch("[a-zA-Z][a-zA-Z0-9_.:-]{0,127}", row[field]))
+        if "workflow" in row:
+            validate("id", row["workflow"])
+        if "cursor" in row:
+            _text(row["cursor"], 4096)
+            _require(row["cursor"] != req.get("cursor"))
+        if op == "list_runs" and "state" in req and row is not out:
+            _require(row["state"] == req["state"])
+        if op == "search_records" and row is not out:
+            _scalars(row["value"], True)
+    if model == "Release":
+        _release(oid, out)
+        if "proposed_policy" in req:
+            proposal = {k: v for k, v in out["policy"].items() if k not in ("version", "approved_artifact_sha256", "bindings_sha256")}
+            _require(canonical(req["proposed_policy"]) == canonical(proposal))
+    elif model == "Artifact":
+        _require(out["artifact_sha256"] == sha256(canonical(out["manifest"])))
+    elif model == "Budget":
+        _require(req.get("workflow") == out.get("workflow"))
+        if op == "set_run_budget":
+            _require(req["limit"] == out["limit"] and int(out["revision"]) == int(req["expected_revision"]) + 1)
+        elif out["revision"] == "0":
+            _require(out["limit"] == "0")
+    elif model == "Build":
+        _segment(out["build_id"])
+    elif model == "Upload":
+        _segment(out["upload_id"])
+        sizes = _inventory(req["files"])
+        _require([(s["sha256"], s["size"]) for s in out["slots"]] == list(sizes.items()))
+        _require(len({s["slot"] for s in out["slots"]}) == len(sizes))
+        _require(len({_object_path(s["url"]) for s in out["slots"]}) == len(sizes))
+        for slot in out["slots"]:
+            _text(slot["slot"])
+    elif model in ("PackageChunk", "ExportChunk"):
+        b = binary(out["data"])
+        end = out["offset"] + len(b)
+        _require(len(b) <= LIMITS["chunk_bytes"] and end <= out["size"] and (b or out["eof"])
+                 and out["eof"] == (end == out["size"]))
+        if out["offset"] == 0 and out["eof"]:
+            _require(sha256(b) == out["sha256"])
+    elif model == "Transfer":
+        source, target = _oid(out["source_oid"]), _oid(out["target_oid"])
+        _require(source != target and oid in {source, target})
+        _require(op != "export_package" or source == oid)
+        _require(op != "import_package" or target == oid)
+    elif model == "Fence":
+        _require(out["denied"] == (op == "revoke"))
+    elif model == "ReadSession" and op != "get_read_session":
+        _require(out["state"] == ("open" if op == "create_read_session" else "closed"))
+    elif model in {"Inspection", "ApprovalDetail", "Sample"}:
+        _scalars(out["fields"])
+    if op not in {"close_read_session", "delete_evidence"}:
+        for row in [out, *rows]:
+            if "expires_at_ms" in row:
+                _require(row["expires_at_ms"] > time.time() * 1000, "expired workflow response")

@@ -172,7 +172,7 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "user": ("user", "group"),
     "usp": ("usp", "group"),
     "vulnerability": ("vulnerability", "group"),
-    "workflow": ("workflow", "group"),  # Includes the workflow organizations subgroup.
+    "workflow": ("workflow", "group"),  # Offline project tools and the Workflows v2 API.
 }
 
 # Top-level commands that were removed together with the legacy services

@@ -6,6 +6,9 @@ from typing import Any, Awaitable, Callable, Literal, Protocol, TYPE_CHECKING, T
 
 from .models import CaseInput, Retry
 
+__all__ = ["workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain"]
+
+
 if TYPE_CHECKING:
     from .project import WorkflowProject
     from .toolchain import Toolchain
@@ -40,19 +43,18 @@ class Approval(Protocol):
     """Represent a decision bound to a specific intent"""
 
 
-class Handle(Protocol[T]):
+Result = TypeVar("Result", covariant=True)
+
+
+class Handle(Protocol[Result]):
     """Represent a child whose result must be joined"""
 
 
-class Flow(Protocol):
+class FlowControl(Protocol):
     """Describe the static syntax accepted by the pinned orchestration compiler"""
 
     def branch(self, step: str, condition: bool, /) -> bool: ...
     def value(self, step: str, /, value: T) -> T: ...
-    async def read(self, step: str, alias: str, /, *, args: dict[str, Any] | None = None,
-                   timeout_s: int = 10, retry: Retry | None = None, **fields: Any) -> Any: ...
-    async def activity(self, step: str, alias: str, inputs: Any = ..., /, *,
-                       timeout_s: int = ..., retry: Retry | None = None, **fields: Any) -> Any: ...
     def intent(self, step: str, /, operation: Literal["cases.create@1"], *, connection: str,
                target: Any, args: CaseInput, operation_key: str, precondition: Any = ...,
                restore: Any = ..., callback: Any = ...) -> Intent: ...
@@ -74,6 +76,15 @@ class Flow(Protocol):
     async def subflow(self, step: str, /, child: str, *, inputs: Any, timeout_s: int) -> Any: ...
     def on_cancel(self, step: str, /, intent: Intent) -> None: ...
     async def restore(self, step: str, /, intent: Intent, *, timeout_s: int) -> Any: ...
+
+
+class Flow(FlowControl, Protocol):
+    """Type a project before generating project-specific alias hints"""
+
+    async def read(self, step: str, alias: str, /, *, args: dict[str, Any] | None = None,
+                   timeout_s: int = 10, retry: Retry | None = None, **fields: Any) -> Any: ...
+    async def activity(self, step: str, alias: str, inputs: Any = ..., /, *,
+                       timeout_s: int = ..., retry: Retry | None = None, **fields: Any) -> Any: ...
 
 
 def __getattr__(name: str) -> Any:

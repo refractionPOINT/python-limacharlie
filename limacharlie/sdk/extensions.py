@@ -96,7 +96,7 @@ class Extensions:
         return self._org.client.request("DELETE", f"extension/definition/{name}")
 
     def request(self, extension_name: str, action: str, data: dict[str, Any] | None = None,
-                is_impersonated: bool = False, unwrap: bool = False) -> dict[str, Any]:
+                is_impersonated: bool = False, unwrap: bool = False, *, single_attempt: bool = False) -> dict[str, Any]:
         """Call an extension.
 
         Args:
@@ -104,6 +104,7 @@ class Extensions:
             action: Action to invoke.
             data: Request data dict.
             is_impersonated: If True, impersonate the caller.
+            single_attempt: Send at most once, including after timeouts and quota refusals.
             unwrap: If True, return just the ``data`` field of the
                 extension's ``common.Response`` envelope (``{data, error,
                 retry}``) instead of the whole envelope. Application-level
@@ -129,7 +130,8 @@ class Extensions:
                 client.refresh_jwt()
             params["impersonator_jwt"] = client._jwt
         resp = self._org.client.request(
-            "POST", f"extension/request/{extension_name}", params=params
+            "POST", f"extension/request/{extension_name}", params=params,
+            **({"max_retries": 1, "retry_gateway_timeout": False, "retry_quota_errors": False} if single_attempt else {}),
         )
         if unwrap and isinstance(resp, dict) and "data" in resp:
             return resp["data"]

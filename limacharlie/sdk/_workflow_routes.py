@@ -753,6 +753,29 @@ class WorkflowRoutes:
             "run_id": run_id,
         })
 
+    def get_run_budget(self,
+        *,
+        period: str,
+        workflow: str | None = None,
+    ) -> m.Budget:
+        """Get run budget with workflow_policy.get.
+
+        Args:
+            period: Calendar month in YYYY-MM form using the service accounting clock.
+            workflow: Workflow.
+
+        Returns:
+            Budget: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_run_budget", {
+            "period": period,
+            **({"workflow": workflow} if workflow is not None else {}),
+        })
+
     def get_schedule(self,
         *,
         workflow: str,

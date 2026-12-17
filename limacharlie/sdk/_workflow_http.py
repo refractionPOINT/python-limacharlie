@@ -1,0 +1,160 @@
+"""One-shot authenticated gateway requests and isolated signed object PUTs."""
+
+from __future__ import annotations
+
+import http.client
+import os
+import re
+import socket
+import threading
+import time
+from urllib.parse import urlsplit
+
+from .. import client as api
+from ..errors import ApiError
+from ..workflow.contract import loads, validate
+
+
+class WorkflowsError(ApiError):
+    """Report a closed failure without leaking server text, inputs or signed URLs"""
+
+    def __init__(self, code: str, status: int | None = None, *, reason: str | None = None,
+                 retryable: bool = False, retry_after_ms: int | None = None):
+        self.reason_code = reason
+        self.retryable = retryable
+        self.retry_after_ms = retry_after_ms
+        self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 429: 5}.get(status or 0, 1)
+        hint = "Check the current state and revision before resubmitting with the original key." if code == "outcome_unknown" else None
+        super().__init__(code, status_code=status, response_body={"error_code": code}, suggestion=hint)
+
+
+def _error(op, status, data, mutation):
+    if status == 403 and op == "inspect_run" and data.get("error") == "forbidden":
+        reason = data.get("reason_code")
+        if reason not in ("inspection_disabled", "inspection_expired", "authorization_revoked"):
+            reason = None
+        return WorkflowsError("forbidden", status, reason=reason)
+    try:
+        validate("Error", data)
+        code = data["error_code"]
+        expected = {"invalid": 400, "denied": 403, "not_found": 404, "conflict": 409,
+                    "incomplete": 409, "outcome_unknown": 409, "budget_exceeded": 429, "unavailable": 503}
+        if status == expected[code] or (status in (502, 504) and code in ("unavailable", "outcome_unknown")):
+            return WorkflowsError(code, status, retryable=data["retryable"], retry_after_ms=data.get("retry_after_ms"))
+    except ValueError:
+        pass
+    if status in (408, 500, 502, 503, 504) and mutation:
+        return WorkflowsError("outcome_unknown", status)
+    return WorkflowsError({400: "invalid", 401: "unauthorized", 403: "denied", 404: "not_found",
+                           409: "conflict", 429: "budget_exceeded"}.get(status, "request_failed"), status)
+
+
+def _http(url, verb, body, headers, limit, timeout, context=None):
+    # http.client has no redirect, ambient proxy, netrc, cookie or retry
+    # behavior. Keep even a slow trickle bounded after connect.
+    parsed = urlsplit(url)
+    if not parsed.hostname or parsed.username is not None or parsed.scheme not in ("http", "https"):
+        raise ValueError("invalid origin")
+    if parsed.scheme == "https":
+        conn = http.client.HTTPSConnection(parsed.hostname, parsed.port, timeout=timeout, context=context)
+    else:
+        conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=timeout)
+    conn.set_debuglevel(0)
+    deadline = time.monotonic() + timeout
+    try:
+        conn.connect()
+        sock = conn.sock
+
+        def interrupt():
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        timer = threading.Timer(remaining, interrupt)
+        timer.daemon = True
+        timer.start()
+        try:
+            target = parsed.path + ("?" + parsed.query if parsed.query else "")
+            conn.request(verb, target, body=body, headers=headers)
+            with conn.getresponse() as response:
+                if response.getheader("Content-Encoding", "identity") != "identity":
+                    raise ValueError("unexpected compressed response")
+                length = response.length
+                raw = response.read(limit + 1)
+                if len(raw) > limit or length is not None and length != len(raw) or time.monotonic() >= deadline:
+                    raise ValueError("oversized, late or incomplete response")
+                return response.status, raw
+        finally:
+            timer.cancel()
+    finally:
+        conn.close()
+
+
+def _request(client, op, verb, path, body, *, mutation, expected=200, limit=2 << 20, headers=None, timeout=40):
+    if headers is None:
+        headers = {"Content-Type": "application/json"}
+    if client is not None:
+        if client._jwt is None:
+            if client._on_refresh_auth is not None:
+                client._on_refresh_auth(client)
+            else:
+                client.refresh_jwt()
+        if not client._jwt:
+            raise WorkflowsError("unauthorized", 401)
+        headers["Authorization"] = "Bearer " + client._jwt
+        headers["User-Agent"] = client._user_agent
+        timeout = min(timeout, client._timeout or timeout)
+    url = f"{api.ROOT_URL}/{api.API_VERSION}/{path}"
+    try:
+        status, raw = _http(url, verb, body, headers, limit, timeout, getattr(client, "_ssl_context", None))
+    except (OSError, ValueError, http.client.HTTPException):
+        raise WorkflowsError("outcome_unknown" if mutation else "unavailable") from None
+    try:
+        data = loads(raw)
+    except ValueError:
+        data = None
+    if status != expected:
+        if 200 <= status < 300:
+            raise WorkflowsError("outcome_unknown" if mutation else "invalid_response", status)
+        raise _error(op, status, data if isinstance(data, dict) else {}, mutation)
+    if not isinstance(data, dict):
+        raise WorkflowsError("outcome_unknown" if mutation else "invalid_response", status)
+    return data
+
+
+def _object_path(url):
+    try:
+        parsed = urlsplit(url)
+        origin = parsed.scheme + "://" + parsed.netloc
+        local = os.environ.get("WORKFLOWS_LOCAL_UPLOAD_ORIGIN")
+        bucket = os.environ.get("WORKFLOWS_UPLOAD_BUCKET", "")
+        if (not parsed.hostname or parsed.username is not None or "#" in url or "\\" in url
+                or "%" in parsed.path or not re.fullmatch(r"[!-~]+", url)
+                or any(part in ("", ".", "..") for part in parsed.path.split("/")[1:])):
+            raise ValueError
+        if local:
+            if origin != local or parsed.scheme not in ("http", "https") or not parsed.port:
+                raise ValueError
+        elif (parsed.scheme != "https" or origin != os.environ.get("WORKFLOWS_UPLOAD_ORIGIN")
+              or not re.fullmatch(r"[a-zA-Z0-9._-]+", bucket) or not parsed.path.startswith("/" + bucket + "/")):
+            raise ValueError
+        return parsed.path
+    except ValueError:
+        raise ValueError("untrusted workflow upload destination") from None
+
+
+def _put(url, data, expires):
+    _object_path(url)
+    timeout = min(60, expires / 1000 - time.time())
+    if timeout <= 0:
+        raise WorkflowsError("upload_expired")
+    try:
+        status, _ = _http(url, "PUT", data, {"Content-Length": str(len(data))}, 65536, timeout)
+    except (ValueError, OSError, http.client.HTTPException):
+        raise WorkflowsError("upload_outcome_unknown") from None
+    if status not in (200, 201, 204) or time.time() * 1000 >= expires:
+        raise WorkflowsError("upload_refused", status)

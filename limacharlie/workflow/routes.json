@@ -334,6 +334,17 @@
     "response": "Run",
     "success_status": 200
   },
+  "get_run_budget": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/budgets",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "GetRunBudgetRequest",
+    "response": "Budget",
+    "success_status": 200
+  },
   "get_schedule": {
     "method": "GET",
     "mutation": false,

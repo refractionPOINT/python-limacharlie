@@ -1692,6 +1692,21 @@
       ],
       "type": "object"
     },
+    "GetRunBudgetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "period": {
+          "$ref": "#/$defs/s"
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "type": "object"
+    },
     "GetRunRequest": {
       "additionalProperties": false,
       "properties": {

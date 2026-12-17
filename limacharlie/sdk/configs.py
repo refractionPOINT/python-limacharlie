@@ -13,6 +13,20 @@ if TYPE_CHECKING:
     from .organization import Organization
 
 
+class _WorkflowLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        if isinstance(node, yaml.MappingNode):
+            keys = set()
+            for key, _ in node.value:
+                if key.tag == "tag:yaml.org,2002:merge":
+                    raise ValueError("YAML merges are ambiguous for Workflows")
+                name = self.construct_object(key)
+                if not isinstance(name, str) or name in keys:
+                    raise ValueError("expected unique string keys in Workflows sync")
+                keys.add(name)
+        return super().construct_mapping(node, deep)
+
+
 class ConfigException(Exception):
     """Configuration file error."""
     pass
@@ -149,6 +163,16 @@ class Configs:
         "workflow_table",
     }
 
+    @classmethod
+    def _selected(cls, config, selected):
+        hives = config.get("hives") if isinstance(config, dict) else None
+        if not isinstance(hives, dict):
+            return config
+        # Keep unselected grants out of the transmitted document even when a
+        # whole-org backup is reused as input to a source-only push.
+        return {**config, "hives": {k: v for k, v in hives.items()
+                                    if k not in cls.EXPLICIT_HIVES or selected.get(k) is True}}
+
     def __init__(self, org: Organization) -> None:
         """Create a Configs instance.
 
@@ -246,7 +270,7 @@ class Configs:
         data = data.get("data", {})
         skipped = data.get("skipped_hives") or []
         return {
-            "org": data.get("org", {}),
+            "org": self._selected(data.get("org", {}), sync_hives),
             "skipped_hives": [s for s in skipped if isinstance(s, dict)],
         }
 
@@ -283,6 +307,31 @@ class Configs:
         if sync_hives is None:
             sync_hives = {}
 
+        from ..errors import ValidationError
+        selected = {k for k in self.EXPLICIT_HIVES if sync_hives.get(k) is True}
+        config = self._selected(config, sync_hives)
+        if selected:
+            if is_force or ignore_inaccessible:
+                raise ValidationError("Workflows sync refuses pruning or skipped resources")
+            from .workflows import _candidate
+            from ._workflow_wire import _policy
+            from ..workflow.contract import validate
+            try:
+                hives = config.get("hives", {})
+                for key in selected:
+                    if not isinstance(hives.get(key), dict):
+                        raise ValueError("selected workflow hive missing or skipped")
+                    for name, item in hives[key].items():
+                        validate("id", name)
+                        if not isinstance(item, dict) or not isinstance(item.get("data"), dict):
+                            raise ValueError("expected a workflow record envelope")
+                        if key == "workflow":
+                            _candidate(item["data"], self._org.oid)
+                        elif key == "workflow_policy":
+                            validate("Policy", item["data"])
+                            _policy(item["data"])
+            except (ValueError, TypeError, AttributeError):
+                raise ValidationError("Invalid or missing selected Workflows v2 record") from None
         final_config = _dump_push_config(config)
 
         from .extensions import Extensions
@@ -304,8 +353,10 @@ class Configs:
                 "sync_installation_keys": sync_installation_keys,
                 "sync_yara": sync_yara,
             },
-        }, is_impersonated=True)
+        }, is_impersonated=True, **({"single_attempt": True} if selected else {}))
         data = data.get("data", {})
+        if selected and (not isinstance(data, dict) or data.get("skipped_hives")):
+            raise ValidationError("Incomplete Workflows sync response")
 
         results: list[tuple[str, str, str]] = []
         for op in data.get("ops", []):
@@ -362,10 +413,19 @@ class Configs:
             tuple: (results, errors) — same as push().
         """
         file_path = os.path.abspath(file_path)
-        config, _ = self._load_effective_config(file_path)
+        selected = kwargs.get("sync_hives") or {}
+        strict = any(selected.get(k) for k in self.EXPLICIT_HIVES)
+        if strict:
+            from ..errors import ValidationError
+            try:
+                config, _ = self._load_effective_config(file_path, strict=True)
+            except (ValueError, yaml.YAMLError):
+                raise ValidationError("Invalid or ambiguous Workflows YAML") from None
+        else:
+            config, _ = self._load_effective_config(file_path)
         return self.push(config=config, **kwargs)
 
-    def _load_effective_config(self, config_file: str) -> tuple[dict[str, Any], list[str]]:
+    def _load_effective_config(self, config_file: str, *, strict: bool = False) -> tuple[dict[str, Any], list[str]]:
         """Load a config file and resolve any includes.
 
         Args:
@@ -377,7 +437,10 @@ class Configs:
         """
         config_file = os.path.abspath(config_file)
         with open(config_file, "rb") as f:
-            config = _unalias(yaml.safe_load(f.read().decode()))
+            text = f.read().decode()
+            if strict and any(isinstance(e, yaml.AliasEvent) for e in yaml.parse(text)):
+                raise ValueError("Workflows sync forbids aliases")
+            config = _unalias(yaml.load(text, Loader=_WorkflowLoader) if strict else yaml.safe_load(text))
         if config is None:
             config = {}
         if "version" not in config:
@@ -413,7 +476,7 @@ class Configs:
 
             all_included: list[str] = []
             for include in ordered_includes:
-                sub_config, sub_includes = self._load_effective_config(include)
+                sub_config, sub_includes = self._load_effective_config(include, strict=strict)
                 for included in [include, *sub_includes]:
                     if included not in all_included:
                         all_included.append(included)

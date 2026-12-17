@@ -458,6 +458,11 @@ GetReplayRequest = TypedDict("GetReplayRequest", {
     'replay_id': 'str',
 })
 
+GetRunBudgetRequest = TypedDict("GetRunBudgetRequest", {
+    'period': 'str',
+    'workflow': NotRequired['str'],
+})
+
 GetRunRequest = TypedDict("GetRunRequest", {
     'run_id': 'str',
 })
