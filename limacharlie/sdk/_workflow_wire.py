@@ -270,6 +270,13 @@ def _verify(op, oid, req, out):
                 if k not in ("version", "approved_artifact_sha256", "bindings_sha256")
             }
             _require(canonical(req["proposed_policy"]) == canonical(proposal))
+    elif model == "Replay":
+        # Revisions are opaque. A comparison describes only a completed
+        # evaluation, and its own state must agree with the replay.
+        if out["state"] in {"matched", "different", "incomplete", "nondeterministic"}:
+            _require("comparison" in out and out["comparison"]["state"] == out["state"])
+        else:
+            _require(out["state"] in {"evaluating", "failed", "timed_out"} and "comparison" not in out)
     elif model == "Artifact":
         _require(out["artifact_sha256"] == sha256(canonical(out["manifest"])))
     elif model == "Budget":

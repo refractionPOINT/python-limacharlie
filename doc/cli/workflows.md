@@ -171,6 +171,15 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
 - Selecting any Workflows hive for `sync push` requires unique string keys
   and forbids YAML aliases and merges throughout the file and every include.
   Use a separate alias-free Workflows file if other sections rely on aliases.
+- Candidate config and library content follow the same credential checks
+  on direct saves and selected sync pushes. Use numbers for settings such
+  as `max_tokens` and `token_count` and booleans for `oauth_enabled`.
+  Credential fields such as `password_value` or `secret_key` cannot hold
+  numbers either. A sensitive subtree such as `secret_rotation` may contain
+  typed settings, but cannot carry nonempty strings. Neither record accepts
+  JSON null. Config reserves policy names and rejects embedded authorization
+  values. Library content can describe a canvas edge with `source` and
+  `target`, but cannot embed a retired workflow document.
 - `release current --workflow demo` (SDK `get_current_release(workflow="demo")`)
   needs `workflow_policy.get`. It reads the matching prepared release with
   the live policy and etag, even when paused or blocked. The lookup succeeds
@@ -197,7 +206,15 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   use `evidence export`, `evidence status` and then `evidence download
   --export-id ID --out FILE` before expiry. The SDK verifies offsets,
   lengths and the whole-content hash. Replay, export and deletion require
-  separate permissions.
+  separate permissions. Use the same identity to create and read an export.
+- Submit `run replay --run-id ID --idempotency-key KEY` once. If the state
+  is `evaluating`, use `replays get --replay-id ID` with the same identity.
+  A zero exit status while evaluating means the request succeeded. Wait
+  for a terminal state before using the result. Keep revisions as opaque
+  strings. States `matched`, `different`, `incomplete` and `nondeterministic`
+  include a comparison with the same state. States `failed` and `timed_out`
+  describe execution failures and have no comparison. The CLI exits 4 for
+  incomplete, nondeterministic, failed or timed-out results.
 - `budget get --period YYYY-MM [--workflow NAME]` reads an accounting month
   in UTC. Omit the workflow for the organization cap. Revision `"0"` and
   limit `"0"` mean unconfigured and still report actual use. Zero at any

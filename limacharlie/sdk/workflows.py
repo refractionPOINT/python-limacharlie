@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import re
 import time
+import unicodedata
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import unquote_plus, urlencode
@@ -33,7 +34,7 @@ from .organization import Organization
 
 _HIVES = {"workflow", "workflow_policy", "workflow_connection", "workflow_library", "workflow_table"}
 _CREATE_ONLY = "create-only: the record must not exist"
-_RESERVED = set(DEFS["Policy"]["properties"]) - {"version"} | {
+_RESERVED = set(DEFS["Policy"]["properties"]) - {"version", "webhook_secret"} | {
     "headers",
     "mode",
     "sha256",
@@ -45,40 +46,52 @@ _RESERVED = set(DEFS["Policy"]["properties"]) - {"version"} | {
     "source",
     "revisions",
 }
+# Mirror legion_config_hive ec202377. Conservative name matching protects
+# strings throughout the subtree. Only typed metadata gets scalar exceptions.
 _SENSITIVE = re.compile(
-    r"authorization|password|passwd|passphrase|secret|token|api[_-]?key|cookie|credential|private[_-]?key|^(jwt|auth|oauth|session|signature)$",
-    re.I,
+    r"authorization|password|passwd|passphrase|secret|token|api[_-]?key|cookie|credential"
+    r"|private_?key|^(jwt|auth|oauth|session|signature|private-key)\Z"
 )
-
-
-# Match Hive's authoring classifier (c7809d52). URL query names use the
-# conservative substring check above, independent of the field's JSON type.
 _CREDENTIAL_NOUNS = frozenset(
     "password passwords passwd passphrase secret secrets token tokens credential credentials "
     "cookie cookies session jwt authorization auth oauth signature apikey privatekey".split()
 )
+# RE2's whitespace class excludes vertical tab and Unicode separators.
+# Anchor each scheme scan at a segment boundary to keep long labels linear.
+_URL_USERINFO = re.compile(r"(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*://[^/ \t\n\f\r@]+@", re.I | re.ASCII)
 _PREDICATES = {"is", "has", "requires", "require", "use", "enable", "disable"}
 
 
+def _lower(name):
+    # Go applies simple Unicode lowercase mappings, including dotted I.
+    return name.replace("İ", "i").lower()
+
+
 def _words(name):
-    for part in re.findall(r"[^\W_]+", name):
-        if part.lower() in _CREDENTIAL_NOUNS:
-            yield part.lower()
+    # Hive separates segments except for Unicode letters and decimal digits.
+    name = "".join(c if c.isalpha() or c.isdecimal() else " " for c in name)
+    for part in name.split():
+        if _lower(part) in _CREDENTIAL_NOUNS:
+            yield _lower(part)
             continue
         start = 0
         for i, char in enumerate(part):
             if (
                 i
-                and char.isupper()
+                and unicodedata.category(char) == "Lu"
                 and (
-                    part[i - 1].islower()
+                    unicodedata.category(part[i - 1]) == "Ll"
                     or part[i - 1].isdecimal()
-                    or (part[i - 1].isupper() and i + 1 < len(part) and part[i + 1].islower())
+                    or (
+                        unicodedata.category(part[i - 1]) == "Lu"
+                        and i + 1 < len(part)
+                        and unicodedata.category(part[i + 1]) == "Ll"
+                    )
                 )
             ):
-                yield part[start:i].lower()
+                yield _lower(part[start:i])
                 start = i
-        yield part[start:].lower()
+        yield _lower(part[start:])
 
 
 def _field(name, value):
@@ -89,55 +102,87 @@ def _field(name, value):
             word in ("key", "keys") and i > 0 and words[i - 1] in ("api", "private")
         )
         sensitive |= terminal
-    if terminal and words[-1] == "tokens" and type(value) in (int, float):
-        terminal = False
-    if isinstance(value, bool) and len(words) > 1 and words[0] in _PREDICATES:
-        terminal = False
-    return sensitive, terminal
-
-
-def _check_string(text, library):
-    lower = text.lower()
-    if library:
-        auth = re.fullmatch(r"(?:bearer|basic)\s+([a-z0-9._~+/=-]+)", text.strip(), re.I)
-        has_auth = auth is not None and (
-            len(auth[1]) >= 16 or not re.fullmatch(r"[A-Z]?[a-z]+(-[A-Z]?[a-z]+)*", auth[1])
+    if not words or not (sensitive or _SENSITIVE.search(_lower(name))):
+        return False, False
+    if type(value) in (int, float):
+        metadata = words[-1] in {"tokens", "count", "counts", "limit", "limits", "timeout", "ttl", "length"}
+        return True, not (metadata or words[-2:] == ["expires", "in"])
+    if isinstance(value, bool):
+        metadata = len(words) > 1 and (
+            words[0] in _PREDICATES or words[-1] in {"enabled", "disabled", "required", "consent"}
         )
-    else:
-        has_auth = re.search(r"(?:^|\s)(?:bearer|basic)\s+\S", text, re.I) is not None
+        return True, not metadata
+    return True, terminal or len(words) == 1
+
+
+def _check_string(text, *, candidate_value=False):
+    lower = _lower(text)
+    auth = re.fullmatch(r"(?:bearer|basic)[ \t\n\f\r]+([a-z0-9._~+/=-]+)", text.strip(), re.I)
+    has_auth = auth is not None and (
+        len(auth[1].encode()) >= 16 or not re.fullmatch(r"[A-Z]?[a-z]+(-[A-Z]?[a-z]+)*", auth[1])
+    )
+    if candidate_value and re.search(
+        r"(?:^|[ \t\n\f\r])(?:bearer|basic)[ \t\n\f\r]+[^ \t\n\f\r]", text, re.I
+    ):
+        has_auth = True
     _require(
         not has_auth
         and "hive://secret/" not in lower
         and not ("-----begin" in lower and "private key" in lower)
-        and not re.search(r"://[^/\s@]+@", text),
+        and not _URL_USERINFO.search(text),
         "credential in workflow content",
     )
     for match in re.finditer(r"[?&;]([^?&;=]*)=", text):
-        name = unquote_plus(match[1])
-        _require(name.lower() != "sig" and not _SENSITIVE.search(name), "credential in URL")
+        if re.search(r"%(?![a-fA-F0-9]{2})", match[1]):
+            continue
+        name = _lower(unquote_plus(match[1]))
+        _require(name.casefold() != "sig" and not _SENSITIVE.search(name), "credential in URL")
 
 
-def _config(value, *, library=False, sensitive=False):
+def _retired_document(value, root):
+    # A canvas edge may have a source and target. Encoded workflow sources,
+    # legacy plans and unbound organization keys are never library content.
+    fields = {(_lower(k), type(v)) for k, v in value.items()}
+    return (
+        ("organization_keys", list) in fields
+        or (("schema", int) in fields or ("schema", float) in fields)
+        and ("steps", list) in fields
+        or ("source", str) in fields
+        and (
+            ("revisions", list) in fields
+            or root
+            and ("target", str) not in fields
+            or any(
+                _lower(k) == "source" and isinstance(v, str) and v.lstrip().startswith("{")
+                for k, v in value.items()
+            )
+        )
+    )
+
+
+def _config(value, *, library=False, sensitive=False, root=True):
     # Return whether the subtree contains a value. Zero and false count, while
     # an empty string or a container of empty placeholders does not.
     nonempty = False
     if isinstance(value, dict):
+        if library:
+            _require(not _retired_document(value, root), "retired workflow document")
         for key, child in value.items():
-            _require(library or key.lower() not in _RESERVED, "policy field in config")
-            _check_string(key, library)
+            _require(library or _lower(key) not in _RESERVED, "policy field in config")
+            _check_string(key)
             protected, terminal = _field(key, child)
-            present = _config(child, library=library, sensitive=sensitive or protected)
+            present = _config(child, library=library, sensitive=sensitive or protected, root=not key)
             _require(not (terminal and present), "credential field in workflow content")
             nonempty |= present
     elif isinstance(value, list):
         for item in value:
-            nonempty |= _config(item, library=library, sensitive=sensitive)
+            nonempty |= _config(item, library=library, sensitive=sensitive, root=root)
     elif isinstance(value, str):
         _require(not (sensitive and value), "credential in workflow content")
-        _check_string(value, library)
+        _check_string(value, candidate_value=not library)
         nonempty = bool(value)
     elif value is None:
-        _require(library, "null in candidate config")
+        raise ValueError("null in workflow content")
     else:
         nonempty = True
     return nonempty
@@ -145,6 +190,7 @@ def _config(value, *, library=False, sensitive=False):
 
 def _library(name, data):
     _require(isinstance(data.get("content"), str), "expected JSON library content")
+    _require(len(data["content"].encode()) <= 256 << 10, "library content too large")
     content = loads(data["content"])
     _require(isinstance(content, dict), "expected library object")
     _config(content, library=True)

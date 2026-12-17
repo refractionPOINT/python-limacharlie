@@ -769,7 +769,7 @@ def test_release_identity_is_server_supplied(sdk, send):
 
 
 def test_hive_authoring_fields_round_trip(sdk, send):
-    # legion_config_hive c7809d52 TestWorkflowAuthoringFieldClassification
+    # legion_config_hive ec202377 TestWorkflowAuthoringFieldClassification
     fields = {
         "max_tokens": 1024,
         "maxOutputTokens": 4096,
@@ -845,6 +845,110 @@ def test_hive_authoring_credentials_rejected_before_send(sdk, send, field):
             sync_hives={"workflow_library": True},
         )
     send.assert_not_called()
+
+
+# Captured from legion_config_hive ec202377 ParseWorkflowConfig and
+# ValidateWorkflowLibraryContent on the same object, including every case
+# from TestWorkflowAuthoringFieldClassification. True means accepted.
+_AUTHORING = loads((Path(__file__).parent / "fixtures/workflows/authoring.json").read_bytes())
+
+
+@pytest.mark.parametrize("case", _AUTHORING)
+def test_hive_authoring_and_selected_sync(sdk, send, case):
+    from limacharlie.errors import ValidationError
+
+    profiles = {"default": {"config": case["config"]}}
+    candidate = {"version": 2, "candidate_artifact_sha256": ARTIFACT, "profiles": profiles}
+    library = {"kind": "template", "content": json.dumps(case["config"])}
+    for hive, data, accepted, save in (
+        (
+            "workflow",
+            candidate,
+            case["candidate"],
+            lambda: sdk.save_workflow("demo", ARTIFACT, profiles, etag="0"),
+        ),
+        (
+            "workflow_library",
+            library,
+            case["library"],
+            lambda: sdk.set_resource("workflow_library", "demo", library, etag="0"),
+        ),
+    ):
+        send.reset_mock()
+        config = {"hives": {hive: {"demo": {"data": data}}}}
+        sync = Configs(sdk._org)
+        if accepted:
+            send.return_value = 200, b'{"etag":"p1"}'
+            save()
+            form = parse_qs(send.call_args.args[2].decode())
+            assert canonical(loads(form["data"][0])) == canonical(data)
+            send.return_value = 200, b'{"data":{"ops":[]}}'
+            sync.push(config, sync_hives={hive: True})
+            assert send.call_count == 2
+        else:
+            with pytest.raises(ValueError):
+                save()
+            with pytest.raises(ValidationError):
+                sync.push(config, sync_hives={hive: True})
+            send.assert_not_called()
+
+
+def test_authoring_whitespace_matches_hive(sdk, send):
+    send.return_value = 200, b'{"etag":"p1"}'
+    for label in ("\vBasic\vfoo", "Bearer\u2002x"):
+        sdk.save_workflow("demo", ARTIFACT, {"default": {"config": {"label": label}}}, etag="0")
+    with pytest.raises(ValueError, match="credential"):
+        sdk.save_workflow("demo", ARTIFACT, {"default": {"config": {"label": "abc://a\vb@"}}}, etag="0")
+    assert send.call_count == 2
+
+
+def _replay(state):
+    out = {"replay_id": ID, "revision": "9007199254740993", "state": state}
+    if state in {"matched", "different", "incomplete", "nondeterministic"}:
+        out["comparison"] = {"state": state, "added": [], "changed": [], "removed": []}
+    return out
+
+
+@pytest.mark.parametrize(
+    "state", ["evaluating", "matched", "different", "incomplete", "nondeterministic", "failed", "timed_out"]
+)
+def test_replay_create_and_get_are_consistent(sdk, send, state):
+    replay = _replay(state)
+    send.side_effect = [(202, canonical(replay)), (200, canonical(replay))]
+    assert sdk.create_replay(run_id=ID, idempotency_key="once") == replay
+    assert sdk.get_replay(replay_id=ID) == replay
+    assert send.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "replay",
+    [
+        *[dict(_replay("matched"), state=s) for s in ("evaluating", "failed", "timed_out", "different")],
+        *[
+            dict(_replay("evaluating"), state=s)
+            for s in ("matched", "different", "incomplete", "nondeterministic", "unknown")
+        ],
+    ],
+)
+def test_inconsistent_replay_never_retries(sdk, send, replay):
+    send.side_effect = [(202, canonical(replay)), (200, canonical(replay))]
+    with pytest.raises(WorkflowsError, match="outcome_unknown"):
+        sdk.create_replay(run_id=ID, idempotency_key="once")
+    assert send.call_count == 1
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.get_replay(replay_id=ID)
+    assert send.call_count == 2
+
+
+def test_cli_follow_pending_replay(sdk, send, monkeypatch):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    runner = CliRunner()
+    for state, code in [("evaluating", 0), ("matched", 0), ("failed", 4), ("timed_out", 4)]:
+        replay = _replay(state)
+        send.return_value = 200, canonical(replay)
+        result = runner.invoke(cli, ["--output", "json", "workflow", "replays", "get", "--replay-id", ID])
+        assert result.exit_code == code
+        assert loads(result.output) == replay
 
 
 def test_current_release_discovery(sdk, send, monkeypatch):
