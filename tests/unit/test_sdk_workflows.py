@@ -1,923 +1,1102 @@
-"""Tests for limacharlie.sdk.workflows (Workflows, experimental)."""
+"""Offline Workflows gateway tests. No cloud, credentials or live operator actions."""
 
-import hashlib
+import base64
 import json
-from unittest.mock import MagicMock, patch
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+from urllib.parse import parse_qs
+from unittest.mock import Mock
 
 import pytest
+from click.testing import CliRunner
 
+from limacharlie.cli import cli
 from limacharlie.client import Client
-from limacharlie.errors import RateLimitError, ValidationError, error_from_status_code
-from limacharlie.sdk import workflows as wf_mod
-from limacharlie.sdk.hive import HiveRecord
+from limacharlie.commands import workflow
+from limacharlie.sdk import _workflow_http as http
+from limacharlie.sdk._workflow_packages import _upload_data
+from limacharlie.sdk._workflow_wire import _verify
+from limacharlie.sdk.configs import Configs
 from limacharlie.sdk.organization import Organization
-from limacharlie.sdk.workflows import (
-    Workflows,
-    WorkflowsError,
-    build_policy,
-    decode_source,
-    source_sha256,
+from limacharlie.sdk.workflows import Workflows, WorkflowsError, webhook_headers
+from limacharlie.workflow.contract import CATALOG, ROUTES, canonical, loads, sha256
+from tests.unit.test_workflow_project import ARTIFACT, BUNDLE
+
+OID = "00000000-0000-4000-8000-000000000001"
+TARGET = "00000000-0000-4000-8000-000000000002"
+ID = "a" * 64
+AT = {"step_id": "decision", "attempt": 1, "path": [{"scope": "batch", "key": "x"}]}
+FUTURE = 4102444800000
+RECEIPT = {
+    "artifact_sha256": ARTIFACT,
+    "release_sha256": ID,
+    "revision": "1",
+    "state": "accepted",
+    "run_id": ID,
+}
+
+
+@pytest.fixture
+def sdk(monkeypatch):
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    return Workflows(Organization(Client(oid=OID, jwt="test-only", is_retry_quota_errors=True)))
+
+
+@pytest.fixture
+def send(monkeypatch):
+    sender = Mock()
+    monkeypatch.setattr(http, "_http", sender)
+    return sender
+
+
+def _receipt(hive="workflow"):
+    return {
+        "record_id": {
+            "hive": {"name": hive, "partition": OID},
+            "name": "demo",
+            "guid": "record-guid",
+        },
+        "etag": "committed-etag",
+        "write_version": "committed-version",
+    }
+
+
+def _release():
+    policy = {
+        "version": 2,
+        "require_review": True,
+        "require_tests": False,
+        "operations": [],
+        "paused": False,
+        "targets": {},
+        "allow_manual": False,
+        "max_active": 0,
+        "bindings_sha256": ID,
+        "approved_artifact_sha256": ARTIFACT,
+    }
+    # Opaque synthetic server identities. Clients must not derive these from policy.
+    grants = "14a0409b0df5c86c60b9c0d6ede499fcf6530626395d949c96041c204ce6eab8"
+    gates = "ae6146836946727000db498589fe923df1f010cc6c7ebd373943a562571f3d66"
+    key = "91167f71e47c4be785f02675a8250d31b2c792940447aaa23b61aa105d661976"
+    return {
+        "workflow": "demo",
+        "artifact_sha256": ARTIFACT,
+        "bindings_sha256": ID,
+        "grant_ceiling_sha256": grants,
+        "gate_policy_sha256": gates,
+        "release_sha256": key,
+        "proof_sha256": ID,
+        "state": "prepared",
+        "revision": "2",
+        "blockers": [],
+        "policy": policy,
+        "policy_etag": "p1",
+    }
+
+
+def test_surface():
+    docs = (Path(__file__).parents[2] / "doc/cli/workflows.md").read_text()
+    assert set(workflow._COMMANDS) == set(ROUTES)
+    assert len(set(workflow._COMMANDS.values())) == len(ROUTES)
+    for name, path in workflow._COMMANDS.items():
+        route = ROUTES[name]
+        grants = ", ".join(f"`{p}`" for p in route["permission"]) or "Webhook HMAC"
+        assert (
+            f"| `{path}` | `{name}` | `{route['request']}` | {route['success_status']} "
+            f"`{route['response']}` | {grants} |"
+        ) in docs
+        command = workflow.group
+        for part in path.split():
+            command = command.commands[part]
+        assert {p.name for p in command.params} >= {"file", "out"}
+        assert all(grant in command.help for grant in ROUTES[name]["permission"])
+
+
+def test_no_credentials_required_for_local_schema(monkeypatch):
+    monkeypatch.setattr(
+        workflow, "Client", lambda **kw: pytest.fail("local command attempted authentication")
+    )
+    result = CliRunner().invoke(cli, ["--output", "json", "workflow", "schema", "start_run"])
+    assert result.exit_code == 0, result.output
+    assert loads(result.output)["$ref"] == "#/$defs/StartRunRequest"
+
+
+def test_hosted_suite_preserves_binding_inputs(sdk, send):
+    send.return_value = (
+        202,
+        canonical({"state": "queued", "build_id": "tests", "revision": "1"}),
+    )
+    config = {"enabled": False, "threshold": 0, "labels": []}
+    children = {"enrichment": "c" * 64}
+    assert (
+        sdk.test_package(
+            artifact_sha256=ARTIFACT,
+            config=config,
+            children=children,
+            idempotency_key="bound-test",
+        )["state"]
+        == "queued"
+    )
+    assert send.call_args.args[0].endswith(f"/packages/{ARTIFACT}/test")
+    request = loads(send.call_args.args[2])
+    assert request == {
+        "config": config,
+        "children": children,
+        "idempotency_key": "bound-test",
+    }
+    assert "workflow_policy.get" in ROUTES["test_package"]["permission"]
+
+
+def test_paging_and_routing(send, sdk):
+    send.side_effect = [(200, b'{"items":[],"cursor":"one"}'), (200, b'{"items":[]}')]
+    assert len(list(sdk.pages("list_events", run_id=ID, limit=5))) == 2
+    url, method, raw, headers, *_ = send.call_args.args
+    assert url == f"https://gateway.invalid/v1/workflows/{OID}/runs/{ID}/events"
+    assert method == "POST" and loads(raw) == {"cursor": "one", "limit": 5}
+    assert headers["Authorization"] == "Bearer test-only"
+    send.side_effect = None
+    send.return_value = (200, b'{"items":[],"cursor":"one"}')
+    with pytest.raises(WorkflowsError):
+        list(sdk.pages("list_runs", max_pages=1))
+    with pytest.raises(WorkflowsError):
+        list(sdk.pages("list_runs", max_pages=10))
+    with pytest.raises(ValueError):
+        list(sdk.pages("start_run"))
+
+
+@pytest.mark.parametrize("bad", ["", "..", "a/b", "%2e", "a?b", "a\n", "a#b", "a@b"])
+def test_invalid_route_never_sent(sdk, send, bad):
+    with pytest.raises(ValueError):
+        sdk.get_build(build_id=bad)
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        (202, b'{"malformed":true}'),
+        (200, canonical(RECEIPT)),
+        (202, b'{"run_id":"bogus",' + canonical(RECEIPT)[1:]),
+        (202, canonical(dict(RECEIPT, run_id="b" * 64))),
+        (502, b"private-body"),
+        (401, b"private-body"),
+        (429, b"private-body"),
+        (504, b"private-body"),
+        OSError("private-body"),
+    ],
 )
-
-OID = "11111111-2222-3333-4444-555555555555"
-RUN_ID = "a" * 64
-
-# Bytes a reformatting step would change: CRLF, a tab, trailing spaces, a
-# non-ASCII character, an escaped NUL and a final newline.
-SOURCE = (
-    '{\r\n\t"schema": 1,  \r\n  "inputs": {"name": "string"},\n'
-    '  "steps": [{"id": "greet", "use": "transform", "with": {"text": "héllo \\u0000 \U0001F600"}}]\n}\n'
-)
-SOURCE_SHA = hashlib.sha256(SOURCE.encode("utf-8")).hexdigest()
+def test_never_retry_or_expose_body(sdk, send, result):
+    send.side_effect = [result]
+    with pytest.raises(WorkflowsError) as error:
+        sdk.cancel_run(run_id=ID, expected_revision="5", idempotency_key="one")
+    assert "private-body" not in str(error.value) and send.call_count == 1
+    if not isinstance(result, tuple) or result[0] not in (401, 429):
+        assert error.value.error_code == "outcome_unknown"
 
 
-@pytest.fixture
-def mock_org():
-    org = MagicMock()
-    org.oid = OID
-    org.client = MagicMock()
-    org.client.request.return_value = {"run_id": RUN_ID, "state": "ready", "sha256": SOURCE_SHA}
-    return org
-
-
-@pytest.fixture
-def wf(mock_org):
-    return Workflows(mock_org)
-
-
-@pytest.fixture
-def hive():
-    """The Hive the SDK reads records from."""
-    with patch.object(wf_mod, "Hive") as cls:
-        h = MagicMock()
-        cls.return_value = h
-        yield cls, h
-
-
-def _call(mock_org):
-    call = mock_org.client.request.call_args
-    return call.args[0], call.args[1], call.kwargs
-
-
-def _body(kwargs):
-    return json.loads(kwargs["raw_body"])
-
-
-class TestDigest:
-    def test_digest_covers_the_exact_bytes(self):
-        assert source_sha256(SOURCE) == SOURCE_SHA
-        assert source_sha256(SOURCE.encode("utf-8")) == SOURCE_SHA
-        # One byte less (no final newline) is another digest.
-        assert source_sha256(SOURCE[:-1]) != SOURCE_SHA
-
-    def test_decode_keeps_crlf_bom_and_final_newline(self):
-        raw = b"\xef\xbb\xbf" + SOURCE.encode("utf-8")
-        assert decode_source(raw).encode("utf-8") == raw
-
-    def test_decode_refuses_invalid_utf8(self):
-        with pytest.raises(ValidationError, match="not valid UTF-8"):
-            decode_source(b"{\xff}")
-
-
-class TestAuthoringRoutes:
-    def test_catalog(self, wf, mock_org):
-        mock_org.client.request.return_value = {"schema": 1}
-        assert wf.get_catalog() == {"schema": 1}
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("GET", f"workflows/{OID}/catalog")
-        assert "raw_body" not in kwargs
-
-    def test_validate_sends_the_exact_source_and_keeps_it_out_of_debug(self, wf, mock_org):
-        wf.validate(SOURCE)
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("POST", f"workflows/{OID}/validate")
-        assert _body(kwargs) == {"source": SOURCE}
-        assert kwargs["content_type"] == "application/json"
-        assert kwargs["redact_body"] is True
-        # A read may be re-sent by the client.
-        assert "retry_gateway_timeout" not in kwargs
-
-    def test_simulate_omits_optional_fields(self, wf, mock_org):
-        wf.simulate(SOURCE)
-        assert _body(_call(mock_org)[2]) == {"source": SOURCE}
-
-    def test_simulate_with_inputs_and_mocks(self, wf, mock_org):
-        mocks = {"lookup": {"hostname": "h1"}, "review": {"decision": "approve"}}
-        wf.simulate(SOURCE, inputs={"name": "x"}, mocks=mocks)
-        verb, path, kwargs = _call(mock_org)
-        assert path == f"workflows/{OID}/simulate"
-        assert _body(kwargs) == {"source": SOURCE, "inputs": {"name": "x"}, "mocks": mocks}
-        assert kwargs["redact_body"] is True
-
-    @pytest.mark.parametrize("mocks", [{"lookup": "h1"}, ["x"]])
-    def test_simulate_refuses_malformed_mocks(self, wf, mock_org, mocks):
-        with pytest.raises(ValidationError):
-            wf.simulate(SOURCE, mocks=mocks)
-        mock_org.client.request.assert_not_called()
-
-    def test_import_story_is_a_read_with_the_raw_story(self, wf, mock_org):
-        story = '{"agents": [], "links": []}\n'
-        mock_org.client.request.return_value = {"compatible": False, "issues": []}
-        wf.import_story(story)
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("POST", f"workflows/{OID}/import/tines")
-        assert _body(kwargs) == {"story": story}
-        assert "retry_gateway_timeout" not in kwargs
-
-    def test_request_over_one_mib_is_refused_locally(self, wf, mock_org):
-        with pytest.raises(ValidationError, match="limit is 1048576"):
-            wf.import_story('"' + "x" * (1 << 20) + '"')
-        mock_org.client.request.assert_not_called()
-
-    def test_oversized_source_is_refused_locally(self, wf, mock_org):
-        with pytest.raises(ValidationError, match="limit is 131072"):
-            wf.validate("{" + " " * (128 * 1024) + "}")
-        mock_org.client.request.assert_not_called()
-
-    def test_oversized_inputs_are_refused_locally(self, wf, mock_org):
-        with pytest.raises(ValidationError, match="limit is 65536"):
-            wf.simulate(SOURCE, inputs={"name": "x" * (64 * 1024)})
-        mock_org.client.request.assert_not_called()
-
-    def test_nan_is_refused(self, wf, mock_org):
-        with pytest.raises(ValidationError, match="JSON cannot carry"):
-            wf.simulate(SOURCE, inputs={"n": float("nan")})
-
-
-class TestRunRoutes:
-    def test_start_is_a_write_sent_once(self, wf, mock_org):
-        mock_org.client.request.return_value = {"run_id": RUN_ID, "state": "ready", "sha256": SOURCE_SHA}
-        out = wf.start_run("inventory", "enrollment-42", inputs={"sid": "s"})
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("POST", f"workflows/{OID}/runs")
-        assert _body(kwargs) == {"workflow": "inventory", "idempotency_key": "enrollment-42", "inputs": {"sid": "s"}}
-        assert kwargs["retry_gateway_timeout"] is False
-        assert kwargs["retry_quota_errors"] is False
-        assert kwargs["redact_body"] is True
-        assert out["run_id"] == RUN_ID
-
-    @pytest.mark.parametrize("key", ["", "k\n", "k​", "é" * 65, None])
-    def test_start_refuses_a_bad_idempotency_key(self, wf, mock_org, key):
-        with pytest.raises(ValidationError):
-            wf.start_run("inventory", key)
-        mock_org.client.request.assert_not_called()
-
-    def test_start_accepts_a_128_byte_key(self, wf, mock_org):
-        wf.start_run("inventory", "é" * 64)
-        assert _body(_call(mock_org)[2])["idempotency_key"] == "é" * 64
-
-    @pytest.mark.parametrize("name", ["Inventory", "1abc", "a" * 65, "a/b", ""])
-    def test_start_refuses_a_bad_workflow_name(self, wf, mock_org, name):
-        with pytest.raises(ValidationError):
-            wf.start_run(name, "k")
-
-    def test_get_run(self, wf, mock_org):
-        wf.get_run(RUN_ID)
-        verb, path, _ = _call(mock_org)
-        assert (verb, path) == ("GET", f"workflows/{OID}/runs/{RUN_ID}")
-
-    @pytest.mark.parametrize("run_id", ["..", ".", "a/b", "", "x" * 129])
-    def test_run_ids_are_checked(self, wf, mock_org, run_id):
-        with pytest.raises(ValidationError):
-            wf.get_run(run_id)
-        mock_org.client.request.assert_not_called()
-
-    def test_list_runs_sends_only_given_filters(self, wf, mock_org):
-        wf.list_runs()
-        assert _body(_call(mock_org)[2]) == {}
-        wf.list_runs(state="approval", cursor="2026-12-11T00:00:00Z/" + RUN_ID)
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("POST", f"workflows/{OID}/runs/search")
-        assert _body(kwargs) == {"state": "approval", "cursor": "2026-12-11T00:00:00Z/" + RUN_ID}
-        assert "retry_gateway_timeout" not in kwargs
-
-    def test_iter_runs_follows_the_cursor(self, wf, mock_org):
-        mock_org.client.request.side_effect = [
-            {"runs": [{"run_id": "1"}, {"run_id": "2"}], "cursor": "c1"},
-            {"runs": [{"run_id": "3"}], "cursor": ""},
-        ]
-        assert [r["run_id"] for r in wf.iter_runs(state="completed")] == ["1", "2", "3"]
-        bodies = [json.loads(c.kwargs["raw_body"]) for c in mock_org.client.request.call_args_list]
-        assert bodies == [{"state": "completed"}, {"state": "completed", "cursor": "c1"}]
-
-    def test_iter_runs_stops_on_a_repeated_cursor(self, wf, mock_org):
-        mock_org.client.request.side_effect = [
-            {"runs": [], "cursor": "c1"}, {"runs": [], "cursor": "c1"}, {"runs": [], "cursor": "c1"},
-        ]
-        with pytest.raises(WorkflowsError, match="repeated"):
-            list(wf.iter_runs())
-
-    def test_decide(self, wf, mock_org):
-        wf.decide(RUN_ID, "review", "appr-1", "deny")
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("POST", f"workflows/{OID}/runs/{RUN_ID}/decision")
-        assert _body(kwargs) == {"step": "review", "approval_id": "appr-1", "decision": "deny"}
-        assert kwargs["retry_gateway_timeout"] is False
-
-    def test_decide_refuses_other_decisions(self, wf, mock_org):
-        with pytest.raises(ValidationError):
-            wf.decide(RUN_ID, "review", "appr-1", "approved")
-        mock_org.client.request.assert_not_called()
-
-    def test_cancel_sends_an_empty_object(self, wf, mock_org):
-        wf.cancel_run(RUN_ID)
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("POST", f"workflows/{OID}/runs/{RUN_ID}/cancel")
-        assert kwargs["raw_body"] == b"{}"
-        assert kwargs["retry_gateway_timeout"] is False
-
-
-class TestNoSilentRetry:
-    """Through the real Client: a write is one HTTP attempt, a read may be re-sent."""
-
-    @pytest.fixture
-    def real(self):
-        client = Client(oid=OID, jwt="test-jwt")
-        client._rest_call = MagicMock(return_value=(504, {"error": "workflows service timed out"}))
-        with patch("limacharlie.client.time.sleep"):
-            yield Workflows(Organization(client)), client._rest_call
-
-    def test_start_after_a_gateway_timeout_is_not_replayed(self, real):
-        wf, rest = real
-        with pytest.raises(WorkflowsError) as info:
-            wf.start_run("inventory", "k-1")
-        assert rest.call_count == 1
-        assert info.value.status_code == 504
-        assert "same idempotency key" in info.value.suggestion
-
-    def test_start_after_a_rate_limit_is_not_replayed(self, real):
-        wf, rest = real
-        rest.return_value = (429, {"error": "quota"})
-        with pytest.raises(WorkflowsError) as info:
-            wf.start_run("inventory", "k-1")
-        assert rest.call_count == 1
-        assert info.value.status_code == 429
-        assert info.value.exit_code == RateLimitError.exit_code
-        assert "same idempotency key" in info.value.suggestion
-
-    @pytest.mark.parametrize("call", [
-        lambda wf: wf.decide(RUN_ID, "review", "a1", "approve"),
-        lambda wf: wf.cancel_run(RUN_ID),
-    ])
-    def test_decide_and_cancel_are_not_replayed(self, real, call):
-        wf, rest = real
+def test_explicit_consent_and_observation_echo(sdk, send):
+    req = {
+        "workflow": "demo",
+        "release_sha256": ID,
+        "at": AT,
+        "inputs": {},
+        "idempotency_key": "sample",
+    }
+    with pytest.raises(ValueError):
+        sdk.preview_read(**req, consent=False)
+    send.assert_not_called()
+    sample = {
+        "workflow": "demo",
+        "release_sha256": ID,
+        "artifact_sha256": ARTIFACT,
+        "at": AT,
+        "operation": "sensor.get@1",
+        "fields": {"hostname": "sample"},
+        "observed_at_ms": 3,
+    }
+    send.return_value = 200, canonical(sample)
+    assert sdk.preview_read(**req, consent=True) == sample
+    for change in [
+        {"release_sha256": ARTIFACT},
+        {"at": dict(AT, attempt=2)},
+        {"fields": {"x": {}}},
+    ]:
+        send.return_value = 200, canonical(dict(sample, **change))
         with pytest.raises(WorkflowsError):
-            call(wf)
-        assert rest.call_count == 1
-
-    def test_hive_writes_are_not_replayed(self, real):
-        wf, rest = real
-        with pytest.raises(WorkflowsError):
-            wf.save_workflow("inventory", SOURCE)
-        assert rest.call_count == 1
-
-    def test_an_unavailable_write_is_reported_as_uncertain(self, real):
-        wf, rest = real
-        rest.return_value = (503, {"error": "unavailable"})
-        with pytest.raises(WorkflowsError) as info:
-            wf.cancel_run(RUN_ID)
-        assert rest.call_count == 1
-        assert info.value.error_code == "unavailable"
-        assert "may or may not have applied" in info.value.suggestion
-
-    def test_a_read_is_retried(self, real):
-        wf, rest = real
-        with pytest.raises(WorkflowsError) as info:
-            wf.validate(SOURCE)
-        assert rest.call_count > 1
-        assert "can be retried" in info.value.suggestion
-
-    def test_bodies_are_redacted_from_debug(self, real):
-        wf, rest = real
-        with pytest.raises(WorkflowsError):
-            wf.simulate(SOURCE, inputs={"token": "s3cr3t"})
-        assert rest.call_args.kwargs["redact_body"] is True
+            sdk.preview_read(**req, consent=True)
 
 
-class TestErrors:
-    @pytest.mark.parametrize("code,status", [
-        ("bad_request", 400), ("forbidden", 403), ("not_found", 404), ("conflict", 409), ("unavailable", 503),
-    ])
-    def test_service_codes_are_kept(self, wf, mock_org, code, status):
-        mock_org.client.request.side_effect = error_from_status_code(status, {"error": code})
-        with pytest.raises(WorkflowsError) as info:
-            wf.get_run(RUN_ID)
-        assert info.value.error_code == code
-        assert info.value.status_code == status
-        assert info.value.to_dict()["error_code"] == code
-        assert "enabled per region" not in str(info.value)
-
-    def test_unknown_path_says_the_feature_is_off(self, wf, mock_org):
-        mock_org.client.request.side_effect = error_from_status_code(404, {"error": "unknown api path"})
-        with pytest.raises(WorkflowsError) as info:
-            wf.get_catalog()
-        assert info.value.error_code is None
-        assert "enabled per region" in info.value.suggestion
-
-    def test_gateway_permission_refusal_names_the_permissions(self, wf, mock_org):
-        mock_org.client.request.side_effect = error_from_status_code(403, {"error": "unauthorized: missing workflow.exec"})
-        with pytest.raises(WorkflowsError) as info:
-            wf.start_run("inventory", "k")
-        assert "workflow.exec" in info.value.suggestion
-        assert "unauthorized: missing workflow.exec" in info.value.raw_message
-
-    def test_hive_permission_refusal_names_the_hive_permissions(self, wf, hive):
-        _, h = hive
-        h.get.side_effect = error_from_status_code(400, {"error": "lc_error_code:UNAUTHORIZED - denied"})
-        with pytest.raises(WorkflowsError) as info:
-            wf.get_policy("inventory")
-        assert info.value.exit_code == 2
-        assert "workflow_policy.get" in info.value.suggestion
+def test_inspection_denial_and_expiry(sdk, send):
+    for reason in ["inspection_disabled", "inspection_expired", "authorization_revoked", "private"]:
+        send.return_value = 403, canonical({"error": "forbidden", "reason_code": reason})
+        with pytest.raises(WorkflowsError) as e:
+            sdk.inspect_run(run_id=ID)
+        assert e.value.reason_code == (None if reason == "private" else reason)
+        with pytest.raises(WorkflowsError) as e:
+            sdk.get_run(run_id=ID)
+        assert e.value.reason_code is None
+    send.return_value = (
+        200,
+        canonical(
+            {
+                "workflow": "demo",
+                "run_id": ID,
+                "artifact_sha256": ARTIFACT,
+                "expires_at_ms": 1,
+                "fields": {"message": "private"},
+            }
+        ),
+    )
+    with pytest.raises(WorkflowsError) as e:
+        sdk.inspect_run(run_id=ID)
+    assert "private" not in str(e.value)
 
 
-class TestSourceRecords:
-    def test_save_creates_with_the_exact_bytes(self, wf, mock_org):
-        out = wf.save_workflow("inventory", SOURCE)
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("POST", f"hive/workflow/{OID}/inventory/data")
-        params = kwargs["params"]
-        assert json.loads(params["data"]) == {"source": SOURCE}
-        assert json.loads(params["data"])["source"].encode("utf-8") == SOURCE.encode("utf-8")
-        assert params["etag"] == wf_mod._CREATE_ONLY_ETAG
-        # No metadata: the hive creates records enabled, so only workflow.set is needed.
-        assert "usr_mtd" not in params
-        assert kwargs["retry_gateway_timeout"] is False
-        assert kwargs["redact_body"] is True
-        assert out == {"name": "inventory", "sha256": SOURCE_SHA, "bytes": len(SOURCE.encode()), "created": True,
-                       "revisions": [], "dropped": []}
-
-    def test_save_with_etag_replaces_that_revision_and_keeps_metadata(self, wf, mock_org, hive):
-        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE}, etag="e1")
-        wf.save_workflow("inventory", SOURCE, etag="e1")
-        params = _call(mock_org)[2]["params"]
-        assert params["etag"] == "e1"
-        assert "usr_mtd" not in params
-
-    def test_save_never_touches_the_policy(self, wf, mock_org):
-        wf.save_workflow("inventory", SOURCE)
-        paths = [c.args[1] for c in mock_org.client.request.call_args_list]
-        assert paths == [f"hive/workflow/{OID}/inventory/data"]
-
-    @pytest.mark.parametrize("source", ["", "   ", None])
-    def test_save_refuses_an_empty_source(self, wf, mock_org, source):
-        with pytest.raises(ValidationError):
-            wf.save_workflow("inventory", source)
-        mock_org.client.request.assert_not_called()
-
-    def test_save_refuses_an_empty_etag(self, wf, mock_org):
-        with pytest.raises(ValidationError):
-            wf.save_workflow("inventory", SOURCE, etag="")
-
-    def test_get_returns_the_exact_text_and_its_digest(self, wf, hive):
-        cls, h = hive
-        h.get.return_value = HiveRecord(name="inventory", data={"source": SOURCE}, enabled=True, etag="e1")
-        out = wf.get_workflow("inventory")
-        assert cls.call_args.args[1] == "workflow"
-        assert out["source"] == SOURCE
-        assert out["sha256"] == SOURCE_SHA
-        assert out["etag"] == "e1"
-
-    def test_list_reports_digests(self, wf, hive):
-        _, h = hive
-        h.list.return_value = {
-            "b": HiveRecord(name="b", data={"source": SOURCE}, enabled=True, etag="e2"),
-            "a": HiveRecord(name="a", data=None, enabled=False, etag="e1"),
-        }
-        out = wf.list_workflows()
-        assert [r["name"] for r in out] == ["a", "b"]
-        assert out[1]["sha256"] == SOURCE_SHA
-        assert "sha256" not in out[0]
+def test_budget_read_scope_and_configured_zero(sdk, send):
+    budget = {"revision": "0", "period": "2026-12", "limit": "0", "used": "4"}
+    send.return_value = 200, canonical(budget)
+    assert sdk.get_run_budget(period="2026-12") == budget
+    assert send.call_args.args[:3] == (
+        f"https://gateway.invalid/v1/workflows/{OID}/budgets?period=2026-12",
+        "GET",
+        None,
+    )
+    with pytest.raises(WorkflowsError):
+        sdk.get_run_budget(period="2026-12", workflow="demo")
+    send.return_value = 200, canonical(dict(budget, workflow="demo", revision="1"))
+    assert (
+        sdk.set_run_budget(
+            period="2026-12",
+            workflow="demo",
+            expected_revision="0",
+            limit="0",
+            idempotency_key="cap",
+        )["revision"]
+        == "1"
+    )
+    with pytest.raises(ValueError):
+        sdk.get_run_budget(period="2026-13")
 
 
-class TestPolicyRecords:
-    def test_build_policy_denies_what_is_absent(self):
-        assert build_policy(SOURCE_SHA) == {"sha256": SOURCE_SHA}
+def test_candidate_never_writes_metadata_or_policy(sdk, send):
+    send.return_value = (200, canonical(_receipt()))
+    profiles = {"default": {"config": {"check": False}, "targets": {"other": TARGET}}}
+    sdk.save_workflow("demo", ARTIFACT, profiles, etag="0", expected_version="")
+    assert send.call_count == 1
+    path, _, body, *_ = send.call_args.args
+    assert path.endswith(f"/hive/workflow/{OID}/demo/data")
+    form = parse_qs(body.decode(), keep_blank_values=True)
+    assert form["expected_version"] == [""]
+    assert form.keys() == {"data", "etag", "expected_version"} and form["etag"][0].startswith(
+        "create-only"
+    )
+    assert loads(form["data"][0]) == {
+        "version": 2,
+        "profiles": profiles,
+        "candidate_artifact_sha256": ARTIFACT,
+    }
+    for bad in [
+        {"identity": "x"},
+        {"config": {"secret": "x"}},
+        {"targets": {"here": OID}},
+        {"config": {"nested": [{"x": "hive://secret/deny"}]}},
+        {"config": {"x": None}},
+    ]:
+        with pytest.raises(ValueError):
+            sdk.save_workflow(
+                "demo", ARTIFACT, {"default": bad}, etag="1", expected_version="previous-version"
+            )
+    with pytest.raises(ValueError):
+        sdk.set_resource("workflow_policy", "demo", {}, etag="0")
+    assert send.call_count == 1
 
-    def test_build_policy_full(self):
-        p = build_policy(
-            SOURCE_SHA, allow_manual=True, dr_rules=["general.register-device"],
-            identity="hive://secret/inventory-key", http_hosts=["inventory.example.org"],
-            extensions=["ext-cases/create_case"],
+
+def test_prepare_and_pin_with_fresh_etag(sdk, send):
+    prepared = _release()
+    proposal = {
+        k: v
+        for k, v in prepared["policy"].items()
+        if k not in ("version", "approved_artifact_sha256", "bindings_sha256")
+    }
+    send.return_value = 200, canonical(prepared)
+    assert (
+        sdk.prepare_release(
+            workflow="demo",
+            artifact_sha256=ARTIFACT,
+            profile="default",
+            policy_etag="p1",
+            proposed_policy=proposal,
+            idempotency_key="prepare",
         )
-        assert p == {
-            "sha256": SOURCE_SHA, "allow_manual": True, "dr_rules": ["general.register-device"],
-            "identity": "hive://secret/inventory-key", "http_hosts": ["inventory.example.org"],
-            "extensions": ["ext-cases/create_case"],
+        == prepared
+    )
+    assert send.call_count == 1
+    assert loads(send.call_args.args[2])["proposed_policy"] == proposal
+    with pytest.raises(ValueError):
+        sdk.pin_policy(prepared, etag="wrong", expected_version="previous-version")
+    assert send.call_count == 1
+    send.return_value = 200, canonical(dict(prepared, state="ready"))
+    with pytest.raises(WorkflowsError, match="release_conflict"):
+        sdk.pin_policy(
+            dict(prepared, policy=dict(prepared["policy"], allow_manual=True)),
+            etag="p1",
+            expected_version="previous-version",
+        )
+    assert send.call_count == 2 and send.call_args.args[1] == "GET"
+    for change in [
+        {"revision": "3"},
+        {"state": "revoked"},
+        {"proof_sha256": ARTIFACT},
+        {"blockers": ["review_required"]},
+    ]:
+        send.return_value = 200, canonical({**prepared, "state": "ready", **change})
+        with pytest.raises(WorkflowsError, match="release_conflict"):
+            sdk.pin_policy(prepared, etag="p1", expected_version="previous-version")
+    ready = dict(prepared, state="ready", policy_etag="old")
+    send.side_effect = [
+        (200, canonical(ready)),
+        (409, b'{"error_code":"conflict","retryable":false}'),
+    ]
+    with pytest.raises(WorkflowsError, match="conflict"):
+        sdk.pin_policy(prepared, etag="p1", expected_version="previous-version")
+    assert send.call_count == 8
+    path, method, body, *_ = send.call_args.args
+    assert method == "POST" and path.endswith(f"/hive/workflow_policy/{OID}/demo/data")
+    form = parse_qs(body.decode())
+    assert form["etag"] == ["p1"] and loads(form["data"][0]) == prepared["policy"]
+
+
+def test_webhook_exact_bytes_and_no_bearer(sdk, send):
+    body = '{"flag":true}\r\n'.encode()
+    headers = webhook_headers(b"s" * 32, OID, "demo", "event-1", body, timestamp=123)
+    send.return_value = 202, canonical(RECEIPT)
+    sdk.start_webhook_run(
+        workflow="demo",
+        id="event-1",
+        timestamp="123",
+        signature=headers["X-Workflow-Signature"],
+        body=body.decode(),
+    )
+    assert send.call_args.args[2:4] == (body, headers)
+
+
+def test_distribution_binds_both_principals(sdk, send):
+    offer = {
+        "transfer_id": ID,
+        "source_oid": OID,
+        "target_oid": TARGET,
+        "state": "offered",
+        "artifact_sha256": ARTIFACT,
+        "expires_at_ms": FUTURE,
+    }
+    send.return_value = 202, canonical(offer)
+    assert (
+        sdk.export_package(artifact_sha256=ARTIFACT, target_oid=TARGET, idempotency_key="share")
+        == offer
+    )
+    other = Workflows(Organization(Client(oid=TARGET, jwt="destination")))
+    send.return_value = 202, canonical(dict(offer, state="queued"))
+    other.import_package(
+        source_oid=OID, artifact_sha256=ARTIFACT, transfer_id=ID, idempotency_key="receive"
+    )
+    assert send.call_args.args[3]["Authorization"] == "Bearer destination"
+    for bad in [
+        dict(offer, target_oid=OID),
+        dict(offer, expires_at_ms=1),
+        dict(offer, artifact_sha256=ID),
+    ]:
+        send.return_value = 202, canonical(bad)
+        with pytest.raises(WorkflowsError):
+            other.import_package(
+                source_oid=OID, artifact_sha256=ARTIFACT, transfer_id=ID, idempotency_key="receive"
+            )
+
+
+def _upload(origin):
+    files, data, build = _upload_data(BUNDLE, None)
+    slots = [
+        {
+            "slot": str(i),
+            "sha256": key,
+            "size": len(data[key]),
+            "url": f"{origin}/bucket/{key}?sig=private",
         }
-
-    @pytest.mark.parametrize("kwargs", [
-        {"sha256": SOURCE_SHA.upper()},
-        {"sha256": SOURCE_SHA[:-1]},
-        {"sha256": SOURCE_SHA, "identity": "secret/x"},
-        {"sha256": SOURCE_SHA, "identity": "hive://secret/a/b"},
-        {"sha256": SOURCE_SHA, "http_hosts": "inventory.example.org"},
-        {"sha256": SOURCE_SHA, "dr_rules": ["a", "a"]},
-        {"sha256": SOURCE_SHA, "allow_manual": "yes"},
-    ])
-    def test_build_policy_refuses_bad_shapes(self, kwargs):
-        sha = kwargs.pop("sha256")
-        with pytest.raises(ValidationError):
-            build_policy(sha, **kwargs)
-
-    def test_set_policy_creates_only(self, wf, mock_org):
-        out = wf.set_policy("inventory", {"sha256": SOURCE_SHA, "allow_manual": True})
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("POST", f"hive/workflow_policy/{OID}/inventory/data")
-        assert json.loads(kwargs["params"]["data"]) == {"sha256": SOURCE_SHA, "allow_manual": True}
-        assert kwargs["params"]["etag"] == wf_mod._CREATE_ONLY_ETAG
-        assert "usr_mtd" not in kwargs["params"]
-        assert kwargs["retry_gateway_timeout"] is False
-        assert out["created"] is True
-
-    def test_set_policy_refuses_unknown_fields(self, wf, mock_org):
-        with pytest.raises(ValidationError, match="unknown policy field"):
-            wf.set_policy("inventory", {"sha256": SOURCE_SHA, "allow_all": True})
-        mock_org.client.request.assert_not_called()
-
-    def test_pin_changes_only_the_digest_fenced_by_the_read_revision(self, wf, mock_org, hive):
-        _, h = hive
-        current = {"sha256": "0" * 64, "allow_manual": True, "http_hosts": ["inventory.example.org"]}
-        h.get.return_value = HiveRecord(name="inventory", data=dict(current), etag="e7")
-        out = wf.pin_policy("inventory", SOURCE_SHA)
-        params = _call(mock_org)[2]["params"]
-        assert json.loads(params["data"]) == {**current, "sha256": SOURCE_SHA}
-        assert params["etag"] == "e7"
-        assert "usr_mtd" not in params
-        assert out["previous_sha256"] == "0" * 64
-
-    def test_pin_refuses_a_stale_reviewed_revision(self, wf, mock_org, hive):
-        _, h = hive
-        h.get.return_value = HiveRecord(name="inventory", data={"sha256": "0" * 64}, etag="e8")
-        with pytest.raises(WorkflowsError, match="changed since revision e7"):
-            wf.pin_policy("inventory", SOURCE_SHA, etag="e7")
-        mock_org.client.request.assert_not_called()
-
-    def test_delete_policy(self, wf, mock_org):
-        wf.delete_policy("inventory")
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("DELETE", f"hive/workflow_policy/{OID}/inventory")
-        assert kwargs["retry_gateway_timeout"] is kwargs["retry_quota_errors"] is False
+        for i, key in enumerate(dict.fromkeys(f["sha256"] for f in files))
+    ]
+    return files, data, build, {"upload_id": "up", "expires_at_ms": FUTURE, "slots": slots}
 
 
+def test_publish_real_put_transport(monkeypatch, sdk):
+    calls = []
 
-@pytest.mark.parametrize("reply", [{}, None, {"run_id": "other", "state": "ready"}, {"run_id": RUN_ID}])
-def test_malformed_write_receipt_is_uncertain(wf, mock_org, reply):
-    mock_org.client.request.return_value = reply
-    with pytest.raises(WorkflowsError, match="outcome is unknown"):
-        wf.cancel_run(RUN_ID)
-    mock_org.client.request.assert_called_once()
+    class Server(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
 
+        def do_PUT(self):
+            calls.append(
+                (self.path, self.headers, self.rfile.read(int(self.headers["Content-Length"])))
+            )
+            self.send_response(201)
+            self.end_headers()
 
-@pytest.mark.parametrize("operation", ["validate", "simulate", "import_story"])
-def test_digest_must_agree(wf, mock_org, operation):
-    mock_org.client.request.return_value = {"compatible": True, "source": SOURCE, "sha256": "0" * 64}
-    with pytest.raises(WorkflowsError, match="digest"):
-        getattr(wf, operation)(SOURCE)
-
-
-def test_no_partial_import(wf, mock_org):
-    mock_org.client.request.return_value = {"compatible": False, "source": SOURCE, "sha256": SOURCE_SHA}
-    assert wf.import_story("é" * 200_000) == {"compatible": False, "issues": []}
-
-
-def test_transport_disconnect(wf, mock_org):
-    mock_org.client.request.side_effect = ConnectionResetError()
-    with pytest.raises(WorkflowsError, match="outcome is unknown"):
-        wf.start_run("test", "key")
-    mock_org.client.request.assert_called_once()
-
-
-@pytest.mark.parametrize("path", ["workflows/oid/simulate", "hive/workflow/oid/example", "hive/workflow_policy/oid"])
-def test_full_debug_omits_workflow_payloads(path):
-    lines = []
-    client = Client(oid=OID, jwt="test-jwt", print_debug_fn=lines.append)
-    client._debug_full_response = True
-    with patch("limacharlie.client.urlopen") as send:
-        send.return_value.getheaders.return_value = []
-        send.return_value.read.return_value = b'{"output":"private-result"}'
-        assert client.request("POST", path, raw_body=b'{"input":"private-input"}') == {"output": "private-result"}
-    assert "[redacted]" in "\n".join(lines)
-    assert "private-" not in "\n".join(lines)
-
-
-def test_validation_keeps_coded_issues_and_message(wf, mock_org):
-    issue = {"path": "steps[0].use", "code": "unknown_action", "message": "Unknown action"}
-    mock_org.client.request.side_effect = error_from_status_code(400, {
-        "error": "bad_request", "message": "Check the first step.",
-        "issues": [dict(issue, input="private"), None, {"message": 42}],
-    })
-    with pytest.raises(WorkflowsError) as info:
-        wf.validate(SOURCE)
-    doc = info.value.to_dict()
-    assert doc["issues"] == [issue]
-    assert doc["error_code"] == "bad_request"
-    assert "Check the first step." in doc["error"]
-    assert "private" not in json.dumps(doc)
-
-
-def test_bare_validation_refusal_offers_simulation(wf, mock_org):
-    mock_org.client.request.side_effect = error_from_status_code(400, {"error": "bad_request"})
-    with pytest.raises(WorkflowsError) as info:
-        wf.validate(SOURCE)
-    assert "simulate" in info.value.suggestion
-    mock_org.client.request.assert_called_once()
-
-
-@pytest.mark.parametrize("call", [
-    lambda wf: wf.get_run(RUN_ID),
-    lambda wf: wf.decide(RUN_ID, "review", "a1", "approve"),
-    lambda wf: wf.cancel_run(RUN_ID),
-])
-def test_quota_hints_do_not_suggest_a_different_action(wf, mock_org, call):
-    mock_org.client.request.side_effect = error_from_status_code(429, {"error": "quota"})
-    with pytest.raises(WorkflowsError) as info:
-        call(wf)
-    assert "wait" in info.value.suggestion.lower()
-    assert "start" not in info.value.suggestion
-    assert "idempotency" not in info.value.suggestion
-
-
-@pytest.mark.parametrize("call", [
-    lambda wf: wf.save_workflow("inventory", SOURCE),
-    lambda wf: wf.delete_workflow("inventory"),
-    lambda wf: wf.set_policy("inventory", {"sha256": SOURCE_SHA}),
-    lambda wf: wf.delete_policy("inventory"),
-])
-@pytest.mark.parametrize("err,status", [
-    (ConnectionResetError("private"), None),
-    (wf_mod.HTTPException("private"), None),
-    *[(error_from_status_code(s, {"error": "private"}), s) for s in (408, 500, 504)],
-])
-def test_record_failures_are_uncertain_and_not_retried(wf, mock_org, call, err, status):
-    mock_org.client.request.side_effect = err
-    with pytest.raises(WorkflowsError, match="outcome is unknown") as info:
-        call(wf)
-    assert info.value.status_code == status
-    assert "etag" in info.value.suggestion
-    assert "private" not in str(info.value)
-    mock_org.client.request.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# Revisions, rollback, replay, search filters, policy fields, webhooks
-# ---------------------------------------------------------------------------
-
-def _src(n, pad=0):
-    """A distinct source: CRLF and a final newline so any re-serialization shows."""
-    return '{\r\n"schema": 1, "inputs": {}, "steps": [{"id": "s%d", "use": "transform", "with": {"p": "%s"}}]}\n' % (n, "x" * pad)
-
-
-def _sha(text):
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _written(mock_org):
-    return json.loads(_call(mock_org)[2]["params"]["data"])
-
-
-class TestRevisions:
-    def test_replace_keeps_the_previous_source_byte_for_byte(self, wf, mock_org, hive):
-        _, h = hive
-        old = _src(1)
-        h.get.return_value = HiveRecord(name="inventory", data={"source": old}, etag="e1")
-        out = wf.save_workflow("inventory", SOURCE, etag="e1")
-        data = _written(mock_org)
-        assert data == {"source": SOURCE, "revisions": [old]}
-        assert data["revisions"][0].encode("utf-8") == old.encode("utf-8")
-        assert _call(mock_org)[2]["params"]["etag"] == "e1"
-        assert out["revisions"] == [_sha(old)] and out["dropped"] == []
-        # Saving never reads or writes the policy while nothing is dropped.
-        assert [c.args[1] for c in hive[0].call_args_list] == ["workflow"]
-        assert all("workflow_policy" not in c.args[1] for c in mock_org.client.request.call_args_list)
-
-    def test_revisions_are_deduplicated_and_never_hold_the_new_source(self, wf, mock_org, hive):
-        _, h = hive
-        a, b = _src(1), _src(2)
-        h.get.return_value = HiveRecord(name="inventory", data={"source": a, "revisions": [SOURCE, b, a]}, etag="e1")
-        wf.save_workflow("inventory", SOURCE, etag="e1")
-        assert _written(mock_org)["revisions"] == [a, b]
-
-    def test_resaving_the_same_source_keeps_the_history(self, wf, mock_org, hive):
-        _, h = hive
-        a = _src(1)
-        h.get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": [a]}, etag="e1")
-        wf.save_workflow("inventory", SOURCE, etag="e1")
-        assert _written(mock_org) == {"source": SOURCE, "revisions": [a]}
-
-    def test_oldest_is_dropped_past_ten_and_the_approved_one_is_kept(self, wf, mock_org, hive):
-        cls, h = hive
-        history = [_src(i) for i in range(1, 12)]  # a full record, newest first; _src(11) is the oldest
-        approved = history[-1]
-        source_record = HiveRecord(name="inventory", data={"source": history[0], "revisions": history[1:]}, etag="e1")
-        policy_record = HiveRecord(name="inventory", data={"sha256": _sha(approved)}, etag="p1")
-        h.get.side_effect = lambda name: source_record if cls.call_args.args[1] == "workflow" else policy_record
-        out = wf.save_workflow("inventory", SOURCE, etag="e1")
-        kept = _written(mock_org)["revisions"]
-        assert len(kept) == wf_mod.MAX_REVISIONS
-        assert approved in kept
-        assert history[-2] not in kept  # the oldest unapproved one went
-        assert out["dropped"] == [_sha(history[-2])]
-        assert [c.args[1] for c in cls.call_args_list] == ["workflow", "workflow_policy"]
-
-    def test_bytes_over_512_kib_drop_the_oldest(self, wf, mock_org, hive):
-        cls, h = hive
-        big = [_src(i, pad=120 * 1024) for i in range(1, 5)]  # 4 x ~120 KiB
-        new = _src(9, pad=100 * 1024)
-        source_record = HiveRecord(name="inventory", data={"source": big[0], "revisions": big[1:]}, etag="e1")
-        h.get.side_effect = lambda name: source_record if cls.call_args.args[1] == "workflow" else HiveRecord(
-            name=name, data={"sha256": _sha(big[0])}, etag="p")
-        wf.save_workflow("inventory", new, etag="e1")
-        data = _written(mock_org)
-        total = sum(len(t.encode("utf-8")) for t in [data["source"]] + data["revisions"])
-        assert total <= wf_mod.MAX_RECORD_SOURCE_BYTES
-        assert data["revisions"] == big[:3]
-
-    def test_dropping_needs_the_approved_digest(self, wf, mock_org, hive):
-        cls, h = hive
-        history = [_src(i) for i in range(1, 12)]
-        source_record = HiveRecord(name="inventory", data={"source": history[0], "revisions": history[1:]}, etag="e1")
-
-        def get(name):
-            if cls.call_args.args[1] == "workflow":
-                return source_record
-            raise error_from_status_code(403, "UNAUTHORIZED")
-        h.get.side_effect = get
-        with pytest.raises(WorkflowsError, match="cannot be read") as exc:
-            wf.save_workflow("inventory", SOURCE, etag="e1")
-        assert "approved" in exc.value.suggestion
-        mock_org.client.request.assert_not_called()
-        # Given explicitly, no policy read is needed.
-        cls.reset_mock()
-        h.get.side_effect = lambda name: source_record
-        wf.save_workflow("inventory", SOURCE, etag="e1", approved_sha256=_sha(history[-1]))
-        assert history[-1] in _written(mock_org)["revisions"]
-        assert [c.args[1] for c in cls.call_args_list] == ["workflow"]
-
-    def test_no_policy_means_nothing_is_approved(self, wf, mock_org, hive):
-        cls, h = hive
-        history = [_src(i) for i in range(1, 12)]
-        source_record = HiveRecord(name="inventory", data={"source": history[0], "revisions": history[1:]}, etag="e1")
-
-        def get(name):
-            if cls.call_args.args[1] == "workflow":
-                return source_record
-            raise error_from_status_code(400, {"error": "lc_error_code:RECORD_NOT_FOUND - no such record"})
-        h.get.side_effect = get
-        out = wf.save_workflow("inventory", SOURCE, etag="e1")
-        assert out["dropped"] == [_sha(history[-1])]
-
-    def test_no_revisions_refuses_to_drop_the_approved_source(self, wf, mock_org, hive):
-        cls, h = hive
-        old = _src(1)
-        source_record = HiveRecord(name="inventory", data={"source": old}, etag="e1")
-        h.get.side_effect = lambda name: source_record if cls.call_args.args[1] == "workflow" else HiveRecord(
-            name=name, data={"sha256": _sha(old)}, etag="p")
-        with pytest.raises(WorkflowsError, match="stop starting"):
-            wf.save_workflow("inventory", SOURCE, etag="e1", keep_revisions=False)
-        mock_org.client.request.assert_not_called()
-
-    def test_no_revisions_writes_the_source_alone(self, wf, mock_org, hive):
-        cls, h = hive
-        old = _src(1)
-        source_record = HiveRecord(name="inventory", data={"source": old, "revisions": [_src(2)]}, etag="e1")
-        h.get.side_effect = lambda name: source_record if cls.call_args.args[1] == "workflow" else HiveRecord(
-            name=name, data={"sha256": SOURCE_SHA}, etag="p")
-        out = wf.save_workflow("inventory", SOURCE, etag="e1", keep_revisions=False)
-        assert _written(mock_org) == {"source": SOURCE}
-        assert out["dropped"] == [_sha(old), _sha(_src(2))]
-
-    def test_stale_etag_is_refused_before_writing(self, wf, mock_org, hive):
-        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": _src(1)}, etag="e2")
-        with pytest.raises(WorkflowsError, match="changed since revision e1"):
-            wf.save_workflow("inventory", SOURCE, etag="e1")
-        mock_org.client.request.assert_not_called()
-
-    def test_malformed_revisions_are_refused(self, wf, mock_org, hive):
-        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": "x"}, etag="e1")
-        with pytest.raises(WorkflowsError, match="not a list"):
-            wf.get_workflow("inventory")
-
-    def test_get_returns_every_kept_source_exactly(self, wf, hive):
-        old = _src(1)
-        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": [old]}, etag="e1")
-        out = wf.get_workflow("inventory")
-        assert out["revisions"] == [{"sha256": _sha(old), "bytes": len(old.encode()), "source": old}]
-
-    def test_get_revision_by_digest(self, wf, hive):
-        old = _src(1)
-        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": [old]}, etag="e1")
-        assert wf.get_revision("inventory", _sha(old))["source"] == old
-        assert wf.get_revision("inventory", SOURCE_SHA)["current"] is True
-        with pytest.raises(WorkflowsError, match="no source with digest"):
-            wf.get_revision("inventory", "0" * 64)
-
-    def test_list_reports_revision_digests(self, wf, hive):
-        old = _src(1)
-        hive[1].list.return_value = {"a": HiveRecord(name="a", data={"source": SOURCE, "revisions": [old]}, etag="e")}
-        assert wf.list_workflows()[0]["revisions"] == [_sha(old)]
-
-
-class TestRollback:
-    def test_restores_the_earlier_source_as_the_draft(self, wf, mock_org, hive):
-        old = _src(1)
-        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": [old]}, etag="e1")
-        out = wf.rollback_workflow("inventory", _sha(old))
-        data = _written(mock_org)
-        assert data == {"source": old, "revisions": [SOURCE]}
-        assert data["source"].encode("utf-8") == old.encode("utf-8")
-        assert out["sha256"] == _sha(old) and out["previous_sha256"] == SOURCE_SHA
-        # The policy is never written.
-        assert all("workflow_policy" not in c.args[1] for c in mock_org.client.request.call_args_list)
-
-    def test_refuses_an_unknown_digest_or_the_current_one(self, wf, mock_org, hive):
-        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE}, etag="e1")
-        with pytest.raises(WorkflowsError, match="no source with digest"):
-            wf.rollback_workflow("inventory", "0" * 64)
-        with pytest.raises(WorkflowsError, match="already the source"):
-            wf.rollback_workflow("inventory", SOURCE_SHA)
-        mock_org.client.request.assert_not_called()
-
-    def test_refuses_a_stale_reviewed_etag(self, wf, mock_org, hive):
-        old = _src(1)
-        hive[1].get.return_value = HiveRecord(name="inventory", data={"source": SOURCE, "revisions": [old]}, etag="e2")
-        with pytest.raises(WorkflowsError, match="changed since revision e1"):
-            wf.rollback_workflow("inventory", _sha(old), etag="e1")
-        mock_org.client.request.assert_not_called()
-
-
-class TestReplayAndSearch:
-    def test_replay_is_a_read_with_only_given_fields(self, wf, mock_org):
-        mock_org.client.request.return_value = {"state": "completed", "steps": []}
-        wf.replay_run(RUN_ID)
-        verb, path, kwargs = _call(mock_org)
-        assert (verb, path) == ("POST", f"workflows/{OID}/runs/{RUN_ID}/replay")
-        assert _body(kwargs) == {}
-        assert kwargs["redact_body"] is True
-        assert "retry_gateway_timeout" not in kwargs
-
-    def test_replay_with_a_source_checks_its_digest(self, wf, mock_org):
-        mock_org.client.request.return_value = {"state": "completed", "sha256": SOURCE_SHA}
-        wf.replay_run(RUN_ID, source=SOURCE)
-        assert _body(_call(mock_org)[2]) == {"source": SOURCE}
-        mock_org.client.request.return_value = {"state": "completed", "sha256": "0" * 64}
-        with pytest.raises(WorkflowsError, match="digest"):
-            wf.replay_run(RUN_ID, source=SOURCE)
-
-    def test_replay_checks_the_run_id(self, wf, mock_org):
-        with pytest.raises(ValidationError):
-            wf.replay_run("../x")
-        mock_org.client.request.assert_not_called()
-
-    def test_search_filters(self, wf, mock_org):
-        mock_org.client.request.return_value = {"runs": [], "cursor": ""}
-        wf.list_runs(workflow="inventory", step="review")
-        assert _body(_call(mock_org)[2]) == {"workflow": "inventory", "step": "review"}
-        with pytest.raises(ValidationError):
-            wf.list_runs(workflow="Not A Slug")
-
-    def test_iter_runs_keeps_the_filters_on_every_page(self, wf, mock_org):
-        mock_org.client.request.side_effect = [{"runs": [{"run_id": "1"}], "cursor": "c"}, {"runs": [], "cursor": ""}]
-        assert list(wf.iter_runs(workflow="inventory")) == [{"run_id": "1"}]
-        assert _body(mock_org.client.request.call_args_list[1].kwargs) == {"cursor": "c", "workflow": "inventory"}
-
-
-HOSTS = ["inventory.example.org", "auth.example.org"]
-
-
-class TestPolicyFields:
-    def test_full_policy(self):
-        connections = {
-            "inv": {"host": "inventory.example.org", "secret": "hive://secret/inv", "kind": "bearer"},
-            "key": {"host": "inventory.example.org", "secret": "hive://secret/k", "kind": "api_key", "header": "X-Api-Key"},
-            "crm": {"host": "inventory.example.org", "secret": "hive://secret/crm", "kind": "oauth2",
-                    "token_url": "https://auth.example.org/oauth/token"},
+    with HTTPServer(("127.0.0.1", 0), Server) as server:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        monkeypatch.setenv("WORKFLOWS_LOCAL_UPLOAD_ORIGIN", origin)
+        files, data, build, upload = _upload(origin)
+        assert len(files) > len(upload["slots"]) and {f["kind"] for f in files} == {
+            "source",
+            "project",
+            "tree",
+            "pylock",
+            "lock",
+            "suite",
+            "plan",
+            "source_map",
         }
-        p = build_policy(SOURCE_SHA, http_hosts=HOSTS, connections=connections,
-                         webhook_secret="hive://secret/hook", allow_schedule=True, allow_subflow=True)
-        assert p["connections"] == connections
-        assert p["webhook_secret"] == "hive://secret/hook"
-        assert p["allow_schedule"] is True and p["allow_subflow"] is True
+        assert data[build["source_tree_sha256"]] == canonical(BUNDLE["manifest"]["source"])
+        posted = []
 
-    def test_absent_is_denied(self):
-        assert build_policy(SOURCE_SHA, connections={}) == {"sha256": SOURCE_SHA}
+        def gateway(client, op, verb, path, body, **kwargs):
+            posted.append(loads(body))
+            if op == "create_upload":
+                return upload
+            assert op == "create_build"
+            return {"state": "queued", "build_id": "build-1", "revision": "1"}
 
-    @pytest.mark.parametrize("conn", [
-        {"host": "other.example.org", "secret": "hive://secret/a", "kind": "bearer"},
-        {"host": "inventory.example.org", "secret": "secret/a", "kind": "bearer"},
-        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "digest"},
-        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "api_key"},
-        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "bearer", "header": "X"},
-        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "oauth2"},
-        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "oauth2", "token_url": "http://auth.example.org/t"},
-        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "oauth2", "token_url": "https://evil.example.net/t"},
-        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "oauth2", "token_url": "https://auth.example.org:8443/t"},
-        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "bearer", "token_url": "https://auth.example.org/t"},
-        {"host": "https://inventory.example.org", "secret": "hive://secret/a", "kind": "bearer"},
-        {"host": "10.0.0.1", "secret": "hive://secret/a", "kind": "bearer"},
-        {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "bearer", "token": "raw"},
-    ])
-    def test_bad_connections_are_refused(self, conn):
-        with pytest.raises(ValidationError):
-            build_policy(SOURCE_SHA, http_hosts=HOSTS + ["10.0.0.1"], connections={"c": conn})
-
-    def test_bad_connection_name_and_count(self):
-        ok = {"host": "inventory.example.org", "secret": "hive://secret/a", "kind": "bearer"}
-        with pytest.raises(ValidationError):
-            build_policy(SOURCE_SHA, http_hosts=HOSTS, connections={"Bad Name": ok})
-        many = {f"c{i}": ok for i in range(wf_mod.MAX_CONNECTIONS + 1)}
-        with pytest.raises(ValidationError, match="limit"):
-            build_policy(SOURCE_SHA, http_hosts=HOSTS, connections=many)
-
-    @pytest.mark.parametrize("kwargs", [
-        {"webhook_secret": "hive://secret/a/b"}, {"allow_schedule": "yes"}, {"allow_subflow": 1},
-    ])
-    def test_bad_flags_are_refused(self, kwargs):
-        with pytest.raises(ValidationError):
-            build_policy(SOURCE_SHA, **kwargs)
-
-    def test_set_policy_carries_the_new_fields(self, wf, mock_org):
-        policy = {"sha256": SOURCE_SHA, "http_hosts": HOSTS, "webhook_secret": "hive://secret/hook",
-                  "allow_schedule": True, "allow_subflow": True,
-                  "connections": {"inv": {"host": "inventory.example.org", "secret": "hive://secret/i", "kind": "basic"}}}
-        wf.set_policy("inventory", policy)
-        assert _written(mock_org) == policy
-
-    def test_pin_keeps_the_new_fields(self, wf, mock_org, hive):
-        current = {"sha256": "0" * 64, "http_hosts": HOSTS, "webhook_secret": "hive://secret/hook",
-                   "allow_schedule": True,
-                   "connections": {"inv": {"host": "inventory.example.org", "secret": "hive://secret/i", "kind": "bearer"}}}
-        hive[1].get.return_value = HiveRecord(name="inventory", data=dict(current), etag="e7")
-        wf.pin_policy("inventory", SOURCE_SHA)
-        assert _written(mock_org) == {**current, "sha256": SOURCE_SHA}
+        monkeypatch.setattr("limacharlie.sdk.workflows._request", gateway)
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            assert sdk.publish_package(BUNDLE, idempotency_key="publish")["state"] == "queued"
+        finally:
+            server.shutdown()
+            thread.join()
+    assert posted == [
+        {"files": files, "idempotency_key": "publish"},
+        dict(build, upload_id="up", idempotency_key="publish"),
+    ]
+    assert len(calls) == len(data)
+    for (path, headers, raw), slot in zip(calls, upload["slots"]):
+        assert "Authorization" not in headers and "Cookie" not in headers
+        assert headers["x-goog-if-generation-match"] == "0"
+        assert headers["Content-Length"] == str(slot["size"])
+        assert path.endswith(slot["sha256"] + "?sig=private") and raw == data[slot["sha256"]]
 
 
-class TestWebhook:
-    BODY = b'{"sid": "abc",\r\n "n": 1}'
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://bad.invalid/bucket/file",
+        "https://store.invalid/bucket2/file",
+        "https://store.invalid/bucket/../file",
+        "https://store.invalid/bucket/%2e%2e/file",
+        "http://store.invalid/bucket/file",
+        "https://user@store.invalid/bucket/file",
+        "https://store.invalid/bucket/file#",
+        "http://127.0.0.1:9876/file",
+    ],
+)
+def test_bad_late_slot_prevents_any_put(monkeypatch, sdk, send, url):
+    monkeypatch.delenv("WORKFLOWS_LOCAL_UPLOAD_ORIGIN", raising=False)
+    monkeypatch.setenv("WORKFLOWS_UPLOAD_ORIGIN", "https://store.invalid")
+    monkeypatch.setenv("WORKFLOWS_UPLOAD_BUCKET", "bucket")
+    _, _, _, upload = _upload("https://store.invalid")
+    upload["slots"][-1]["url"] = url
+    send.return_value = 200, canonical(upload)
+    with pytest.raises(WorkflowsError) as e:
+        sdk.publish_package(BUNDLE, idempotency_key="publish")
+    assert "private" not in str(e.value) and send.call_count == 1
 
-    @pytest.mark.parametrize("root", ["http://localhost.example.org", "http://127.0.0.1@host",
-                                     "https://me@host", "https://host?x=1", "https://host#frag"])
-    def test_webhook_origin(self, root):
-        with pytest.raises(ValidationError):
-            wf_mod.send_webhook(OID, "inventory", b"{}", "k", "_d", api_root=root)
 
-    def test_signature_covers_every_part(self):
-        import hmac as hmac_mod
-        sig = wf_mod.webhook_signature("k3y", 1700000000, OID, "inventory", "d-1", self.BODY)
-        expected = hmac_mod.new(b"k3y", f"1700000000.{OID}.inventory.d-1.".encode() + self.BODY,
-                                hashlib.sha256).hexdigest()
-        assert sig == expected and len(sig) == 64 and sig == sig.lower()
-        assert wf_mod.webhook_signature("k3y", 1700000000, OID, "inventory", "d-2", self.BODY) != sig
+def test_upload_correspondence_expiry_and_redirect(monkeypatch, sdk, send):
+    origin = "http://localhost:8081"
+    monkeypatch.setenv("WORKFLOWS_LOCAL_UPLOAD_ORIGIN", origin)
+    files, _, _, upload = _upload(origin)
+    slots = upload["slots"]
+    for bad in [
+        dict(upload, expires_at_ms=1),
+        dict(upload, slots=slots[:-1]),
+        dict(upload, slots=slots[::-1]),
+        dict(upload, slots=[dict(slots[0], size=1000), *slots[1:]]),
+    ]:
+        with pytest.raises(ValueError):
+            _verify("create_upload", OID, {"files": files}, bad)
+    send.side_effect = [(200, canonical(upload)), (307, b"private")]
+    with pytest.raises(WorkflowsError, match="upload_refused"):
+        sdk.publish_package(BUNDLE, idempotency_key="once")
+    assert send.call_count == 2
+    with pytest.raises(ValueError):
+        sdk.create_upload(files=[files[0], dict(files[0], size=0)], idempotency_key="invalid")
+    assert send.call_count == 2
 
-    def test_headers(self):
-        h = wf_mod.webhook_headers("k3y", OID, "inventory", "d-1", self.BODY, timestamp=1700000000)
-        assert h["X-Workflow-Timestamp"] == "1700000000"
-        assert h["X-Workflow-Id"] == "d-1"
-        assert h["X-Workflow-Signature"] == wf_mod.webhook_signature("k3y", 1700000000, OID, "inventory", "d-1", self.BODY)
-        assert "k3y" not in json.dumps(h)
 
-    @pytest.mark.parametrize("body", [b"[1]", b"not json", b"\xff", b'{"a": "' + b"x" * (64 * 1024) + b'"}'])
-    def test_body_must_be_a_small_json_object(self, body):
-        with pytest.raises(ValidationError):
-            wf_mod.webhook_headers("k", OID, "inventory", "d", body)
+def test_package_and_evidence_reassembly(sdk, send):
+    def gateway(url, method, body, *args):
+        if "/blobs/" in url:
+            digest = url.split("/")[-1]
+            value = BUNDLE["blobs"][digest]
+            return 200, canonical(
+                {
+                    "artifact_sha256": ARTIFACT,
+                    "sha256": digest,
+                    "size": len(base64.b64decode(value)),
+                    "offset": 0,
+                    "data": value,
+                    "eof": True,
+                }
+            )
+        return 200, canonical(
+            {"artifact_sha256": ARTIFACT, "manifest": BUNDLE["manifest"], "provenance_sha256": ID}
+        )
 
-    @pytest.mark.parametrize("delivery_id", ["", "a b", "x" * 129, "é", "a.b", "a:b"])
-    def test_delivery_id_shape(self, delivery_id):
-        with pytest.raises(ValidationError):
-            wf_mod.webhook_headers("k", OID, "inventory", delivery_id, b"{}")
+    send.side_effect = gateway
+    assert sdk.download_package(ARTIFACT) == BUNDLE
+    status = {"export_id": ID, "evidence_id": ID, "state": "ready", "expires_at_ms": FUTURE}
+    raw = b"x" * (CATALOG["limits"]["chunk_bytes"] + 1)
+    chunk = {
+        "export_id": ID,
+        "evidence_id": ID,
+        "expires_at_ms": FUTURE,
+        "sha256": sha256(raw),
+        "offset": 0,
+        "size": len(raw),
+        "data": base64.b64encode(raw[:-1]).decode(),
+        "eof": False,
+    }
+    last = dict(chunk, offset=len(raw) - 1, data="eA==", eof=True)
+    for changed in [
+        {"data": "eQ=="},
+        {"offset": 55},
+        {"sha256": ID},
+        {"expires_at_ms": FUTURE - 1},
+        {"evidence_id": ARTIFACT},
+        {},
+    ]:
+        send.side_effect = [
+            (200, canonical(status)),
+            (200, canonical(chunk)),
+            (200, canonical(dict(last, **changed))),
+        ]
+        if changed:
+            with pytest.raises((WorkflowsError, ValueError)):
+                sdk.download_evidence(ID)
+        else:
+            assert sdk.download_evidence(ID) == raw
 
-    def test_send_posts_the_exact_body_without_a_credential(self):
-        answer = MagicMock()
-        answer.read.return_value = json.dumps({"run_id": RUN_ID, "state": "ready", "sha256": SOURCE_SHA}).encode()
-        answer.__enter__.return_value = answer
-        with patch("urllib.request.OpenerDirector.open", return_value=answer) as send:
-            out = wf_mod.send_webhook(OID, "inventory", self.BODY, "k3y", "d-1", timestamp=1700000000,
-                                      api_root="https://api.example.org")
-        request = send.call_args.args[0]
-        assert request.full_url == f"https://api.example.org/v1/workflows/{OID}/hooks/inventory"
-        assert request.data == self.BODY
-        assert request.get_method() == "POST"
-        assert "Authorization" not in request.headers
-        assert request.headers["X-workflow-signature"] == wf_mod.webhook_signature(
-            "k3y", 1700000000, OID, "inventory", "d-1", self.BODY)
-        assert out["run_id"] == RUN_ID
 
-    def test_send_refuses_plain_http(self):
-        with pytest.raises(ValidationError, match="https"):
-            wf_mod.send_webhook(OID, "inventory", b"{}", "k", "d", api_root="http://api.example.org")
+def test_cli_file_and_explicit_args(monkeypatch, sdk, send):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    send.return_value = 202, canonical(RECEIPT)
+    args = [
+        "--output",
+        "json",
+        "workflow",
+        "run",
+        "start",
+        "--workflow",
+        "demo",
+        "--inputs-file",
+        "-",
+        "--idempotency-key",
+        "request-1",
+    ]
+    result = CliRunner().invoke(cli, args, input='{"flag":false}')
+    assert result.exit_code == 0, result.output
+    assert loads(result.output) == RECEIPT
+    assert loads(send.call_args.args[2]) == {
+        "inputs": {"flag": False},
+        "workflow": "demo",
+        "idempotency_key": "request-1",
+    }
+    for raw in ['{"flag":true,"flag":false}', '{"flag":1e99}']:
+        assert CliRunner().invoke(cli, args, input=raw).exit_code == 4
+    result = CliRunner().invoke(
+        cli,
+        ["workflow", "run", "get", "--file", "-", "--run-id", ID],
+        input=json.dumps({"run_id": ID}),
+    )
+    assert result.exit_code == 4
+    assert send.call_count == 1
 
-    def test_send_is_once_and_a_lost_answer_is_uncertain(self):
-        with patch("urllib.request.OpenerDirector.open", side_effect=OSError("reset")) as send:
-            with pytest.raises(WorkflowsError, match="outcome is unknown") as exc:
-                wf_mod.send_webhook(OID, "inventory", b"{}", "k", "d", api_root="https://api.example.org")
-        assert send.call_count == 1
-        assert "same delivery id" in exc.value.suggestion
 
-    def test_send_relays_a_refusal_code_only(self):
-        from urllib.error import HTTPError
-        import io
-        err = HTTPError("u", 403, "Forbidden", {}, io.BytesIO(b'{"error": "forbidden", "message": "echo k3y"}'))
-        with patch("urllib.request.OpenerDirector.open", side_effect=err):
-            with pytest.raises(WorkflowsError) as exc:
-                wf_mod.send_webhook(OID, "inventory", b"{}", "k3y", "d", api_root="https://api.example.org")
-        assert exc.value.error_code == "forbidden"
-        assert "k3y" not in str(exc.value) and "k3y" not in json.dumps(exc.value.to_dict())
+def test_hive_stale_cas_is_a_conflict(sdk, send):
+    send.return_value = 400, canonical({"error": "lc_error_code:ETAG_MISMATCH - private"})
+    with pytest.raises(WorkflowsError) as error:
+        sdk.save_workflow("demo", ARTIFACT, {}, etag="p1", expected_version="previous-version")
+    assert error.value.status_code == 409 and error.value.error_code == "conflict"
+    assert "private" not in str(error.value)
+    assert send.call_count == 1
+
+
+def test_wait_deadline_and_resume_handle(sdk, send, monkeypatch):
+    receipt = {"state": "queued", "revision": "1", "build_id": ID}
+    clock = Mock()
+    clock.monotonic.side_effect = [0, 0, 1, 1, 2, 2]
+    monkeypatch.setattr(workflow, "time", clock)
+    send.return_value = 200, canonical(receipt)
+    out = workflow._wait(sdk, receipt, 2, ARTIFACT)
+    assert out["ok"] is False and out["reason"] == "wait_timeout" and out["build_id"] == ID
+    assert send.call_count == 1 and send.call_args.args[5] == 1
+    with pytest.raises(WorkflowsError, match="unexpected_artifact"):
+        workflow._wait(sdk, dict(receipt, state="completed", artifact_sha256=ID), 0, ARTIFACT)
+
+
+@pytest.fixture
+def gateway(sdk, monkeypatch):
+    """A loopback-only HTTP peer. A None reply closes after reading the entire request."""
+    calls = []
+    replies = []
+
+    class Server(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def handle_call(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            calls.append((self.path, self.headers, body))
+            reply = replies.pop(0) if replies else (500, {})
+            if reply is None:
+                return
+            status, data = reply
+            self.send_response(status)
+            if status == 302:
+                self.send_header("Location", origin + "/redirect-target")
+            self.end_headers()
+            self.wfile.write(canonical(data))
+
+        do_GET = do_POST = do_PUT = handle_call
+
+    with HTTPServer(("127.0.0.1", 0), Server) as server:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        monkeypatch.setattr(http.api, "ROOT_URL", origin)
+        monkeypatch.setenv("WORKFLOWS_LOCAL_UPLOAD_ORIGIN", origin)
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            yield calls, replies, origin
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_hive_and_selected_sync_reject_redirects(sdk, gateway):
+    calls, replies, _ = gateway
+    configs = Configs(sdk._org)
+    selected = {"workflow": True}
+    for index, action in enumerate(
+        (
+            lambda: sdk.get_record("workflow", "demo"),
+            lambda: sdk.list_records("workflow"),
+            lambda: configs.fetch(sync_hives=selected),
+            lambda: configs.push({"hives": {"workflow": {}}}, sync_hives=selected),
+        ),
+        start=1,
+    ):
+        replies.append((302, {}))
+        with pytest.raises(WorkflowsError) as err:
+            action()
+        assert err.value.status_code == 302
+        assert len(calls) == index and calls[-1][0] != "/redirect-target"
+        assert calls[-1][1]["Authorization"] == "Bearer test-only"
+
+
+def test_hive_get_page_and_refresh(sdk, gateway, monkeypatch):
+    calls, replies, _ = gateway
+    client = sdk._org.client
+    refresh = Mock(side_effect=lambda: setattr(client, "_jwt", "new"))
+    monkeypatch.setattr(client, "refresh_jwt", refresh)
+    record = {"data": {"version": 2}, "usr_mtd": {"enabled": False}, "sys_mtd": {"etag": "p1"}}
+    replies.extend(
+        [(401, {}), (200, record), (200, {"records": {"demo": record}, "next_cursor": "n"})]
+    )
+    assert sdk.get_record("workflow", "demo") == record
+    assert sdk.list_records("workflow", limit=2, cursor="a&b") == {
+        "records": {"demo": record},
+        "cursor": "n",
+    }
+    assert [entry[1]["Authorization"] for entry in calls] == [
+        "Bearer test-only",
+        "Bearer new",
+        "Bearer new",
+    ]
+    assert calls[0][0] == calls[1][0] == f"/v1/hive/workflow/{OID}/demo/data"
+    assert calls[2][0] == f"/v1/hive/workflow/{OID}?limit=2&cursor=a%26b"
+    refresh.assert_called_once_with()
+
+
+@pytest.mark.parametrize("second", [200, 401, 429, 504, None])
+def test_sync_refresh_keeps_form_and_header_together(sdk, gateway, second):
+    calls, replies, _ = gateway
+    refresh = Mock(side_effect=lambda client: setattr(client, "_jwt", "fresh+token"))
+    sdk._org.client._on_refresh_auth = refresh
+    configs = Configs(sdk._org)
+    replies.extend([(401, {}), (second, {"data": {"ops": []}}) if second else None])
+
+    def push():
+        return configs.push({"hives": {"workflow": {}}}, sync_hives={"workflow": True})
+
+    if second == 200:
+        assert push() == ([], [])
+    else:
+        with pytest.raises(WorkflowsError) as err:
+            push()
+        assert err.value.status_code == second
+    refresh.assert_called_once_with(sdk._org.client)
+    assert len(calls) == 2
+    forms = []
+    for (path, headers, body), jwt in zip(calls, ["test-only", "fresh+token"]):
+        assert path == "/v1/extension/request/ext-infrastructure"
+        assert headers["Authorization"] == "Bearer " + jwt
+        fields = parse_qs(body.decode())
+        assert fields.pop("impersonator_jwt") == [jwt]
+        forms.append(fields)
+    assert forms[0] == forms[1]
+
+
+def test_authenticated_mutation_and_hmac_webhook(sdk, gateway):
+    calls, replies, _ = gateway
+    refresh = Mock(side_effect=lambda client: setattr(client, "_jwt", "fresh"))
+    sdk._org.client._on_refresh_auth = refresh
+    replies.extend([(401, {}), (401, {}), (401, {})])
+    with pytest.raises(WorkflowsError, match="unauthorized"):
+        sdk.cancel_run(run_id=ID, expected_revision="5", idempotency_key="one")
+    assert len(calls) == 2 and calls[0][2] == calls[1][2]
+    assert calls[1][1]["Authorization"] == "Bearer fresh"
+    signature = webhook_headers(b"s" * 32, OID, "demo", "event", b"{}", timestamp=123)
+    with pytest.raises(WorkflowsError, match="unauthorized"):
+        sdk.start_webhook_run(
+            workflow="demo",
+            id="event",
+            timestamp="123",
+            signature=signature["X-Workflow-Signature"],
+            body="{}",
+        )
+    assert len(calls) == 3 and "Authorization" not in calls[-1][1]
+    refresh.assert_called_once()
+
+
+def test_connect_failure_before_mutation_is_unavailable(sdk, monkeypatch):
+    connect = Mock(side_effect=ConnectionRefusedError("private"))
+    monkeypatch.setattr(http.http.client.HTTPSConnection, "connect", connect)
+    with pytest.raises(WorkflowsError, match="unavailable") as err:
+        sdk.cancel_run(run_id=ID, expected_revision="5", idempotency_key="one")
+    assert "private" not in str(err.value)
+    connect.assert_called_once()
+
+
+def test_resume_interrupted_publish(sdk, gateway):
+    calls, replies, origin = gateway
+    files, data, build, upload = _upload(origin)
+    # First slot committed, then a refused second slot. Only the caller resumes.
+    replies.extend([(200, upload), (201, {}), (409, {})])
+    with pytest.raises(WorkflowsError, match="upload_refused"):
+        sdk.publish_package(BUNDLE, idempotency_key="publish")
+    assert len(calls) == 3
+    queued = {"state": "queued", "build_id": "build-1", "revision": "1"}
+    replies.extend([(200, upload), (412, {})] + [(201, {})] * (len(data) - 1) + [(202, queued)])
+    assert sdk.publish_package(BUNDLE, idempotency_key="publish") == queued
+    assert not replies
+    assert calls[0][2] == calls[3][2] == canonical({"files": files, "idempotency_key": "publish"})
+    for (path, headers, body), slot in zip(calls[4:-1], upload["slots"], strict=True):
+        assert origin + path == slot["url"] and body == data[slot["sha256"]]
+        assert "Authorization" not in headers
+        assert headers["x-goog-if-generation-match"] == "0"
+    assert calls[-1][0].endswith("/packages/builds")
+    assert loads(calls[-1][2]) == dict(build, upload_id="up", idempotency_key="publish")
+
+
+def test_upload_timeout_scales_and_stops_at_expiry(send, monkeypatch):
+    monkeypatch.setenv("WORKFLOWS_LOCAL_UPLOAD_ORIGIN", "http://localhost:8080")
+    monkeypatch.setattr(http, "time", Mock(time=lambda: 1000))
+    send.return_value = (204, b"")
+    url = "http://localhost:8080/blob"
+    for length, expiry, timeout in [(0, 2000, 60), (1 << 20, 2000, 64), (1 << 20, 1010, 10)]:
+        http._put(url, bytes(length), expiry * 1000)
+        assert send.call_args.args[5] == timeout
+    with pytest.raises(WorkflowsError, match="upload_expired"):
+        http._put(url, b"", 1000000)
+    assert send.call_count == 3
+
+
+def test_release_identity_is_server_supplied(sdk, send):
+    # The engine also binds private workflow and child identities. The SDK
+    # checks the echoed ID and approved pair without reconstructing the hash.
+    opaque = dict(_release(), release_sha256="b" * 64)
+    send.return_value = 200, canonical(opaque)
+    assert sdk.get_release(release_sha256=opaque["release_sha256"]) == opaque
+    for bad in [_release(), dict(opaque, bindings_sha256="c" * 64)]:
+        send.return_value = 200, canonical(bad)
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            sdk.get_release(release_sha256=opaque["release_sha256"])
+
+
+def test_hive_authoring_fields_round_trip(sdk, send):
+    # legion_config_hive ec202377 TestWorkflowAuthoringFieldClassification
+    fields = {
+        "max_tokens": 1024,
+        "maxOutputTokens": 4096,
+        "token_limit": 8000,
+        "tokens": 0,
+        "oauth_enabled": False,
+        "require_auth_token": True,
+        "cookie_consent": True,
+        "session_timeout": 30,
+        "secret_rotation": {"enabled": True},
+        "token_count": 12,
+        "token_ttl": 30,
+        "token_length": 16,
+        "token_expires_in": 60,
+        "password": "",
+        "nested": {"tokens": [], "client_secret": {}},
+        "author": "synthetic",
+        "monkey": "label",
+        "sessionTimeout": 30,
+        "APIKeyCount": 2,
+    }
+    send.return_value = 200, canonical(_receipt())
+    sdk.save_workflow(
+        "demo", ARTIFACT, {"default": {"config": fields}}, etag="0", expected_version=""
+    )
+    form = parse_qs(send.call_args.args[2].decode())
+    assert canonical(loads(form["data"][0])["profiles"]["default"]["config"]) == canonical(fields)
+    data = {"kind": "template", "content": json.dumps(fields)}
+    sdk.set_resource("workflow_library", "demo", data, etag="0")
+    assert loads(parse_qs(send.call_args.args[2].decode())["data"][0]) == data
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"access_token": 42},
+        {"client_secret": 42},
+        {"db_password": 42},
+        {"x-api-key": 42},
+        {"password": False},
+        {"password": {"value": 42}},
+        {"passwords": [42]},
+        {"tokens": [42]},
+        {"PassWord": "synthetic"},
+        {"client_SeCrEt": 42},
+        {"ACCESS_TOKEN": 42},
+        {"accessToken": 42},
+        {"clientSecret": 42},
+        {"APIKey": 42},
+        {"privateKey": 42},
+        {"token_count": "synthetic"},
+        {"oauth_enabled": "synthetic"},
+        {"max_tokens": "synthetic"},
+        {"secret_rotation": {"value": "synthetic"}},
+        {"client_secret": [{"value": "synthetic"}]},
+        {"safe": "hive://secret/fixture"},
+        {"safe": "https://example.invalid/?sig=synthetic"},
+        {"safe": "link?%74oken=synthetic"},
+        {"access_token": 0},
+        {"max_tokens": True},
+        {"secret_rotation": [{"a": ""}, {"b": "synthetic"}]},
+    ],
+)
+def test_hive_authoring_credentials_rejected_before_send(sdk, send, field):
+    from limacharlie.errors import ValidationError
+
+    with pytest.raises(ValueError, match="credential"):
+        sdk.save_workflow(
+            "demo", ARTIFACT, {"default": {"config": field}}, etag="0", expected_version=""
+        )
+    data = {"kind": "template", "content": json.dumps(field)}
+    with pytest.raises(ValueError, match="credential"):
+        sdk.set_resource("workflow_library", "demo", data, etag="0")
+    with pytest.raises(ValidationError):
+        Configs(sdk._org).push(
+            {"hives": {"workflow_library": {"demo": {"data": data}}}},
+            sync_hives={"workflow_library": True},
+        )
+    send.assert_not_called()
+
+
+# Captured from legion_config_hive ec202377 ParseWorkflowConfig and
+# ValidateWorkflowLibraryContent on the same object, including every case
+# from TestWorkflowAuthoringFieldClassification. True means accepted.
+_AUTHORING = loads((Path(__file__).parent / "fixtures/workflows/authoring.json").read_bytes())
+
+
+@pytest.mark.parametrize("case", _AUTHORING)
+def test_hive_authoring_and_selected_sync(sdk, send, case):
+    from limacharlie.errors import ValidationError
+
+    profiles = {"default": {"config": case["config"]}}
+    candidate = {"version": 2, "candidate_artifact_sha256": ARTIFACT, "profiles": profiles}
+    library = {"kind": "template", "content": json.dumps(case["config"])}
+    for hive, data, accepted, save in (
+        (
+            "workflow",
+            candidate,
+            case["candidate"],
+            lambda: sdk.save_workflow("demo", ARTIFACT, profiles, etag="0", expected_version=""),
+        ),
+        (
+            "workflow_library",
+            library,
+            case["library"],
+            lambda: sdk.set_resource("workflow_library", "demo", library, etag="0"),
+        ),
+    ):
+        send.reset_mock()
+        config = {"hives": {hive: {"demo": {"data": data}}}}
+        sync = Configs(sdk._org)
+        if accepted:
+            send.return_value = 200, canonical(_receipt())
+            save()
+            form = parse_qs(send.call_args.args[2].decode())
+            assert canonical(loads(form["data"][0])) == canonical(data)
+            send.return_value = 200, b'{"data":{"ops":[]}}'
+            sync.push(config, sync_hives={hive: True})
+            assert send.call_count == 2
+        else:
+            with pytest.raises(ValueError):
+                save()
+            with pytest.raises(ValidationError):
+                sync.push(config, sync_hives={hive: True})
+            send.assert_not_called()
+
+
+def test_authoring_whitespace_matches_hive(sdk, send):
+    send.return_value = 200, canonical(_receipt())
+    for label in ("\vBasic\vfoo", "Bearer\u2002x"):
+        sdk.save_workflow(
+            "demo",
+            ARTIFACT,
+            {"default": {"config": {"label": label}}},
+            etag="0",
+            expected_version="",
+        )
+    with pytest.raises(ValueError, match="credential"):
+        sdk.save_workflow(
+            "demo",
+            ARTIFACT,
+            {"default": {"config": {"label": "abc://a\vb@"}}},
+            etag="0",
+            expected_version="",
+        )
+    assert send.call_count == 2
+
+
+def _replay(state):
+    out = {"replay_id": ID, "revision": "9007199254740993", "state": state}
+    if state in {"matched", "different", "incomplete", "nondeterministic"}:
+        out["comparison"] = {"state": state, "added": [], "changed": [], "removed": []}
+    return out
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["evaluating", "matched", "different", "incomplete", "nondeterministic", "failed", "timed_out"],
+)
+def test_replay_create_and_get_are_consistent(sdk, send, state):
+    replay = _replay(state)
+    send.side_effect = [(202, canonical(replay)), (200, canonical(replay))]
+    assert sdk.create_replay(run_id=ID, idempotency_key="once") == replay
+    assert sdk.get_replay(replay_id=ID) == replay
+    assert send.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "replay",
+    [
+        *[
+            dict(_replay("matched"), state=s)
+            for s in ("evaluating", "failed", "timed_out", "different")
+        ],
+        *[
+            dict(_replay("evaluating"), state=s)
+            for s in ("matched", "different", "incomplete", "nondeterministic", "unknown")
+        ],
+    ],
+)
+def test_inconsistent_replay_never_retries(sdk, send, replay):
+    send.side_effect = [(202, canonical(replay)), (200, canonical(replay))]
+    with pytest.raises(WorkflowsError, match="outcome_unknown"):
+        sdk.create_replay(run_id=ID, idempotency_key="once")
+    assert send.call_count == 1
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.get_replay(replay_id=ID)
+    assert send.call_count == 2
+
+
+def test_cli_follow_pending_replay(sdk, send, monkeypatch):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    runner = CliRunner()
+    for state, code in [("evaluating", 0), ("matched", 0), ("failed", 4), ("timed_out", 4)]:
+        replay = _replay(state)
+        send.return_value = 200, canonical(replay)
+        result = runner.invoke(
+            cli, ["--output", "json", "workflow", "replays", "get", "--replay-id", ID]
+        )
+        assert result.exit_code == code
+        assert loads(result.output) == replay
+
+
+def test_current_release_discovery(sdk, send, monkeypatch):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    prepared = _release()
+    live = dict(
+        prepared,
+        state="blocked",
+        blockers=["not_active"],
+        policy_etag="current",
+        policy=dict(prepared["policy"], paused=True),
+        release_sha256="e" * 64,
+    )
+    send.return_value = 200, canonical(live)
+    assert sdk.get_current_release(workflow="demo") == live
+    assert send.call_args.args[:3] == (
+        f"https://gateway.invalid/v1/workflows/{OID}/releases/current/demo",
+        "GET",
+        None,
+    )
+    result = CliRunner().invoke(
+        cli, ["--output", "json", "workflow", "release", "current", "--workflow", "demo"]
+    )
+    assert result.exit_code == 0 and loads(result.output) == live
+    with pytest.raises(ValueError):
+        sdk.get_current_release(workflow="../demo")
+    assert send.call_count == 2
+    for status, code in [(404, "not_found"), (409, "conflict")]:
+        send.return_value = status, canonical({"error_code": code, "retryable": False})
+        with pytest.raises(WorkflowsError, match=code):
+            sdk.get_current_release(workflow="demo")
+    send.return_value = 200, canonical(dict(live, workflow="other"))
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.get_current_release(workflow="demo")
+    assert send.call_count == 5
+
+
+def test_only_inactive_staged_release_can_be_pinned(sdk, send):
+    prepared = _release()
+    staged = dict(
+        prepared,
+        state="blocked",
+        blockers=["not_active"],
+        policy_etag="historical",
+        policy=dict(prepared["policy"], paused=True, owner="previous"),
+    )
+    for change in [
+        {"blockers": ["review_required"]},
+        {"blockers": ["not_active", "review_required"]},
+        {"blockers": []},
+        {"state": "revoked"},
+        {"proof_sha256": ARTIFACT},
+        {"grant_ceiling_sha256": ID},
+        {"policy": dict(staged["policy"], require_review=False)},
+    ]:
+        send.return_value = 200, canonical(dict(staged, **change))
+        with pytest.raises(WorkflowsError, match="release_conflict"):
+            sdk.pin_policy(prepared, etag="p1", expected_version="previous-version")
+    assert all(call.args[1] == "GET" for call in send.call_args_list)
+    send.side_effect = [(200, canonical(staged)), (200, canonical(_receipt("workflow_policy")))]
+    assert sdk.pin_policy(prepared, etag="p1", expected_version="previous-version") == _receipt(
+        "workflow_policy"
+    )
+    body = parse_qs(send.call_args.args[2].decode())
+    assert body["etag"] == ["p1"] and loads(body["data"][0]) == prepared["policy"]

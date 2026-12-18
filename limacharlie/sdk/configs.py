@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import glob as glob_module
 from typing import Any, TYPE_CHECKING
@@ -11,6 +10,20 @@ import yaml
 
 if TYPE_CHECKING:
     from .organization import Organization
+
+
+class _WorkflowLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        if isinstance(node, yaml.MappingNode):
+            keys = set()
+            for key, _ in node.value:
+                if key.tag == "tag:yaml.org,2002:merge":
+                    raise ValueError("YAML merges are ambiguous for Workflows")
+                name = self.construct_object(key)
+                if not isinstance(name, str) or name in keys:
+                    raise ValueError("expected unique string keys in Workflows sync")
+                keys.add(name)
+        return super().construct_mapping(node, deep)
 
 
 class ConfigException(Exception):
@@ -149,6 +162,34 @@ class Configs:
         "workflow_table",
     }
 
+    @staticmethod
+    def _workflow_response(envelope, *, push):
+        from ..errors import ValidationError
+
+        # A transport success can carry an application error. Do not turn
+        # failures into empty backups or a successful no-op restore.
+        if (not isinstance(envelope, dict) or envelope.get("error") or envelope.get("retry")
+                or not isinstance(envelope.get("data"), dict)):
+            raise ValidationError("Workflows sync did not return a successful response")
+        result = envelope["data"]
+        if push:
+            if (result.get("skipped_hives") or not isinstance(result.get("ops", []), list)
+                    or not isinstance(result.get("errors", []), list)):
+                raise ValidationError("Incomplete Workflows sync response")
+        elif not isinstance(result.get("org"), dict):
+            raise ValidationError("Missing organization in Workflows sync response")
+        return result
+
+    @classmethod
+    def _selected(cls, config, selected):
+        hives = config.get("hives") if isinstance(config, dict) else None
+        if not isinstance(hives, dict):
+            return config
+        # Keep unselected grants out of the transmitted document even when a
+        # whole-org backup is reused as input to a source-only push.
+        return {**config, "hives": {k: v for k, v in hives.items()
+                                    if k not in cls.EXPLICIT_HIVES or selected.get(k) is True}}
+
     def __init__(self, org: Organization) -> None:
         """Create a Configs instance.
 
@@ -242,11 +283,16 @@ class Configs:
 
         from .extensions import Extensions
         ext = Extensions(self._org)
-        data = ext.request("ext-infrastructure", "fetch", {"options": options}, is_impersonated=True)
-        data = data.get("data", {})
+        selected = any(sync_hives.get(k) is True for k in self.EXPLICIT_HIVES)
+        data = ext.request("ext-infrastructure", "fetch", {"options": options}, is_impersonated=True,
+                           **({"single_attempt": True} if selected else {}))
+        if selected:
+            data = self._workflow_response(data, push=False)
+        else:
+            data = data.get("data", {})
         skipped = data.get("skipped_hives") or []
         return {
-            "org": data.get("org", {}),
+            "org": self._selected(data.get("org", {}), sync_hives),
             "skipped_hives": [s for s in skipped if isinstance(s, dict)],
         }
 
@@ -257,6 +303,10 @@ class Configs:
              sync_org_values: bool = False, sync_hives: dict[str, bool] | None = None,
              sync_installation_keys: bool = False, sync_yara: bool = False) -> tuple[list[tuple[str, str, str]], list[str]]:
         """Push configuration to the org in the cloud.
+
+        Workflows hives require explicit selection, complete record sections
+        and one attempt. A candidate-only push excludes all policy records.
+        Review policy pins and grant workflow_policy.set separately.
 
         Args:
             config: Dict of configuration data to push.
@@ -279,10 +329,41 @@ class Configs:
                 (op_type, resource_type, name) tuples and errors is a list
                 of error strings from the backend.
                 op_type is '+' (added), '-' (removed), or '=' (unchanged).
+
+        Raises:
+            ValidationError: Ambiguous Workflows input, pruning, skipped records
+                or an incomplete response. Inspect current state before retrying.
         """
         if sync_hives is None:
             sync_hives = {}
 
+        from ..errors import ValidationError
+        selected = {k for k in self.EXPLICIT_HIVES if sync_hives.get(k) is True}
+        config = self._selected(config, sync_hives)
+        if selected:
+            if is_force or ignore_inaccessible:
+                raise ValidationError("Workflows sync refuses pruning or skipped resources")
+            from .workflows import _candidate, _library
+            from ._workflow_wire import _policy
+            from ..workflow.contract import validate
+            try:
+                hives = config.get("hives", {})
+                for key in selected:
+                    if not isinstance(hives.get(key), dict):
+                        raise ValueError("selected workflow hive missing or skipped")
+                    for name, item in hives[key].items():
+                        validate("id", name)
+                        if not isinstance(item, dict) or not isinstance(item.get("data"), dict):
+                            raise ValueError("expected a workflow record envelope")
+                        if key == "workflow":
+                            _candidate(item["data"], self._org.oid)
+                        elif key == "workflow_library":
+                            _library(name, item["data"])
+                        elif key == "workflow_policy":
+                            validate("Policy", item["data"])
+                            _policy(item["data"])
+            except (ValueError, TypeError, AttributeError):
+                raise ValidationError("Invalid or missing selected Workflows v2 record") from None
         final_config = _dump_push_config(config)
 
         from .extensions import Extensions
@@ -304,8 +385,8 @@ class Configs:
                 "sync_installation_keys": sync_installation_keys,
                 "sync_yara": sync_yara,
             },
-        }, is_impersonated=True)
-        data = data.get("data", {})
+        }, is_impersonated=True, **({"single_attempt": True} if selected else {}))
+        data = self._workflow_response(data, push=True) if selected else data.get("data", {})
 
         results: list[tuple[str, str, str]] = []
         for op in data.get("ops", []):
@@ -362,10 +443,19 @@ class Configs:
             tuple: (results, errors) — same as push().
         """
         file_path = os.path.abspath(file_path)
-        config, _ = self._load_effective_config(file_path)
+        selected = kwargs.get("sync_hives") or {}
+        strict = any(selected.get(k) for k in self.EXPLICIT_HIVES)
+        if strict:
+            from ..errors import ValidationError
+            try:
+                config, _ = self._load_effective_config(file_path, strict=True)
+            except (ValueError, yaml.YAMLError):
+                raise ValidationError("Invalid or ambiguous Workflows YAML") from None
+        else:
+            config, _ = self._load_effective_config(file_path)
         return self.push(config=config, **kwargs)
 
-    def _load_effective_config(self, config_file: str) -> tuple[dict[str, Any], list[str]]:
+    def _load_effective_config(self, config_file: str, *, strict: bool = False) -> tuple[dict[str, Any], list[str]]:
         """Load a config file and resolve any includes.
 
         Args:
@@ -377,7 +467,10 @@ class Configs:
         """
         config_file = os.path.abspath(config_file)
         with open(config_file, "rb") as f:
-            config = _unalias(yaml.safe_load(f.read().decode()))
+            text = f.read().decode()
+            if strict and any(isinstance(e, yaml.AliasEvent) for e in yaml.parse(text)):
+                raise ValueError("Workflows sync forbids aliases")
+            config = _unalias(yaml.load(text, Loader=_WorkflowLoader) if strict else yaml.safe_load(text))
         if config is None:
             config = {}
         if "version" not in config:
@@ -413,7 +506,7 @@ class Configs:
 
             all_included: list[str] = []
             for include in ordered_includes:
-                sub_config, sub_includes = self._load_effective_config(include)
+                sub_config, sub_includes = self._load_effective_config(include, strict=strict)
                 for included in [include, *sub_includes]:
                     if included not in all_included:
                         all_included.append(included)

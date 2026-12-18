@@ -97,21 +97,28 @@ the set permission also covers deletes.
 | `query` | `--hive-query` | `query.get.mtd`, `query.get` | `query.set` (+ `query.set.mtd`), `query.del` |
 | `secret` | `--hive-secret` | `secret.get.mtd`, `secret.get` | `secret.set` (+ `secret.set.mtd`), `secret.del` |
 | `workflow` | `--hive-workflow` (never in `--all`) | `workflow.get.mtd`, `workflow.get` | `workflow.set` (+ `workflow.set.mtd`), `workflow.del` |
-| `workflow_policy` | `--hive-workflow-policy` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; binding `identity`, a connection's `secret`, `webhook_secret` or `organization_keys` requires `secret.get` on the corresponding controller Secrets |
+| `workflow_policy` | `--hive-workflow-policy` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; binding `identity`, a connection's `secret`, `webhook_secret` or a target’s `api_key` requires `secret.get` on the corresponding controller Secrets |
 | `workflow_connection` | `--hive-workflow-connection` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del`; each `secret` and `test_secret` also needs access to that secret |
 | `workflow_library` | `--hive-workflow-library` (never in `--all`) | `workflow.get.mtd`, `workflow.get` | `workflow.set` (+ `workflow.set.mtd`), `workflow.del` |
 | `workflow_table` | `--hive-workflow-table` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
 | `yara` | `--hive-yara` | `yara.get.mtd`, `yara.get` | `yara.set` (+ `yara.set.mtd`), `yara.del` |
 
-The `workflow`, `workflow_policy`, `workflow_connection`,
-`workflow_library` and `workflow_table` hives exist only where Workflows
-(experimental) are enabled, and are synced only when their flag is given:
-`--all` and `--all-available` never include them, so enabling Workflows never
-changes what an existing backup job reads. A pushed policy pins the SHA-256 of
-its source's exact text and grants what the workflow may do, so push policies
-only from a file whose sources you reviewed; sources are applied first. The other sections `--all` syncs (outputs, integrity, exfil,
-artifact, resources, extensions, org values, installation keys) use their usual
-permissions, which this table does not cover.
+The five [Workflows](workflows.md) hives are always opt-in. Neither
+`--all` nor `--all-available` selects them. A source-only push with
+`--hive-workflow` sends candidate artifact hashes and profile bindings.
+Unselected Workflows hives are removed from the outgoing document, even
+if the backup contains old grants. Stage the immutable package separately.
+Use `--hive-workflow-policy` only to apply a reviewed v2 policy with exact
+artifact and binding pins. Provision referenced Secrets separately with the
+required `secret.get` access. Never include credential values in profiles.
+
+An explicit Workflows push rejects missing selected sections, forced
+pruning and skipping inaccessible resources. The entire YAML document and
+all included files must use unique string keys without merges or aliases.
+If other sections use aliases, push Workflows separately from an alias-free
+file. Pull and push use direct connections when a Workflows hive is selected.
+Only a 401 rejection allows a single resend after authentication refresh.
+Inspect the destination before resuming after an uncertain outcome.
 
 ### ACL scopes
 

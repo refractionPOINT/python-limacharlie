@@ -2,34 +2,45 @@
 
 ## Unreleased
 
-### Cross-organization Workflows (experimental replacement)
+### Workflows v2 (experimental replacement)
 
-- Set a destination OID and a controller API-key Secret reference on an
-  action or declare explicit `for_each_org.targets`. Grant distinct references
-  with repeatable `workflow policy set --organization-key` or
-  `build_policy(organization_keys=...)`. The experimental fleet, delegation,
-  import and sync commands, policy roles and `remote_workflow` are removed.
-  Re-author old targeted workflows and provision controller Secrets explicitly.
-  No credentials are copied. The engine rejects incompatible WF6 targeted
-  snapshots. Single-organization workflows and existing `--all` jobs are unchanged.
-- Use `workflow organizations lint|plan|status|retry` and the SDK's
-  `workflow_organizations` module. Plans never verify target API keys.
-  Runs, children, approvals and usage belong to the controller. A batch
-  consumes one unit per destination started. Retry prints a subset for
-  review and excludes unknown write outcomes.
+- Read complete hosted starters with `workflow authoring catalog`, submit
+  source-only uploads with `workflow builds compile`, and inspect paginated
+  hosted test reports and frozen release details. Compilation returns a build
+  receipt and never changes a candidate or policy. Report and detail reads
+  require both `workflow.get` and `workflow_policy.get`.
+- Candidate saves, policy pins and their deletes now require the observed
+  Hive `write_version` alongside the etag. Creation requires an explicitly
+  empty version. The returned commit receipt is the ownership evidence;
+  a later equal-content read cannot replace a lost receipt. Other Workflows
+  resources keep their existing conditional-write behavior.
+- Re-author experimental workflows as typed Python projects. The previous
+  inline source, story, organization-targeting and private action interfaces
+  have been removed. Use the [Workflows guide](doc/cli/workflows.md) for
+  the pinned offline tool, locked packages and version 2 test suites.
+- Publish a package, save a candidate, review a prepared release and pin
+  its policy explicitly. Only a JWT rejection allows one resend after refresh.
+  Workflow hives remain opt-in for sync, including when using `--all` or
+  `--all-available`. Workflows requests require direct network access.
 
-### New permissions for organization targeting
+### New permissions for Workflows v2
 
-- Policy creation, widening, digest changes, re-enabling and expiry extension
-  require `secret.get` on all granted controller Secrets in addition to
-  existing policy permissions (`workflow_policy.set` for data,
-  `workflow_policy.set.mtd` for metadata, `workflow_policy.get` to pin).
-  This includes `sync push --hive-workflow-policy`. Workflow sync copies
-  references only.
-- Lint is offline. Plan reads controller records with `workflow.get`,
-  `workflow_policy.get` and `workflow.run.get`. Status and retry need
-  `workflow.run.get`, plus `workflow.get` for retry without `--file`.
-  The destination API key needs the permissions of the requested actions.
+- Cross-organization package transfers require `workflow.package.distribute`.
+  Authorize source and target principals separately.
+- Evidence access is split across `workflow.evidence.get`,
+  `workflow.evidence.replay`, `workflow.evidence.export` and
+  `workflow.evidence.del`. Emergency revocation uses `workflow.revoke`.
+- `workflow release current --workflow NAME` and SDK `get_current_release`
+  read the matching release, live policy and etag with `workflow_policy.get`.
+- Hosted `workflow package test` and SDK `test_package` require
+  `workflow_policy.get` in addition to `workflow.get` and `workflow.set`.
+  They test the supplied configuration and pinned child releases. Offline
+  project tests do not need account permissions.
+- Existing authoring, policy, execution, approval, cancellation and run-read
+  permissions remain separate. Secret references require the applicable
+  `secret.get` grants. The SDK never grants permissions automatically.
+  See the [operation table](doc/cli/workflows.md#hosted-operations) for
+  the complete set required by each request.
 
 ## 5.23.0
 

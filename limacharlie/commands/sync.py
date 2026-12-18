@@ -80,7 +80,7 @@ _SYNC_FLAGS = [
     click.option("--hive-ai-memory", is_flag=True, default=False, help="Sync AI agent memories (hive)."),
     click.option("--hive-external-adapter", is_flag=True, default=False, help="Sync external adapters (hive)."),
     click.option("--hive-workflow", is_flag=True, default=False,
-                 help="Sync workflow sources (hive; experimental). Never part of --all."),
+                 help="Sync workflow candidates (hive; experimental). Never part of --all."),
     click.option("--hive-workflow-policy", is_flag=True, default=False,
                  help="Sync workflow policies (hive; experimental). Never part of --all."),
     click.option("--hive-workflow-connection", is_flag=True, default=False,
@@ -288,10 +288,10 @@ Hive flags (for syncing hive-based resources):
   --hive-external-adapter  External adapters
 
 Experimental hives, synced only when named (never by --all or --all-available):
-  --hive-workflow        Workflow sources (each source and kept revision byte for byte)
-  --hive-workflow-policy  Workflow policies (each pins its source's SHA-256)
+  --hive-workflow        Candidate package digests and non-secret profiles
+  --hive-workflow-policy  Protected policies pinning artifact and binding digests
   --hive-workflow-connection  Shared workflow connections (secret names only)
-  --hive-workflow-library  Workflow team tests, templates and canvases
+  --hive-workflow-library  Workflow suite references, templates and canvases
   --hive-workflow-table  Shared workflow table schemas (not their rows)
 
 Examples:
@@ -441,19 +441,13 @@ shows which resources would be added, modified, or removed.
 Use --force to remove cloud resources not present in the local file.
 Without --force, push only adds or updates; it never removes.
 
-Workflows (experimental) are pushed only when named: --hive-workflow for the
-sources and --hive-workflow-policy for the policies, which need separate
-permissions (workflow.set; workflow_policy.set). Push the policies only from a
-file whose sources you reviewed: a policy pins the SHA-256 of its source's exact
-text and grants what that workflow may do. Sources are applied before policies.
---hive-workflow-connection and --hive-workflow-table (workflow_policy.set) and
---hive-workflow-library (workflow.set) are named the same way. A policy that
-names a connection or table that does not exist yet is refused, so push
-connections and tables in their own push first, then the policies.
-Granting organization_keys or pinning a new digest also needs secret.get on
-the referenced controller Secrets. Syncing workflows copies references only.
-A source record's `revisions` (earlier exact sources) are pulled and pushed
-unchanged: keep them, since the approved source may be one of them.
+Workflows v2 hives require explicit selection. --hive-workflow saves candidate
+digests and non-secret profiles with workflow.set. It never restores policy.
+Select --hive-workflow-library separately for team items. Connections and
+tables require workflow_policy.set. Select --hive-workflow-policy only for
+reviewed policies with explicit artifact and binding pins. Widening access
+requires secret.get on affected Secrets. Packages must be staged separately.
+Workflow pushes refuse --force and partial application.
 
 Use --hive-acl to sync ACL scope membership. Writing scope membership or
 adding/removing acl: tags requires acl.set on the syncing identity, in

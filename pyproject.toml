@@ -26,6 +26,10 @@ classifiers = [
 ]
 dependencies = [
     "requests==2.33.0",
+    "rfc8785>=0.1.4,<1",
+    "packaging>=24.2",
+    "typing-extensions>=4.8",
+    "tomli>=2.0; python_version < '3.11'",
     "passlib==1.7.4",
     "pyyaml==6.0.2",
     "tabulate==0.9.0",
@@ -60,8 +64,6 @@ dev = [
     "pytest==9.0.3",
     "pytest-rerunfailures==15.0",
     "pytest-benchmark>=5.0.0",
-    # tomllib is stdlib from 3.11; Python 3.10 still needs the tomli backport.
-    "tomli>=1.0; python_version < '3.11'",
     # Keep the optional TOON output path under test. Self-referencing the extra
     # rather than repeating its requirement keeps one version range to bump.
     "limacharlie[toon]",
@@ -93,3 +95,6 @@ include = ["limacharlie*"]
 
 [tool.setuptools_scm]
 version_file = "limacharlie/_version.py"
+
+[tool.setuptools.package-data]
+"limacharlie.workflow" = ["*.json"]

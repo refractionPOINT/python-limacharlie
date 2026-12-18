@@ -1,12 +1,19 @@
-"""Workflow hives are synced only when named, and their sources survive pull and push byte for byte."""
+"""Workflow hives are synced only when named, and v2 records survive pull and push without restoring grants."""
+
 import copy
 import hashlib
+from types import SimpleNamespace
+from urllib.parse import parse_qs
+from unittest.mock import Mock
 
 import pytest
 import yaml
 from click.testing import CliRunner
 
 from limacharlie.cli import cli
+from limacharlie.client import Client
+from limacharlie.sdk.organization import Organization
+from limacharlie.workflow.contract import canonical
 from limacharlie.commands.sync import _HIVE_FLAG_MAP, _resolve_sync_flags
 from limacharlie.sdk.configs import Configs, _dump_push_config
 from tests.unit.test_cli_sync_acl import sync_transport, decode_request  # noqa: F401
@@ -15,10 +22,10 @@ from tests.unit.test_cli_sync_acl import sync_transport, decode_request  # noqa:
 # a final newline, a lone CR, non-ASCII, an escaped NUL, a long line that the
 # dumper folds, a '#' and a ': ' that look like YAML, and a numeric-looking line.
 SOURCES = [
-    '{\n  "schema": 1,\n  "inputs": {},\n  "steps": [{"id": "a", "use": "transform", "with": {}}]\n}\n',
-    '{\r\n\t"schema": 1,   \r\n  "inputs": {"x": "string"},\r\n  "steps": [{"id": "a", "use": "transform", "with": {"t": "  lead and trail  "}}]\r\n}',
-    '  {"schema":1,"inputs":{},"steps":[{"id":"a","use":"transform","with":{"u":"hé\U0001F600 \\u0000 # not: a comment"}}]}\n\n',
-    '{"schema": 1, "inputs": {}, "steps": [{"id": "a", "use": "transform", "with": {"long": "' + "word " * 60 + '"}}]}\r',
+    "sample\n",
+    "\r\n\t  lead and trail  \r\n",
+    "  hé😀 \\u0000 # not: a comment\n\n",
+    "word " * 60 + "\r",
     "0308\n",
 ]
 
@@ -26,10 +33,29 @@ SOURCES = [
 def _hives(source):
     sha = hashlib.sha256(source.encode("utf-8")).hexdigest()
     return {
-        "workflow": {"inventory": {"data": {"source": source}, "usr_mtd": {"enabled": True}}},
-        "workflow_policy": {"inventory": {"data": {
-            "sha256": sha, "allow_manual": True, "http_hosts": ["inventory.example.org"],
-            "identity": "hive://secret/inventory-key"}, "usr_mtd": {"enabled": True}}},
+        "workflow": {
+            "inventory": {
+                "data": {
+                    "version": 2,
+                    "candidate_artifact_sha256": sha,
+                    "profiles": {"default": {"config": {"note": source}}},
+                },
+                "usr_mtd": {"enabled": True},
+            }
+        },
+        "workflow_policy": {
+            "inventory": {
+                "data": {
+                    "version": 2,
+                    "approved_artifact_sha256": sha,
+                    "bindings_sha256": "b" * 64,
+                    "allow_manual": True,
+                    "http_hosts": ["inventory.example.org"],
+                    "identity": "hive://secret/inventory-key",
+                },
+                "usr_mtd": {"enabled": True},
+            }
+        },
     }
 
 
@@ -41,8 +67,20 @@ class TestSelection:
         assert set(flags["sync_hives"]) == set(_HIVE_FLAG_MAP.values())
 
     def test_explicit_flags_select_them(self):
-        flags = _resolve_sync_flags(False, False, False, False, False, False, False, False, False, False,
-                                    hive_workflow=True, hive_workflow_policy=True)
+        flags = _resolve_sync_flags(
+            False,
+            False,
+            False,
+            False,
+            False,
+            False,
+            False,
+            False,
+            False,
+            False,
+            hive_workflow=True,
+            hive_workflow_policy=True,
+        )
         assert flags["sync_hives"] == {"workflow": True, "workflow_policy": True}
 
     def test_they_are_not_in_the_all_hives_set(self):
@@ -52,10 +90,11 @@ class TestSelection:
     @pytest.mark.parametrize("flag", ["--all", "--all-available"])
     def test_pull_all_never_asks_for_them(self, tmp_path, sync_transport, flag):  # noqa: F811
         def transport(*args, **kwargs):
-            action, payload = decode_request(*args, **kwargs)
+            action, payload = decode_request(*args, params=kwargs["params"])
             selected = payload["options"]["sync_hives"]
             assert "workflow" not in selected and "workflow_policy" not in selected
             return {"data": {"org": {"version": 3}}}
+
         sync_transport.side_effect = transport
         result = CliRunner().invoke(cli, ["sync", "pull", "--config-file", str(tmp_path / "o.yaml"), flag])
         assert result.exit_code == 0, result.output
@@ -66,10 +105,11 @@ class TestSelection:
         cfg.write_text(yaml.safe_dump({"version": 3, "hives": _hives(SOURCES[0])}))
 
         def transport(*args, **kwargs):
-            action, payload = decode_request(*args, **kwargs)
+            action, payload = decode_request(*args, params=kwargs["params"])
             assert "workflow" not in payload["options"]["sync_hives"]
             assert "workflow_policy" not in payload["options"]["sync_hives"]
             return {"data": {"ops": []}}
+
         sync_transport.side_effect = transport
         result = CliRunner().invoke(cli, ["sync", "push", "--config-file", str(cfg), "--all"])
         assert result.exit_code == 0, result.output
@@ -79,114 +119,135 @@ class TestSelection:
         assert "--hive-workflow" in out and "--hive-workflow-policy" in out
 
 
+@pytest.fixture
+def direct_sync(monkeypatch):
+    org = Organization(Client(oid="test-oid", jwt="sync-test-jwt"))
+    monkeypatch.setattr("limacharlie.commands.sync._get_org", lambda _ctx: org)
+    send = Mock()
+    monkeypatch.setattr("limacharlie.sdk._workflow_http._http", send)
+    return org, send
+
+
+def _decode_form(url, verb, body, headers, *args):
+    assert headers["Authorization"] == "Bearer sync-test-jwt"
+    assert url.endswith("/extension/request/ext-infrastructure")
+    params = {k: v[0] for k, v in parse_qs(body.decode()).items()}
+    return decode_request(verb, "extension/request/ext-infrastructure", params=params)
+
+
 @pytest.mark.parametrize("source", SOURCES)
-def test_pull_push_keeps_the_source_bytes(tmp_path, sync_transport, source):  # noqa: F811
+def test_pull_push_keeps_the_source_bytes(tmp_path, direct_sync, source):
     expected = {"version": 3, "hives": _hives(source)}
     seen = []
 
-    def transport(*args, **kwargs):
-        action, payload = decode_request(*args, **kwargs)
+    def transport(*args):
+        action, payload = _decode_form(*args)
         assert payload["options"]["sync_hives"] == {"workflow": True, "workflow_policy": True}
         seen.append(action)
         if action == "fetch":
-            return {"data": {"org": copy.deepcopy(expected)}}
+            return 200, canonical({"data": {"org": copy.deepcopy(expected)}})
         pushed = yaml.safe_load(payload["config"])
         assert pushed == expected
-        assert pushed["hives"]["workflow"]["inventory"]["data"]["source"].encode("utf-8") == source.encode("utf-8")
-        return {"data": {"ops": []}}
+        assert pushed["hives"]["workflow"]["inventory"]["data"]["profiles"]["default"]["config"][
+            "note"
+        ].encode("utf-8") == source.encode("utf-8")
+        return 200, canonical({"data": {"ops": []}})
 
-    sync_transport.side_effect = transport
+    direct_sync[1].side_effect = transport
     destination = tmp_path / "workflows.yaml"
     for action in ("pull", "push"):
-        result = CliRunner().invoke(cli, ["sync", action, "--config-file", str(destination),
-                                          "--hive-workflow", "--hive-workflow-policy"])
+        result = CliRunner().invoke(
+            cli,
+            ["sync", action, "--config-file", str(destination), "--hive-workflow", "--hive-workflow-policy"],
+        )
         assert result.exit_code == 0, result.output
     assert seen == ["fetch", "push"]
     stored = yaml.safe_load(destination.read_text())
-    assert stored["hives"]["workflow"]["inventory"]["data"]["source"].encode("utf-8") == source.encode("utf-8")
+    assert stored["hives"]["workflow"]["inventory"]["data"]["profiles"]["default"]["config"]["note"].encode(
+        "utf-8"
+    ) == source.encode("utf-8")
 
 
 @pytest.mark.parametrize("source", SOURCES)
 def test_push_document_is_double_quoted(source):
     """Every string in the push document is a double-quoted scalar, which YAML 1.1 and 1.2 read alike."""
     doc = _dump_push_config({"version": 3, "hives": _hives(source)})
-    assert yaml.safe_load(doc)["hives"]["workflow"]["inventory"]["data"]["source"] == source
+    assert (
+        yaml.safe_load(doc)["hives"]["workflow"]["inventory"]["data"]["profiles"]["default"]["config"]["note"]
+        == source
+    )
     plain = {e.value for e in yaml.parse(doc) if isinstance(e, yaml.ScalarEvent) and e.style is None}
-    assert plain <= {"3", "true"}  # only the version number and the booleans are unquoted
+    assert plain <= {"2", "3", "true"}  # only the version number and the booleans are unquoted
 
 
 @pytest.mark.parametrize("hive", ["workflow", "workflow_policy"])
 @pytest.mark.parametrize("curl", [False, True])
 def test_sync_debug_redacts_both_directions(hive, curl):
     from unittest.mock import patch
-    from limacharlie.client import Client
-    from limacharlie.sdk.organization import Organization
 
     lines = []
-    client = Client(oid="org", jwt="private-token", print_debug_fn=lines.append,
-                    debug_full_response=True, debug_curl=curl)
+    client = Client(
+        oid="org", jwt="private-token", print_debug_fn=lines.append, debug_full_response=True, debug_curl=curl
+    )
+    before = lines.copy()
     configs = Configs(Organization(client))
-    with patch("limacharlie.client.urlopen") as send:
-        send.return_value.getheaders.return_value = []
-        send.return_value.read.return_value = b'{"data":{"org":{"source":"private-result"}}}'
+    with patch("limacharlie.sdk._workflow_http._http") as send:
+        send.return_value = 200, b'{"data":{"org":{"source":"private-result"}}}'
         assert configs.fetch(sync_hives={hive: True})["source"] == "private-result"
         configs.push({"version": 3, "hives": _hives("private-input")}, sync_hives={hive: True})
         assert send.call_count == 2
     log = "\n".join(lines)
-    assert "[redacted]" in log
+    assert lines == before  # Direct Workflows transport bypasses all debug and curl tracing.
     assert "private-" not in log
     assert "gzdata=" not in log
 
 
-def _hives_with_history(source, revisions):
-    """A record keeping earlier sources, and a policy with every optional grant."""
-    hives = _hives(source)
-    hives["workflow"]["inventory"]["data"]["revisions"] = list(revisions)
-    hives["workflow_policy"]["inventory"]["data"].update({
-        "http_hosts": ["inventory.example.org", "auth.example.org"],
-        "connections": {
-            "inv": {"host": "inventory.example.org", "secret": "hive://secret/inv", "kind": "api_key",
-                    "header": "X-Api-Key"},
-            "crm": {"host": "inventory.example.org", "secret": "hive://secret/crm", "kind": "oauth2",
-                    "token_url": "https://auth.example.org/oauth/token"},
-        },
-        "webhook_secret": "hive://secret/hook",
-        "allow_schedule": True,
-        "allow_subflow": True,
-    })
-    return hives
+def test_source_only_push_strips_even_stale_policy_and_is_sent_once(direct_sync):
+    config = {"version": 3, "hives": _hives("sample")}
+    config["hives"]["workflow_policy"]["inventory"]["data"] = {"sha256": "obsolete", "allow_manual": True}
+    org, send = direct_sync
+    send.return_value = 200, canonical({"data": {"ops": []}})
+    Configs(org).push(config, sync_hives={"workflow": True})
+    assert send.call_count == 1
+    _, payload = _decode_form(*send.call_args.args)
+    assert set(yaml.safe_load(payload["config"])["hives"]) == {"workflow"}
+    assert "workflow_policy" in config["hives"]
 
 
-@pytest.mark.parametrize("source", SOURCES)
-def test_pull_push_keeps_revisions_and_policy_grants(tmp_path, sync_transport, source):  # noqa: F811
-    revisions = [s for s in SOURCES if s != source]
-    expected = {"version": 3, "hives": _hives_with_history(source, revisions)}
+@pytest.mark.parametrize("extra", [{"is_force": True}, {"ignore_inaccessible": True}, {}])
+def test_missing_selected_hive_and_pruning_refused(sync_transport, extra):  # noqa: F811
+    from limacharlie.errors import ValidationError
 
-    def transport(*args, **kwargs):
-        action, payload = decode_request(*args, **kwargs)
+    service = Configs(
+        SimpleNamespace(oid="test-oid", client=SimpleNamespace(_jwt="sync-test-jwt", request=sync_transport))
+    )
+    with pytest.raises(ValidationError):
+        service.push(
+            {"version": 3, "hives": _hives("sample") if extra else {}}, sync_hives={"workflow": True}, **extra
+        )
+    sync_transport.assert_not_called()
+
+
+def test_duplicate_workflow_yaml_refused(tmp_path, sync_transport):  # noqa: F811
+    path = tmp_path / "push.yaml"
+    path.write_text("version: 3\nhives:\n  workflow: {}\n  workflow: {}\n")
+    result = CliRunner().invoke(cli, ["sync", "push", "--config-file", str(path), "--hive-workflow"])
+    assert result.exit_code != 0
+    sync_transport.assert_not_called()
+
+
+@pytest.mark.parametrize("response", [{}, {"error": "private", "data": {}}, {"data": {}, "retry": True}])
+@pytest.mark.parametrize("action", ["fetch", "push"])
+def test_application_error_never_looks_like_empty_sync(direct_sync, response, action):
+    from limacharlie.errors import ValidationError
+
+    org, send = direct_sync
+    service = Configs(org)
+    send.return_value = 200, canonical(response)
+    with pytest.raises(ValidationError) as error:
         if action == "fetch":
-            return {"data": {"org": copy.deepcopy(expected)}}
-        pushed = yaml.safe_load(payload["config"])
-        assert pushed == expected
-        kept = pushed["hives"]["workflow"]["inventory"]["data"]["revisions"]
-        assert [r.encode("utf-8") for r in kept] == [r.encode("utf-8") for r in revisions]
-        return {"data": {"ops": []}}
-
-    sync_transport.side_effect = transport
-    destination = tmp_path / "workflows.yaml"
-    for action in ("pull", "push"):
-        result = CliRunner().invoke(cli, ["sync", action, "--config-file", str(destination),
-                                          "--hive-workflow", "--hive-workflow-policy"])
-        assert result.exit_code == 0, result.output
-    stored = yaml.safe_load(destination.read_text())
-    data = stored["hives"]["workflow"]["inventory"]["data"]
-    assert data["source"].encode("utf-8") == source.encode("utf-8")
-    assert [r.encode("utf-8") for r in data["revisions"]] == [r.encode("utf-8") for r in revisions]
-    assert stored["hives"]["workflow_policy"] == expected["hives"]["workflow_policy"]
-
-
-def test_push_document_quotes_every_revision():
-    doc = _dump_push_config({"version": 3, "hives": _hives_with_history(SOURCES[0], SOURCES[1:])})
-    assert yaml.safe_load(doc)["hives"]["workflow"]["inventory"]["data"]["revisions"] == SOURCES[1:]
-    plain = {e.value for e in yaml.parse(doc) if isinstance(e, yaml.ScalarEvent) and e.style is None}
-    assert plain <= {"3", "true"}
+            service.fetch(sync_hives={"workflow": True})
+        else:
+            service.push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True})
+    assert "private" not in str(error.value)
+    assert send.call_count == 1

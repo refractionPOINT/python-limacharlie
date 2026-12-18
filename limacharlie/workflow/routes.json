@@ -1,0 +1,716 @@
+{
+  "add_review": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/reviews",
+    "permission": [
+      "workflow.approve",
+      "workflow.get",
+      "workflow_policy.get"
+    ],
+    "request": "AddReviewRequest",
+    "response": "Release",
+    "success_status": 200
+  },
+  "callback": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/callbacks/{callback_id}",
+    "permission": [
+      "workflow.exec"
+    ],
+    "request": "CallbackRequest",
+    "response": "Delivery",
+    "success_status": 200
+  },
+  "cancel_build": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/packages/builds/{build_id}/cancel",
+    "permission": [
+      "workflow.set"
+    ],
+    "request": "CancelBuildRequest",
+    "response": "Build",
+    "success_status": 200
+  },
+  "cancel_run": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/runs/{run_id}/cancel",
+    "permission": [
+      "workflow.run.get",
+      "workflow.cancel"
+    ],
+    "request": "CancelRunRequest",
+    "response": "Receipt",
+    "success_status": 202
+  },
+  "catalog": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/catalog",
+    "permission": [
+      "workflow.get"
+    ],
+    "request": "CatalogRequest",
+    "response": "Catalog",
+    "success_status": 200
+  },
+  "change_record": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/records/change",
+    "permission": [
+      "workflow_policy.get",
+      "workflow_policy.set"
+    ],
+    "request": "ChangeRecordRequest",
+    "response": "RecordChange",
+    "success_status": 200
+  },
+  "check_connection": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/connections/check",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get",
+      "workflow.exec",
+      "workflow.evidence.get"
+    ],
+    "request": "CheckConnectionRequest",
+    "response": "Probe",
+    "success_status": 200
+  },
+  "clear_revocation": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/revocations/{revocation_id}/clear",
+    "permission": [
+      "workflow.revoke"
+    ],
+    "request": "ClearRevocationRequest",
+    "response": "Fence",
+    "success_status": 200
+  },
+  "close_read_session": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/reads/sessions/{session_id}/close",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get",
+      "workflow.exec",
+      "workflow.evidence.get"
+    ],
+    "request": "CloseReadSessionRequest",
+    "response": "ReadSession",
+    "success_status": 200
+  },
+  "compile_project": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/packages/compile",
+    "permission": [
+      "workflow.get",
+      "workflow.set"
+    ],
+    "request": "CompileProjectRequest",
+    "response": "Build",
+    "success_status": 202
+  },
+  "create_build": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/packages/builds",
+    "permission": [
+      "workflow.set"
+    ],
+    "request": "CreateBuildRequest",
+    "response": "Build",
+    "success_status": 202
+  },
+  "create_read_session": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/reads/sessions",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get",
+      "workflow.exec",
+      "workflow.evidence.get"
+    ],
+    "request": "CreateReadSessionRequest",
+    "response": "ReadSession",
+    "success_status": 200
+  },
+  "create_replay": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/replays",
+    "permission": [
+      "workflow.get",
+      "workflow.evidence.replay",
+      "workflow.evidence.get"
+    ],
+    "request": "CreateReplayRequest",
+    "response": "Replay",
+    "success_status": 202
+  },
+  "create_upload": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/packages/uploads",
+    "permission": [
+      "workflow.set"
+    ],
+    "request": "CreateUploadRequest",
+    "response": "Upload",
+    "success_status": 200
+  },
+  "decide": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/runs/{run_id}/decision",
+    "permission": [
+      "workflow.run.get",
+      "workflow.approve"
+    ],
+    "request": "DecideRequest",
+    "response": "Receipt",
+    "success_status": 202
+  },
+  "delete_evidence": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/evidence/delete",
+    "permission": [
+      "workflow.evidence.del"
+    ],
+    "request": "DeleteEvidenceRequest",
+    "response": "Capture",
+    "success_status": 200
+  },
+  "draft_read": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/reads/sessions/{session_id}/sample",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get",
+      "workflow.exec",
+      "workflow.evidence.get"
+    ],
+    "request": "DraftReadRequest",
+    "response": "Sample",
+    "success_status": 200
+  },
+  "export_evidence": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/evidence/export",
+    "permission": [
+      "workflow.evidence.export",
+      "workflow.evidence.get"
+    ],
+    "request": "ExportEvidenceRequest",
+    "response": "Export",
+    "success_status": 202
+  },
+  "export_package": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/packages/{artifact_sha256}/export",
+    "permission": [
+      "workflow.get",
+      "workflow.package.distribute"
+    ],
+    "request": "ExportPackageRequest",
+    "response": "Transfer",
+    "success_status": 202
+  },
+  "get_approval": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/{run_id}/approvals/{approval_id}",
+    "permission": [
+      "workflow.run.get",
+      "workflow.approve"
+    ],
+    "request": "GetApprovalRequest",
+    "response": "ApprovalDetail",
+    "success_status": 200
+  },
+  "get_authoring_catalog": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/packages/authoring/catalog",
+    "permission": [
+      "workflow.get"
+    ],
+    "request": "GetAuthoringCatalogRequest",
+    "response": "AuthoringCatalog",
+    "success_status": 200
+  },
+  "get_blob": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/packages/{artifact_sha256}/blobs/{sha256}",
+    "permission": [
+      "workflow.get"
+    ],
+    "request": "GetBlobRequest",
+    "response": "PackageChunk",
+    "success_status": 200
+  },
+  "get_build": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/packages/builds/{build_id}",
+    "permission": [
+      "workflow.get"
+    ],
+    "request": "GetBuildRequest",
+    "response": "Build",
+    "success_status": 200
+  },
+  "get_build_report": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/packages/builds/{build_id}/report",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get"
+    ],
+    "request": "GetBuildReportRequest",
+    "response": "BuildReport",
+    "success_status": 200
+  },
+  "get_current_release": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/releases/current/{workflow}",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "GetCurrentReleaseRequest",
+    "response": "Release",
+    "success_status": 200
+  },
+  "get_evidence": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/evidence/{evidence_id}",
+    "permission": [
+      "workflow.evidence.get"
+    ],
+    "request": "GetEvidenceRequest",
+    "response": "Capture",
+    "success_status": 200
+  },
+  "get_export": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/evidence/exports/{export_id}",
+    "permission": [
+      "workflow.evidence.export",
+      "workflow.evidence.get"
+    ],
+    "request": "GetExportRequest",
+    "response": "Export",
+    "success_status": 200
+  },
+  "get_package": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/packages/{artifact_sha256}",
+    "permission": [
+      "workflow.get"
+    ],
+    "request": "GetPackageRequest",
+    "response": "Artifact",
+    "success_status": 200
+  },
+  "get_read_session": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/reads/sessions/{session_id}",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get",
+      "workflow.exec",
+      "workflow.evidence.get"
+    ],
+    "request": "GetReadSessionRequest",
+    "response": "ReadSession",
+    "success_status": 200
+  },
+  "get_release": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/releases/{release_sha256}",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "GetReleaseRequest",
+    "response": "Release",
+    "success_status": 200
+  },
+  "get_release_details": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/releases/{release_sha256}/details",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get"
+    ],
+    "request": "GetReleaseDetailsRequest",
+    "response": "ReleaseDetails",
+    "success_status": 200
+  },
+  "get_replay": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/replays/{replay_id}",
+    "permission": [
+      "workflow.get",
+      "workflow.evidence.get"
+    ],
+    "request": "GetReplayRequest",
+    "response": "Replay",
+    "success_status": 200
+  },
+  "get_run": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/runs/{run_id}",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "GetRunRequest",
+    "response": "Run",
+    "success_status": 200
+  },
+  "get_run_budget": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/budgets",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "GetRunBudgetRequest",
+    "response": "Budget",
+    "success_status": 200
+  },
+  "get_schedule": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/schedules/{workflow}",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "GetScheduleRequest",
+    "response": "ScheduleStatus",
+    "success_status": 200
+  },
+  "get_transfer": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/packages/transfers/{transfer_id}",
+    "permission": [
+      "workflow.package.distribute"
+    ],
+    "request": "GetTransferRequest",
+    "response": "Transfer",
+    "success_status": 200
+  },
+  "import_package": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/packages/import",
+    "permission": [
+      "workflow.set",
+      "workflow.package.distribute"
+    ],
+    "request": "ImportPackageRequest",
+    "response": "Transfer",
+    "success_status": 202
+  },
+  "inspect_run": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/{run_id}/inspect",
+    "permission": [
+      "workflow.run.get",
+      "workflow_policy.get",
+      "workflow.evidence.get"
+    ],
+    "request": "InspectRunRequest",
+    "response": "Inspection",
+    "success_status": 200
+  },
+  "list_events": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/{run_id}/events",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "ListEventsRequest",
+    "response": "EventPage",
+    "success_status": 200
+  },
+  "list_jobs": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/{run_id}/jobs",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "ListJobsRequest",
+    "response": "JobPage",
+    "success_status": 200
+  },
+  "list_monitors": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/monitors/search",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "ListMonitorsRequest",
+    "response": "Monitors",
+    "success_status": 200
+  },
+  "list_obligations": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/obligations/search",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "ListObligationsRequest",
+    "response": "ObligationPage",
+    "success_status": 200
+  },
+  "list_runs": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/search",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "ListRunsRequest",
+    "response": "RunPage",
+    "success_status": 200
+  },
+  "observe_runs": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/observe",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "ObserveRunsRequest",
+    "response": "RunHealthPage",
+    "success_status": 200
+  },
+  "operations": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/operations",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "OperationsRequest",
+    "response": "Operations",
+    "success_status": 200
+  },
+  "prepare_release": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/releases/prepare",
+    "permission": [
+      "workflow_policy.set",
+      "workflow_policy.get",
+      "workflow.get"
+    ],
+    "request": "PrepareReleaseRequest",
+    "response": "Release",
+    "success_status": 200
+  },
+  "preview_read": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/reads/preview",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get",
+      "workflow.exec",
+      "workflow.evidence.get"
+    ],
+    "request": "PreviewReadRequest",
+    "response": "Sample",
+    "success_status": 200
+  },
+  "read_export": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/evidence/exports/{export_id}/read",
+    "permission": [
+      "workflow.evidence.export",
+      "workflow.evidence.get"
+    ],
+    "request": "ReadExportRequest",
+    "response": "ExportChunk",
+    "success_status": 200
+  },
+  "reconcile_release": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/releases/reconcile",
+    "permission": [
+      "workflow_policy.set",
+      "workflow_policy.get"
+    ],
+    "request": "ReconcileReleaseRequest",
+    "response": "Release",
+    "success_status": 200
+  },
+  "reconcile_run": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/runs/{run_id}/effects/{effect_id}/reconcile",
+    "permission": [
+      "workflow.run.get",
+      "workflow.approve",
+      "workflow.exec"
+    ],
+    "request": "ReconcileRunRequest",
+    "response": "Receipt",
+    "success_status": 200
+  },
+  "recover_run": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/runs/{run_id}/recover",
+    "permission": [
+      "workflow.run.get",
+      "workflow.approve",
+      "workflow.exec"
+    ],
+    "request": "RecoverRunRequest",
+    "response": "Receipt",
+    "success_status": 202
+  },
+  "revoke": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/revocations",
+    "permission": [
+      "workflow.revoke"
+    ],
+    "request": "RevokeRequest",
+    "response": "Fence",
+    "success_status": 200
+  },
+  "run_usage": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/usage",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "RunUsageRequest",
+    "response": "Usage",
+    "success_status": 200
+  },
+  "search_evidence": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/evidence/search",
+    "permission": [
+      "workflow.evidence.get"
+    ],
+    "request": "SearchEvidenceRequest",
+    "response": "CapturePage",
+    "success_status": 200
+  },
+  "search_records": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/records/search",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "SearchRecordsRequest",
+    "response": "RecordPage",
+    "success_status": 200
+  },
+  "set_run_budget": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/budgets",
+    "permission": [
+      "workflow_policy.set"
+    ],
+    "request": "SetRunBudgetRequest",
+    "response": "Budget",
+    "success_status": 200
+  },
+  "signal_run": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/runs/{run_id}/signal",
+    "permission": [
+      "workflow.run.get",
+      "workflow.exec"
+    ],
+    "request": "SignalRunRequest",
+    "response": "Receipt",
+    "success_status": 202
+  },
+  "start_dr_run": {
+    "method": "POST",
+    "mutation": true,
+    "path": "",
+    "permission": [],
+    "request": "StartDrRunRequest",
+    "response": "Receipt",
+    "success_status": 202
+  },
+  "start_run": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/runs",
+    "permission": [
+      "workflow.exec"
+    ],
+    "request": "StartRunRequest",
+    "response": "Receipt",
+    "success_status": 202
+  },
+  "start_webhook_run": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/webhooks/{workflow}",
+    "permission": [],
+    "request": "StartWebhookRunRequest",
+    "response": "Receipt",
+    "success_status": 202
+  },
+  "test_package": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/packages/{artifact_sha256}/test",
+    "permission": [
+      "workflow.get",
+      "workflow.set",
+      "workflow_policy.get"
+    ],
+    "request": "TestPackageRequest",
+    "response": "Build",
+    "success_status": 202
+  }
+}
