@@ -1,0 +1,70 @@
+"""Snapshot health reads require complete, consistent server coverage."""
+
+from copy import deepcopy
+from unittest.mock import Mock
+
+import pytest
+
+from limacharlie.client import Client
+from limacharlie.sdk import _workflow_http as http
+from limacharlie.sdk.organization import Organization
+from limacharlie.sdk.workflows import Workflows, WorkflowsError
+from limacharlie.workflow.contract import canonical
+
+QUERY = {"workflow": "demo", "release_sha256": "a" * 64, "from_ms": 1000, "until_ms": 2000}
+RUN = {
+    "run_id": "b" * 64, "workflow": "demo", "release_sha256": "a" * 64,
+    "artifact_sha256": "c" * 64, "bindings_sha256": "d" * 64,
+    "created_ms": 1500, "deadline_ms": 3000, "state": "completed", "revision": "1",
+}
+PAGE = {**QUERY, "snapshot_at": "1970-01-01T00:00:02Z", "covered_through_ms": 2000, "items": [RUN]}
+
+
+@pytest.fixture
+def transport(monkeypatch):
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    send = Mock()
+    monkeypatch.setattr(http, "_http", send)
+    sdk = Workflows(Organization(Client(oid="00000000-0000-4000-8000-000000000001", jwt="test-only")))
+    return sdk, send
+
+
+def test_health_snapshot_pages(transport):
+    sdk, send = transport
+    first = {**PAGE, "items": [], "cursor": "next", "covered_through_ms": 0}
+    send.side_effect = [(200, canonical(first)), (200, canonical(PAGE))]
+    pages = list(sdk.pages("observe_runs", **QUERY))
+    assert [p["covered_through_ms"] for p in pages] == [0, 2000]
+    assert send.call_count == 2
+
+
+@pytest.mark.parametrize("change", [
+    {"covered_through_ms": 0},
+    {"cursor": "next"},
+    {"snapshot_at": "1970-01-01T00:00:01Z"},
+    {"snapshot_at": "1970-01-01T00:00:02"},
+    {"until_ms": 2001},
+    {"items": [RUN, RUN]},
+    {"items": [{**RUN, "created_ms": 2000}]},
+    {"items": [{**RUN, "release_sha256": "e" * 64}]},
+])
+def test_health_refuses_incomplete_or_inconsistent_page(transport, change):
+    sdk, send = transport
+    send.return_value = (200, canonical({**deepcopy(PAGE), **change}))
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.observe_runs(**QUERY)
+    assert send.call_count == 1
+
+
+@pytest.mark.parametrize("changed_snapshot", [False, True])
+def test_health_pages_bind_snapshot_and_unique_runs(transport, changed_snapshot):
+    sdk, send = transport
+    first = {**PAGE, "cursor": "next", "covered_through_ms": 0}
+    final = deepcopy(PAGE)
+    if changed_snapshot:
+        final["items"] = []
+        final["snapshot_at"] = "1970-01-01T00:00:03Z"
+    send.side_effect = [(200, canonical(first)), (200, canonical(final))]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        list(sdk.pages("observe_runs", **QUERY))
+    assert send.call_count == 2

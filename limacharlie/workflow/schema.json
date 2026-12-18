@@ -3390,6 +3390,36 @@
       ],
       "type": "object"
     },
+    "ObserveRunsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "from_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "until_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "workflow": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "workflow",
+        "release_sha256",
+        "from_ms",
+        "until_ms"
+      ],
+      "type": "object"
+    },
     "Occurrence": {
       "additionalProperties": false,
       "properties": {
@@ -4571,6 +4601,48 @@
         "bindings_sha256",
         "created_ms",
         "deadline_ms"
+      ],
+      "type": "object"
+    },
+    "RunHealthPage": {
+      "additionalProperties": false,
+      "properties": {
+        "covered_through_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "from_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Run"
+          },
+          "type": "array"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "snapshot_at": {
+          "$ref": "#/$defs/s"
+        },
+        "until_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "workflow": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "workflow",
+        "release_sha256",
+        "from_ms",
+        "until_ms",
+        "snapshot_at",
+        "covered_through_ms",
+        "items"
       ],
       "type": "object"
     },

@@ -943,6 +943,15 @@ Observation = TypedDict("Observation", {
     'result': 'Result',
 })
 
+ObserveRunsRequest = TypedDict("ObserveRunsRequest", {
+    'cursor': NotRequired['str'],
+    'from_ms': 'int',
+    'limit': NotRequired['int'],
+    'release_sha256': 'str',
+    'until_ms': 'int',
+    'workflow': 'str',
+})
+
 Occurrence = TypedDict("Occurrence", {
     'attempt': 'int',
     'path': 'list[PathItem]',
@@ -1251,6 +1260,17 @@ Run = TypedDict("Run", {
     'revision': 'str',
     'run_id': 'str',
     'state': 'str',
+    'workflow': 'str',
+})
+
+RunHealthPage = TypedDict("RunHealthPage", {
+    'covered_through_ms': 'int',
+    'cursor': NotRequired['str'],
+    'from_ms': 'int',
+    'items': 'list[Run]',
+    'release_sha256': 'str',
+    'snapshot_at': 'str',
+    'until_ms': 'int',
     'workflow': 'str',
 })
 

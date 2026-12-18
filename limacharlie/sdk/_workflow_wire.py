@@ -7,6 +7,7 @@ import time
 import unicodedata
 import uuid
 from collections import Counter
+from datetime import datetime
 from urllib.parse import urlencode, urlsplit
 
 from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, sha256, validate
@@ -16,7 +17,7 @@ _ECHOES = frozenset(
     """
     artifact_sha256 bindings_sha256 release_sha256 proof_sha256 sha256 offset approval_id job_id run_id
     evidence_id export_id replay_id revocation_id build_id transfer_id source_oid target_oid session_id
-    workflow period policy_etag table key action connection delivery_id at
+    workflow period policy_etag table key action connection delivery_id at from_ms until_ms
 """.split()
 )
 
@@ -312,7 +313,16 @@ def _verify(op, oid, req, out):
             _require(row["state"] == req["state"])
         if op == "search_records" and row is not out:
             _scalars(row["value"], True)
-    if model == "AuthoringCatalog":
+    if model == "RunHealthPage":
+        snapshot = datetime.fromisoformat(out["snapshot_at"].replace("Z", "+00:00"))
+        _require(snapshot.utcoffset() is not None)
+        _require(
+            out["from_ms"] < out["until_ms"] <= int(snapshot.timestamp() * 1000)
+            and out["covered_through_ms"] == (0 if out.get("cursor") else out["until_ms"])
+        )
+        _require(len({row["run_id"] for row in rows}) == len(rows))
+        _require(all(out["from_ms"] <= row["created_ms"] < out["until_ms"] for row in rows))
+    elif model == "AuthoringCatalog":
         _authoring(out)
     elif model == "BuildReport":
         _require(all(not row["passed"] or not row["issues"] for row in rows))

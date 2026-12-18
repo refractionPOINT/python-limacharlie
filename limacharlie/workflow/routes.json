@@ -505,6 +505,17 @@
     "response": "RunPage",
     "success_status": 200
   },
+  "observe_runs": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/observe",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "ObserveRunsRequest",
+    "response": "RunHealthPage",
+    "success_status": 200
+  },
   "operations": {
     "method": "POST",
     "mutation": false,

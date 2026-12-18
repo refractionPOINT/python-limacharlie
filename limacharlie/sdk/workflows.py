@@ -402,6 +402,8 @@ class Workflows(Packages):
             raise ValueError("expected paginated workflow read")
         seen = set()
         report_identity = None
+        health_snapshot = None
+        health_runs = set()
         for _ in range(max_pages):
             cursor = query.get("cursor")
             if cursor in seen:
@@ -413,6 +415,16 @@ class Workflows(Packages):
                 if report_identity is not None and identity != report_identity:
                     raise WorkflowsError("invalid_response")
                 report_identity = identity
+            if operation == "observe_runs":
+                snapshot = result["snapshot_at"]
+                ids = {row["run_id"] for row in result["items"]}
+                if (
+                    health_snapshot is not None and snapshot != health_snapshot
+                    or health_runs & ids
+                ):
+                    raise WorkflowsError("invalid_response")
+                health_snapshot = snapshot
+                health_runs.update(ids)
             cursor = result.get("cursor")
             yield result
             if not cursor:

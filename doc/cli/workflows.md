@@ -336,6 +336,7 @@ A page limit or repeated cursor raises an error.
 | `run get` | `get_run` | `GetRunRequest` | 200 `Run` | `workflow.run.get` |
 | `run inspect` | `inspect_run` | `InspectRunRequest` | 200 `Inspection` | `workflow.run.get`, `workflow_policy.get`, `workflow.evidence.get` |
 | `run jobs` | `list_jobs` | `ListJobsRequest` | 200 `JobPage` | `workflow.run.get` |
+| `run observe` | `observe_runs` | `ObserveRunsRequest` | 200 `RunHealthPage` | `workflow.run.get` |
 | `run list` | `list_runs` | `ListRunsRequest` | 200 `RunPage` | `workflow.run.get` |
 | `run obligations` | `list_obligations` | `ListObligationsRequest` | 200 `ObligationPage` | `workflow.run.get` |
 | `run reconcile` | `reconcile_run` | `ReconcileRunRequest` | 200 `Receipt` | `workflow.run.get`, `workflow.approve`, `workflow.exec` |
@@ -346,3 +347,14 @@ A page limit or repeated cursor raises an error.
 | `schedule get` | `get_schedule` | `GetScheduleRequest` | 200 `ScheduleStatus` | `workflow_policy.get` |
 | `usage` | `run_usage` | `RunUsageRequest` | 200 `Usage` | `workflow_policy.get` |
 | `webhook send` | `start_webhook_run` | `StartWebhookRunRequest` | 202 `Receipt` | Webhook HMAC |
+
+### Release health coverage
+
+`workflow run observe --file query.json` reads one page for an exact workflow,
+release and half-open creation interval `[from_ms, until_ms)`. The interval is
+limited to the retained health window. Use `Workflows.pages("observe_runs", ...)`
+to follow the cursor; it checks the snapshot identity and duplicate run IDs.
+Only the final page has `covered_through_ms == until_ms`; an intermediate page
+has zero coverage. Do not use a partial page or a failed request as evidence of
+a quiet, healthy release. The page counts top-level runs; child outcomes belong
+to their parent result.

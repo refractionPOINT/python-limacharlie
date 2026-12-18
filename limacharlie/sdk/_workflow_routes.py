@@ -1149,6 +1149,41 @@ class WorkflowRoutes:
             **({"workflow": workflow} if workflow is not None else {}),
         })
 
+    def observe_runs(self,
+        *,
+        cursor: str | None = None,
+        from_ms: int,
+        limit: int | None = None,
+        release_sha256: str,
+        until_ms: int,
+        workflow: str,
+    ) -> m.RunHealthPage:
+        """Observe runs with workflow.run.get.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            from_ms: From ms.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            release_sha256: Release sha256.
+            until_ms: Until ms.
+            workflow: Workflow.
+
+        Returns:
+            RunHealthPage: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("observe_runs", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            "from_ms": from_ms,
+            **({"limit": limit} if limit is not None else {}),
+            "release_sha256": release_sha256,
+            "until_ms": until_ms,
+            "workflow": workflow,
+        })
+
     def operations(self,
         *,
         workflow: str | None = None,

@@ -478,6 +478,7 @@ _COMMANDS = {
     "start_run": "run start",
     "get_run": "run get",
     "list_runs": "run list",
+    "observe_runs": "run observe",
     "list_jobs": "run jobs",
     "list_events": "run events",
     "inspect_run": "run inspect",
