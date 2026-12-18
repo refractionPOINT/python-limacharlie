@@ -68,3 +68,16 @@ def test_health_pages_bind_snapshot_and_unique_runs(transport, changed_snapshot)
     with pytest.raises(WorkflowsError, match="invalid_response"):
         list(sdk.pages("observe_runs", **QUERY))
     assert send.call_count == 2
+
+
+@pytest.mark.parametrize("change", [{}, {"from_ms": 999}, {"snapshot_at": "1970-01-01T00:00:03Z"}])
+def test_health_server_selected_window(transport, change):
+    sdk, send = transport
+    send.return_value = (200, canonical({**PAGE, **change}))
+    query = {"workflow": "demo", "release_sha256": "a" * 64, "window_ms": 1000}
+    if change:
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            sdk.observe_runs(**query)
+    else:
+        assert sdk.observe_runs(**query)["covered_through_ms"] == 2000
+    assert send.call_count == 1

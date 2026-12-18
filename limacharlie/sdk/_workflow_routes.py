@@ -1152,10 +1152,11 @@ class WorkflowRoutes:
     def observe_runs(self,
         *,
         cursor: str | None = None,
-        from_ms: int,
+        from_ms: int | None = None,
         limit: int | None = None,
         release_sha256: str,
-        until_ms: int,
+        until_ms: int | None = None,
+        window_ms: int | None = None,
         workflow: str,
     ) -> m.RunHealthPage:
         """Observe runs with workflow.run.get.
@@ -1166,6 +1167,7 @@ class WorkflowRoutes:
             limit: Page size up to 100, or a decimal string for a monthly budget.
             release_sha256: Release sha256.
             until_ms: Until ms.
+            window_ms: Window ms.
             workflow: Workflow.
 
         Returns:
@@ -1177,10 +1179,11 @@ class WorkflowRoutes:
         """
         return self._invoke("observe_runs", {
             **({"cursor": cursor} if cursor is not None else {}),
-            "from_ms": from_ms,
+            **({"from_ms": from_ms} if from_ms is not None else {}),
             **({"limit": limit} if limit is not None else {}),
             "release_sha256": release_sha256,
-            "until_ms": until_ms,
+            **({"until_ms": until_ms} if until_ms is not None else {}),
+            **({"window_ms": window_ms} if window_ms is not None else {}),
             "workflow": workflow,
         })
 

@@ -945,10 +945,11 @@ Observation = TypedDict("Observation", {
 
 ObserveRunsRequest = TypedDict("ObserveRunsRequest", {
     'cursor': NotRequired['str'],
-    'from_ms': 'int',
+    'from_ms': NotRequired['int'],
     'limit': NotRequired['int'],
     'release_sha256': 'str',
-    'until_ms': 'int',
+    'until_ms': NotRequired['int'],
+    'window_ms': NotRequired['int'],
     'workflow': 'str',
 })
 

@@ -320,6 +320,12 @@ def _verify(op, oid, req, out):
             out["from_ms"] < out["until_ms"] <= int(snapshot.timestamp() * 1000)
             and out["covered_through_ms"] == (0 if out.get("cursor") else out["until_ms"])
         )
+        if "window_ms" in req:
+            _require(
+                req["window_ms"] > 0
+                and out["until_ms"] - out["from_ms"] == req["window_ms"]
+                and out["until_ms"] == int(snapshot.timestamp() * 1000)
+            )
         _require(len({row["run_id"] for row in rows}) == len(rows))
         _require(all(out["from_ms"] <= row["created_ms"] < out["until_ms"] for row in rows))
     elif model == "AuthoringCatalog":

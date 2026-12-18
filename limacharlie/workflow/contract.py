@@ -1,4 +1,4 @@
-"""Strict Workflows wire documents from legion_workflows 6a8e5090b3e7cc0e00b3e2c9a465df5b8c2840cb."""
+"""Strict Workflows wire documents from legion_workflows 81a85de38168b90d6cff3757300a08ca56dec28a."""
 
 from __future__ import annotations
 

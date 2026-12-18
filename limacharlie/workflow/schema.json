@@ -3408,15 +3408,16 @@
         "until_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "window_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "workflow": {
           "$ref": "#/$defs/s"
         }
       },
       "required": [
         "workflow",
-        "release_sha256",
-        "from_ms",
-        "until_ms"
+        "release_sha256"
       ],
       "type": "object"
     },

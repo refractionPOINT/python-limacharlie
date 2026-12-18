@@ -15,9 +15,9 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 
 def test_contract_provenance():
-    # legion_workflows 6a8e5090b3e7cc0e00b3e2c9a465df5b8c2840cb
+    # legion_workflows 81a85de38168b90d6cff3757300a08ca56dec28a
     for name, digest in {
-        "schema": "994e98666ace35686b90734bc17d303d56b62811bf5f7e85efa837c1775e11a4",
+        "schema": "8e738a7227f93da2c24bdf54be52d9afea408921c91e3228a5eedbf42723d864",
         "routes": "0756c1628b7425875af870a5a4b0fcd72a414c16e34f44de69d12fc0ea735949",
         "vectors": "0e4d22cc1cd98e45c3d7cae55974f45f9a2956b462b11907dcd35bdd9bf857ba",
         "catalog": "68054d59ef6a5f664c6d6c90d8ed9ebd3d80a3ed17a026f12a3d099dc7598be5",
