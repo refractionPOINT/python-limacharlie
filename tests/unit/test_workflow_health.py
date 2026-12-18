@@ -81,3 +81,32 @@ def test_health_server_selected_window(transport, change):
     else:
         assert sdk.observe_runs(**query)["covered_through_ms"] == 2000
     assert send.call_count == 1
+
+
+@pytest.mark.parametrize("fraction", ["", ".1", ".12", ".123", ".1234", ".12345", ".123456", ".1234567", ".12345678", ".123456789", ".999999999", ".000999999"])
+@pytest.mark.parametrize("clock,offset", [("00:00:02", "Z"), ("05:30:02", "+05:30")])
+def test_health_accepts_server_fractional_precision(transport, fraction, clock, offset):
+    sdk, send = transport
+    until = 2000 + int((fraction.removeprefix(".") + "000")[:3])
+    page = {**PAGE, "snapshot_at": "1970-01-01T" + clock + fraction + offset,
+            "from_ms": until - 1000, "until_ms": until,
+            "covered_through_ms": until, "items": []}
+    send.return_value = (200, canonical(page))
+    assert sdk.observe_runs(workflow="demo", release_sha256="a" * 64, window_ms=1000) == page
+    assert send.call_count == 1
+
+
+@pytest.mark.parametrize("snapshot", [
+    "1970-01-01T00:00:02.1234567890Z",
+    "1970-01-01T00:00:02,123Z",
+    "1970-01-01T00:00:02.12345",
+    "1970-01-01 00:00:02Z",
+    "1970-02-30T00:00:02Z",
+    "1970-01-01T00:00:02+25:00",
+])
+def test_health_refuses_malformed_snapshot(transport, snapshot):
+    sdk, send = transport
+    send.return_value = (200, canonical({**PAGE, "snapshot_at": snapshot}))
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.observe_runs(**QUERY)
+    assert send.call_count == 1

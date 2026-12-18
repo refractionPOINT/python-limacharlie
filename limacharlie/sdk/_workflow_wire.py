@@ -7,7 +7,7 @@ import time
 import unicodedata
 import uuid
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 
 from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, sha256, validate
@@ -25,6 +25,25 @@ _ECHOES = frozenset(
 def _require(condition, message="inconsistent workflow response"):
     if not condition:
         raise ValueError(message)
+
+
+def _snapshot_ms(value):
+    """Parse the server's RFC3339Nano snapshot on every supported Python.
+
+    Python 3.10 accepts only 3/6 fractional digits in fromisoformat. Parse
+    whole seconds separately, then truncate the fraction with integer math
+    to match Go UnixMilli without rounding across a millisecond boundary.
+    """
+    match = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})"
+        r"(?:\.([0-9]{1,9}))?(Z|[+-][0-9]{2}:[0-9]{2})",
+        value,
+    )
+    _require(match is not None, "invalid snapshot timestamp")
+    seconds, fraction, offset = match.groups()
+    instant = datetime.fromisoformat(seconds + ("+00:00" if offset == "Z" else offset))
+    delta = instant - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (delta.days * 86400 + delta.seconds) * 1000 + int(((fraction or "") + "000")[:3])
 
 
 def _oid(value):
@@ -314,17 +333,16 @@ def _verify(op, oid, req, out):
         if op == "search_records" and row is not out:
             _scalars(row["value"], True)
     if model == "RunHealthPage":
-        snapshot = datetime.fromisoformat(out["snapshot_at"].replace("Z", "+00:00"))
-        _require(snapshot.utcoffset() is not None)
+        snapshot_ms = _snapshot_ms(out["snapshot_at"])
         _require(
-            out["from_ms"] < out["until_ms"] <= int(snapshot.timestamp() * 1000)
+            out["from_ms"] < out["until_ms"] <= snapshot_ms
             and out["covered_through_ms"] == (0 if out.get("cursor") else out["until_ms"])
         )
         if "window_ms" in req:
             _require(
                 req["window_ms"] > 0
                 and out["until_ms"] - out["from_ms"] == req["window_ms"]
-                and out["until_ms"] == int(snapshot.timestamp() * 1000)
+                and out["until_ms"] == snapshot_ms
             )
         _require(len({row["run_id"] for row in rows}) == len(rows))
         _require(all(out["from_ms"] <= row["created_ms"] < out["until_ms"] for row in rows))
