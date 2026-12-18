@@ -29,11 +29,55 @@ from ._workflow_wire import (
     _text,
     _verify,
 )
-from .hive import HiveRecord, _split_listing
+from .hive import _split_listing
 from .organization import Organization
 
-_HIVES = {"workflow", "workflow_policy", "workflow_connection", "workflow_library", "workflow_table"}
+_HIVES = {
+    "workflow",
+    "workflow_policy",
+    "workflow_connection",
+    "workflow_library",
+    "workflow_table",
+}
 _CREATE_ONLY = "create-only: the record must not exist"
+
+
+def _hive_record(raw):
+    # Preserve authoritative metadata, especially GUID and write_version.
+    # HiveRecord.to_dict is a write projection and drops those read fields.
+    _require(isinstance(raw, dict), "invalid Hive record")
+    data = raw.get("data")
+    if isinstance(data, str):
+        data = loads(data)
+    _require(data is None or isinstance(data, dict), "invalid Hive record data")
+    usr, system = raw.get("usr_mtd", {}), raw.get("sys_mtd", {})
+    _require(isinstance(usr, dict) and isinstance(system, dict), "invalid Hive metadata")
+    return {"data": data, "usr_mtd": usr, "sys_mtd": system}
+
+
+def _version_precondition(etag, version, *, create=True):
+    _require(isinstance(etag, str) and etag and len(etag.encode()) <= 1024)
+    _require(isinstance(version, str) and len(version.encode()) <= 128)
+    _require(etag != _CREATE_ONLY, "use 0 explicitly for create only")
+    if etag == "0":
+        _require(create and version == "", "creation requires an explicitly empty version")
+    else:
+        _require(bool(version), "update requires the observed write version")
+
+
+def _write_receipt(receipt, hive, oid, name, previous):
+    def opaque(value):
+        return isinstance(value, str) and 0 < len(value.encode()) <= 128 and value.strip() == value
+
+    _require(set(receipt) == {"record_id", "etag", "write_version"})
+    _require(opaque(receipt["etag"]) and receipt["etag"] != _CREATE_ONLY)
+    _require(opaque(receipt["write_version"]) and receipt["write_version"] != previous)
+    identity = receipt["record_id"]
+    _require(isinstance(identity, dict) and set(identity) == {"hive", "name", "guid"})
+    _require(identity["name"] == name and opaque(identity["guid"]))
+    _require(identity["hive"] == {"name": hive, "partition": oid})
+
+
 _RESERVED = set(DEFS["Policy"]["properties"]) - {"version", "webhook_secret"} | {
     "headers",
     "mode",
@@ -58,7 +102,9 @@ _CREDENTIAL_NOUNS = frozenset(
 )
 # RE2's whitespace class excludes vertical tab and Unicode separators.
 # Anchor each scheme scan at a segment boundary to keep long labels linear.
-_URL_USERINFO = re.compile(r"(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*://[^/ \t\n\f\r@]+@", re.I | re.ASCII)
+_URL_USERINFO = re.compile(
+    r"(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*://[^/ \t\n\f\r@]+@", re.I | re.ASCII
+)
 _PREDICATES = {"is", "has", "requires", "require", "use", "enable", "disable"}
 
 
@@ -105,7 +151,16 @@ def _field(name, value):
     if not words or not (sensitive or _SENSITIVE.search(_lower(name))):
         return False, False
     if type(value) in (int, float):
-        metadata = words[-1] in {"tokens", "count", "counts", "limit", "limits", "timeout", "ttl", "length"}
+        metadata = words[-1] in {
+            "tokens",
+            "count",
+            "counts",
+            "limit",
+            "limits",
+            "timeout",
+            "ttl",
+            "length",
+        }
         return True, not (metadata or words[-2:] == ["expires", "in"])
     if isinstance(value, bool):
         metadata = len(words) > 1 and (
@@ -171,7 +226,9 @@ def _config(value, *, library=False, sensitive=False, root=True):
             _require(library or _lower(key) not in _RESERVED, "policy field in config")
             _check_string(key)
             protected, terminal = _field(key, child)
-            present = _config(child, library=library, sensitive=sensitive or protected, root=not key)
+            present = _config(
+                child, library=library, sensitive=sensitive or protected, root=not key
+            )
             _require(not (terminal and present), "credential field in workflow content")
             nonempty |= present
     elif isinstance(value, list):
@@ -196,7 +253,8 @@ def _library(name, data):
     _config(content, library=True)
     if data.get("kind") == "tests":
         _require(
-            set(content) == {"version", "artifact_sha256", "suite_sha256"} and data.get("workflow") == name,
+            set(content) == {"version", "artifact_sha256", "suite_sha256"}
+            and data.get("workflow") == name,
             "expected a package suite reference",
         )
         validate("two", content["version"])
@@ -206,7 +264,8 @@ def _library(name, data):
 
 def _candidate(data, oid):
     _require(
-        isinstance(data, dict) and set(data) == {"version", "candidate_artifact_sha256", "profiles"},
+        isinstance(data, dict)
+        and set(data) == {"version", "candidate_artifact_sha256", "profiles"},
         "expected a v2 workflow candidate",
     )
     validate("two", data["version"])
@@ -235,7 +294,13 @@ def _candidate(data, oid):
 
 
 def webhook_headers(
-    secret: bytes, oid: str, workflow: str, delivery_id: str, body: bytes, *, timestamp: int | None = None
+    secret: bytes,
+    oid: str,
+    workflow: str,
+    delivery_id: str,
+    body: bytes,
+    *,
+    timestamp: int | None = None,
 ) -> dict[str, str]:
     """Sign the exact webhook input without sending it.
 
@@ -308,10 +373,14 @@ class Workflows(Packages):
         try:
             _verify(operation, self.oid, request, out)
         except ValueError:
-            raise WorkflowsError("outcome_unknown" if route["mutation"] else "invalid_response") from None
+            raise WorkflowsError(
+                "outcome_unknown" if route["mutation"] else "invalid_response"
+            ) from None
         return out
 
-    def pages(self, operation: str, *, max_pages: int = 100, **query: Any) -> Iterator[dict[str, Any]]:
+    def pages(
+        self, operation: str, *, max_pages: int = 100, **query: Any
+    ) -> Iterator[dict[str, Any]]:
         """Follow opaque result cursors without inferring completeness from page length.
 
         Args:
@@ -326,15 +395,24 @@ class Workflows(Packages):
             ValueError: Unrecognized operation or invalid query.
             WorkflowsError: Incomplete results, repeated cursor or failed request.
         """
-        if operation not in ROUTES or "cursor" not in DEFS[ROUTES[operation]["request"]]["properties"]:
+        if (
+            operation not in ROUTES
+            or "cursor" not in DEFS[ROUTES[operation]["request"]]["properties"]
+        ):
             raise ValueError("expected paginated workflow read")
         seen = set()
+        report_identity = None
         for _ in range(max_pages):
             cursor = query.get("cursor")
             if cursor in seen:
                 raise WorkflowsError("repeated_cursor")
             seen.add(cursor)
             result = self._invoke(operation, query)
+            if operation == "get_build_report":
+                identity = (result["build_id"], result["artifact_sha256"], result["revision"])
+                if report_identity is not None and identity != report_identity:
+                    raise WorkflowsError("invalid_response")
+                report_identity = identity
             cursor = result.get("cursor")
             yield result
             if not cursor:
@@ -343,14 +421,18 @@ class Workflows(Packages):
         raise WorkflowsError("page_limit_reached")
 
     def _hive_path(self, hive):
-        _require(hive in _HIVES and self._org.oid == self.oid, "invalid workflow hive or organization")
+        _require(
+            hive in _HIVES and self._org.oid == self.oid, "invalid workflow hive or organization"
+        )
         return f"hive/{hive}/{self.oid}"
 
     def _record_path(self, hive, name):
         validate("id", name)
         return f"{self._hive_path(hive)}/{name}"
 
-    def list_records(self, hive: str, *, cursor: str | None = None, limit: int = 100) -> dict[str, Any]:
+    def list_records(
+        self, hive: str, *, cursor: str | None = None, limit: int = 100
+    ) -> dict[str, Any]:
         """List one page with workflow.get or workflow_policy.get for protected records.
 
         Args:
@@ -367,10 +449,12 @@ class Workflows(Packages):
         validate("page", limit)
         query = urlencode({"limit": limit, **({"cursor": cursor} if cursor else {})})
         path = f"{self._hive_path(hive)}?{query}"
-        result = _request(self._org.client, "hive", "GET", path, None, mutation=False, limit=64 << 20)
+        result = _request(
+            self._org.client, "hive", "GET", path, None, mutation=False, limit=64 << 20
+        )
         records, after, _ = _split_listing(result)
         return {
-            "records": {name: HiveRecord.from_raw(name, raw).to_dict() for name, raw in records.items()},
+            "records": {name: _hive_record(raw) for name, raw in records.items()},
             "cursor": after,
         }
 
@@ -382,21 +466,28 @@ class Workflows(Packages):
             name: Record slug.
 
         Returns:
-            dict: Data, user metadata and system metadata with etag.
+            dict: Data, user metadata and complete system metadata, including write_version.
 
         Raises:
             ApiError: Hive access failed or record absent.
         """
         path = self._record_path(hive, name) + "/data"
-        result = _request(self._org.client, "hive", "GET", path, None, mutation=False, limit=64 << 20)
-        return HiveRecord.from_raw(name, result).to_dict()
+        result = _request(
+            self._org.client, "hive", "GET", path, None, mutation=False, limit=64 << 20
+        )
+        return _hive_record(result)
 
-    def _write(self, hive, name, data, etag):
+    def _write(self, hive, name, data, etag, expected_version=None):
         path = self._record_path(hive, name)
         _text(etag)
         _require(etag != _CREATE_ONLY, "use 0 explicitly for create only")
-        form = urlencode({"data": canonical(data), "etag": _CREATE_ONLY if etag == "0" else etag}).encode()
-        return _request(
+        fields = {"data": canonical(data), "etag": _CREATE_ONLY if etag == "0" else etag}
+        versioned = hive in {"workflow", "workflow_policy"}
+        if versioned:
+            _version_precondition(etag, expected_version)
+            fields["expected_version"] = expected_version
+        form = urlencode(fields).encode()
+        receipt = _request(
             self._org.client,
             "hive",
             "POST",
@@ -405,9 +496,21 @@ class Workflows(Packages):
             mutation=True,
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
+        if versioned:
+            try:
+                _write_receipt(receipt, hive, self.oid, name, expected_version)
+            except ValueError:
+                raise WorkflowsError("outcome_unknown") from None
+        return receipt
 
     def save_workflow(
-        self, name: str, artifact_sha256: str, profiles: dict[str, dict], *, etag: str
+        self,
+        name: str,
+        artifact_sha256: str,
+        profiles: dict[str, dict],
+        *,
+        etag: str,
+        expected_version: str,
     ) -> dict[str, Any]:
         """Save only the candidate with workflow.set. Leave existing grants and metadata untouched.
 
@@ -416,9 +519,10 @@ class Workflows(Packages):
             artifact_sha256: Exact candidate digest.
             profiles: Requested non-secret tenant bindings by profile.
             etag: Observed source etag or 0 for create only.
+            expected_version: Observed sys_mtd.write_version, or an empty string for creation.
 
         Returns:
-            dict: Hive write result.
+            dict: Committed record identity, etag and new write_version.
 
         Raises:
             ValueError: Invalid candidate or precondition.
@@ -426,9 +530,9 @@ class Workflows(Packages):
         """
         data = {"version": 2, "candidate_artifact_sha256": artifact_sha256, "profiles": profiles}
         _candidate(data, self.oid)
-        return self._write("workflow", name, data, etag)
+        return self._write("workflow", name, data, etag, expected_version)
 
-    def pin_policy(self, release: dict, *, etag: str) -> dict[str, Any]:
+    def pin_policy(self, release: dict, *, etag: str, expected_version: str) -> dict[str, Any]:
         """Apply the complete prepared policy once under its original CAS.
 
         Requires workflow_policy.get, workflow_policy.set and secret.get on
@@ -437,18 +541,22 @@ class Workflows(Packages):
         Args:
             release: Fresh prepare_release result with the reviewed proof and revision.
             etag: Independently observed policy etag used in preparation, or 0 for creation.
+            expected_version: Version from that same Hive read, or an empty string for creation.
 
         Returns:
-            dict: Hive result. Reconcile scheduling separately with the new etag.
+            dict: Committed record identity, etag and write_version. Reconcile separately.
 
         Raises:
             ValueError: Missing, blocked or inconsistent preparation.
             WorkflowsError: Gate, authorization or CAS conflict. No automatic retry.
         """
+        _version_precondition(etag, expected_version)
         validate("Release", release)
         _release(release)
         _require(
-            release["state"] == "prepared" and not release["blockers"] and release["policy_etag"] == etag,
+            release["state"] == "prepared"
+            and not release["blockers"]
+            and release["policy_etag"] == etag,
             "need a fresh, unblocked preparation with matching etag",
         )
         live = self.get_release(release_sha256=release["release_sha256"])
@@ -476,7 +584,9 @@ class Workflows(Packages):
             )
         ):
             raise WorkflowsError("release_conflict", 409)
-        return self._write("workflow_policy", release["workflow"], release["policy"], etag)
+        return self._write(
+            "workflow_policy", release["workflow"], release["policy"], etag, expected_version
+        )
 
     def set_resource(self, hive: str, name: str, data: dict, *, etag: str) -> dict[str, Any]:
         """Save a library item with workflow.set or a connection or table with workflow_policy.set.
@@ -495,7 +605,8 @@ class Workflows(Packages):
             WorkflowsError: Authorization failure, conflict or uncertain outcome.
         """
         _require(
-            hive in {"workflow_library", "workflow_connection", "workflow_table"} and isinstance(data, dict),
+            hive in {"workflow_library", "workflow_connection", "workflow_table"}
+            and isinstance(data, dict),
             "expected a library, connection or table",
         )
         if hive == "workflow_library":
@@ -510,18 +621,34 @@ class Workflows(Packages):
                     )
         return self._write(hive, name, data, etag)
 
-    def delete_record(self, hive: str, name: str) -> dict[str, Any]:
+    def delete_record(
+        self, hive: str, name: str, *, etag: str | None = None, expected_version: str | None = None
+    ) -> dict[str, Any]:
         """Explicitly delete a named record with workflow.del or workflow_policy.del.
 
         Args:
             hive: Workflows hive.
-            name: Record slug. Hive deletes have no CAS precondition.
+            name: Record slug.
+            etag: Current etag, required for workflow and workflow_policy only.
+            expected_version: Matching write version, required for those two hives only.
 
         Returns:
             dict: Hive delete result.
 
         Raises:
+            ValueError: Missing preconditions or unsupported resource preconditions.
             WorkflowsError: Access denied, record absent or deletion outcome uncertain.
         """
         path = self._record_path(hive, name)
-        return _request(self._org.client, "hive", "DELETE", path, None, mutation=True)
+        versioned = hive in {"workflow", "workflow_policy"}
+        if versioned:
+            _version_precondition(etag, expected_version, create=False)
+            path += "?" + urlencode({"etag": etag, "expected_version": expected_version})
+        else:
+            _require(
+                etag is None and expected_version is None, "resource delete has no version CAS"
+            )
+        result = _request(self._org.client, "hive", "DELETE", path, None, mutation=True)
+        if versioned and result != {}:
+            raise WorkflowsError("outcome_unknown")
+        return result

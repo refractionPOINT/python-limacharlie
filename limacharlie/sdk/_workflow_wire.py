@@ -7,7 +7,7 @@ import time
 import unicodedata
 import uuid
 from collections import Counter
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, sha256, validate
 from ._workflow_http import _object_path
@@ -46,7 +46,8 @@ def _text(value, size=512):
 
 def _segment(value):
     _require(
-        value not in (".", "..") and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", value), "invalid path identifier"
+        value not in (".", "..") and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", value),
+        "invalid path identifier",
     )
     return value
 
@@ -85,7 +86,10 @@ def _scalars(fields, table=False):
         _text(k, 1024)
         if table:
             validate("id", k)
-        _require(type(v) in (str, int, float, bool) or (v is None and not table), "invalid scalar projection")
+        _require(
+            type(v) in (str, int, float, bool) or (v is None and not table),
+            "invalid scalar projection",
+        )
 
 
 def _inventory(files):
@@ -98,7 +102,8 @@ def _inventory(files):
         counts[kind] += 1
         totals[kind] += size
         _require(
-            totals[kind] <= LIMITS.get(kind + "_bytes", LIMITS["source_bytes"]), "upload size limit exceeded"
+            totals[kind] <= LIMITS.get(kind + "_bytes", LIMITS["source_bytes"]),
+            "upload size limit exceeded",
         )
     _require(
         counts["source"] <= LIMITS["source_files"] and counts["wheel"] <= LIMITS["wheels"],
@@ -140,14 +145,19 @@ def _prepare(op, oid, request):
         _inventory(request["files"])
     for name in ("inputs", "value"):
         if name in request:
-            _require(len(canonical(request[name])) <= LIMITS["input_bytes"], "workflow input too large")
+            _require(
+                len(canonical(request[name])) <= LIMITS["input_bytes"], "workflow input too large"
+            )
     if op in ("change_record", "search_records") and "key" in request:
         _text(request["key"])
     if op == "change_record":
         if request["etag"]:
             validate("hash", request["etag"])
         if request["action"] == "delete":
-            _require(request["etag"] and "value" not in request, "delete needs a current etag and no value")
+            _require(
+                request["etag"] and "value" not in request,
+                "delete needs a current etag and no value",
+            )
         else:
             _scalars(request.get("value", {}), table=True)
     if op == "revoke":
@@ -186,6 +196,8 @@ def _prepare(op, oid, request):
 
 
 def _response_limit(model):
+    if model in ("AuthoringCatalog", "BuildReport", "ReleaseDetails"):
+        return 512 << 10
     if model == "Upload":
         return 8 << 20
     if model in ("PackageChunk", "ExportChunk"):
@@ -208,6 +220,46 @@ def _response_limit(model):
     ):
         return 16 << 10
     return 2 << 20
+
+
+def _authoring(out):
+    from ..workflow.files import check_path, toml
+
+    names = set()
+    total = 0
+    for starter in out["starters"]:
+        _require(starter["name"] not in names)
+        names.add(starter["name"])
+        files = {}
+        folded = set()
+        for name, data in starter["files"].items():
+            check_path(name)
+            _require(name.casefold() not in folded)
+            folded.add(name.casefold())
+            files[name] = binary(data)
+            total += len(files[name])
+            _require(total <= 256 << 10)
+        _require(
+            all(
+                name in files
+                for name in ("workflow.toml", "workflow.lock", "pyproject.toml", "pylock.toml")
+            )
+        )
+        lock = loads(files["workflow.lock"])
+        validate("Lock", lock)
+        _require(all(lock[key] == out[key] for key in ("runtime", "compiler", "catalog")))
+        _require(all(out["adapters"].get(alias) == pin for alias, pin in lock["adapters"].items()))
+        _require(
+            lock["pylock"]["sha256"] == sha256(files["pylock.toml"])
+            and lock["pylock"]["size"] == len(files["pylock.toml"])
+        )
+        _require(lock["dependency_spec_sha256"] == sha256(files["pyproject.toml"]))
+        project = toml(files["workflow.toml"])
+        _require(
+            project.get("runtime") == lock["runtime"]["id"]
+            and isinstance(project.get("suite"), str)
+            and project["suite"] in files
+        )
 
 
 def _release(out):
@@ -260,7 +312,29 @@ def _verify(op, oid, req, out):
             _require(row["state"] == req["state"])
         if op == "search_records" and row is not out:
             _scalars(row["value"], True)
-    if model == "Release":
+    if model == "AuthoringCatalog":
+        _authoring(out)
+    elif model == "BuildReport":
+        _require(all(not row["passed"] or not row["issues"] for row in rows))
+    elif model == "ReleaseDetails":
+        _require(req["expected_revision"] == out["revision"])
+        _require(out["tested"] == ("test_build_id" in out))
+        _require(
+            len(out["bindings"]) <= req.get("limit", 100)
+            and len(canonical(out["config"])) <= 64 << 10
+        )
+        for binding in out["bindings"]:
+            if "endpoint" in binding:
+                endpoint = binding["endpoint"]
+                parsed = urlsplit(endpoint)
+                _require(
+                    parsed.scheme in {"http", "https"}
+                    and parsed.netloc
+                    and parsed.username is None
+                    and parsed.password is None
+                    and endpoint == parsed.scheme + "://" + parsed.netloc
+                )
+    elif model == "Release":
         _release(out)
         _require("workflow" not in req or out["workflow"] == req["workflow"])
         if "proposed_policy" in req:
@@ -276,14 +350,17 @@ def _verify(op, oid, req, out):
         if out["state"] in {"matched", "different", "incomplete", "nondeterministic"}:
             _require("comparison" in out and out["comparison"]["state"] == out["state"])
         else:
-            _require(out["state"] in {"evaluating", "failed", "timed_out"} and "comparison" not in out)
+            _require(
+                out["state"] in {"evaluating", "failed", "timed_out"} and "comparison" not in out
+            )
     elif model == "Artifact":
         _require(out["artifact_sha256"] == sha256(canonical(out["manifest"])))
     elif model == "Budget":
         _require(req.get("workflow") == out.get("workflow"))
         if op == "set_run_budget":
             _require(
-                req["limit"] == out["limit"] and int(out["revision"]) == int(req["expected_revision"]) + 1
+                req["limit"] == out["limit"]
+                and int(out["revision"]) == int(req["expected_revision"]) + 1
             )
         elif out["revision"] == "0":
             _require(out["limit"] == "0")

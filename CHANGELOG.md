@@ -4,6 +4,16 @@
 
 ### Workflows v2 (experimental replacement)
 
+- Read complete hosted starters with `workflow authoring catalog`, submit
+  source-only uploads with `workflow builds compile`, and inspect paginated
+  hosted test reports and frozen release details. Compilation returns a build
+  receipt and never changes a candidate or policy. Report and detail reads
+  require both `workflow.get` and `workflow_policy.get`.
+- Candidate saves, policy pins and their deletes now require the observed
+  Hive `write_version` alongside the etag. Creation requires an explicitly
+  empty version. The returned commit receipt is the ownership evidence;
+  a later equal-content read cannot replace a lost receipt. Other Workflows
+  resources keep their existing conditional-write behavior.
 - Re-author experimental workflows as typed Python projects. The previous
   inline source, story, organization-targeting and private action interfaces
   have been removed. Use the [Workflows guide](doc/cli/workflows.md) for

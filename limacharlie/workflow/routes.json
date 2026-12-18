@@ -108,6 +108,18 @@
     "response": "ReadSession",
     "success_status": 200
   },
+  "compile_project": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/packages/compile",
+    "permission": [
+      "workflow.get",
+      "workflow.set"
+    ],
+    "request": "CompileProjectRequest",
+    "response": "Build",
+    "success_status": 202
+  },
   "create_build": {
     "method": "POST",
     "mutation": true,
@@ -230,6 +242,17 @@
     "response": "ApprovalDetail",
     "success_status": 200
   },
+  "get_authoring_catalog": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/packages/authoring/catalog",
+    "permission": [
+      "workflow.get"
+    ],
+    "request": "GetAuthoringCatalogRequest",
+    "response": "AuthoringCatalog",
+    "success_status": 200
+  },
   "get_blob": {
     "method": "POST",
     "mutation": false,
@@ -250,6 +273,18 @@
     ],
     "request": "GetBuildRequest",
     "response": "Build",
+    "success_status": 200
+  },
+  "get_build_report": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/packages/builds/{build_id}/report",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get"
+    ],
+    "request": "GetBuildReportRequest",
+    "response": "BuildReport",
     "success_status": 200
   },
   "get_current_release": {
@@ -320,6 +355,18 @@
     ],
     "request": "GetReleaseRequest",
     "response": "Release",
+    "success_status": 200
+  },
+  "get_release_details": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/releases/{release_sha256}/details",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get"
+    ],
+    "request": "GetReleaseDetailsRequest",
+    "response": "ReleaseDetails",
     "success_status": 200
   },
   "get_replay": {

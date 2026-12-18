@@ -224,6 +224,42 @@
       ],
       "type": "object"
     },
+    "AuthoringCatalog": {
+      "additionalProperties": false,
+      "properties": {
+        "adapters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Tool"
+          },
+          "type": "object"
+        },
+        "catalog": {
+          "$ref": "#/$defs/Blob"
+        },
+        "compiler": {
+          "$ref": "#/$defs/Tool"
+        },
+        "runtime": {
+          "$ref": "#/$defs/Runtime"
+        },
+        "starters": {
+          "items": {
+            "$ref": "#/$defs/Starter"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "runtime",
+        "compiler",
+        "catalog",
+        "adapters",
+        "starters"
+      ],
+      "type": "object"
+    },
     "Baseline": {
       "additionalProperties": false,
       "properties": {
@@ -240,6 +276,52 @@
       "required": [
         "state",
         "steps"
+      ],
+      "type": "object"
+    },
+    "BindingDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/s"
+        },
+        "adapter": {
+          "$ref": "#/$defs/s"
+        },
+        "alias": {
+          "$ref": "#/$defs/id"
+        },
+        "artifact_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "endpoint": {
+          "$ref": "#/$defs/s"
+        },
+        "guid": {
+          "$ref": "#/$defs/s"
+        },
+        "kind": {
+          "enum": [
+            "connection",
+            "table",
+            "target",
+            "child"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/s"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "scope": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "kind",
+        "alias",
+        "name"
       ],
       "type": "object"
     },
@@ -319,6 +401,37 @@
         "build_id",
         "state",
         "revision"
+      ],
+      "type": "object"
+    },
+    "BuildReport": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "build_id": {
+          "$ref": "#/$defs/s"
+        },
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/CaseReport"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "revision": {
+          "$ref": "#/$defs/dec"
+        }
+      },
+      "required": [
+        "build_id",
+        "artifact_sha256",
+        "revision",
+        "items"
       ],
       "type": "object"
     },
@@ -741,6 +854,68 @@
       ],
       "type": "object"
     },
+    "CaseReport": {
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {
+          "$ref": "#/$defs/id"
+        },
+        "clock_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "first_failure": {
+          "$ref": "#/$defs/Occurrence"
+        },
+        "issues": {
+          "items": {
+            "$ref": "#/$defs/Issue"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "more": {
+          "$ref": "#/$defs/b"
+        },
+        "offset": {
+          "$ref": "#/$defs/u"
+        },
+        "passed": {
+          "$ref": "#/$defs/b"
+        },
+        "phase": {
+          "enum": [
+            "authored",
+            "bound"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/s"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "suite_id": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "phase",
+        "suite_id",
+        "case_id",
+        "state",
+        "passed",
+        "clock_ms",
+        "issues",
+        "steps",
+        "offset",
+        "more"
+      ],
+      "type": "object"
+    },
     "Catalog": {
       "additionalProperties": false,
       "properties": {
@@ -999,6 +1174,45 @@
         "added",
         "removed",
         "changed"
+      ],
+      "type": "object"
+    },
+    "CompileProjectRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "base_artifact_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/key"
+        },
+        "lock_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "project_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "runtime_id": {
+          "$ref": "#/$defs/s"
+        },
+        "source_tree_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "suite_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "upload_id": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "upload_id",
+        "project_sha256",
+        "source_tree_sha256",
+        "lock_sha256",
+        "suite_sha256",
+        "runtime_id",
+        "idempotency_key"
       ],
       "type": "object"
     },
@@ -1588,6 +1802,12 @@
       ],
       "type": "object"
     },
+    "GetAuthoringCatalogRequest": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
     "GetBlobRequest": {
       "additionalProperties": false,
       "properties": {
@@ -1605,6 +1825,24 @@
         "artifact_sha256",
         "sha256",
         "offset"
+      ],
+      "type": "object"
+    },
+    "GetBuildReportRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "build_id": {
+          "$ref": "#/$defs/s"
+        },
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        }
+      },
+      "required": [
+        "build_id"
       ],
       "type": "object"
     },
@@ -1677,6 +1915,28 @@
       },
       "required": [
         "session_id"
+      ],
+      "type": "object"
+    },
+    "GetReleaseDetailsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "expected_revision": {
+          "$ref": "#/$defs/dec"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "release_sha256",
+        "expected_revision"
       ],
       "type": "object"
     },
@@ -1819,6 +2079,29 @@
         "artifact_sha256",
         "expires_at_ms",
         "fields"
+      ],
+      "type": "object"
+    },
+    "Issue": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        }
+      },
+      "required": [
+        "code",
+        "message"
       ],
       "type": "object"
     },
@@ -3985,6 +4268,87 @@
       ],
       "type": "object"
     },
+    "ReleaseDetails": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "author": {
+          "$ref": "#/$defs/s"
+        },
+        "bindings": {
+          "items": {
+            "$ref": "#/$defs/BindingDetail"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "bindings_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "config": {
+          "$ref": "#/$defs/obj"
+        },
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "gate": {
+          "$ref": "#/$defs/ReleaseGate"
+        },
+        "profile": {
+          "$ref": "#/$defs/id"
+        },
+        "proof_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "revision": {
+          "$ref": "#/$defs/dec"
+        },
+        "test_build_id": {
+          "$ref": "#/$defs/s"
+        },
+        "tested": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "release_sha256",
+        "artifact_sha256",
+        "bindings_sha256",
+        "proof_sha256",
+        "revision",
+        "profile",
+        "author",
+        "config",
+        "tested",
+        "bindings",
+        "gate"
+      ],
+      "type": "object"
+    },
+    "ReleaseGate": {
+      "additionalProperties": false,
+      "properties": {
+        "approved": {
+          "$ref": "#/$defs/b"
+        },
+        "reviewer": {
+          "$ref": "#/$defs/s"
+        },
+        "revoked": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "approved",
+        "revoked"
+      ],
+      "type": "object"
+    },
     "Replay": {
       "additionalProperties": false,
       "properties": {
@@ -4671,6 +5035,30 @@
         "id",
         "signature",
         "body"
+      ],
+      "type": "object"
+    },
+    "Starter": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "additionalProperties": {
+            "$ref": "#/$defs/data"
+          },
+          "maxProperties": 2051,
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/path"
+          },
+          "type": "object"
+        },
+        "name": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "name",
+        "files"
       ],
       "type": "object"
     },

@@ -60,9 +60,30 @@ Assertion = TypedDict("Assertion", {
     'pointer': NotRequired['str'],
 })
 
+AuthoringCatalog = TypedDict("AuthoringCatalog", {
+    'adapters': 'dict[str, Tool]',
+    'catalog': 'Blob',
+    'compiler': 'Tool',
+    'runtime': 'Runtime',
+    'starters': 'list[Starter]',
+})
+
 Baseline = TypedDict("Baseline", {
     'state': 'str',
     'steps': 'list[Step]',
+})
+
+BindingDetail = TypedDict("BindingDetail", {
+    'account': NotRequired['str'],
+    'adapter': NotRequired['str'],
+    'alias': 'str',
+    'artifact_sha256': NotRequired['str'],
+    'endpoint': NotRequired['str'],
+    'guid': NotRequired['str'],
+    'kind': "Literal['connection', 'table', 'target', 'child']",
+    'name': 'str',
+    'release_sha256': NotRequired['str'],
+    'scope': NotRequired['str'],
 })
 
 Blob = TypedDict("Blob", {
@@ -86,6 +107,14 @@ Build = TypedDict("Build", {
     'inventory_sha256': NotRequired['str'],
     'revision': 'str',
     'state': 'str',
+})
+
+BuildReport = TypedDict("BuildReport", {
+    'artifact_sha256': 'str',
+    'build_id': 'str',
+    'cursor': NotRequired['str'],
+    'items': 'list[CaseReport]',
+    'revision': 'str',
 })
 
 Bundle = TypedDict("Bundle", {
@@ -192,6 +221,20 @@ CaseReceipt = TypedDict("CaseReceipt", {
     'version': 'Literal[1]',
 })
 
+CaseReport = TypedDict("CaseReport", {
+    'case_id': 'str',
+    'clock_ms': 'int',
+    'first_failure': NotRequired['Occurrence'],
+    'issues': 'list[Issue]',
+    'more': 'bool',
+    'offset': 'int',
+    'passed': 'bool',
+    'phase': "Literal['authored', 'bound']",
+    'state': 'str',
+    'steps': 'list[Step]',
+    'suite_id': 'str',
+})
+
 Catalog = TypedDict("Catalog", {
     'capture_selectors': 'list[str]',
     'classes': 'dict[str, Class]',
@@ -257,6 +300,17 @@ Comparison = TypedDict("Comparison", {
     'first_divergence': NotRequired['Occurrence'],
     'removed': 'list[str]',
     'state': 'str',
+})
+
+CompileProjectRequest = TypedDict("CompileProjectRequest", {
+    'base_artifact_sha256': NotRequired['str'],
+    'idempotency_key': 'str',
+    'lock_sha256': 'str',
+    'project_sha256': 'str',
+    'runtime_id': 'str',
+    'source_tree_sha256': 'str',
+    'suite_sha256': 'str',
+    'upload_id': 'str',
 })
 
 Connection = TypedDict("Connection", {
@@ -424,10 +478,19 @@ GetApprovalRequest = TypedDict("GetApprovalRequest", {
     'run_id': 'str',
 })
 
+GetAuthoringCatalogRequest = TypedDict("GetAuthoringCatalogRequest", {
+})
+
 GetBlobRequest = TypedDict("GetBlobRequest", {
     'artifact_sha256': 'str',
     'offset': 'int',
     'sha256': 'str',
+})
+
+GetBuildReportRequest = TypedDict("GetBuildReportRequest", {
+    'build_id': 'str',
+    'cursor': NotRequired['str'],
+    'limit': NotRequired['int'],
 })
 
 GetBuildRequest = TypedDict("GetBuildRequest", {
@@ -452,6 +515,13 @@ GetPackageRequest = TypedDict("GetPackageRequest", {
 
 GetReadSessionRequest = TypedDict("GetReadSessionRequest", {
     'session_id': 'str',
+})
+
+GetReleaseDetailsRequest = TypedDict("GetReleaseDetailsRequest", {
+    'cursor': NotRequired['str'],
+    'expected_revision': 'str',
+    'limit': NotRequired['int'],
+    'release_sha256': 'str',
 })
 
 GetReleaseRequest = TypedDict("GetReleaseRequest", {
@@ -497,6 +567,12 @@ Inspection = TypedDict("Inspection", {
     'fields': 'dict[str, Any]',
     'run_id': 'str',
     'workflow': 'str',
+})
+
+Issue = TypedDict("Issue", {
+    'code': 'str',
+    'message': 'str',
+    'span': NotRequired['Span'],
 })
 
 Job = TypedDict("Job", {
@@ -1095,6 +1171,28 @@ Release = TypedDict("Release", {
     'workflow': 'str',
 })
 
+ReleaseDetails = TypedDict("ReleaseDetails", {
+    'artifact_sha256': 'str',
+    'author': 'str',
+    'bindings': 'list[BindingDetail]',
+    'bindings_sha256': 'str',
+    'config': 'dict[str, Any]',
+    'cursor': NotRequired['str'],
+    'gate': 'ReleaseGate',
+    'profile': 'str',
+    'proof_sha256': 'str',
+    'release_sha256': 'str',
+    'revision': 'str',
+    'test_build_id': NotRequired['str'],
+    'tested': 'bool',
+})
+
+ReleaseGate = TypedDict("ReleaseGate", {
+    'approved': 'bool',
+    'reviewer': NotRequired['str'],
+    'revoked': 'bool',
+})
+
 Replay = TypedDict("Replay", {
     'comparison': NotRequired['Comparison'],
     'replay_id': 'str',
@@ -1290,6 +1388,11 @@ StartWebhookRunRequest = TypedDict("StartWebhookRunRequest", {
     'signature': 'str',
     'timestamp': 'str',
     'workflow': 'str',
+})
+
+Starter = TypedDict("Starter", {
+    'files': 'dict[str, str]',
+    'name': 'str',
 })
 
 Step = TypedDict("Step", {

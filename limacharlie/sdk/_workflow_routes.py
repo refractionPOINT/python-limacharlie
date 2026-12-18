@@ -265,6 +265,50 @@ class WorkflowRoutes:
             "session_id": session_id,
         })
 
+    def compile_project(self,
+        *,
+        base_artifact_sha256: str | None = None,
+        idempotency_key: str,
+        lock_sha256: str,
+        project_sha256: str,
+        runtime_id: str,
+        source_tree_sha256: str,
+        suite_sha256: str,
+        upload_id: str,
+    ) -> m.Build:
+        """Compile project with workflow.get, workflow.set.
+
+        Upload source, locks and suite without plan or source-map associations.
+        Two isolated compilations produce the artifact. No candidate is saved.
+
+        Args:
+            base_artifact_sha256: Optional same-tenant publication supplying only exact locked wheels.
+            idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
+            lock_sha256: Lock sha256.
+            project_sha256: Project sha256.
+            runtime_id: Runtime id.
+            source_tree_sha256: Source tree sha256.
+            suite_sha256: Suite sha256.
+            upload_id: Upload id.
+
+        Returns:
+            Build: Accepted job or delivery, pending completion.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("compile_project", {
+            **({"base_artifact_sha256": base_artifact_sha256} if base_artifact_sha256 is not None else {}),
+            "idempotency_key": idempotency_key,
+            "lock_sha256": lock_sha256,
+            "project_sha256": project_sha256,
+            "runtime_id": runtime_id,
+            "source_tree_sha256": source_tree_sha256,
+            "suite_sha256": suite_sha256,
+            "upload_id": upload_id,
+        })
+
     def create_build(self,
         *,
         idempotency_key: str,
@@ -567,6 +611,19 @@ class WorkflowRoutes:
             "run_id": run_id,
         })
 
+    def get_authoring_catalog(self) -> m.AuthoringCatalog:
+        """Get authoring catalog with workflow.get.
+
+        Returns:
+            AuthoringCatalog: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_authoring_catalog", {
+        })
+
     def get_blob(self,
         *,
         artifact_sha256: str,
@@ -611,6 +668,32 @@ class WorkflowRoutes:
         """
         return self._invoke("get_build", {
             "build_id": build_id,
+        })
+
+    def get_build_report(self,
+        *,
+        build_id: str,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> m.BuildReport:
+        """Get build report with workflow.get, workflow_policy.get.
+
+        Args:
+            build_id: Build id.
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+
+        Returns:
+            BuildReport: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_build_report", {
+            "build_id": build_id,
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
         })
 
     def get_current_release(self,
@@ -737,6 +820,35 @@ class WorkflowRoutes:
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
         return self._invoke("get_release", {
+            "release_sha256": release_sha256,
+        })
+
+    def get_release_details(self,
+        *,
+        cursor: str | None = None,
+        expected_revision: str,
+        limit: int | None = None,
+        release_sha256: str,
+    ) -> m.ReleaseDetails:
+        """Get release details with workflow.get, workflow_policy.get.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            expected_revision: Decimal revision observed before this operation. Refresh on conflict.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            release_sha256: Release sha256.
+
+        Returns:
+            ReleaseDetails: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_release_details", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            "expected_revision": expected_revision,
+            **({"limit": limit} if limit is not None else {}),
             "release_sha256": release_sha256,
         })
 

@@ -101,6 +101,7 @@ PROFILES = {
             "mailsec message bulk-action", "mailsec campaign action",
             "workflow budget get", "workflow budget set", "workflow build", "workflow builds cancel",
             "workflow builds create", "workflow builds get", "workflow callback", "workflow catalog",
+            "workflow authoring catalog", "workflow builds compile", "workflow builds report", "workflow release details",
             "workflow connection check", "workflow connection delete", "workflow connection get",
             "workflow connection list", "workflow connection set", "workflow delete", "workflow digest",
             "workflow evidence delete", "workflow evidence download", "workflow evidence export",

@@ -27,6 +27,7 @@ HINTS = {
     "etag": "Current record hash, or an empty string for create only.",
     "offset": "Byte offset in the complete object.",
     "files": "Ordered kind, digest and length declarations. Protect returned upload URLs.",
+    "base_artifact_sha256": "Optional same-tenant publication supplying only exact locked wheels.",
 }
 
 
@@ -120,6 +121,12 @@ def methods():
                     "        Use the returned release and binding digests as opaque identifiers.",
                 ]
             )
+        if op == "compile_project":
+            out.extend([
+                "",
+                "        Upload source, locks and suite without plan or source-map associations.",
+                "        Two isolated compilations produce the artifact. No candidate is saved.",
+            ])
         if op in {"get_release", "prepare_release"}:
             out.extend(
                 [

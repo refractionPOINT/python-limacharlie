@@ -92,6 +92,41 @@ if result["ok"]:
     assert report["ok"], report["diagnostics"]
 ```
 
+## Compile a source upload on the service
+
+`workflow authoring catalog` (SDK `get_authoring_catalog`) returns complete
+starter files, including both lock files and the suite, with the currently
+supported runtime, compiler and adapter pins. File values are exact base64
+bytes. The client checks the lock pins and dependency-file hashes before
+returning a catalog. Reading the catalog requires `workflow.get`.
+
+For hosted source compilation, use `uploads create` with the exact source,
+project, source-tree, lock, suite and wheel inventory, and upload the bytes to
+the returned create-only slots. Omit plan and source-map associations: the
+service generates those in two isolated compilations. Submit the completed
+upload with `builds compile --file compile.json --wait 120` (SDK
+`compile_project`). Use `workflow schema compile_project` for the request
+shape. `base_artifact_sha256` can identify a same-organization package whose
+retained wheels exactly match the new lock; it does not relax verification.
+Compilation requires `workflow.get` and `workflow.set`.
+
+The command returns a build receipt. `--wait` polls `builds get`; it does not
+resubmit compilation. An uncertain submission remains uncertain until the
+service can reconcile it. A completed build supplies the artifact digest for
+`package download`. It does not save a candidate, approve a release or alter
+policy. The offline `build` and verified `package publish` path remains
+available when you already have a compiled bundle.
+
+After a hosted package test finishes, `builds report --build-id ID` returns
+bounded authored and bound case results, with step offsets and continuation
+cursors. Reports omit input and output values and expire after 90 days.
+`release details --release-sha256 HASH --expected-revision REVISION` reads the
+frozen profile, configuration, binding projections and current review gate.
+Use the revision from a fresh release read; refresh when the service reports
+a conflict. These two reads require both `workflow.get` and
+`workflow_policy.get`. SDK `pages` follows their opaque cursors; a cursor
+expires after ten minutes, so restart the read if it expires.
+
 ## Publish and authorize separately
 
 Put `--oid "$OID"` and `--output json` before `workflow` on hosted commands.
@@ -123,13 +158,15 @@ Allow direct access to the API and your configured upload origin.
    the authored suite and tests the supplied binding separately; both must
    pass. Changing configuration or a child release requires a matching test
    proof. Do not put credentials in configuration.
-2. `save demo --artifact-sha256 "$HASH" --bindings-file profiles.json --etag 0`
+2. `save demo --artifact-sha256 "$HASH" --bindings-file profiles.json --etag 0 --expected-version ''`
    creates a candidate with `workflow.set`. For the decision example use
    `{"default":{}}` as the profiles document. For edits read `get demo`
-   and supply the observed etag. Profiles contain non-secret config and
+   and supply both `sys_mtd.etag` and `sys_mtd.write_version` from that read.
+   Profiles contain non-secret config and
    references. Native adapters need no mutable connection entry.
 3. Read `policy get demo` from Hive. Use the current etag or `"0"` for
-   confirmed absence. `release prepare --file proposal.json --out prepared.json`
+   confirmed absence. Retain the matching write version, or an empty string
+   for creation. `release prepare --file proposal.json --out prepared.json`
    takes the workflow, profile, artifact_sha256, policy_etag, full
    proposed_policy without version or pins, and a stable idempotency_key.
    Inspect the proposed grants, proof and blockers. Preparation writes no policy.
@@ -138,11 +175,12 @@ Allow direct access to the API and your configured upload origin.
    current policy etag. The same immutable release can have a fresh CAS
    base. Never take a historical etag from `release get` for a policy write.
 5. Review the entire fresh file, including pause state and limits. Apply
-   `policy pin --file prepared.json --etag "$ETAG"` with
+   `policy pin --file prepared.json --etag "$ETAG" --expected-version "$VERSION"` with
    `workflow_policy.get`, `workflow_policy.set` and applicable `secret.get`
    permissions. The SDK verifies readiness, proof, revision and pins and
-   submits one conditional Hive data write. Metadata is preserved. Read
-   the new etag for `release reconcile` with the prepared release ID.
+   submits one conditional Hive data write. Metadata is preserved. Retain
+   the committing `{record_id,etag,write_version}` receipt and use its etag
+   for `release reconcile` with the prepared release ID.
    A staged release blocked only by `not_active` can be pinned once the
    proof and review checks pass. Refresh and re-evaluate on conflict.
    Verify the result with `release current --workflow demo`.
@@ -152,6 +190,15 @@ Allow direct access to the API and your configured upload origin.
    exact job, step, scope path, attempt, intent hash and observed revision.
    Review outstanding obligations before recovery. Reconcile unknown
    effects with evidence before attempting more work.
+
+Candidate and policy deletes also require the observed etag and version.
+An equal-content edit still changes the version. A missing version on an older
+record or server must be resolved before a guarded write; there is no unguarded
+fallback. `write_version_mismatch` means refresh and review again;
+`write_version_unsupported` means the server cannot honor the guard.
+`outcome_unknown` preserves uncertainty and supplies no ownership receipt.
+Reading matching content afterward does not prove which caller committed it.
+Do not automatically repeat that write or use the read as rollback authority.
 
 Only an explicit 401 on a JWT-authenticated request allows one refresh and
 resend. Keep the key and exact request together. A connection failure before
@@ -242,6 +289,10 @@ A page limit or repeated cursor raises an error.
 |---|---|---|---|---|
 | `budget get` | `get_run_budget` | `GetRunBudgetRequest` | 200 `Budget` | `workflow_policy.get` |
 | `budget set` | `set_run_budget` | `SetRunBudgetRequest` | 200 `Budget` | `workflow_policy.set` |
+| `authoring catalog` | `get_authoring_catalog` | `GetAuthoringCatalogRequest` | 200 `AuthoringCatalog` | `workflow.get` |
+| `builds compile` | `compile_project` | `CompileProjectRequest` | 202 `Build` | `workflow.get`, `workflow.set` |
+| `builds report` | `get_build_report` | `GetBuildReportRequest` | 200 `BuildReport` | `workflow.get`, `workflow_policy.get` |
+| `release details` | `get_release_details` | `GetReleaseDetailsRequest` | 200 `ReleaseDetails` | `workflow.get`, `workflow_policy.get` |
 | `builds cancel` | `cancel_build` | `CancelBuildRequest` | 200 `Build` | `workflow.set` |
 | `builds create` | `create_build` | `CreateBuildRequest` | 202 `Build` | `workflow.set` |
 | `builds get` | `get_build` | `GetBuildRequest` | 200 `Build` | `workflow.get` |

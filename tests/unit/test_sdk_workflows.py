@@ -50,6 +50,18 @@ def send(monkeypatch):
     return sender
 
 
+def _receipt(hive="workflow"):
+    return {
+        "record_id": {
+            "hive": {"name": hive, "partition": OID},
+            "name": "demo",
+            "guid": "record-guid",
+        },
+        "etag": "committed-etag",
+        "write_version": "committed-version",
+    }
+
+
 def _release():
     policy = {
         "version": 2,
@@ -63,8 +75,7 @@ def _release():
         "bindings_sha256": ID,
         "approved_artifact_sha256": ARTIFACT,
     }
-    # Fixed by digestPolicy and releaseID from legion_workflows cba874d91
-    # after decoding the policy through contract.Policy (including explicit zeros).
+    # Opaque synthetic server identities. Clients must not derive these from policy.
     grants = "14a0409b0df5c86c60b9c0d6ede499fcf6530626395d949c96041c204ce6eab8"
     gates = "ae6146836946727000db498589fe923df1f010cc6c7ebd373943a562571f3d66"
     key = "91167f71e47c4be785f02675a8250d31b2c792940447aaa23b61aa105d661976"
@@ -185,7 +196,13 @@ def test_never_retry_or_expose_body(sdk, send, result):
 
 
 def test_explicit_consent_and_observation_echo(sdk, send):
-    req = {"workflow": "demo", "release_sha256": ID, "at": AT, "inputs": {}, "idempotency_key": "sample"}
+    req = {
+        "workflow": "demo",
+        "release_sha256": ID,
+        "at": AT,
+        "inputs": {},
+        "idempotency_key": "sample",
+    }
     with pytest.raises(ValueError):
         sdk.preview_read(**req, consent=False)
     send.assert_not_called()
@@ -200,7 +217,11 @@ def test_explicit_consent_and_observation_echo(sdk, send):
     }
     send.return_value = 200, canonical(sample)
     assert sdk.preview_read(**req, consent=True) == sample
-    for change in [{"release_sha256": ARTIFACT}, {"at": dict(AT, attempt=2)}, {"fields": {"x": {}}}]:
+    for change in [
+        {"release_sha256": ARTIFACT},
+        {"at": dict(AT, attempt=2)},
+        {"fields": {"x": {}}},
+    ]:
         send.return_value = 200, canonical(dict(sample, **change))
         with pytest.raises(WorkflowsError):
             sdk.preview_read(**req, consent=True)
@@ -246,7 +267,11 @@ def test_budget_read_scope_and_configured_zero(sdk, send):
     send.return_value = 200, canonical(dict(budget, workflow="demo", revision="1"))
     assert (
         sdk.set_run_budget(
-            period="2026-12", workflow="demo", expected_revision="0", limit="0", idempotency_key="cap"
+            period="2026-12",
+            workflow="demo",
+            expected_revision="0",
+            limit="0",
+            idempotency_key="cap",
         )["revision"]
         == "1"
     )
@@ -255,14 +280,17 @@ def test_budget_read_scope_and_configured_zero(sdk, send):
 
 
 def test_candidate_never_writes_metadata_or_policy(sdk, send):
-    send.return_value = (200, b'{"etag":"written"}')
+    send.return_value = (200, canonical(_receipt()))
     profiles = {"default": {"config": {"check": False}, "targets": {"other": TARGET}}}
-    sdk.save_workflow("demo", ARTIFACT, profiles, etag="0")
+    sdk.save_workflow("demo", ARTIFACT, profiles, etag="0", expected_version="")
     assert send.call_count == 1
     path, _, body, *_ = send.call_args.args
     assert path.endswith(f"/hive/workflow/{OID}/demo/data")
-    form = parse_qs(body.decode())
-    assert form.keys() == {"data", "etag"} and form["etag"][0].startswith("create-only")
+    form = parse_qs(body.decode(), keep_blank_values=True)
+    assert form["expected_version"] == [""]
+    assert form.keys() == {"data", "etag", "expected_version"} and form["etag"][0].startswith(
+        "create-only"
+    )
     assert loads(form["data"][0]) == {
         "version": 2,
         "profiles": profiles,
@@ -276,7 +304,9 @@ def test_candidate_never_writes_metadata_or_policy(sdk, send):
         {"config": {"x": None}},
     ]:
         with pytest.raises(ValueError):
-            sdk.save_workflow("demo", ARTIFACT, {"default": bad}, etag="1")
+            sdk.save_workflow(
+                "demo", ARTIFACT, {"default": bad}, etag="1", expected_version="previous-version"
+            )
     with pytest.raises(ValueError):
         sdk.set_resource("workflow_policy", "demo", {}, etag="0")
     assert send.call_count == 1
@@ -304,11 +334,15 @@ def test_prepare_and_pin_with_fresh_etag(sdk, send):
     assert send.call_count == 1
     assert loads(send.call_args.args[2])["proposed_policy"] == proposal
     with pytest.raises(ValueError):
-        sdk.pin_policy(prepared, etag="wrong")
+        sdk.pin_policy(prepared, etag="wrong", expected_version="previous-version")
     assert send.call_count == 1
     send.return_value = 200, canonical(dict(prepared, state="ready"))
     with pytest.raises(WorkflowsError, match="release_conflict"):
-        sdk.pin_policy(dict(prepared, policy=dict(prepared["policy"], allow_manual=True)), etag="p1")
+        sdk.pin_policy(
+            dict(prepared, policy=dict(prepared["policy"], allow_manual=True)),
+            etag="p1",
+            expected_version="previous-version",
+        )
     assert send.call_count == 2 and send.call_args.args[1] == "GET"
     for change in [
         {"revision": "3"},
@@ -318,11 +352,14 @@ def test_prepare_and_pin_with_fresh_etag(sdk, send):
     ]:
         send.return_value = 200, canonical({**prepared, "state": "ready", **change})
         with pytest.raises(WorkflowsError, match="release_conflict"):
-            sdk.pin_policy(prepared, etag="p1")
+            sdk.pin_policy(prepared, etag="p1", expected_version="previous-version")
     ready = dict(prepared, state="ready", policy_etag="old")
-    send.side_effect = [(200, canonical(ready)), (409, b'{"error_code":"conflict","retryable":false}')]
+    send.side_effect = [
+        (200, canonical(ready)),
+        (409, b'{"error_code":"conflict","retryable":false}'),
+    ]
     with pytest.raises(WorkflowsError, match="conflict"):
-        sdk.pin_policy(prepared, etag="p1")
+        sdk.pin_policy(prepared, etag="p1", expected_version="previous-version")
     assert send.call_count == 8
     path, method, body, *_ = send.call_args.args
     assert method == "POST" and path.endswith(f"/hive/workflow_policy/{OID}/demo/data")
@@ -354,12 +391,21 @@ def test_distribution_binds_both_principals(sdk, send):
         "expires_at_ms": FUTURE,
     }
     send.return_value = 202, canonical(offer)
-    assert sdk.export_package(artifact_sha256=ARTIFACT, target_oid=TARGET, idempotency_key="share") == offer
+    assert (
+        sdk.export_package(artifact_sha256=ARTIFACT, target_oid=TARGET, idempotency_key="share")
+        == offer
+    )
     other = Workflows(Organization(Client(oid=TARGET, jwt="destination")))
     send.return_value = 202, canonical(dict(offer, state="queued"))
-    other.import_package(source_oid=OID, artifact_sha256=ARTIFACT, transfer_id=ID, idempotency_key="receive")
+    other.import_package(
+        source_oid=OID, artifact_sha256=ARTIFACT, transfer_id=ID, idempotency_key="receive"
+    )
     assert send.call_args.args[3]["Authorization"] == "Bearer destination"
-    for bad in [dict(offer, target_oid=OID), dict(offer, expires_at_ms=1), dict(offer, artifact_sha256=ID)]:
+    for bad in [
+        dict(offer, target_oid=OID),
+        dict(offer, expires_at_ms=1),
+        dict(offer, artifact_sha256=ID),
+    ]:
         send.return_value = 202, canonical(bad)
         with pytest.raises(WorkflowsError):
             other.import_package(
@@ -370,7 +416,12 @@ def test_distribution_binds_both_principals(sdk, send):
 def _upload(origin):
     files, data, build = _upload_data(BUNDLE, None)
     slots = [
-        {"slot": str(i), "sha256": key, "size": len(data[key]), "url": f"{origin}/bucket/{key}?sig=private"}
+        {
+            "slot": str(i),
+            "sha256": key,
+            "size": len(data[key]),
+            "url": f"{origin}/bucket/{key}?sig=private",
+        }
         for i, key in enumerate(dict.fromkeys(f["sha256"] for f in files))
     ]
     return files, data, build, {"upload_id": "up", "expires_at_ms": FUTURE, "slots": slots}
@@ -384,7 +435,9 @@ def test_publish_real_put_transport(monkeypatch, sdk):
             pass
 
         def do_PUT(self):
-            calls.append((self.path, self.headers, self.rfile.read(int(self.headers["Content-Length"]))))
+            calls.append(
+                (self.path, self.headers, self.rfile.read(int(self.headers["Content-Length"])))
+            )
             self.send_response(201)
             self.end_headers()
 
@@ -560,7 +613,9 @@ def test_cli_file_and_explicit_args(monkeypatch, sdk, send):
     for raw in ['{"flag":true,"flag":false}', '{"flag":1e99}']:
         assert CliRunner().invoke(cli, args, input=raw).exit_code == 4
     result = CliRunner().invoke(
-        cli, ["workflow", "run", "get", "--file", "-", "--run-id", ID], input=json.dumps({"run_id": ID})
+        cli,
+        ["workflow", "run", "get", "--file", "-", "--run-id", ID],
+        input=json.dumps({"run_id": ID}),
     )
     assert result.exit_code == 4
     assert send.call_count == 1
@@ -569,7 +624,7 @@ def test_cli_file_and_explicit_args(monkeypatch, sdk, send):
 def test_hive_stale_cas_is_a_conflict(sdk, send):
     send.return_value = 400, canonical({"error": "lc_error_code:ETAG_MISMATCH - private"})
     with pytest.raises(WorkflowsError) as error:
-        sdk.save_workflow("demo", ARTIFACT, {}, etag="p1")
+        sdk.save_workflow("demo", ARTIFACT, {}, etag="p1", expected_version="previous-version")
     assert error.value.status_code == 409 and error.value.error_code == "conflict"
     assert "private" not in str(error.value)
     assert send.call_count == 1
@@ -653,10 +708,19 @@ def test_hive_get_page_and_refresh(sdk, gateway, monkeypatch):
     refresh = Mock(side_effect=lambda: setattr(client, "_jwt", "new"))
     monkeypatch.setattr(client, "refresh_jwt", refresh)
     record = {"data": {"version": 2}, "usr_mtd": {"enabled": False}, "sys_mtd": {"etag": "p1"}}
-    replies.extend([(401, {}), (200, record), (200, {"records": {"demo": record}, "next_cursor": "n"})])
+    replies.extend(
+        [(401, {}), (200, record), (200, {"records": {"demo": record}, "next_cursor": "n"})]
+    )
     assert sdk.get_record("workflow", "demo") == record
-    assert sdk.list_records("workflow", limit=2, cursor="a&b") == {"records": {"demo": record}, "cursor": "n"}
-    assert [entry[1]["Authorization"] for entry in calls] == ["Bearer test-only", "Bearer new", "Bearer new"]
+    assert sdk.list_records("workflow", limit=2, cursor="a&b") == {
+        "records": {"demo": record},
+        "cursor": "n",
+    }
+    assert [entry[1]["Authorization"] for entry in calls] == [
+        "Bearer test-only",
+        "Bearer new",
+        "Bearer new",
+    ]
     assert calls[0][0] == calls[1][0] == f"/v1/hive/workflow/{OID}/demo/data"
     assert calls[2][0] == f"/v1/hive/workflow/{OID}?limit=2&cursor=a%26b"
     refresh.assert_called_once_with()
@@ -791,8 +855,10 @@ def test_hive_authoring_fields_round_trip(sdk, send):
         "sessionTimeout": 30,
         "APIKeyCount": 2,
     }
-    send.return_value = 200, b'{"etag":"p1"}'
-    sdk.save_workflow("demo", ARTIFACT, {"default": {"config": fields}}, etag="0")
+    send.return_value = 200, canonical(_receipt())
+    sdk.save_workflow(
+        "demo", ARTIFACT, {"default": {"config": fields}}, etag="0", expected_version=""
+    )
     form = parse_qs(send.call_args.args[2].decode())
     assert canonical(loads(form["data"][0])["profiles"]["default"]["config"]) == canonical(fields)
     data = {"kind": "template", "content": json.dumps(fields)}
@@ -835,7 +901,9 @@ def test_hive_authoring_credentials_rejected_before_send(sdk, send, field):
     from limacharlie.errors import ValidationError
 
     with pytest.raises(ValueError, match="credential"):
-        sdk.save_workflow("demo", ARTIFACT, {"default": {"config": field}}, etag="0")
+        sdk.save_workflow(
+            "demo", ARTIFACT, {"default": {"config": field}}, etag="0", expected_version=""
+        )
     data = {"kind": "template", "content": json.dumps(field)}
     with pytest.raises(ValueError, match="credential"):
         sdk.set_resource("workflow_library", "demo", data, etag="0")
@@ -865,7 +933,7 @@ def test_hive_authoring_and_selected_sync(sdk, send, case):
             "workflow",
             candidate,
             case["candidate"],
-            lambda: sdk.save_workflow("demo", ARTIFACT, profiles, etag="0"),
+            lambda: sdk.save_workflow("demo", ARTIFACT, profiles, etag="0", expected_version=""),
         ),
         (
             "workflow_library",
@@ -878,7 +946,7 @@ def test_hive_authoring_and_selected_sync(sdk, send, case):
         config = {"hives": {hive: {"demo": {"data": data}}}}
         sync = Configs(sdk._org)
         if accepted:
-            send.return_value = 200, b'{"etag":"p1"}'
+            send.return_value = 200, canonical(_receipt())
             save()
             form = parse_qs(send.call_args.args[2].decode())
             assert canonical(loads(form["data"][0])) == canonical(data)
@@ -894,11 +962,23 @@ def test_hive_authoring_and_selected_sync(sdk, send, case):
 
 
 def test_authoring_whitespace_matches_hive(sdk, send):
-    send.return_value = 200, b'{"etag":"p1"}'
+    send.return_value = 200, canonical(_receipt())
     for label in ("\vBasic\vfoo", "Bearer\u2002x"):
-        sdk.save_workflow("demo", ARTIFACT, {"default": {"config": {"label": label}}}, etag="0")
+        sdk.save_workflow(
+            "demo",
+            ARTIFACT,
+            {"default": {"config": {"label": label}}},
+            etag="0",
+            expected_version="",
+        )
     with pytest.raises(ValueError, match="credential"):
-        sdk.save_workflow("demo", ARTIFACT, {"default": {"config": {"label": "abc://a\vb@"}}}, etag="0")
+        sdk.save_workflow(
+            "demo",
+            ARTIFACT,
+            {"default": {"config": {"label": "abc://a\vb@"}}},
+            etag="0",
+            expected_version="",
+        )
     assert send.call_count == 2
 
 
@@ -910,7 +990,8 @@ def _replay(state):
 
 
 @pytest.mark.parametrize(
-    "state", ["evaluating", "matched", "different", "incomplete", "nondeterministic", "failed", "timed_out"]
+    "state",
+    ["evaluating", "matched", "different", "incomplete", "nondeterministic", "failed", "timed_out"],
 )
 def test_replay_create_and_get_are_consistent(sdk, send, state):
     replay = _replay(state)
@@ -923,7 +1004,10 @@ def test_replay_create_and_get_are_consistent(sdk, send, state):
 @pytest.mark.parametrize(
     "replay",
     [
-        *[dict(_replay("matched"), state=s) for s in ("evaluating", "failed", "timed_out", "different")],
+        *[
+            dict(_replay("matched"), state=s)
+            for s in ("evaluating", "failed", "timed_out", "different")
+        ],
         *[
             dict(_replay("evaluating"), state=s)
             for s in ("matched", "different", "incomplete", "nondeterministic", "unknown")
@@ -946,7 +1030,9 @@ def test_cli_follow_pending_replay(sdk, send, monkeypatch):
     for state, code in [("evaluating", 0), ("matched", 0), ("failed", 4), ("timed_out", 4)]:
         replay = _replay(state)
         send.return_value = 200, canonical(replay)
-        result = runner.invoke(cli, ["--output", "json", "workflow", "replays", "get", "--replay-id", ID])
+        result = runner.invoke(
+            cli, ["--output", "json", "workflow", "replays", "get", "--replay-id", ID]
+        )
         assert result.exit_code == code
         assert loads(result.output) == replay
 
@@ -1006,9 +1092,11 @@ def test_only_inactive_staged_release_can_be_pinned(sdk, send):
     ]:
         send.return_value = 200, canonical(dict(staged, **change))
         with pytest.raises(WorkflowsError, match="release_conflict"):
-            sdk.pin_policy(prepared, etag="p1")
+            sdk.pin_policy(prepared, etag="p1", expected_version="previous-version")
     assert all(call.args[1] == "GET" for call in send.call_args_list)
-    send.side_effect = [(200, canonical(staged)), (200, b'{"etag":"p2"}')]
-    assert sdk.pin_policy(prepared, etag="p1") == {"etag": "p2"}
+    send.side_effect = [(200, canonical(staged)), (200, canonical(_receipt("workflow_policy")))]
+    assert sdk.pin_policy(prepared, etag="p1", expected_version="previous-version") == _receipt(
+        "workflow_policy"
+    )
     body = parse_qs(send.call_args.args[2].decode())
     assert body["etag"] == ["p1"] and loads(body["data"][0]) == prepared["policy"]

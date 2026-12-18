@@ -45,7 +45,14 @@ def _output(ctx, result, *, discovery=False):
         and (
             result.get("ok") is False
             or result.get("state")
-            in {"incomplete", "nondeterministic", "blocked", "failed", "timed_out", "needs_resolution"}
+            in {
+                "incomplete",
+                "nondeterministic",
+                "blocked",
+                "failed",
+                "timed_out",
+                "needs_resolution",
+            }
             or result.get("blockers")
         )
     ):
@@ -62,7 +69,9 @@ def _command(fn, *, discovery=False):
             info = {"error": exc.raw_message, "status": exc.status_code}
             if isinstance(exc, WorkflowsError):
                 info.update(
-                    reason_code=exc.reason_code, retryable=exc.retryable, retry_after_ms=exc.retry_after_ms
+                    reason_code=exc.reason_code,
+                    retryable=exc.retryable,
+                    retry_after_ms=exc.retry_after_ms,
                 )
             click.echo(json.dumps(info), err=True)
             ctx.exit(exc.exit_code)
@@ -74,7 +83,9 @@ def _command(fn, *, discovery=False):
                     {
                         "version": 1,
                         "ok": False,
-                        "diagnostics": [{"code": "invalid", "severity": "error", "message": message}],
+                        "diagnostics": [
+                            {"code": "invalid", "severity": "error", "message": message}
+                        ],
                     }
                 ),
                 err=True,
@@ -112,7 +123,9 @@ def _parent(path):
 def _add(path, callback, params, help_text, *, discovery=False):
     prefix, _, name = path.rpartition(" ")
     _parent(prefix).add_command(
-        click.Command(name, params=params, help=help_text, callback=_command(callback, discovery=discovery))
+        click.Command(
+            name, params=params, help=help_text, callback=_command(callback, discovery=discovery)
+        )
     )
 
 
@@ -196,10 +209,15 @@ def _project_command(name, description):
         p.stubs(out)
         return {"stubs": str(out)}
 
-    params = [click.Option(["--project"], type=Path, default="."), click.Option(["--wheels-dir"], type=Path)]
+    params = [
+        click.Option(["--project"], type=Path, default="."),
+        click.Option(["--wheels-dir"], type=Path),
+    ]
     if name != "lock":
         params.append(
-            click.Option(["--locked"], is_flag=True, default=True, help="Always require an exact lock.")
+            click.Option(
+                ["--locked"], is_flag=True, default=True, help="Always require an exact lock."
+            )
         )
     if name in {"build", "vendor", "stubs"}:
         params.append(click.Option(["--out"], type=Path, required=True))
@@ -245,7 +263,9 @@ def test(ctx, package, case, junit):
 @_command
 def simulate(ctx, package, case, suite):
     """Run offline diagnostics with an optional version 2 suite."""
-    return WorkflowProject().simulate(_doc(package), suite=_doc(suite) if suite else None, case=case)
+    return WorkflowProject().simulate(
+        _doc(package), suite=_doc(suite) if suite else None, case=case
+    )
 
 
 @group.command("replay")
@@ -265,19 +285,27 @@ def replay(ctx, package, evidence, candidate):
 @click.option("--artifact-sha256", required=True)
 @click.option("--bindings-file", required=True, help="A JSON map of non-secret profiles.")
 @click.option("--etag", required=True, help="Observed candidate etag, or 0 for create only.")
+@click.option(
+    "--expected-version", required=True, help="Observed write version; empty for creation."
+)
 @_command
-def save(ctx, name, artifact_sha256, bindings_file, etag):
+def save(ctx, name, artifact_sha256, bindings_file, etag, expected_version):
     """Save a workflow candidate with workflow.set. Does not change policy."""
-    return _get_workflows(ctx).save_workflow(name, artifact_sha256, _doc(bindings_file), etag=etag)
+    return _get_workflows(ctx).save_workflow(
+        name, artifact_sha256, _doc(bindings_file), etag=etag, expected_version=expected_version
+    )
 
 
 @_parent("policy").command("pin")
 @click.option("--file", required=True, help="Fresh prepare response after review.")
 @click.option("--etag", required=True, help="Exact observed policy etag used in preparation.")
+@click.option(
+    "--expected-version", required=True, help="Version from the same read; empty for creation."
+)
 @_command
-def pin(ctx, file, etag):
+def pin(ctx, file, etag, expected_version):
     """Apply an explicit prepared policy under one etag after checking gates."""
-    return _get_workflows(ctx).pin_policy(_doc(file), etag=etag)
+    return _get_workflows(ctx).pin_policy(_doc(file), etag=etag, expected_version=expected_version)
 
 
 @_parent("webhook").command("sign")
@@ -313,7 +341,9 @@ def _wait(service, receipt, seconds, expected):
                 "build_id": receipt["build_id"],
                 "state": receipt["state"],
             }
-        receipt = service._invoke("get_build", {"build_id": receipt["build_id"]}, timeout=min(40, remaining))
+        receipt = service._invoke(
+            "get_build", {"build_id": receipt["build_id"]}, timeout=min(40, remaining)
+        )
     if receipt["state"] == "completed" and expected and receipt.get("artifact_sha256") != expected:
         raise WorkflowsError("unexpected_artifact")
     if seconds and receipt["state"] != "completed":
@@ -326,7 +356,9 @@ def _wait(service, receipt, seconds, expected):
 @click.option("--idempotency-key", required=True)
 @click.option("--wheels-dir", type=Path)
 @click.option(
-    "--wait", type=click.IntRange(1, 3600), help="Wait up to this many seconds for the hosted build."
+    "--wait",
+    type=click.IntRange(1, 3600),
+    help="Wait up to this many seconds for the hosted build.",
 )
 @_command
 def publish(ctx, file, idempotency_key, wheels_dir, wait):
@@ -370,15 +402,31 @@ def _resource(prefix, hive):
     def set_data(ctx, name, file, etag):
         return _get_workflows(ctx).set_resource(hive, name, _doc(file), etag=etag)
 
-    def delete(ctx, name):
-        return _get_workflows(ctx).delete_record(hive, name)
+    def delete(ctx, name, etag=None, expected_version=None):
+        return _get_workflows(ctx).delete_record(
+            hive, name, etag=etag, expected_version=expected_version
+        )
 
     def add(verb, callback, params):
-        _add((prefix + " " + verb).strip(), callback, params, f"{verb.capitalize()} {hive} records.")
+        _add(
+            (prefix + " " + verb).strip(), callback, params, f"{verb.capitalize()} {hive} records."
+        )
 
-    add("list", listing, [click.Option(["--cursor"]), click.Option(["--limit"], type=int, default=100)])
+    add(
+        "list",
+        listing,
+        [click.Option(["--cursor"]), click.Option(["--limit"], type=int, default=100)],
+    )
     add("get", get, [click.Argument(["name"])])
-    add("delete", delete, [click.Argument(["name"])])
+    delete_params = [click.Argument(["name"])]
+    if hive in {"workflow", "workflow_policy"}:
+        delete_params.extend(
+            [
+                click.Option(["--etag"], required=True),
+                click.Option(["--expected-version"], required=True),
+            ]
+        )
+    add("delete", delete, delete_params)
     if hive not in {"workflow", "workflow_policy"}:
         add(
             "set",
@@ -397,6 +445,10 @@ for _hive in ("policy", "connection", "library", "table"):
 
 
 _COMMANDS = {
+    "get_authoring_catalog": "authoring catalog",
+    "compile_project": "builds compile",
+    "get_build_report": "builds report",
+    "get_release_details": "release details",
     "catalog": "catalog",
     "change_record": "records change",
     "search_records": "records search",
@@ -461,7 +513,7 @@ def _remote(op, path):
     params = [click.Option(["--file"], help=f"Complete {route['request']} JSON, or - for stdin.")]
     json_fields = set()
     private_slots = op == "create_upload"
-    waitable = op in {"test_package", "create_build", "get_build"}
+    waitable = op in {"test_package", "create_build", "compile_project", "get_build"}
     for key, field in schema["properties"].items():
         if "$ref" in field:
             field = DEFS[field["$ref"].split("/")[-1]]
@@ -469,7 +521,9 @@ def _remote(op, path):
         option = "--" + key.replace("_", "-")
         if field.get("type") == "boolean":
             params.append(
-                click.Option([option], is_flag=True, default=None, help="Explicitly consent to live access.")
+                click.Option(
+                    [option], is_flag=True, default=None, help="Explicitly consent to live access."
+                )
             )
         elif field.get("type") == "integer":
             params.append(click.Option([option], type=int, help=hint))
@@ -480,8 +534,12 @@ def _remote(op, path):
             json_fields.add(key)
             params.append(click.Option([option + "-file", key], help=hint + " JSON file."))
     if waitable:
-        params.append(click.Option(["--wait"], type=click.IntRange(1, 3600), help="Maximum wait in seconds."))
-    params.append(click.Option(["--out"], required=private_slots, help="Write a private JSON response file."))
+        params.append(
+            click.Option(["--wait"], type=click.IntRange(1, 3600), help="Maximum wait in seconds.")
+        )
+    params.append(
+        click.Option(["--out"], required=private_slots, help="Write a private JSON response file.")
+    )
 
     def remote(ctx, file, out, wait=None, **values):
         data = _doc(file) if file else {}
@@ -502,7 +560,9 @@ def _remote(op, path):
             if private_slots:
                 return {"upload_id": result["upload_id"], "expires_at_ms": result["expires_at_ms"]}
             return {
-                k: result[k] for k in ("state", "ok", "blockers", "build_id", "release_sha256") if k in result
+                k: result[k]
+                for k in ("state", "ok", "blockers", "build_id", "release_sha256")
+                if k in result
             } | {"saved": True}
         return result
 
@@ -511,7 +571,9 @@ def _remote(op, path):
         remote,
         params,
         getattr(Workflows, op).__doc__.splitlines()[0]
-        + (" A 202 receipt acknowledges submission only." if route["success_status"] == 202 else ""),
+        + (
+            " A 202 receipt acknowledges submission only." if route["success_status"] == 202 else ""
+        ),
         discovery=op == "get_current_release",
     )
 

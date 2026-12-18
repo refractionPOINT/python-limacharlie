@@ -1,4 +1,4 @@
-"""Strict Workflows wire documents from legion_workflows d51fbb8ee2cef8b42875fe4afd0ab17a72daff12."""
+"""Strict Workflows wire documents from legion_workflows 7897e96d8968564f94f56e47e2ad2c9cf7954a64."""
 
 from __future__ import annotations
 
@@ -123,6 +123,8 @@ def _shape(s, value, path):
         if value in s["enum"]:
             return
     elif kind == "object" and isinstance(value, dict):
+        if not s.get("minProperties", 0) <= len(value) <= s.get("maxProperties", math.inf):
+            raise ValueError(f"invalid property count in {path}")
         for key in s.get("required", ()):
             if key not in value:
                 raise ValueError(f"missing {path}/{key}")

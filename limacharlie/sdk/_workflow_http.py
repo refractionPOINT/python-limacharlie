@@ -36,10 +36,23 @@ class WorkflowsError(ApiError):
             if code == "outcome_unknown"
             else None
         )
-        super().__init__(code, status_code=status, response_body={"error_code": code}, suggestion=hint)
+        super().__init__(
+            code, status_code=status, response_body={"error_code": code}, suggestion=hint
+        )
 
 
 def _error(op, status, data, mutation):
+    if op == "hive":
+        codes = {
+            "WRITE_VERSION_MISMATCH": (409, "write_version_mismatch"),
+            "WRITE_VERSION_UNSUPPORTED": (400, "write_version_unsupported"),
+            "WRITE_OUTCOME_UNKNOWN": (502, "outcome_unknown"),
+        }
+        known = (
+            codes.get(data.get("error_code")) if isinstance(data.get("error_code"), str) else None
+        )
+        if known is not None and status == known[0] and data.get("retryable") is False:
+            return WorkflowsError(known[1], status)
     if op == "hive" and status == 400:
         error = data.get("error")
         if isinstance(error, str):
@@ -68,7 +81,9 @@ def _error(op, status, data, mutation):
             "budget_exceeded": 429,
             "unavailable": 503,
         }
-        if status == expected[code] or (status in (502, 504) and code in ("unavailable", "outcome_unknown")):
+        if status == expected[code] or (
+            status in (502, 504) and code in ("unavailable", "outcome_unknown")
+        ):
             return WorkflowsError(
                 code, status, retryable=data["retryable"], retry_after_ms=data.get("retry_after_ms")
             )
@@ -97,7 +112,9 @@ def _http(url, verb, body, headers, limit, timeout, context=None):
         raise ValueError("invalid origin")
     conn: http.client.HTTPConnection
     if parsed.scheme == "https":
-        conn = http.client.HTTPSConnection(parsed.hostname, parsed.port, timeout=timeout, context=context)
+        conn = http.client.HTTPSConnection(
+            parsed.hostname, parsed.port, timeout=timeout, context=context
+        )
     else:
         conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=timeout)
     conn.set_debuglevel(0)
@@ -181,7 +198,13 @@ def _request(
                 payload = body(jwt)
         try:
             status, raw = _http(
-                url, verb, payload, attempt_headers, limit, timeout, getattr(client, "_ssl_context", None)
+                url,
+                verb,
+                payload,
+                attempt_headers,
+                limit,
+                timeout,
+                getattr(client, "_ssl_context", None),
             )
         except (OSError, ValueError, http.client.HTTPException):
             raise WorkflowsError("outcome_unknown" if mutation else "unavailable") from None
@@ -244,9 +267,12 @@ def _put(url, data, expires):
         raise WorkflowsError("upload_expired")
     try:
         status, _ = _http(
-            url, "PUT", data,
+            url,
+            "PUT",
+            data,
             {"Content-Length": str(len(data)), "x-goog-if-generation-match": "0"},
-            65536, timeout,
+            65536,
+            timeout,
         )
     except (ValueError, OSError, http.client.HTTPException):
         raise WorkflowsError("upload_outcome_unknown") from None
