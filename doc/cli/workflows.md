@@ -37,9 +37,17 @@ pins equal the ones embedded in this SDK. The manifest names no paths and
 nothing in it is executed.
 
 `--python` is your own choice and is not covered by the distributor's digest.
-Pass an absolute path. The SDK resolves links to the real executable and
-refuses one that its group or other users can write or that another user
-owns. It runs the interpreter once with `-I -S`, in an empty private
+Choose an absolute path in a trusted Python installation, including its
+shared libraries and standard library. The digest covers only the interpreter
+executable. Changes to a shared `libpython` or Python modules can change
+compiler behavior even when that digest matches.
+
+The SDK resolves links on installation. It checks that the resolved executable
+and its parent directories belong to you or root. The executable must have
+execute permission. Group or public write permission is refused except on
+sticky directories such as `/tmp`, where each child is also checked. The SDK
+repeats these checks before use and rejects a redirected path.
+It runs the interpreter once with `-I -S`, in an empty private
 directory and with no environment, to confirm CPython 3.13. The resolved
 path, SHA-256 and version are kept in a private receipt next to the verified
 manifest under `~/.limacharlie.d/workflow-tool`. Every later command rechecks
@@ -206,6 +214,19 @@ Allow direct access to the API and your configured upload origin.
    exact job, step, scope path, attempt, intent hash and observed revision.
    Review outstanding obligations before recovery. Reconcile unknown
    effects with evidence before attempting more work.
+
+If a job shows a `sensor_quota` or `ticket_pair` hold in
+`held_reservation`, check the destination and record what you found.
+Use a signed-in human account with `workflow.run.get`, `workflow.approve`
+and `workflow.exec`. Submit `run reconcile` with the exact job occurrence,
+effect ID, current revision, a fresh idempotency key,
+`outcome="release_reservation"` and a nonblank `evidence_ref` pointing to
+that record. Keep credentials and message contents out of the reference.
+
+This records who released the hold and allows a later change to be planned
+and approved separately. The original outcome stays unknown. Releasing
+the hold neither retries the operation nor resumes the run. If a receipt
+has since arrived, refresh the job and use `lookup` instead.
 
 Candidate and policy deletes also require the observed etag and version.
 An equal-content edit still changes the version. A missing version on an older

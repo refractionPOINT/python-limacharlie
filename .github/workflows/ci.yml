@@ -41,6 +41,11 @@ jobs:
           if python -c "import sys; sys.exit(0 if sys.version_info < (3, 11) else 1)"; then
             pip install "tomli>=1.0"
           fi
+      - name: Check Workflows approval types
+        if: matrix.python-version == '3.13'
+        run: |
+          pip install mypy==1.18.2
+          python -m mypy --follow-imports=silent --warn-unused-ignores tests/typing/workflow_approvals.py
       - name: Run unit tests and microbenchmarks (correctness only)
         run: pytest tests/unit/ tests/microbenchmarks/ --benchmark-disable -v --reruns 2 --reruns-delay 5
 

@@ -1340,7 +1340,7 @@ class WorkflowRoutes:
         expected_revision: str,
         idempotency_key: str,
         job_id: str,
-        outcome: Literal['applied', 'not_applied', 'lookup'],
+        outcome: Literal['applied', 'not_applied', 'lookup', 'release_reservation'],
         run_id: str,
     ) -> m.Receipt:
         """Reconcile run with workflow.run.get, workflow.approve, workflow.exec.

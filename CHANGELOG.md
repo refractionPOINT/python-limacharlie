@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Workflows reservation recovery
+
+- Jobs can report a held sensor quota or ticket pair reservation. A signed-in
+  operator can use `reconcile_run` with `outcome="release_reservation"` and
+  a reference to verified evidence. Only future separately approved changes
+  can proceed. The original action stays unresolved.
+
 ### Workflows tool install takes a local Python
 
 - `workflow tool install` now needs `--python` with the absolute path of a
@@ -10,7 +17,9 @@
   object `{platform, version, sha256, pins}`, the same for every machine of
   a platform, with no interpreter path or digest. `--sha256` still pins the
   manifest bytes. The SDK records the interpreter's resolved path, digest and
-  version in its private receipt and rechecks them before use.
+  version in its private receipt and rechecks them before use. It also checks
+  the resolved executable and parent directory permissions on every use.
+  Shared libraries and Python modules are outside the executable digest.
 - Earlier experimental manifests and receipts are refused. Run
   `workflow tool install` again with a new manifest and `--python`.
 - `workflow tool verify` reports the distributor's `manifest_sha256`,
