@@ -152,6 +152,33 @@ class ResponseDecodeError(ApiError):
         super().__init__(message, suggestion=suggestion)
 
 
+class SpoutLimitError(ApiError):
+    """Raised when the stream service refuses a Spout because a limit was hit.
+
+    The stream service answered HTTP 429, or reported that the organization
+    has too many outputs or live streams. Opening more streams right away
+    fails the same way, so stop or wait instead of retrying in a loop.
+    ``retry_after`` is the number of seconds the service asked the client to
+    wait, or ``None`` when it did not say.
+    """
+
+    exit_code = 5
+
+    def __init__(self, message: str, status_code: int | None = None, response_body: Any = None,
+                 suggestion: str | None = None, code: int | None = None, *,
+                 retry_after: float | None = None) -> None:
+        self.retry_after = retry_after
+        if suggestion is None:
+            wait = f"Wait {retry_after:g} seconds, then" if retry_after else "Wait, then"
+            suggestion = (
+                f"{wait} retry with fewer concurrent streams. Reuse one Spout per "
+                "process (filter by investigation ID) instead of opening one per "
+                "command, and shut down Spouts you no longer need."
+            )
+        super().__init__(message, status_code=status_code, response_body=response_body,
+                         suggestion=suggestion, code=code)
+
+
 class SearchError(LimaCharlieError):
     """Raised when a search query fails.
 
