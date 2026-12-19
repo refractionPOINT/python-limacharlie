@@ -690,6 +690,47 @@ Lock = TypedDict("Lock", {
     'version': 'Literal[1]',
 })
 
+MailActionInput = TypedDict("MailActionInput", {
+    'action_id': 'str',
+    'request': 'MailQuarantineInput',
+})
+
+MailDispatch = TypedDict("MailDispatch", {
+    'action_id': 'str',
+    'msg_uuid': 'str',
+    'result': "Literal['pending', 'ok', 'skipped', 'alert_only', 'failed']",
+})
+
+MailInput = TypedDict("MailInput", {
+    'msg_uuid': 'str',
+})
+
+MailMessage = TypedDict("MailMessage", {
+    'mailbox_id': 'str',
+    'msg_uuid': 'str',
+    'provider': "Literal['m365', 'gworkspace', 'imap']",
+    'updated_at': 'str',
+    'verdict': "Literal['malicious', 'suspicious', 'graymail', 'benign', 'unknown', 'error']",
+})
+
+MailObservation = TypedDict("MailObservation", {
+    'action_id': 'str',
+    'completed_at': 'str',
+    'msg_uuid': 'str',
+    'placement': "Literal['unconfirmed', 'fallback', 'already_quarantined', 'quarantine_observed']",
+    'result': "Literal['pending', 'ok', 'skipped', 'alert_only', 'failed']",
+})
+
+MailQuarantineInput = TypedDict("MailQuarantineInput", {
+    'event_id': 'str',
+    'expected_updated_at': 'str',
+    'mailbox_id': 'str',
+    'msg_uuid': 'str',
+    'placement': "Literal['organization_policy']",
+    'provider': "Literal['m365', 'gworkspace', 'imap']",
+    'reason': 'str',
+})
+
 Manifest = TypedDict("Manifest", {
     'activities': 'dict[str, Activity]',
     'adapters': 'dict[str, Tool]',
@@ -988,6 +1029,35 @@ Occurrence = TypedDict("Occurrence", {
     'step_id': 'str',
 })
 
+OktaDispatch = TypedDict("OktaDispatch", {
+    'acknowledged': 'bool',
+    'org_id': 'str',
+    'principal_id': 'str',
+    'revision': 'str',
+    'user_id': 'str',
+})
+
+OktaSuspendInput = TypedDict("OktaSuspendInput", {
+    'event_id': 'str',
+    'expected_revision': 'str',
+    'expected_status': "Literal['ACTIVE']",
+    'org_id': 'str',
+    'principal_id': 'str',
+    'user_id': 'str',
+})
+
+OktaUser = TypedDict("OktaUser", {
+    'org_id': 'str',
+    'principal_id': 'str',
+    'revision': 'str',
+    'status': "Literal['STAGED', 'PROVISIONED', 'ACTIVE', 'RECOVERY', 'LOCKED_OUT', 'PASSWORD_EXPIRED', 'SUSPENDED', 'DEPROVISIONED']",
+    'user_id': 'str',
+})
+
+OktaUserInput = TypedDict("OktaUserInput", {
+    'user_id': 'str',
+})
+
 Operation = TypedDict("Operation", {
     'optional': 'list[str]',
     'required': 'list[str]',
@@ -1124,6 +1194,40 @@ ProposedPolicy = TypedDict("ProposedPolicy", {
     'tables': NotRequired["dict[str, Literal['read', 'write']]"],
     'targets': NotRequired['dict[str, Target]'],
     'webhook_secret': NotRequired['str'],
+})
+
+QuotaPlanInput = TypedDict("QuotaPlanInput", {
+    'ceiling': 'int',
+    'cooldown_seconds': 'int',
+    'headroom': 'int',
+    'increment': 'int',
+})
+
+QuotaPlanResult = TypedDict("QuotaPlanResult", {
+    'cooldown_until_ms': 'int',
+    'decision': "Literal['sufficient', 'raise', 'limit', 'cooldown', 'pending', 'drift']",
+    'desired': 'int',
+    'last_requested': 'int',
+    'observed_at_ms': 'int',
+    'pending': 'bool',
+    'quota': 'int',
+    'revision': 'str',
+    'usage': 'int',
+})
+
+QuotaRaiseInput = TypedDict("QuotaRaiseInput", {
+    'ceiling': 'int',
+    'cooldown_seconds': 'int',
+    'desired': 'int',
+    'event_id': 'str',
+    'expected_quota': 'int',
+    'headroom': 'int',
+    'increment': 'int',
+    'revision': 'str',
+})
+
+QuotaRaiseResult = TypedDict("QuotaRaiseResult", {
+    'requested': 'int',
 })
 
 Read = TypedDict("Read", {
@@ -1479,6 +1583,47 @@ TestSuite = TypedDict("TestSuite", {
     'cases': 'list[Case]',
     'id': 'str',
     'name': 'str',
+})
+
+TicketLink = TypedDict("TicketLink", {
+    'case_id': 'str',
+    'case_number': 'int',
+    'case_status': NotRequired["Literal['new', 'in_progress', 'resolved', 'closed']"],
+    'field': "Literal['status', 'comment']",
+    'issue_id': 'str',
+    'jira_status': NotRequired['str'],
+    'origin': "Literal['cases', 'jira']",
+    'project_id': 'str',
+    'source_id': NotRequired['str'],
+    'transition_id': NotRequired['str'],
+})
+
+TicketPlan = TypedDict("TicketPlan", {
+    'case_revision': 'str',
+    'case_status': "Literal['new', 'in_progress', 'resolved', 'closed']",
+    'content_sha256': 'str',
+    'cursor': 'str',
+    'decision': "Literal['send', 'matched', 'echo', 'local_only', 'conflict', 'pending']",
+    'jira_revision': 'str',
+    'jira_status': 'str',
+    'peer_id': 'str',
+})
+
+TicketReceipt = TypedDict("TicketReceipt", {
+    'case_revision': 'str',
+    'comment_id': 'str',
+    'content_sha256': 'str',
+    'cursor': 'str',
+    'field': "Literal['status', 'comment']",
+    'jira_revision': 'str',
+    'note_id': 'str',
+    'origin': "Literal['cases', 'jira']",
+})
+
+TicketSync = TypedDict("TicketSync", {
+    'event_id': 'str',
+    'link': 'TicketLink',
+    'plan': 'TicketPlan',
 })
 
 Tool = TypedDict("Tool", {

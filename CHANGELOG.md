@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Workflows quota, mail, Okta and Jira actions
+
+- Read `quota.sensor_plan@1`, `mail.message@1`, `mail.action@1`,
+  `okta.user@1` and `jira.inspect@1`, and propose `quota.sensor_raise@1`,
+  `mail.quarantine@1`, `okta.suspend@1` and `jira.sync@1`. Each of the four
+  effects needs an approval. `w.intent` returns a `Reviewed[...]` value for
+  them, and type checkers reject `w.effect` on it without `approval=`. The
+  compiler refuses the same plan.
+- Use the read's own values in the request, a stable event ID as both
+  `event_id` and `operation_key`, and the documented target: `sensor_quota`,
+  the message ID, the Okta user ID or the Jira issue ID. An uncertain send
+  stays unresolved. Nothing retries, rolls back or undoes it automatically.
+- New permissions for the organization identity: the quota plan needs
+  `sensor.list` and the raise adds `billing.ctrl`; mail reads need
+  `mailsec.get` and the quarantine adds `mailsec.act`. Okta and Jira use a
+  shared `workflow_connection` record (`okta@1` API key, `jira@1` basic
+  auth on an `atlassian.net` host) granted in the policy, not inline
+  credentials.
+- Rebuild experimental locks against the matching catalog and engine.
+
 ### Workflows host identity lookup
 
 - Use `entity.resolve@1` with a hostname or sensor ID and an organization

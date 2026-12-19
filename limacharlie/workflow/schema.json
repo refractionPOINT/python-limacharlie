@@ -2491,6 +2491,146 @@
       ],
       "type": "object"
     },
+    "MailActionInput": {
+      "additionalProperties": false,
+      "properties": {
+        "action_id": {
+          "$ref": "#/$defs/mail_lookup"
+        },
+        "request": {
+          "$ref": "#/$defs/MailQuarantineInput"
+        }
+      },
+      "required": [
+        "request",
+        "action_id"
+      ],
+      "type": "object"
+    },
+    "MailDispatch": {
+      "additionalProperties": false,
+      "properties": {
+        "action_id": {
+          "$ref": "#/$defs/mail_action"
+        },
+        "msg_uuid": {
+          "$ref": "#/$defs/mail_id"
+        },
+        "result": {
+          "$ref": "#/$defs/mail_result"
+        }
+      },
+      "required": [
+        "msg_uuid",
+        "action_id",
+        "result"
+      ],
+      "type": "object"
+    },
+    "MailInput": {
+      "additionalProperties": false,
+      "properties": {
+        "msg_uuid": {
+          "$ref": "#/$defs/mail_id"
+        }
+      },
+      "required": [
+        "msg_uuid"
+      ],
+      "type": "object"
+    },
+    "MailMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "mailbox_id": {
+          "$ref": "#/$defs/mailbox"
+        },
+        "msg_uuid": {
+          "$ref": "#/$defs/mail_id"
+        },
+        "provider": {
+          "$ref": "#/$defs/mail_provider"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/mail_time"
+        },
+        "verdict": {
+          "$ref": "#/$defs/mail_verdict"
+        }
+      },
+      "required": [
+        "msg_uuid",
+        "provider",
+        "mailbox_id",
+        "updated_at",
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "MailObservation": {
+      "additionalProperties": false,
+      "properties": {
+        "action_id": {
+          "$ref": "#/$defs/mail_action"
+        },
+        "completed_at": {
+          "$ref": "#/$defs/s"
+        },
+        "msg_uuid": {
+          "$ref": "#/$defs/mail_id"
+        },
+        "placement": {
+          "$ref": "#/$defs/mail_placement"
+        },
+        "result": {
+          "$ref": "#/$defs/mail_result"
+        }
+      },
+      "required": [
+        "msg_uuid",
+        "action_id",
+        "result",
+        "placement",
+        "completed_at"
+      ],
+      "type": "object"
+    },
+    "MailQuarantineInput": {
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/key"
+        },
+        "expected_updated_at": {
+          "$ref": "#/$defs/mail_time"
+        },
+        "mailbox_id": {
+          "$ref": "#/$defs/mailbox"
+        },
+        "msg_uuid": {
+          "$ref": "#/$defs/mail_id"
+        },
+        "placement": {
+          "const": "organization_policy"
+        },
+        "provider": {
+          "$ref": "#/$defs/mail_provider"
+        },
+        "reason": {
+          "$ref": "#/$defs/mail_reason"
+        }
+      },
+      "required": [
+        "msg_uuid",
+        "provider",
+        "mailbox_id",
+        "expected_updated_at",
+        "reason",
+        "event_id",
+        "placement"
+      ],
+      "type": "object"
+    },
     "Manifest": {
       "additionalProperties": false,
       "properties": {
@@ -3549,6 +3689,106 @@
       ],
       "type": "object"
     },
+    "OktaDispatch": {
+      "additionalProperties": false,
+      "properties": {
+        "acknowledged": {
+          "$ref": "#/$defs/b"
+        },
+        "org_id": {
+          "$ref": "#/$defs/okta_org"
+        },
+        "principal_id": {
+          "$ref": "#/$defs/okta_user"
+        },
+        "revision": {
+          "$ref": "#/$defs/okta_version"
+        },
+        "user_id": {
+          "$ref": "#/$defs/okta_user"
+        }
+      },
+      "required": [
+        "user_id",
+        "org_id",
+        "principal_id",
+        "revision",
+        "acknowledged"
+      ],
+      "type": "object"
+    },
+    "OktaSuspendInput": {
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/key"
+        },
+        "expected_revision": {
+          "$ref": "#/$defs/okta_version"
+        },
+        "expected_status": {
+          "const": "ACTIVE"
+        },
+        "org_id": {
+          "$ref": "#/$defs/okta_org"
+        },
+        "principal_id": {
+          "$ref": "#/$defs/okta_user"
+        },
+        "user_id": {
+          "$ref": "#/$defs/okta_user"
+        }
+      },
+      "required": [
+        "user_id",
+        "org_id",
+        "principal_id",
+        "expected_revision",
+        "expected_status",
+        "event_id"
+      ],
+      "type": "object"
+    },
+    "OktaUser": {
+      "additionalProperties": false,
+      "properties": {
+        "org_id": {
+          "$ref": "#/$defs/okta_org"
+        },
+        "principal_id": {
+          "$ref": "#/$defs/okta_user"
+        },
+        "revision": {
+          "$ref": "#/$defs/okta_version"
+        },
+        "status": {
+          "$ref": "#/$defs/okta_status"
+        },
+        "user_id": {
+          "$ref": "#/$defs/okta_user"
+        }
+      },
+      "required": [
+        "user_id",
+        "org_id",
+        "principal_id",
+        "revision",
+        "status"
+      ],
+      "type": "object"
+    },
+    "OktaUserInput": {
+      "additionalProperties": false,
+      "properties": {
+        "user_id": {
+          "$ref": "#/$defs/okta_user"
+        }
+      },
+      "required": [
+        "user_id"
+      ],
+      "type": "object"
+    },
     "Operation": {
       "additionalProperties": false,
       "properties": {
@@ -4086,6 +4326,126 @@
         }
       },
       "required": [],
+      "type": "object"
+    },
+    "QuotaPlanInput": {
+      "additionalProperties": false,
+      "properties": {
+        "ceiling": {
+          "$ref": "#/$defs/sensor_count"
+        },
+        "cooldown_seconds": {
+          "$ref": "#/$defs/cooldown"
+        },
+        "headroom": {
+          "$ref": "#/$defs/sensor_count"
+        },
+        "increment": {
+          "$ref": "#/$defs/sensor_count"
+        }
+      },
+      "required": [
+        "increment",
+        "headroom",
+        "ceiling",
+        "cooldown_seconds"
+      ],
+      "type": "object"
+    },
+    "QuotaPlanResult": {
+      "additionalProperties": false,
+      "properties": {
+        "cooldown_until_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "decision": {
+          "$ref": "#/$defs/quota_decision"
+        },
+        "desired": {
+          "$ref": "#/$defs/sensor_count"
+        },
+        "last_requested": {
+          "$ref": "#/$defs/sensor_count"
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "pending": {
+          "$ref": "#/$defs/b"
+        },
+        "quota": {
+          "$ref": "#/$defs/sensor_count"
+        },
+        "revision": {
+          "$ref": "#/$defs/dec"
+        },
+        "usage": {
+          "$ref": "#/$defs/sensor_count"
+        }
+      },
+      "required": [
+        "usage",
+        "quota",
+        "observed_at_ms",
+        "last_requested",
+        "revision",
+        "cooldown_until_ms",
+        "pending",
+        "decision",
+        "desired"
+      ],
+      "type": "object"
+    },
+    "QuotaRaiseInput": {
+      "additionalProperties": false,
+      "properties": {
+        "ceiling": {
+          "$ref": "#/$defs/sensor_count"
+        },
+        "cooldown_seconds": {
+          "$ref": "#/$defs/cooldown"
+        },
+        "desired": {
+          "$ref": "#/$defs/sensor_count"
+        },
+        "event_id": {
+          "$ref": "#/$defs/key"
+        },
+        "expected_quota": {
+          "$ref": "#/$defs/sensor_count"
+        },
+        "headroom": {
+          "$ref": "#/$defs/sensor_count"
+        },
+        "increment": {
+          "$ref": "#/$defs/sensor_count"
+        },
+        "revision": {
+          "$ref": "#/$defs/dec"
+        }
+      },
+      "required": [
+        "increment",
+        "headroom",
+        "ceiling",
+        "cooldown_seconds",
+        "event_id",
+        "revision",
+        "expected_quota",
+        "desired"
+      ],
+      "type": "object"
+    },
+    "QuotaRaiseResult": {
+      "additionalProperties": false,
+      "properties": {
+        "requested": {
+          "$ref": "#/$defs/sensor_count"
+        }
+      },
+      "required": [
+        "requested"
+      ],
       "type": "object"
     },
     "Read": {
@@ -5368,6 +5728,162 @@
       ],
       "type": "object"
     },
+    "TicketLink": {
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {
+          "$ref": "#/$defs/ticket_uuid"
+        },
+        "case_number": {
+          "$ref": "#/$defs/epoch"
+        },
+        "case_status": {
+          "$ref": "#/$defs/case_status"
+        },
+        "field": {
+          "enum": [
+            "status",
+            "comment"
+          ]
+        },
+        "issue_id": {
+          "$ref": "#/$defs/ticket_number"
+        },
+        "jira_status": {
+          "$ref": "#/$defs/ticket_number"
+        },
+        "origin": {
+          "enum": [
+            "cases",
+            "jira"
+          ]
+        },
+        "project_id": {
+          "$ref": "#/$defs/ticket_number"
+        },
+        "source_id": {
+          "$ref": "#/$defs/ticket_peer"
+        },
+        "transition_id": {
+          "$ref": "#/$defs/ticket_number"
+        }
+      },
+      "required": [
+        "case_number",
+        "case_id",
+        "project_id",
+        "issue_id",
+        "origin",
+        "field"
+      ],
+      "type": "object"
+    },
+    "TicketPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "case_revision": {
+          "$ref": "#/$defs/hash"
+        },
+        "case_status": {
+          "$ref": "#/$defs/case_status"
+        },
+        "content_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "cursor": {
+          "$ref": "#/$defs/dec"
+        },
+        "decision": {
+          "$ref": "#/$defs/ticket_decision"
+        },
+        "jira_revision": {
+          "$ref": "#/$defs/hash"
+        },
+        "jira_status": {
+          "$ref": "#/$defs/ticket_number"
+        },
+        "peer_id": {
+          "$ref": "#/$defs/ticket_peer"
+        }
+      },
+      "required": [
+        "decision",
+        "cursor",
+        "case_revision",
+        "jira_revision",
+        "case_status",
+        "jira_status",
+        "peer_id",
+        "content_sha256"
+      ],
+      "type": "object"
+    },
+    "TicketReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "case_revision": {
+          "$ref": "#/$defs/hash"
+        },
+        "comment_id": {
+          "$ref": "#/$defs/ticket_peer"
+        },
+        "content_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "cursor": {
+          "$ref": "#/$defs/dec"
+        },
+        "field": {
+          "enum": [
+            "status",
+            "comment"
+          ]
+        },
+        "jira_revision": {
+          "$ref": "#/$defs/hash"
+        },
+        "note_id": {
+          "$ref": "#/$defs/ticket_peer"
+        },
+        "origin": {
+          "enum": [
+            "cases",
+            "jira"
+          ]
+        }
+      },
+      "required": [
+        "cursor",
+        "origin",
+        "field",
+        "case_revision",
+        "jira_revision",
+        "note_id",
+        "comment_id",
+        "content_sha256"
+      ],
+      "type": "object"
+    },
+    "TicketSync": {
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/key"
+        },
+        "link": {
+          "$ref": "#/$defs/TicketLink"
+        },
+        "plan": {
+          "$ref": "#/$defs/TicketPlan"
+        }
+      },
+      "required": [
+        "link",
+        "plan",
+        "event_id"
+      ],
+      "type": "object"
+    },
     "Tool": {
       "additionalProperties": false,
       "properties": {
@@ -5713,6 +6229,20 @@
     "b": {
       "type": "boolean"
     },
+    "case_status": {
+      "enum": [
+        "new",
+        "in_progress",
+        "resolved",
+        "closed"
+      ],
+      "type": "string"
+    },
+    "cooldown": {
+      "maximum": 2592000,
+      "minimum": 1,
+      "type": "integer"
+    },
     "data": {
       "contentEncoding": "base64",
       "type": "string"
@@ -5765,11 +6295,99 @@
       "type": "string",
       "x-maxBytes": 128
     },
+    "mail_action": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "mail_id": {
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "mail_lookup": {
+      "pattern": "^([0-9a-f]{32})?$",
+      "type": "string"
+    },
+    "mail_placement": {
+      "enum": [
+        "unconfirmed",
+        "fallback",
+        "already_quarantined",
+        "quarantine_observed"
+      ],
+      "type": "string"
+    },
+    "mail_provider": {
+      "enum": [
+        "m365",
+        "gworkspace",
+        "imap"
+      ],
+      "type": "string"
+    },
+    "mail_reason": {
+      "maxLength": 1024,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string"
+    },
+    "mail_result": {
+      "enum": [
+        "pending",
+        "ok",
+        "skipped",
+        "alert_only",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "mail_time": {
+      "pattern": "^[0-9T:.\\-]{19,29}Z$",
+      "type": "string"
+    },
+    "mail_verdict": {
+      "enum": [
+        "malicious",
+        "suspicious",
+        "graymail",
+        "benign",
+        "unknown",
+        "error"
+      ],
+      "type": "string"
+    },
+    "mailbox": {
+      "pattern": "^[^\\x00-\\x1f\\x7f]{1,512}$",
+      "type": "string"
+    },
     "number": {
       "type": "number"
     },
     "obj": {
       "type": "object"
+    },
+    "okta_org": {
+      "pattern": "^00o[A-Za-z0-9_-]{17}$",
+      "type": "string"
+    },
+    "okta_status": {
+      "enum": [
+        "STAGED",
+        "PROVISIONED",
+        "ACTIVE",
+        "RECOVERY",
+        "LOCKED_OUT",
+        "PASSWORD_EXPIRED",
+        "SUSPENDED",
+        "DEPROVISIONED"
+      ],
+      "type": "string"
+    },
+    "okta_user": {
+      "pattern": "^00u[A-Za-z0-9_-]{17}$",
+      "type": "string"
+    },
+    "okta_version": {
+      "pattern": "^[0-9T:.\\-]{19,29}Z$",
+      "type": "string"
     },
     "one": {
       "const": 1
@@ -5786,13 +6404,53 @@
       "type": "string",
       "x-maxBytes": 256
     },
+    "quota_decision": {
+      "enum": [
+        "sufficient",
+        "raise",
+        "limit",
+        "cooldown",
+        "pending",
+        "drift"
+      ],
+      "type": "string"
+    },
     "s": {
       "type": "string"
+    },
+    "sensor_count": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer"
     },
     "source_count": {
       "maximum": 32,
       "minimum": 0,
       "type": "integer"
+    },
+    "ticket_decision": {
+      "enum": [
+        "send",
+        "matched",
+        "echo",
+        "local_only",
+        "conflict",
+        "pending"
+      ],
+      "type": "string"
+    },
+    "ticket_number": {
+      "pattern": "^[1-9][0-9]{0,18}$",
+      "type": "string"
+    },
+    "ticket_peer": {
+      "maxLength": 36,
+      "pattern": "^[0-9a-f-]*$",
+      "type": "string"
+    },
+    "ticket_uuid": {
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "type": "string"
     },
     "two": {
       "const": 2

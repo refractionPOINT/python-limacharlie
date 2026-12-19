@@ -17,7 +17,7 @@ from limacharlie.workflow.files import check_path, collect
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "77fb1dbb7135febb7912dd891cdf3da157274263a4196c69e689aee64d04e6b4"
+ARTIFACT = "6bdab4191a53662b86488747019c0ae1be1fe0df71332048889cc144da6dbfb4"
 BUNDLE = loads(GOLDEN.read_bytes())
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 
@@ -424,3 +424,223 @@ def test_identity_read_hints(project):
     assert "m.EntityInput" in stub
     assert "'entity_id': str" in stub and "'observed_at_ms': int" in stub
     assert "'confidence':" not in stub and "m.EntityResult" not in stub
+
+
+# Approval-gated provider effects with their reads, written as users would.
+PROVIDER_FLOWS = {
+    "quota": ("""
+[connections.native]
+adapter = "lc@1"
+operations = ["quota.sensor_plan@1", "quota.sensor_raise@1"]
+
+[reads.capacity]
+operation = "quota.sensor_plan@1"
+binding = "native"
+projection = ["/decision", "/desired", "/quota", "/revision"]
+max_calls = 1
+""", """
+    plan = await w.read("plan", "capacity", headroom=110, increment=20, ceiling=200, cooldown_seconds=60)
+    if w.branch("needed", plan.decision == "raise"):
+        change = w.intent("change", "quota.sensor_raise@1", connection="native", target="sensor_quota",
+                          args={"event_id": "evt-1", "revision": plan.revision, "expected_quota": plan.quota,
+                                "desired": plan.desired, "headroom": 110, "increment": 20, "ceiling": 200,
+                                "cooldown_seconds": 60},
+                          operation_key="evt-1")
+        {gate}
+"""),
+    "mail": ("""
+[connections.native]
+adapter = "lc@1"
+operations = ["mail.action@1", "mail.message@1", "mail.quarantine@1"]
+
+[reads.message]
+operation = "mail.message@1"
+binding = "native"
+projection = ["/mailbox_id", "/msg_uuid", "/provider", "/updated_at", "/verdict"]
+max_calls = 1
+
+[reads.audit]
+operation = "mail.action@1"
+binding = "native"
+projection = ["/completed_at", "/placement"]
+max_calls = 1
+""", """
+    mail = await w.read("classify", "message", msg_uuid="0f1e2d3c-4b5a-4968-8776-655443322110")
+    if w.branch("isolate", mail.verdict == "malicious"):
+        request = w.value("request", {"msg_uuid": mail.msg_uuid, "mailbox_id": mail.mailbox_id,
+                                      "provider": mail.provider, "expected_updated_at": mail.updated_at,
+                                      "reason": "Reviewed malicious message", "event_id": "evt-1",
+                                      "placement": "organization_policy"})
+        change = w.intent("propose", "mail.quarantine@1", connection="native", target=mail.msg_uuid,
+                          args=request, operation_key="evt-1")
+        {gate}
+        audit = await w.read("verify", "audit", request=request, action_id="")
+        w.value("observed", audit.placement == "quarantine_observed")
+"""),
+    "okta": ("""
+[connections.directory]
+adapter = "okta@1"
+operations = ["okta.suspend@1", "okta.user@1"]
+
+[reads.account]
+operation = "okta.user@1"
+binding = "directory"
+projection = ["/org_id", "/principal_id", "/revision", "/status", "/user_id"]
+max_calls = 2
+""", """
+    user = await w.read("resolve", "account", user_id="00uabcdefghij0123456")
+    if w.branch("eligible", user.status == "ACTIVE" and user.user_id != user.principal_id):
+        change = w.intent("propose", "okta.suspend@1", connection="directory", target=user.user_id,
+                          args={"user_id": user.user_id, "org_id": user.org_id,
+                                "principal_id": user.principal_id, "event_id": "evt-1",
+                                "expected_revision": user.revision, "expected_status": "ACTIVE"},
+                          operation_key="evt-1")
+        {gate}
+    current = await w.read("verify", "account", user_id=user.user_id)
+    w.value("suspended", current.status == "SUSPENDED")
+"""),
+    "jira": ("""
+[connections.desk]
+adapter = "jira@1"
+operations = ["jira.inspect@1", "jira.sync@1"]
+
+[reads.inspect]
+operation = "jira.inspect@1"
+binding = "desk"
+projection = ["/case_revision", "/case_status", "/content_sha256", "/cursor", "/decision", "/jira_revision", "/jira_status", "/peer_id"]
+max_calls = 1
+""", """
+    link = w.value("link", {"case_number": 42, "case_id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+                            "project_id": "10000", "issue_id": "10001", "origin": "jira",
+                            "field": "status", "case_status": "resolved", "jira_status": "3",
+                            "transition_id": "31"})
+    plan = await w.read("inspect_pair", "inspect", args=link)
+    if w.branch("changed", plan.decision == "send"):
+        change = w.intent("propose", "jira.sync@1", connection="desk", target="10001",
+                          args={"link": link, "plan": plan, "event_id": "evt-1"}, operation_key="evt-1")
+        {gate}
+"""),
+}
+OPERATIONS = {
+    "quota": "quota.sensor_raise@1", "mail": "mail.quarantine@1",
+    "okta": "okta.suspend@1", "jira": "jira.sync@1",
+}
+APPROVED = """vote = await w.approval("approve", change, timeout_s=300)
+        await w.effect("send", change, approval=vote, timeout_s=30)"""
+
+
+def _provider_project(tmp_path, name, gate):
+    manifest, body = PROVIDER_FLOWS[name]
+    project = WorkflowProject(tmp_path / f"{name}-{len(gate)}")
+    project.init()
+    approvals = '\napprovals = ["approve"]' if "approval(" in gate else ""
+    with (project.root / "workflow.toml").open("a") as toml:
+        toml.write(f'\neffects = ["{OPERATIONS[name]}"]{approvals}\n{manifest}')
+    (project.root / "flow.py").write_text(
+        "from limacharlie.workflow import Flow, workflow\n\n\n@workflow\n"
+        "async def decide(w: Flow, event: dict) -> dict:"
+        + body.replace("{gate}", gate) + "    return event\n"
+    )
+    project.lock()
+    return project
+
+
+@pytest.mark.skipif(
+    "LC_TEST_WORKFLOW_TOOL" not in os.environ, reason="requires externally pinned native workflow-tool"
+)
+@pytest.mark.parametrize("name", sorted(PROVIDER_FLOWS))
+def test_native_provider_effects(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
+    Toolchain.install(
+        Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
+        Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
+        os.environ["LC_TEST_WORKFLOW_SHA256"],
+    )
+    result = _provider_project(tmp_path, name, APPROVED).build()
+    assert result["ok"], result["diagnostics"]
+    nodes = result["plan"]["nodes"]
+    uses = [n["use"] for n in nodes]
+    assert uses.count("approval") == 1 and uses.count("effect") == 1
+    assert uses.index("read") < uses.index("intent") < uses.index("approval") < uses.index("effect")
+    effect = next(n for n in nodes if n["use"] == "effect")
+    assert "approval" in effect["with"]
+    # The plan refuses the same effect when no approval guards it.
+    unguarded = _provider_project(tmp_path, name, 'await w.effect("send", change, timeout_s=30)').build()
+    assert not unguarded["ok"]
+    assert [d["code"] for d in unguarded["diagnostics"]] == ["invalid_plan"]
+
+
+@pytest.mark.skipif("LC_TEST_WORKFLOW_TOOL" not in os.environ, reason="requires pinned native tool")
+def test_native_host_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
+    Toolchain.install(
+        Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
+        Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
+        os.environ["LC_TEST_WORKFLOW_SHA256"],
+    )
+    project = WorkflowProject(tmp_path / "identity")
+    project.init()
+    with (project.root / "workflow.toml").open("a") as manifest:
+        manifest.write("""
+[connections.native]
+adapter = "lc@1"
+operations = ["entity.resolve@1"]
+
+[reads.host]
+operation = "entity.resolve@1"
+binding = "native"
+projection = ["/entity_id", "/observed_at_ms"]
+max_calls = 1
+""")
+    (project.root / "flow.py").write_text("""from limacharlie.workflow import Flow, workflow
+
+
+@workflow
+async def decide(w: Flow, event: dict) -> dict:
+    match = await w.read("lookup", "host", type="hostname", value="desk")
+    w.value("identity", match.entity_id)
+    w.value("observed", match.observed_at_ms)
+    return event
+""")
+    project.lock()
+    result = project.build()
+    assert result["ok"], result["diagnostics"]
+    assert result["plan"]["nodes"][0]["use"] == "read"
+
+
+@pytest.mark.parametrize("operation, inputs, projection, present, absent", [
+    ("quota.sensor_plan@1", "QuotaPlanInput", ["/decision", "/revision"],
+     ["'decision': Literal['sufficient', 'raise', 'limit', 'cooldown', 'pending', 'drift']", "'revision': str"],
+     ["'usage':"]),
+    ("mail.message@1", "MailInput", ["/verdict", "/updated_at"],
+     ["'verdict': Literal['malicious',", "'updated_at': str"], ["'mailbox_id':"]),
+    ("mail.action@1", "MailActionInput", ["/placement"],
+     ["'placement': Literal['unconfirmed', 'fallback', 'already_quarantined', 'quarantine_observed']"],
+     ["'completed_at':"]),
+    ("okta.user@1", "OktaUserInput", ["/status", "/revision"],
+     ["'status': Literal['STAGED',", "'revision': str"], ["'principal_id':"]),
+    ("jira.inspect@1", "TicketLink", ["/decision", "/cursor"],
+     ["'decision': Literal['send', 'matched', 'echo', 'local_only', 'conflict', 'pending']"],
+     ["'peer_id':"]),
+])
+def test_provider_read_hints(project, operation, inputs, projection, present, absent):
+    from limacharlie.workflow.stubs import generate
+
+    doc, files = collect(project.root, locked=True)
+    doc["reads"] = {"lookup": {"operation": operation, "projection": projection}}
+    stub = generate(doc, files)
+    assert f"args: m.{inputs}" in stub
+    for text in present:
+        assert text in stub
+    for text in absent:
+        assert text not in stub
+
+
+def test_provider_effects_not_readable(project):
+    from limacharlie.workflow.stubs import generate
+
+    doc, files = collect(project.root, locked=True)
+    for operation in OPERATIONS.values():
+        doc["reads"] = {"lookup": {"operation": operation, "projection": ["/event_id"]}}
+        with pytest.raises(ValueError):
+            generate(doc, files)
