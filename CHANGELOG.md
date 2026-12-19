@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Workflows adapter actions
+
+- Author independent `adapter.disable@1` and `adapter.enable@1` intents with
+  `AdapterInput` and a separate operation key for each deliberate change. The
+  target must match the adapter name. Users compose delays and approvals;
+  cancellation does not turn an adapter back on. Results describe configuration,
+  not adapter health or ownership of a future restore.
+- These actions need `cloudsensor.get.mtd` and `cloudsensor.set.mtd` on the
+  bound organization, alongside the normal workflow policy grants. Use a
+  matching engine and gateway release; an uncertain write must not be retried
+  automatically. Existing incompatible experimental package locks must be rebuilt.
+
 ### Workflows v2 (experimental replacement)
 
 - Read complete hosted starters with `workflow authoring catalog`, submit

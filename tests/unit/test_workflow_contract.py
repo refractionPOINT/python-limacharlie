@@ -15,12 +15,12 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 
 def test_contract_provenance():
-    # legion_workflows 81a85de38168b90d6cff3757300a08ca56dec28a
+    # legion_workflows 44be9bdca6d7fc39bf93b8e1d0456e83c863b3b4
     for name, digest in {
-        "schema": "8e738a7227f93da2c24bdf54be52d9afea408921c91e3228a5eedbf42723d864",
+        "schema": "cacbfee94b738abc97d3f05a17d8ef038ebc93f74677caeb530339a3aafb7045",
         "routes": "0756c1628b7425875af870a5a4b0fcd72a414c16e34f44de69d12fc0ea735949",
         "vectors": "0e4d22cc1cd98e45c3d7cae55974f45f9a2956b462b11907dcd35bdd9bf857ba",
-        "catalog": "68054d59ef6a5f664c6d6c90d8ed9ebd3d80a3ed17a026f12a3d099dc7598be5",
+        "catalog": "eb738a56d47e152d5aa7fe7c721e6a488363fdb41c67e0cd666f61206aa066bb",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -52,6 +52,22 @@ def test_vectors():
     for bad in [*VECTORS["invalid_json"], "NaN", "1e16", b'"\xff"', "[" * 66 + "]" * 66]:
         with pytest.raises(ValueError):
             c.loads(bad)
+
+
+def test_adapter_contract():
+    for name in ["West / %2F 東京", "...", "é" * 512]:
+        c.validate("AdapterInput", {"name": name})
+        c.validate("AdapterResult", {"name": name, "enabled": False, "changed": False})
+    for name in ["", ".", "..", "line\n", "\x7f", "é" * 512 + "a"]:
+        with pytest.raises(ValueError):
+            c.validate("AdapterInput", {"name": name})
+    for operation in ["adapter.disable@1", "adapter.enable@1"]:
+        descriptor = c.CATALOG["operations"][operation]
+        assert descriptor["adapter"] == "lc"
+        assert descriptor["receipt"] == "none"
+        assert "lookup" not in descriptor
+    with pytest.raises(ValueError):
+        c.validate("AdapterResult", {"name": "West", "enabled": True})
 
 
 @pytest.mark.parametrize(

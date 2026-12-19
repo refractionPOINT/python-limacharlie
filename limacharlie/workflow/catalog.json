@@ -186,6 +186,24 @@
     }
   },
   "operations": {
+    "adapter.disable@1": {
+      "adapter": "lc",
+      "approval": false,
+      "inputs": "AdapterInput",
+      "kind": "effect",
+      "outputs": "AdapterResult",
+      "receipt": "none",
+      "version": "1"
+    },
+    "adapter.enable@1": {
+      "adapter": "lc",
+      "approval": false,
+      "inputs": "AdapterInput",
+      "kind": "effect",
+      "outputs": "AdapterResult",
+      "receipt": "none",
+      "version": "1"
+    },
     "cases.create@1": {
       "adapter": "cases",
       "approval": false,
