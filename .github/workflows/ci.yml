@@ -43,3 +43,21 @@ jobs:
           fi
       - name: Run unit tests and microbenchmarks (correctness only)
         run: pytest tests/unit/ tests/microbenchmarks/ --benchmark-disable -v --reruns 2 --reruns-delay 5
+
+  # One stable check name for branch protection. The matrix job names carry the
+  # Python version, so they change whenever a version is added or dropped; a
+  # required check pinned to one of them would then block every PR. This job
+  # passes only if every matrix leg passed.
+  ci-gate:
+    if: always()
+    needs: [test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every test job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          printf '%s' "$NEEDS" | jq -e 'all(.[]; .result == "success")' >/dev/null
