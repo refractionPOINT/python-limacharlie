@@ -21,6 +21,39 @@ finally:
     spout.shutdown()
 ```
 
+### Reuse one Spout, and handle limits
+
+Each Spout holds a temporary output in the organization for as long as it
+runs, and organizations have a limit on outputs and live streams. Open one
+long-lived Spout per process and reuse it. To collect task responses, give
+every task the same investigation ID and filter one Spout on it
+(`Spout(org, "event", inv_id=...)`), rather than opening a Spout per command.
+Call `shutdown()` when you are done.
+
+If the stream ends, the Spout reconnects on its own. A healthy stream
+reconnects right away. A failed or empty one waits first: the wait starts
+at about 1 second and doubles up to 60 seconds, with jitter, and resets once
+the server confirms the stream. On HTTP 429 the Spout waits at least as long
+as the `Retry-After` header asks.
+
+When the organization is at a limit, the Spout raises `SpoutLimitError` (a
+subclass of `ApiError`) instead of retrying in a loop: from the constructor
+on HTTP 429, or from `wait_connected()` when the server reports too many
+outputs or live streams. `retry_after` carries the server's requested wait
+when it sent one. `spout.error` holds the server's error text once a stream
+has stopped on an error.
+
+```python
+from limacharlie.errors import SpoutLimitError
+
+try:
+    spout = Spout(org, "event", inv_id="my-investigation")
+    spout.wait_connected(timeout=10)
+except SpoutLimitError as e:
+    # Too many streams are open: close some, or wait e.retry_after seconds.
+    raise
+```
+
 ## Firehose
 
 `Firehose` provides high-volume streaming of all data types:

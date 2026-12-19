@@ -29,12 +29,20 @@ def _get_org(ctx: click.Context) -> Organization:
 
 
 def _stream_loop(spout: Spout) -> None:
-    """Read from spout queue and print each message until interrupted."""
+    """Read from spout queue and print each message until interrupted.
+
+    Stops with an error if the server ends the stream with one (for example
+    an auth failure, or a limit on outputs or live streams), instead of
+    waiting forever on a stream that will not resume.
+    """
     try:
         while True:
             data = spout.get(timeout=5)
             if data is not None:
                 click.echo(json.dumps(data, default=str))
+            elif spout.error is not None:
+                # Raises SpoutLimitError or ApiError for the recorded error.
+                spout.wait_connected(timeout=0)
     except KeyboardInterrupt:
         pass
     finally:
