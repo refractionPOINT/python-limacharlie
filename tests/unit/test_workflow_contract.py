@@ -15,12 +15,12 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 
 def test_contract_provenance():
-    # legion_workflows 44be9bdca6d7fc39bf93b8e1d0456e83c863b3b4
+    # legion_workflows cf1e5003eac1233c52c5b1de4a1d3c3b55fbd7cc
     for name, digest in {
-        "schema": "cacbfee94b738abc97d3f05a17d8ef038ebc93f74677caeb530339a3aafb7045",
+        "schema": "a99cfe9ff97755d17578158c72d07dc487eef8d8ccc15011ce1bedea1f864aec",
         "routes": "0756c1628b7425875af870a5a4b0fcd72a414c16e34f44de69d12fc0ea735949",
         "vectors": "0e4d22cc1cd98e45c3d7cae55974f45f9a2956b462b11907dcd35bdd9bf857ba",
-        "catalog": "eb738a56d47e152d5aa7fe7c721e6a488363fdb41c67e0cd666f61206aa066bb",
+        "catalog": "6b2ba35bfc319db47db414fcea7d1571c18d564b049149c8c26febb267d68a7a",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -104,3 +104,36 @@ def test_numeric_underflow():
         "5e-324": 5e-324,
     }.items():
         assert c.loads(number) == expected
+
+
+def test_host_lookup_contract():
+    descriptor = c.CATALOG["operations"]["entity.resolve@1"]
+    assert descriptor == {
+        "inputs": "EntityInput", "outputs": "EntityResult", "adapter": "lc", "kind": "read",
+        "version": "1", "receipt": "none", "approval": False,
+    }
+    identifier: models.EntityInput = {"type": "hostname", "value": "é" * 512}
+    result: models.EntityResult = {
+        "input": identifier,
+        "index_ready": True,
+        "match_count": 0,
+        "possible_count": 1,
+        "ambiguous": False,
+        "entity_id": "",
+        "confidence": "none",
+        "approximate": False,
+        "source_count": 1,
+        "stale_source_count": 1,
+        "observed_at_ms": 1700000000000,
+    }
+    c.validate("EntityResult", result)
+    for invalid in (
+        {"input": {"type": "ip", "value": "localhost"}},
+        {"input": dict(identifier, value=identifier["value"] + "a")},
+        {"possible_count": 17},
+        {"entity_id": "eu_other"},
+        {"confidence": "possible"},
+        {"sightings": []},
+    ):
+        with pytest.raises(ValueError):
+            c.validate("EntityResult", {**result, **invalid})

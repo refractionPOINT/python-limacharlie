@@ -1553,6 +1553,77 @@
       "required": [],
       "type": "object"
     },
+    "EntityInput": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "hostname",
+            "sensor_id"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/entity_identifier"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "type": "object"
+    },
+    "EntityResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ambiguous": {
+          "$ref": "#/$defs/b"
+        },
+        "approximate": {
+          "$ref": "#/$defs/b"
+        },
+        "confidence": {
+          "$ref": "#/$defs/entity_confidence"
+        },
+        "entity_id": {
+          "$ref": "#/$defs/host_entity_id"
+        },
+        "index_ready": {
+          "$ref": "#/$defs/b"
+        },
+        "input": {
+          "$ref": "#/$defs/EntityInput"
+        },
+        "match_count": {
+          "$ref": "#/$defs/entity_count"
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "possible_count": {
+          "$ref": "#/$defs/entity_count"
+        },
+        "source_count": {
+          "$ref": "#/$defs/source_count"
+        },
+        "stale_source_count": {
+          "$ref": "#/$defs/source_count"
+        }
+      },
+      "required": [
+        "input",
+        "index_ready",
+        "match_count",
+        "possible_count",
+        "ambiguous",
+        "entity_id",
+        "confidence",
+        "approximate",
+        "source_count",
+        "stale_source_count",
+        "observed_at_ms"
+      ],
+      "type": "object"
+    },
     "Error": {
       "additionalProperties": false,
       "properties": {
@@ -5650,6 +5721,26 @@
       "pattern": "^(0|[1-9][0-9]{0,18})$",
       "type": "string"
     },
+    "entity_confidence": {
+      "enum": [
+        "none",
+        "direct",
+        "corroborated"
+      ],
+      "type": "string"
+    },
+    "entity_count": {
+      "maximum": 16,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "entity_identifier": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 1024
+    },
     "epoch": {
       "maximum": 9007199254740991,
       "minimum": 1,
@@ -5657,6 +5748,10 @@
     },
     "hash": {
       "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "host_entity_id": {
+      "pattern": "^(eh_[a-z2-7]{1,37})?$",
       "type": "string"
     },
     "id": {
@@ -5693,6 +5788,11 @@
     },
     "s": {
       "type": "string"
+    },
+    "source_count": {
+      "maximum": 32,
+      "minimum": 0,
+      "type": "integer"
     },
     "two": {
       "const": 2

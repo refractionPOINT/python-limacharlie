@@ -223,6 +223,15 @@
       "receipt": "none",
       "version": "1"
     },
+    "entity.resolve@1": {
+      "adapter": "lc",
+      "approval": false,
+      "inputs": "EntityInput",
+      "kind": "read",
+      "outputs": "EntityResult",
+      "receipt": "none",
+      "version": "1"
+    },
     "sensor.get@1": {
       "adapter": "lc",
       "approval": false,

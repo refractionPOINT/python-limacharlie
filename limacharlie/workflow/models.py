@@ -409,6 +409,25 @@ DraftReadRequest = TypedDict("DraftReadRequest", {
 Empty = TypedDict("Empty", {
 })
 
+EntityInput = TypedDict("EntityInput", {
+    'type': "Literal['hostname', 'sensor_id']",
+    'value': 'str',
+})
+
+EntityResult = TypedDict("EntityResult", {
+    'ambiguous': 'bool',
+    'approximate': 'bool',
+    'confidence': "Literal['none', 'direct', 'corroborated']",
+    'entity_id': 'str',
+    'index_ready': 'bool',
+    'input': 'EntityInput',
+    'match_count': 'int',
+    'observed_at_ms': 'int',
+    'possible_count': 'int',
+    'source_count': 'int',
+    'stale_source_count': 'int',
+})
+
 Error = TypedDict("Error", {
     'error_code': "Literal['invalid', 'denied', 'not_found', 'conflict', 'budget_exceeded', 'unavailable', 'incomplete', 'outcome_unknown']",
     'reason_code': NotRequired['str'],
