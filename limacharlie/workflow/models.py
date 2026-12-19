@@ -13,6 +13,10 @@ Activity = TypedDict("Activity", {
     'timeout_seconds': 'int',
 })
 
+AdapterInput = TypedDict("AdapterInput", {
+    'name': 'str',
+})
+
 AdapterOperation = TypedDict("AdapterOperation", {
     'adapter': 'str',
     'approval': 'bool',
@@ -23,6 +27,12 @@ AdapterOperation = TypedDict("AdapterOperation", {
     'outputs': 'str',
     'receipt': "Literal['atomic', 'none']",
     'version': 'str',
+})
+
+AdapterResult = TypedDict("AdapterResult", {
+    'changed': 'bool',
+    'enabled': 'bool',
+    'name': 'str',
 })
 
 AddReviewRequest = TypedDict("AddReviewRequest", {

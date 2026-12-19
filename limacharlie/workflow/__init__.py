@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable, Generic, Literal, Protocol, TYPE_CHECKING, TypeVar
+from typing import Any, Awaitable, Callable, Generic, Literal, Protocol, TYPE_CHECKING, TypeVar, overload
 
-from .models import CaseInput, Retry
+from .models import AdapterInput, CaseInput, Retry
 
 __all__ = ["workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain"]
 
@@ -55,6 +55,7 @@ class FlowControl(Protocol):
 
     def branch(self, step: str, condition: bool, /) -> bool: ...
     def value(self, step: str, /, value: T) -> T: ...
+    @overload
     def intent(
         self,
         step: str,
@@ -68,6 +69,18 @@ class FlowControl(Protocol):
         precondition: Any = ...,
         restore: Any = ...,
         callback: Any = ...,
+    ) -> Intent: ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["adapter.disable@1", "adapter.enable@1"],
+        *,
+        connection: str,
+        target: str,
+        args: AdapterInput,
+        operation_key: str,
     ) -> Intent: ...
     async def approval(
         self, step: str, /, intent: Intent, *, timeout_s: int, quorum: int = ...

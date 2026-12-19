@@ -39,6 +39,18 @@
       ],
       "type": "object"
     },
+    "AdapterInput": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/adapter_name"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "AdapterOperation": {
       "additionalProperties": false,
       "properties": {
@@ -84,6 +96,26 @@
         "outputs",
         "approval",
         "receipt"
+      ],
+      "type": "object"
+    },
+    "AdapterResult": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "$ref": "#/$defs/b"
+        },
+        "enabled": {
+          "$ref": "#/$defs/b"
+        },
+        "name": {
+          "$ref": "#/$defs/adapter_name"
+        }
+      },
+      "required": [
+        "name",
+        "enabled",
+        "changed"
       ],
       "type": "object"
     },
@@ -5594,6 +5626,13 @@
           "type": "object"
         }
       ]
+    },
+    "adapter_name": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^([^\\x00-\\x1f\\x7f]*[^.\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*|[.]{3,})$",
+      "type": "string",
+      "x-maxBytes": 1024
     },
     "attempt": {
       "maximum": 4,
