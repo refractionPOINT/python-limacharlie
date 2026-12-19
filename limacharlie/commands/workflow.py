@@ -102,8 +102,9 @@ def group():
 
 register_explain(
     "workflow",
-    """Use tool install with a trusted local manifest, then init, lock,
-validate, build and test without an account. Use schema NAME for exact request
+    """Use tool install with the distributor's binary and manifest, the
+manifest SHA-256 from a trusted source and the absolute path of a local CPython
+3.13, then init, lock, validate, build and test without an account. Use schema NAME for exact request
 shapes. Publishing a package, saving a candidate, preparing and reviewing a
 release, applying policy and starting a run are separate actions. Only a JWT
 rejection permits one resend. Keep the idempotency key and check the outcome before
@@ -149,19 +150,34 @@ def _write(path, data):
 
 
 @_parent("tool").command("install")
-@click.option("--binary", type=Path, required=True)
-@click.option("--manifest", type=Path, required=True)
-@click.option("--sha256", required=True, help="Independently trusted platform manifest digest.")
+@click.option("--binary", type=Path, required=True, help="Distributor workflow-tool executable.")
+@click.option("--manifest", type=Path, required=True, help="Distributor platform manifest.")
+@click.option(
+    "--sha256",
+    required=True,
+    help="SHA-256 of the manifest from a source you trust independently of the files.",
+)
+@click.option(
+    "--python",
+    type=Path,
+    required=True,
+    help="Absolute path of a trusted local CPython 3.13 for the compiler.",
+)
 @_command
-def install(ctx, binary, manifest, sha256):
-    """Install the pinned local workflow-tool. Never downloads or searches PATH."""
-    return Toolchain.install(binary, manifest, sha256)
+def install(ctx, binary, manifest, sha256, python):
+    """Install a distributor workflow-tool with a local compiler Python.
+
+    The manifest digest pins the executable, platform, compiler, catalog and
+    runtime pins. The interpreter is your local choice, resolved and pinned
+    in a private receipt. Never downloads or searches PATH.
+    """
+    return Toolchain.install(binary, manifest, sha256, python)
 
 
 @_parent("tool").command("verify")
 @_command
 def verify(ctx):
-    """Check the installed executable, compiler Python and catalog."""
+    """Recheck the distributor pins, the local compiler Python and the catalog."""
     return Toolchain().verify()
 
 

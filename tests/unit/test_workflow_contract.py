@@ -15,12 +15,12 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 
 def test_contract_provenance():
-    # legion_workflows cf1e5003eac1233c52c5b1de4a1d3c3b55fbd7cc
+    # legion_workflows ee75073039b6fbf3ad4f5a54c687b0eb86694c6b
     for name, digest in {
-        "schema": "a99cfe9ff97755d17578158c72d07dc487eef8d8ccc15011ce1bedea1f864aec",
+        "schema": "cb39b931dca523580ef116e73f53eb130add1cabecc57fc9040799cdf0413602",
         "routes": "0756c1628b7425875af870a5a4b0fcd72a414c16e34f44de69d12fc0ea735949",
         "vectors": "0e4d22cc1cd98e45c3d7cae55974f45f9a2956b462b11907dcd35bdd9bf857ba",
-        "catalog": "6b2ba35bfc319db47db414fcea7d1571c18d564b049149c8c26febb267d68a7a",
+        "catalog": "b66191fd429eca08a7442e6d8dcb8a308916a607e71c15ba158044ab1bff5f00",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -137,3 +137,183 @@ def test_host_lookup_contract():
     ):
         with pytest.raises(ValueError):
             c.validate("EntityResult", {**result, **invalid})
+
+
+def test_entity_limits():
+    # Follow-up to the host lookup: empty or control-character input, too many
+    # sources and a zero observation time are not valid results.
+    result = {
+        "input": {"type": "hostname", "value": "desk"}, "index_ready": True,
+        "match_count": 0, "possible_count": 0, "ambiguous": False, "entity_id": "",
+        "confidence": "none", "approximate": False, "source_count": 32,
+        "stale_source_count": 0, "observed_at_ms": 1,
+    }
+    c.validate("EntityResult", result)
+    for patch in (
+        {"input": {"type": "hostname", "value": ""}},
+        {"input": {"type": "hostname", "value": "host\n"}},
+        {"source_count": 33},
+        {"observed_at_ms": 0},
+    ):
+        with pytest.raises(ValueError):
+            c.validate("EntityResult", {**result, **patch})
+
+
+PROVIDER_OPERATIONS = {
+    "quota.sensor_plan@1": ("lc", "read", "QuotaPlanInput", "QuotaPlanResult"),
+    "quota.sensor_raise@1": ("lc", "effect", "QuotaRaiseInput", "QuotaRaiseResult"),
+    "mail.message@1": ("lc", "read", "MailInput", "MailMessage"),
+    "mail.quarantine@1": ("lc", "effect", "MailQuarantineInput", "MailDispatch"),
+    "mail.action@1": ("lc", "read", "MailActionInput", "MailObservation"),
+    "okta.user@1": ("okta", "read", "OktaUserInput", "OktaUser"),
+    "okta.suspend@1": ("okta", "effect", "OktaSuspendInput", "OktaDispatch"),
+    "jira.inspect@1": ("jira", "read", "TicketLink", "TicketPlan"),
+    "jira.sync@1": ("jira", "effect", "TicketSync", "TicketReceipt"),
+}
+
+MAIL_ID = "0f1e2d3c-4b5a-4968-8776-655443322110"
+OKTA_USER = "00uabcdefghij0123456"
+OKTA_ORG = "00o_ABCDEFGHIJ-12345"
+HASH = "ab" * 32
+QUARANTINE = {
+    "msg_uuid": MAIL_ID, "provider": "m365", "mailbox_id": "Inbox / ü",
+    "expected_updated_at": "2026-12-18T10:11:12.123456Z", "reason": "r" * 1024,
+    "event_id": "e" * 128, "placement": "organization_policy",
+}
+LINK = {
+    "case_number": 42, "case_id": MAIL_ID, "project_id": "10000", "issue_id": "10001",
+    "origin": "jira", "field": "status", "case_status": "resolved", "jira_status": "3",
+    "transition_id": "31",
+}
+PLAN = {
+    "decision": "send", "cursor": "0", "case_revision": HASH, "jira_revision": HASH,
+    "case_status": "resolved", "jira_status": "3", "peer_id": "", "content_sha256": HASH,
+}
+PROVIDER_SAMPLES = {
+    "QuotaPlanInput": (
+        {"increment": 20, "headroom": 0, "ceiling": 2147483647, "cooldown_seconds": 2592000},
+        [{"cooldown_seconds": 0}, {"cooldown_seconds": 2592001}, {"ceiling": 2147483648},
+         {"increment": -1}, {"headroom": "1"}],
+    ),
+    "QuotaPlanResult": (
+        {"usage": 90, "quota": 100, "observed_at_ms": 1, "last_requested": 0, "revision": "0",
+         "cooldown_until_ms": 0, "pending": False, "decision": "raise", "desired": 120},
+        [{"decision": "decrease"}, {"revision": "01"}, {"revision": 1},
+         {"revision": "1" * 20}, {"observed_at_ms": 0}, {"pending": 0}],
+    ),
+    "QuotaRaiseInput": (
+        {"increment": 20, "headroom": 110, "ceiling": 200, "cooldown_seconds": 60,
+         "event_id": "evt-1", "revision": "9223372036854775807", "expected_quota": 100,
+         "desired": 120},
+        [{"event_id": ""}, {"event_id": "e" * 129}, {"desired": 2147483648},
+         {"revision": "-1"}, {"usage": 1}],
+    ),
+    "QuotaRaiseResult": ({"requested": 120}, [{"requested": -1}, {"paid": True}]),
+    "MailInput": ({"msg_uuid": MAIL_ID}, [{"msg_uuid": MAIL_ID.upper()}, {"msg_uuid": "x"}]),
+    "MailMessage": (
+        {"msg_uuid": MAIL_ID, "provider": "gworkspace", "mailbox_id": "a",
+         "updated_at": "2026-12-18T10:11:12Z", "verdict": "malicious"},
+        [{"provider": "exchange"}, {"verdict": "clean"}, {"mailbox_id": ""},
+         {"mailbox_id": "a\tb"}, {"updated_at": "2026-12-18"}, {"raw": ""}],
+    ),
+    "MailQuarantineInput": (
+        QUARANTINE,
+        [{"placement": "junk"}, {"reason": "r" * 1025}, {"reason": ""}, {"reason": "a\nb"},
+         {"force": True}, {"expected_updated_at": "yesterday"}],
+    ),
+    "MailDispatch": (
+        {"msg_uuid": MAIL_ID, "action_id": "0" * 32, "result": "pending"},
+        [{"action_id": ""}, {"action_id": "A" * 32}, {"result": "applied"}],
+    ),
+    "MailActionInput": (
+        {"request": QUARANTINE, "action_id": ""},
+        [{"action_id": "0" * 31}, {"request": {**QUARANTINE, "placement": "inbox"}}],
+    ),
+    "MailObservation": (
+        {"msg_uuid": MAIL_ID, "action_id": "f" * 32, "result": "ok",
+         "placement": "quarantine_observed", "completed_at": "2026-12-18T10:11:12Z"},
+        [{"placement": "quarantined"}, {"action_id": ""}, {"result": "unknown"}],
+    ),
+    "OktaUserInput": (
+        {"user_id": OKTA_USER},
+        [{"user_id": "jane@example.com"}, {"user_id": OKTA_USER[:-1]}, {"login": "jane"}],
+    ),
+    "OktaUser": (
+        {"user_id": OKTA_USER, "org_id": OKTA_ORG, "principal_id": "00u" + "Z" * 17,
+         "revision": "2026-12-18T10:11:12.000Z", "status": "LOCKED_OUT"},
+        [{"status": "active"}, {"org_id": OKTA_USER}, {"revision": ""}],
+    ),
+    "OktaSuspendInput": (
+        {"user_id": OKTA_USER, "org_id": OKTA_ORG, "principal_id": "00u" + "Z" * 17,
+         "expected_revision": "2026-12-18T10:11:12.000Z", "expected_status": "ACTIVE",
+         "event_id": "evt-1"},
+        [{"expected_status": "SUSPENDED"}, {"principal_id": OKTA_ORG}, {"event_id": ""},
+         {"reset_password": True}],
+    ),
+    "OktaDispatch": (
+        {"user_id": OKTA_USER, "org_id": OKTA_ORG, "principal_id": "00u" + "Z" * 17,
+         "revision": "2026-12-18T10:11:12.000Z", "acknowledged": True},
+        [{"acknowledged": "yes"}, {"status": "SUSPENDED"}],
+    ),
+    "TicketLink": (
+        LINK,
+        [{"issue_id": "PROJ-1"}, {"issue_id": "0"}, {"case_number": 0},
+         {"case_id": MAIL_ID.upper()}, {"origin": "email"}, {"field": "priority"},
+         {"source_id": "g" * 36}, {"source_id": "a" * 37}, {"body": "text"}],
+    ),
+    "TicketPlan": (
+        PLAN,
+        [{"decision": "overwrite"}, {"case_revision": HASH.upper()}, {"cursor": ""},
+         {"jira_status": ""}],
+    ),
+    "TicketSync": (
+        {"link": LINK, "plan": PLAN, "event_id": "delivery-7"},
+        [{"plan": {**PLAN, "text": "x"}}, {"link": {**LINK, "issue_id": "x"}}, {"event_id": ""}],
+    ),
+    "TicketReceipt": (
+        {"cursor": "12", "origin": "cases", "field": "comment", "case_revision": HASH,
+         "jira_revision": HASH, "note_id": MAIL_ID, "comment_id": "", "content_sha256": HASH},
+        [{"field": "status_and_comment"}, {"note_id": "x"}, {"content": "text"}],
+    ),
+}
+
+
+def test_provider_catalog():
+    for name, (adapter, kind, inputs, outputs) in PROVIDER_OPERATIONS.items():
+        assert c.CATALOG["operations"][name] == {
+            "inputs": inputs, "outputs": outputs, "adapter": adapter, "kind": kind,
+            "version": "1", "receipt": "none", "approval": kind == "effect",
+        }
+    # Every new definition is exercised below; nothing else changed adapter.
+    names = {n for spec in PROVIDER_OPERATIONS.values() for n in spec[2:]}
+    assert names == set(PROVIDER_SAMPLES)
+    assert {v["adapter"] for v in c.CATALOG["operations"].values()} == {"lc", "cases", "okta", "jira"}
+
+
+@pytest.mark.parametrize("name", sorted(PROVIDER_SAMPLES))
+def test_provider_models(name):
+    valid, invalid = PROVIDER_SAMPLES[name]
+    c.validate(name, valid)
+    for required in c.DEFS[name]["required"]:
+        with pytest.raises(ValueError):
+            c.validate(name, {k: v for k, v in valid.items() if k != required})
+    for patch in invalid:
+        with pytest.raises(ValueError):
+            c.validate(name, {**valid, **patch})
+
+
+@pytest.mark.parametrize("kind", ["sensor_quota", "ticket_pair"])
+def test_reservation_release(kind):
+    address = {"job_id": "1" * 64, "effect_id": "2" * 64,
+               "at": {"step_id": "apply", "path": [], "attempt": 1}}
+    job = dict(address, state="needs_resolution", revision="3", held_reservation=kind)
+    c.validate("Job", job)
+    with pytest.raises(ValueError):
+        c.validate("Job", dict(job, held_reservation="other"))
+    request = dict(address, run_id="3" * 64, expected_revision=job["revision"],
+                   idempotency_key="release-once", evidence_ref="ops-42",
+                   outcome="release_reservation")
+    c.validate("ReconcileRunRequest", request)
+    for change in ({"outcome": "retry"}, {"evidence_ref": ""}):
+        with pytest.raises(ValueError):
+            c.validate("ReconcileRunRequest", dict(request, **change))
