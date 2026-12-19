@@ -4,7 +4,19 @@ from __future__ import annotations
 
 from typing import Any, Awaitable, Callable, Generic, Literal, Protocol, TYPE_CHECKING, TypeVar, overload
 
-from .models import AdapterInput, CaseInput, Retry
+from .models import (
+    AdapterInput,
+    CaseInput,
+    MailDispatch,
+    MailQuarantineInput,
+    OktaDispatch,
+    OktaSuspendInput,
+    QuotaRaiseInput,
+    QuotaRaiseResult,
+    Retry,
+    TicketReceipt,
+    TicketSync,
+)
 
 __all__ = ["workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain"]
 
@@ -46,6 +58,10 @@ class Approval:
 Result = TypeVar("Result", covariant=True)
 
 
+class Reviewed(Generic[Result]):
+    """Represent a proposed effect that the compiler only submits with an approval"""
+
+
 class Handle(Generic[Result]):
     """Represent a child whose result must be joined"""
 
@@ -82,9 +98,72 @@ class FlowControl(Protocol):
         args: AdapterInput,
         operation_key: str,
     ) -> Intent: ...
+    # The four overloads below are approval-gated. Their target and
+    # operation_key must equal the stated args fields, or the adapter refuses.
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["quota.sensor_raise@1"],
+        *,
+        connection: str,
+        target: Literal["sensor_quota"],
+        args: QuotaRaiseInput,
+        operation_key: str,
+    ) -> Reviewed[QuotaRaiseResult]:
+        """Raise to args.desired; operation_key equals args.event_id"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["mail.quarantine@1"],
+        *,
+        connection: str,
+        target: str,
+        args: MailQuarantineInput,
+        operation_key: str,
+    ) -> Reviewed[MailDispatch]:
+        """Target is args.msg_uuid; operation_key equals args.event_id"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["okta.suspend@1"],
+        *,
+        connection: str,
+        target: str,
+        args: OktaSuspendInput,
+        operation_key: str,
+    ) -> Reviewed[OktaDispatch]:
+        """Target is args.user_id; operation_key equals args.event_id"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["jira.sync@1"],
+        *,
+        connection: str,
+        target: str,
+        args: TicketSync,
+        operation_key: str,
+    ) -> Reviewed[TicketReceipt]:
+        """Target is args.link.issue_id; operation_key equals args.event_id"""
+        ...
     async def approval(
-        self, step: str, /, intent: Intent, *, timeout_s: int, quorum: int = ...
+        self, step: str, /, intent: Intent | Reviewed[Any], *, timeout_s: int, quorum: int = ...
     ) -> Approval: ...
+    @overload
+    async def effect(
+        self, step: str, /, intent: Reviewed[T], *, approval: Approval, timeout_s: int = 10
+    ) -> T: ...
+    @overload
     async def effect(
         self, step: str, /, intent: Intent, *, approval: Approval = ..., timeout_s: int = 10
     ) -> Any: ...

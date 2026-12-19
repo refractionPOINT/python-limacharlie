@@ -232,6 +232,87 @@
       "receipt": "none",
       "version": "1"
     },
+    "jira.inspect@1": {
+      "adapter": "jira",
+      "approval": false,
+      "inputs": "TicketLink",
+      "kind": "read",
+      "outputs": "TicketPlan",
+      "receipt": "none",
+      "version": "1"
+    },
+    "jira.sync@1": {
+      "adapter": "jira",
+      "approval": true,
+      "inputs": "TicketSync",
+      "kind": "effect",
+      "outputs": "TicketReceipt",
+      "receipt": "none",
+      "version": "1"
+    },
+    "mail.action@1": {
+      "adapter": "lc",
+      "approval": false,
+      "inputs": "MailActionInput",
+      "kind": "read",
+      "outputs": "MailObservation",
+      "receipt": "none",
+      "version": "1"
+    },
+    "mail.message@1": {
+      "adapter": "lc",
+      "approval": false,
+      "inputs": "MailInput",
+      "kind": "read",
+      "outputs": "MailMessage",
+      "receipt": "none",
+      "version": "1"
+    },
+    "mail.quarantine@1": {
+      "adapter": "lc",
+      "approval": true,
+      "inputs": "MailQuarantineInput",
+      "kind": "effect",
+      "outputs": "MailDispatch",
+      "receipt": "none",
+      "version": "1"
+    },
+    "okta.suspend@1": {
+      "adapter": "okta",
+      "approval": true,
+      "inputs": "OktaSuspendInput",
+      "kind": "effect",
+      "outputs": "OktaDispatch",
+      "receipt": "none",
+      "version": "1"
+    },
+    "okta.user@1": {
+      "adapter": "okta",
+      "approval": false,
+      "inputs": "OktaUserInput",
+      "kind": "read",
+      "outputs": "OktaUser",
+      "receipt": "none",
+      "version": "1"
+    },
+    "quota.sensor_plan@1": {
+      "adapter": "lc",
+      "approval": false,
+      "inputs": "QuotaPlanInput",
+      "kind": "read",
+      "outputs": "QuotaPlanResult",
+      "receipt": "none",
+      "version": "1"
+    },
+    "quota.sensor_raise@1": {
+      "adapter": "lc",
+      "approval": true,
+      "inputs": "QuotaRaiseInput",
+      "kind": "effect",
+      "outputs": "QuotaRaiseResult",
+      "receipt": "none",
+      "version": "1"
+    },
     "sensor.get@1": {
       "adapter": "lc",
       "approval": false,
