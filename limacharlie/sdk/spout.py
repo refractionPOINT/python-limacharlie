@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import email.utils
+from datetime import timezone
 import json
 import random
 import threading
@@ -22,15 +23,23 @@ _TIMEOUT_SEC = (_CLOUD_KEEP_ALIVES * 2) + 1
 _STREAM_URL = "https://stream-tmp.limacharlie.io"
 _VALID_DATA_TYPES = ("event", "detect", "audit", "deployment", "billing")
 
-# Reconnect pacing. A session that ends before the server confirmed the
-# subscription ("connected"), or a reconnect that fails, waits before the
-# next attempt: the wait doubles from the initial value up to the maximum,
-# with jitter, and resets once a session connects. A healthy session that
-# ends (the server closes long-lived streams) reconnects right away.
+# Reconnect pacing. A session that ends before it was healthy, or a
+# reconnect that fails, waits before the next attempt: the wait doubles from
+# the initial value up to the maximum, with jitter. A session is healthy once
+# the server confirmed the subscription ("connected") and the stream then
+# stayed up for _HEALTHY_SESSION_SEC. When a healthy session ends (the server
+# closes long-lived streams) the backoff resets and the Spout reconnects right
+# away. A server that confirms and then drops the stream at once is paced
+# like any other failure, so it cannot cause a tight reconnect loop.
 _RECONNECT_BACKOFF_INITIAL_SEC = 1.0
 _RECONNECT_BACKOFF_MAX_SEC = 60.0
+_HEALTHY_SESSION_SEC = 30.0
 # Upper bound on how long a Retry-After header can make the Spout wait.
 _RETRY_AFTER_MAX_SEC = 300.0
+# A reconnect gets a new JWT when the one it holds expires within this window.
+_JWT_MIN_REMAINING_SEC = 300.0
+# Most bytes read from the body of a refused stream request.
+_ERROR_BODY_MAX_BYTES = 4096
 # Error text the stream service uses when an organization is at a limit.
 _LIMIT_ERROR_MARKERS = ("too many outputs", "too many live streams")
 
@@ -57,6 +66,9 @@ def _parse_retry_after(value: str | None) -> float | None:
             return None
         if when is None:
             return None
+        if when.tzinfo is None:
+            # RFC 7231 dates are always GMT.
+            when = when.replace(tzinfo=timezone.utc)
         seconds = when.timestamp() - time.time()
     if seconds != seconds:  # NaN
         return None
@@ -76,9 +88,10 @@ class Spout:
     rather than opening a new Spout per command, and call ``shutdown()``
     when you are done with it.
 
-    If the stream ends, the Spout reconnects on its own. A healthy stream
-    reconnects right away; a failed or empty one waits first, doubling the
-    wait from 1 s up to 60 s, and honours ``Retry-After`` on HTTP 429.
+    If the stream ends, the Spout reconnects on its own. A stream that was
+    up for at least 30 seconds reconnects right away; a failed, empty or
+    short-lived one waits first, doubling the wait from 1 s up to 60 s, and
+    waits at least as long as the server's ``Retry-After`` asks.
 
     Usage:
         spout = Spout(org, "event", tag="my-tag")
@@ -128,7 +141,10 @@ class Spout:
         self._connected = threading.Event()
         self._error: str | None = None
         self._backoff = _RECONNECT_BACKOFF_INITIAL_SEC
-        self._session_connected = False
+        # monotonic time the server confirmed the current session, or None.
+        self._session_connected_at: float | None = None
+        # Guards _is_stop and _conn between shutdown() and the reader thread.
+        self._lock = threading.Lock()
 
         # Build spout parameters.
         # Prefer JWT over raw API key: when OAuth is active the Client
@@ -187,10 +203,52 @@ class Spout:
 
     @staticmethod
     def _response_text(conn: requests.Response) -> str:
+        """Return the start of a refused request's body, for the error message.
+
+        Reads at most ``_ERROR_BODY_MAX_BYTES`` so a large or slow error body
+        cannot hold the reconnect thread.
+        """
         try:
-            return conn.text
+            chunk = next(conn.iter_content(chunk_size=_ERROR_BODY_MAX_BYTES), b"")
+        except StopIteration:
+            return ""
         except Exception:
             return ""
+        if isinstance(chunk, bytes):
+            return chunk.decode("utf-8", errors="replace").strip()
+        return chunk.strip() if isinstance(chunk, str) else ""
+
+    def _refresh_jwt(self) -> None:
+        """Give the next reconnect a JWT that is not about to expire.
+
+        A long-lived Spout outlives the JWT it was opened with, and the
+        stream service refuses an expired one. Spouts opened with an API key
+        need nothing: the service exchanges the key on every connection.
+        """
+        if "jwt" not in self._spout_params:
+            return
+        client = getattr(self._org, "client", None)
+        if client is None:
+            return
+        from ..jwt_cache import _decode_jwt_exp
+
+        def fresh(token: str | None) -> bool:
+            if not token:
+                return False
+            exp = _decode_jwt_exp(token)
+            # A token we cannot read is used as it is.
+            return exp is None or exp - time.time() > _JWT_MIN_REMAINING_SEC
+
+        if fresh(self._spout_params["jwt"]):
+            return
+        try:
+            if not fresh(client._jwt):
+                client.refresh_jwt()
+        except Exception:
+            # Try with the token we have; the server's answer says what failed.
+            return
+        if client._jwt:
+            self._spout_params["jwt"] = client._jwt
 
     @staticmethod
     def _close_response(conn: requests.Response | None) -> None:
@@ -208,18 +266,21 @@ class Spout:
 
     def shutdown(self) -> None:
         """Stop receiving data and clean up."""
-        if self._is_stop:
-            return
-        self._is_stop = True
+        with self._lock:
+            if self._is_stop:
+                return
+            self._is_stop = True
+            conn = self._conn
+            self._conn = None
         self._stop_evt.set()
-        if self._conn is not None:
+        if conn is not None:
             # We must force-close the underlying socket.  The normal
             # Response.close() path drains remaining body data for
             # connection reuse, which blocks indefinitely on a streaming
             # connection that keeps sending keepalives.  Closing the fd
             # directly is the only reliable way to unblock iter_lines().
             try:
-                self._conn.raw._fp.fp.raw.close()
+                conn.raw._fp.fp.raw.close()
             except Exception:
                 pass
             # Close the Response object itself so the iter_lines/iter_content
@@ -228,10 +289,9 @@ class Spout:
             # to flush an already-closed socket, causing a ValueError warning
             # on Python 3.14+.
             try:
-                self._conn.close()
+                conn.close()
             except Exception:
                 pass
-            self._conn = None
         for t in self._threads:
             t.join(timeout=2)
 
@@ -289,8 +349,12 @@ class Spout:
 
     @property
     def is_running(self) -> bool:
-        """Whether the spout is still running."""
-        return not self._is_stop
+        """Whether the spout is still running.
+
+        False after ``shutdown()``, and also once the stream stopped on an
+        error (see ``error``): the Spout does not reconnect after that.
+        """
+        return not self._is_stop and self._error is None
 
     @property
     def error(self) -> str | None:
@@ -311,7 +375,7 @@ class Spout:
     def _read_session(self, conn: requests.Response) -> bool:
         """Read one streaming session until it ends.
 
-        Sets ``self._session_connected`` once the server confirms the
+        Sets ``self._session_connected_at`` once the server confirms the
         subscription during this session.
 
         Returns:
@@ -325,9 +389,7 @@ class Spout:
                     parsed = json.loads(line.decode())
                     if "__trace" in parsed:
                         if parsed["__trace"] == "connected":
-                            self._session_connected = True
-                            self._backoff = _RECONNECT_BACKOFF_INITIAL_SEC
-                            self._connected.set()
+                            self._mark_connected()
                         elif parsed["__trace"] == "dropped":
                             self._dropped += int(parsed.get("n", 0))
                         continue
@@ -342,9 +404,7 @@ class Spout:
                         except (ValueError, UnicodeDecodeError, AttributeError):
                             trace = None
                         if trace == "connected":
-                            self._session_connected = True
-                            self._backoff = _RECONNECT_BACKOFF_INITIAL_SEC
-                            self._connected.set()
+                            self._mark_connected()
                     self.queue.put_nowait(line)
             except (ValueError, UnicodeDecodeError):
                 # The stream-tmp server writes plain-text error
@@ -360,6 +420,17 @@ class Spout:
                 self._dropped += 1
         return False
 
+    def _mark_connected(self) -> None:
+        """Note the server's confirmation that this session is subscribed."""
+        if self._session_connected_at is None:
+            self._session_connected_at = time.monotonic()
+        self._connected.set()
+
+    def _session_was_healthy(self) -> bool:
+        """Whether the session that just ended was confirmed and stayed up."""
+        started = self._session_connected_at
+        return started is not None and time.monotonic() - started >= _HEALTHY_SESSION_SEC
+
     def _fail(self, text: str) -> None:
         """Record the error that stops the spout and unblock wait_connected()."""
         self._error = text
@@ -368,8 +439,8 @@ class Spout:
     def _reconnect(self) -> tuple[requests.Response | None, bool]:
         """Try once to open a new streaming session.
 
-        Waits before returning when the attempt failed: the server's
-        ``Retry-After`` on HTTP 429 or a limit error, otherwise the backoff.
+        Waits before returning when the attempt failed: the backoff, or the
+        server's ``Retry-After`` when that is longer.
 
         Returns:
             tuple: ``(conn, fatal)``. ``conn`` is the new session, or None if
@@ -377,6 +448,7 @@ class Spout:
             stream for good (an HTTP 4xx other than 408 or 429 that does not
             name a limit) and the spout must stop.
         """
+        self._refresh_jwt()
         try:
             conn = self._get_stream()
         except Exception:
@@ -388,37 +460,37 @@ class Spout:
         body = self._response_text(conn)
         retry_after = _parse_retry_after(conn.headers.get("Retry-After"))
         self._close_response(conn)
-        if status == 429 or _is_limit_error(body):
-            # The organization is at a limit: wait as long as the server
-            # asked, and never less than the backoff.
-            delay = self._next_backoff()
-            if retry_after is not None:
-                delay = max(delay, retry_after)
-            self._wait(delay)
-            return None, False
-        if 400 <= status < 500 and status != 408:
+        if status != 429 and not _is_limit_error(body) and 400 <= status < 500 and status != 408:
             if not body.startswith("error:"):
                 body = f"error: HTTP {status}" + (f": {body}" if body else "")
             self._fail(body)
             return None, True
-        self._wait(self._next_backoff())
+        # A limit (429), a timeout or a server error (5xx, for example 503
+        # while the stream service restarts): wait as long as the server
+        # asked, and never less than the backoff.
+        delay = self._next_backoff()
+        if retry_after is not None:
+            delay = max(delay, retry_after)
+        self._wait(delay)
         return None, False
 
     def _handle_connection(self) -> None:
         conn = self._conn
         while not self._is_stop:
             if conn is not None:
-                self._session_connected = False
+                self._session_connected_at = None
                 try:
                     fatal = self._read_session(conn)
                 except Exception:
                     fatal = False
+                self._close_response(conn)
                 if fatal or self._is_stop:
                     return
-                self._close_response(conn)
-                if not self._session_connected:
+                if self._session_was_healthy():
+                    self._backoff = _RECONNECT_BACKOFF_INITIAL_SEC
+                else:
                     # The session ended before the server confirmed it, or
-                    # carried nothing at all: wait before trying again.
+                    # soon after: wait before trying again.
                     self._wait(self._next_backoff())
 
             # Reconnect if not stopped.
@@ -427,7 +499,10 @@ class Spout:
                 conn, fatal = self._reconnect()
                 if fatal:
                     return
-            if self._is_stop:
-                self._close_response(conn)
-                return
-            self._conn = conn
+            with self._lock:
+                if not self._is_stop:
+                    self._conn = conn
+                    continue
+            # shutdown() ran while this connection was being opened.
+            self._close_response(conn)
+            return

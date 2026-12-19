@@ -164,8 +164,9 @@ class SpoutLimitError(ApiError):
 
     exit_code = 5
 
-    def __init__(self, message: str, retry_after: float | None = None, status_code: int | None = None,
-                 response_body: Any = None, suggestion: str | None = None) -> None:
+    def __init__(self, message: str, status_code: int | None = None, response_body: Any = None,
+                 suggestion: str | None = None, code: int | None = None, *,
+                 retry_after: float | None = None) -> None:
         self.retry_after = retry_after
         if suggestion is None:
             wait = f"Wait {retry_after:g} seconds, then" if retry_after else "Wait, then"
@@ -174,7 +175,8 @@ class SpoutLimitError(ApiError):
                 "process (filter by investigation ID) instead of opening one per "
                 "command, and shut down Spouts you no longer need."
             )
-        super().__init__(message, status_code=status_code, response_body=response_body, suggestion=suggestion)
+        super().__init__(message, status_code=status_code, response_body=response_body,
+                         suggestion=suggestion, code=code)
 
 
 class SearchError(LimaCharlieError):

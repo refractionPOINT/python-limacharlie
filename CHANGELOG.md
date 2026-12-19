@@ -5,20 +5,27 @@
 ### Spout reconnects back off and report limits
 
 - `Spout` no longer reconnects in a tight loop. A stream that ends before the
-  server confirmed it, or a reconnect that fails, waits before trying again:
-  about 1 second at first, doubling up to 60 seconds, with jitter, reset once
-  a stream connects. Healthy streams still reconnect right away.
-- On HTTP 429 the Spout waits at least as long as the `Retry-After` header
-  asks before reconnecting.
+  server confirmed it, or less than 30 seconds after, or a reconnect that
+  fails, waits before trying again: about 1 second at first, doubling up to
+  60 seconds, with jitter. The wait resets after a stream stays up for 30
+  seconds, and a stream that ends after that reconnects right away.
+- When a reconnect fails with a `Retry-After` header (HTTP 429, or 503 while
+  the stream service restarts), the Spout waits at least that long.
 - New `SpoutLimitError` (a subclass of `ApiError`, CLI exit code 5) is raised
   when the stream service refuses a stream because the organization is at a
   limit (HTTP 429, too many outputs or live streams). Its `retry_after` holds
   the server's requested wait. Code that catches `ApiError` keeps working.
 - New `Spout.error` property holds the server's error text once a stream has
-  stopped on an error. `limacharlie stream` now exits with that error instead
-  of waiting on a stream that will not resume.
+  stopped on an error, and `Spout.is_running` is then False. `limacharlie
+  stream` now exits with that error instead of waiting on a stream that will
+  not resume.
 - A reconnect answered with an HTTP 4xx other than 408 or 429 (for example an
   auth failure) now stops the Spout with that error instead of retrying.
+- A Spout opened with a JWT gets a new one before reconnecting when its token
+  is about to expire, so a long-lived Spout survives a stream service restart.
+- In raw mode (`is_parse=False`), `wait_connected()` now returns True once the
+  server confirms the stream. Before, it always waited out its timeout and
+  returned False.
 
 ### Workflows host identity lookup
 
