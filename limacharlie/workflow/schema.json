@@ -2223,6 +2223,12 @@
         "effect_id": {
           "$ref": "#/$defs/hash"
         },
+        "held_reservation": {
+          "enum": [
+            "sensor_quota",
+            "ticket_pair"
+          ]
+        },
         "intent_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -4607,7 +4613,8 @@
           "enum": [
             "applied",
             "not_applied",
-            "lookup"
+            "lookup",
+            "release_reservation"
           ]
         },
         "run_id": {

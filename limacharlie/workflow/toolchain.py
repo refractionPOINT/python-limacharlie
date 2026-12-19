@@ -51,8 +51,8 @@ _RECEIPT = "installed.json"
 _TRUST = {
     "distributor": "manifest_sha256 matched the digest you supplied; the manifest pins the "
     "executable sha256, platform, compiler, catalog and runtime pins",
-    "local": "python was chosen on this machine at install and is pinned only by this "
-    "private receipt, not by the distributor",
+    "local": "You selected the local Python installation. The private receipt pins only "
+    "the Python executable. It does not cover libpython or the standard library.",
 }
 
 
@@ -125,7 +125,10 @@ def _check_tool(manifest: dict, executable: Path) -> bytes:
 
 
 def _check_python(receipt: dict) -> None:
-    if sha256(read_file(Path(receipt["python"]), MAX_EXECUTABLE)) != receipt["python_sha256"]:
+    interpreter = Path(receipt["python"])
+    if resolve_python(interpreter) != interpreter:
+        raise ValueError("compiler Python path changed, reinstall with a trusted local --python")
+    if sha256(read_file(interpreter, MAX_EXECUTABLE)) != receipt["python_sha256"]:
         raise ValueError("compiler Python digest mismatch, reinstall with a trusted local --python")
 
 
@@ -177,12 +180,25 @@ def resolve_python(python: str | Path) -> Path:
         raise ValueError("--python must be the absolute path of a trusted local CPython 3.13")
     try:
         resolved = Path(os.path.realpath(python, strict=True))
-        info = resolved.stat()
+        # Check from the root down so each directory protects the next name.
+        # A sticky shared directory (e.g. /tmp) protects an existing child
+        # owned by us or root. All children are checked independently.
+        owners = (0, os.getuid())
+        for parent in reversed(resolved.parents):
+            directory = parent.lstat()
+            mode = directory.st_mode
+            if (
+                not stat.S_ISDIR(mode)
+                or directory.st_uid not in owners
+                or (mode & 0o022 and not mode & stat.S_ISVTX)
+            ):
+                raise ValueError("--python has an unsafe parent directory")
+        info = resolved.lstat()
     except OSError:
         raise ValueError("--python does not exist or cannot be resolved") from None
     if not stat.S_ISREG(info.st_mode) or not os.access(resolved, os.X_OK):
         raise ValueError("--python is not an executable regular file")
-    if info.st_mode & 0o022 or info.st_uid not in (0, os.getuid()):
+    if info.st_mode & 0o022 or info.st_uid not in owners:
         raise ValueError("--python is writable by group or others, or owned by another user")
     return resolved
 

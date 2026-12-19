@@ -159,7 +159,6 @@ def test_install_fail_closed(install, monkeypatch):
 def test_install_refuses_untrusted_python(install, tmp_path, monkeypatch, case, error):
     exe, manifest, digest, python = install
     previous = Toolchain.install(*install)
-    monkeypatch.setattr(toolchain, "PYTHON_TIMEOUT", 1)
     candidate = tmp_path / "py" / "candidate"
     if case == "relative":
         candidate = Path("py/python3.13")
@@ -184,11 +183,52 @@ def test_install_refuses_untrusted_python(install, tmp_path, monkeypatch, case, 
         fake_python(candidate, body="sleep 30")
     elif case == "floods":
         fake_python(candidate, body="yes cpython")
-    with pytest.raises(ValueError, match=error):
-        Toolchain.install(exe, manifest, digest, candidate)
+    with monkeypatch.context() as probe:
+        if case == "hangs":
+            probe.setattr(toolchain, "PYTHON_TIMEOUT", 1)
+        with pytest.raises(ValueError, match=error):
+            Toolchain.install(exe, manifest, digest, candidate)
     # The earlier working installation is still active and intact.
     assert Toolchain().verify() == previous
     assert {p.name for p in toolchain._HOME.iterdir()} == {"installed.json", previous["sha256"]}
+
+
+@pytest.mark.parametrize("mode", [0o777, 0o775])
+def test_untrusted_interpreter_ancestor(install, tmp_path, mode):
+    exe, manifest, digest, python = install
+    Toolchain.install(*install)
+    current = Toolchain()
+    python.parent.chmod(mode)
+    with pytest.raises(ValueError, match="unsafe parent"):
+        Toolchain.install(*install)
+    with pytest.raises(ValueError, match="unsafe parent"):
+        current.run("catalog")
+    with pytest.raises(ValueError, match="unsafe parent"):
+        Toolchain()
+
+    # A protected leaf must not hide an unsafe ancestor.
+    inner = python.parent / "inner"
+    inner.mkdir(mode=0o700)
+    candidate = fake_python(inner / "python")
+    with pytest.raises(ValueError, match="unsafe parent"):
+        Toolchain.install(exe, manifest, digest, candidate)
+
+
+@pytest.mark.parametrize("change", ["executable", "writable", "redirect"])
+def test_interpreter_recheck_preserves_digest(install, change):
+    python = install[-1]
+    Toolchain.install(*install)
+    current = Toolchain()
+    if change == "redirect":
+        other = python.with_name("other")
+        python.rename(other)
+        python.symlink_to(other)
+    else:
+        python.chmod(0o600 if change == "executable" else 0o775)
+    with pytest.raises(ValueError, match="executable regular file|writable by group|path changed"):
+        current.verify()
+    with pytest.raises(ValueError, match="executable regular file|writable by group|path changed"):
+        current.run("catalog")
 
 
 def test_install_never_runs_python_before_manifest_checks(install, tmp_path):

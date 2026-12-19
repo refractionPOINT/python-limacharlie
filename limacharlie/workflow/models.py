@@ -609,6 +609,7 @@ Job = TypedDict("Job", {
     'at': 'Occurrence',
     'due_ms': NotRequired['int'],
     'effect_id': NotRequired['str'],
+    'held_reservation': NotRequired["Literal['sensor_quota', 'ticket_pair']"],
     'intent_sha256': NotRequired['str'],
     'job_id': 'str',
     'parent_id': NotRequired['str'],
@@ -1274,7 +1275,7 @@ ReconcileRunRequest = TypedDict("ReconcileRunRequest", {
     'expected_revision': 'str',
     'idempotency_key': 'str',
     'job_id': 'str',
-    'outcome': "Literal['applied', 'not_applied', 'lookup']",
+    'outcome': "Literal['applied', 'not_applied', 'lookup', 'release_reservation']",
     'run_id': 'str',
 })
 

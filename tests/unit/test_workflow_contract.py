@@ -15,9 +15,9 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 
 def test_contract_provenance():
-    # legion_workflows 23e16bb2691a86051cd72f071c7c4bc780bb7827
+    # legion_workflows ee75073039b6fbf3ad4f5a54c687b0eb86694c6b
     for name, digest in {
-        "schema": "0013abf1a6fc701b3b4f12c4be18f4ad2890491a046c4e89b311ef072cc28c3c",
+        "schema": "cb39b931dca523580ef116e73f53eb130add1cabecc57fc9040799cdf0413602",
         "routes": "0756c1628b7425875af870a5a4b0fcd72a414c16e34f44de69d12fc0ea735949",
         "vectors": "0e4d22cc1cd98e45c3d7cae55974f45f9a2956b462b11907dcd35bdd9bf857ba",
         "catalog": "b66191fd429eca08a7442e6d8dcb8a308916a607e71c15ba158044ab1bff5f00",
@@ -300,3 +300,20 @@ def test_provider_models(name):
     for patch in invalid:
         with pytest.raises(ValueError):
             c.validate(name, {**valid, **patch})
+
+
+@pytest.mark.parametrize("kind", ["sensor_quota", "ticket_pair"])
+def test_reservation_release(kind):
+    address = {"job_id": "1" * 64, "effect_id": "2" * 64,
+               "at": {"step_id": "apply", "path": [], "attempt": 1}}
+    job = dict(address, state="needs_resolution", revision="3", held_reservation=kind)
+    c.validate("Job", job)
+    with pytest.raises(ValueError):
+        c.validate("Job", dict(job, held_reservation="other"))
+    request = dict(address, run_id="3" * 64, expected_revision=job["revision"],
+                   idempotency_key="release-once", evidence_ref="ops-42",
+                   outcome="release_reservation")
+    c.validate("ReconcileRunRequest", request)
+    for change in ({"outcome": "retry"}, {"evidence_ref": ""}):
+        with pytest.raises(ValueError):
+            c.validate("ReconcileRunRequest", dict(request, **change))
