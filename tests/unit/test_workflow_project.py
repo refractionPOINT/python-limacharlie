@@ -17,7 +17,7 @@ from limacharlie.workflow.files import check_path, collect
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "5cae89ee31478f7226726663ab1fec2e3f580be319bc68e88202077956251364"
+ARTIFACT = "77fb1dbb7135febb7912dd891cdf3da157274263a4196c69e689aee64d04e6b4"
 BUNDLE = loads(GOLDEN.read_bytes())
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 
@@ -381,3 +381,46 @@ signal.pause()
             os.kill(int(raw), toolchain.signal.SIGKILL)
             pytest.fail("grandchild survived the completed exchange")
         assert status == 0 and int(raw) > 0 and reader.read() == b""
+
+
+@pytest.mark.skipif(
+    "LC_TEST_WORKFLOW_TOOL" not in os.environ, reason="requires externally pinned native workflow-tool"
+)
+def test_native_adapter_composition(tmp_path, monkeypatch):
+    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
+    Toolchain.install(
+        Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
+        Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
+        os.environ["LC_TEST_WORKFLOW_SHA256"],
+    )
+    project = WorkflowProject(tmp_path / "adapters")
+    project.init()
+    (project.root / "flow.py").write_bytes(GOLDEN.with_name("adapters.py").read_bytes())
+    with (project.root / "workflow.toml").open("a") as manifest:
+        manifest.write("""
+effects = ["adapter.disable@1", "adapter.enable@1"]
+
+[connections.native]
+adapter = "lc@1"
+operations = ["adapter.disable@1", "adapter.enable@1"]
+""")
+    project.lock()
+    result = project.build()
+    assert result["ok"], result["diagnostics"]
+    assert [n["use"] for n in result["plan"]["nodes"]] == [
+        "intent", "effect", "sleep_until", "intent", "effect"
+    ]
+
+
+def test_identity_read_hints(project):
+    from limacharlie.workflow.stubs import generate
+
+    doc, files = collect(project.root, locked=True)
+    doc["reads"] = {"host": {
+        "operation": "entity.resolve@1",
+        "projection": ["/entity_id", "/observed_at_ms"],
+    }}
+    stub = generate(doc, files)
+    assert "m.EntityInput" in stub
+    assert "'entity_id': str" in stub and "'observed_at_ms': int" in stub
+    assert "'confidence':" not in stub and "m.EntityResult" not in stub
