@@ -19,7 +19,7 @@ from ..sdk.organization import Organization
 from ..sdk.replay import Replay as ReplaySDK
 from ..output import format_output, detect_output_format
 from ..discovery import register_explain
-from ._replay_completeness import warn_if_partial
+from ._replay_completeness import COOLDOWN_EXIT_CODE, report_cooldown, run_replay, warn_if_partial
 from ._time_validation import validate_epoch_seconds
 
 
@@ -106,6 +106,15 @@ is set, the results cover only part of the window: zero matches then
 does not show the rule is clean.  The CLI prints a warning to stderr in
 that case.  Re-run with a narrower --sid/--selector or a shorter window.
 
+When stats.stop_reason is cooldown, the replay was not started: an
+identical rule over an overlapping time range recently stopped on its
+time limit, so this one would end the same way.  The answer has no
+results, and the response carries retry_after, the seconds the API
+asked you to wait (its Retry-After header).  The CLI prints an error
+and exits with status 5 without re-sending.  Wait that long, or send
+it for fewer sensors or a time range that does not overlap.  --wait
+sleeps for retry_after and sends the replay once more.
+
 Note: stateful rules (using 'with child', 'with descendant', or
 'with events') are forward-looking only.  The parent event must
 be seen before child matches apply during replay.
@@ -132,8 +141,12 @@ register_explain("replay.run", _EXPLAIN_RUN)
 @click.option("--end", required=True, type=int, help="End time (Unix seconds).")
 @click.option("--sid", default=None, help="Specific sensor ID to replay against.")
 @click.option("--selector", default=None, help="Sensor selector expression (bexpr).")
+@click.option(
+    "--wait", is_flag=True, default=False,
+    help="If the API answers with a cooldown, sleep for its Retry-After and send the replay once more.",
+)
 @pass_context
-def run(ctx, name, detect_file, respond_file, start, end, sid, selector) -> None:
+def run(ctx, name, detect_file, respond_file, start, end, sid, selector, wait) -> None:
     validate_epoch_seconds(start, "start")
     validate_epoch_seconds(end, "end")
     detect = None
@@ -153,7 +166,7 @@ def run(ctx, name, detect_file, respond_file, start, end, sid, selector) -> None
 
     org = _get_org(ctx)
     replay = ReplaySDK(org)
-    data = replay.run(
+    data = run_replay(lambda: replay.run(
         rule_name=name,
         detect=detect,
         respond=respond,
@@ -161,6 +174,9 @@ def run(ctx, name, detect_file, respond_file, start, end, sid, selector) -> None
         end=end,
         sid=sid,
         selector=selector,
-    )
+    ), wait)
     _output(ctx, data)
+    if report_cooldown(data):
+        ctx.exit(COOLDOWN_EXIT_CODE)
+        return
     warn_if_partial(data)

@@ -46,6 +46,23 @@
   credentials.
 - Rebuild experimental locks against the matching catalog and engine.
 
+### Replay cooldown answers
+
+- The replay API can decline to start a replay when an identical rule over an
+  overlapping time range recently stopped on its time limit. It answers HTTP
+  200 with `stats.stop_reason: cooldown`, no results, and a `Retry-After`
+  header. `Replay.run` adds the parsed header to the returned dict as
+  `retry_after`, and `limacharlie.sdk.replay.is_cooldown()` recognises the
+  answer.
+- `dr replay` and `replay run` report a cooldown answer as an error with the
+  wait time and the server's advice, and exit with status 5. The new `--wait`
+  flag sleeps for `Retry-After` and sends the replay once more.
+- `Replay.run` no longer re-sends a request after a gateway timeout (504) or a
+  TLS error. The scan the first request started may still be running, so a
+  second identical one would only repeat it.
+- `Client.request` takes a `response_headers` dict that it fills with the
+  headers of a successful response.
+
 ### Workflows host identity lookup
 
 - Use `entity.resolve@1` with a hostname or sensor ID and an organization

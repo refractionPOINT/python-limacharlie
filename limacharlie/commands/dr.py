@@ -27,7 +27,7 @@ from ._hive_shortcut import (
     PAGING_HELP, input_metadata_block, list_hive_records, merge_current_metadata_or_warn,
     output_listing, paging_options,
 )
-from ._replay_completeness import warn_if_partial
+from ._replay_completeness import COOLDOWN_EXIT_CODE, report_cooldown, run_replay, warn_if_partial
 from ._time_validation import validate_epoch_seconds
 
 
@@ -667,6 +667,15 @@ error is set, the results cover only part of the window and zero
 matches does not show the rule is clean.  The CLI prints a warning to
 stderr in that case; re-run with a narrower scope or a shorter window.
 
+When stats.stop_reason is cooldown, the replay was not started: an
+identical rule over an overlapping time range recently stopped on its
+time limit, so this one would end the same way.  The answer has no
+results, and the response carries retry_after, the seconds the API
+asked you to wait (its Retry-After header).  The CLI prints an error
+and exits with status 5 without re-sending.  Wait that long, or send
+it for fewer sensors or a time range that does not overlap.  --wait
+sleeps for retry_after and sends the replay once more.
+
 Note: stateful rules are forward-looking only.  Changing a stateful
 rule resets its state, so the parent event must be re-seen before
 child matches apply.
@@ -676,6 +685,7 @@ Examples:
   limacharlie dr replay --name my-rule --start 1700000000 --end 1700100000 --sid <SID>
   limacharlie dr replay --name my-rule --start 1700000000 --end 1700100000 --dry-run
   limacharlie dr replay --name my-rule --start 1700000000 --end 1700100000 --trace
+  limacharlie dr replay --name my-rule --start 1700000000 --end 1700100000 --wait
 """
 register_explain("dr.replay", _EXPLAIN_REPLAY)
 
@@ -692,13 +702,17 @@ register_explain("dr.replay", _EXPLAIN_REPLAY)
     "--namespace", default=None, type=_NS_CHOICES,
     help="Rule namespace.",
 )
+@click.option(
+    "--wait", is_flag=True, default=False,
+    help="If the API answers with a cooldown, sleep for its Retry-After and send the replay once more.",
+)
 @pass_context
-def replay(ctx, name, start, end, sid, selector, trace, dry_run, namespace) -> None:
+def replay(ctx, name, start, end, sid, selector, trace, dry_run, namespace, wait) -> None:
     validate_epoch_seconds(start, "start")
     validate_epoch_seconds(end, "end")
     org = _get_org(ctx)
     replay_sdk = ReplaySDK(org)
-    data = replay_sdk.run(
+    data = run_replay(lambda: replay_sdk.run(
         rule_name=name,
         start=start,
         end=end,
@@ -706,8 +720,11 @@ def replay(ctx, name, start, end, sid, selector, trace, dry_run, namespace) -> N
         selector=selector,
         trace=trace,
         dry_run=dry_run,
-    )
+    ), wait)
     _output(ctx, data)
+    if report_cooldown(data):
+        ctx.exit(COOLDOWN_EXIT_CODE)
+        return
     warn_if_partial(data)
 
 

@@ -1,12 +1,71 @@
-"""Replay SDK for LimaCharlie v2."""
+"""Replay SDK for LimaCharlie v2.
+
+A replay answers HTTP 200 even when it does not cover its whole request. The
+response's ``stats.stop_reason`` says why it stopped, and ``stats.results_partial``
+is true when the results cover only part of the window.
+
+One stop reason means the replay did not run at all: ``cooldown``. The API
+answers that way, without scanning anything, when an identical rule over an
+overlapping time range recently stopped on its time limit, because sending it
+again would end the same way. The answer carries a ``Retry-After`` header and an
+``error`` string with the server's advice. :meth:`Replay.run` copies the parsed
+header into the returned dict as ``retry_after`` (whole seconds, or ``None``
+when the header was absent or unreadable). Nothing in this module re-sends a
+cooldown answer; a caller that does should wait at least ``retry_after``
+seconds first, or change the request (fewer sensors, a time range that does not
+overlap).
+
+:meth:`Replay.run` never re-sends a request whose answer did not arrive: a
+gateway timeout or a broken connection raises instead of starting the same
+scan again while the first one may still be running.
+"""
 
 from __future__ import annotations
 
 import json
 from typing import Any, TYPE_CHECKING
 
+from ..client import parse_retry_after
+
 if TYPE_CHECKING:
     from .organization import Organization
+
+#: ``stats.stop_reason`` of a replay the API declined to start. See the module
+#: docstring.
+STOP_REASON_COOLDOWN = "cooldown"
+
+#: Key :meth:`Replay.run` adds to a cooldown answer: the ``Retry-After`` header
+#: in whole seconds, or ``None`` when the server sent none that could be read.
+RETRY_AFTER_KEY = "retry_after"
+
+
+def is_cooldown(data: Any) -> bool:
+    """Return whether a replay response is a cooldown answer.
+
+    A cooldown answer means the replay was not started; its results are empty
+    and say nothing about the rule.
+
+    Args:
+        data: A decoded replay response.
+
+    Returns:
+        bool: True when ``stats.stop_reason`` is ``cooldown``.
+    """
+    if not isinstance(data, dict):
+        return False
+    stats = data.get("stats")
+    return isinstance(stats, dict) and stats.get("stop_reason") == STOP_REASON_COOLDOWN
+
+
+def _annotate_cooldown(data: Any, headers: dict[str, str]) -> Any:
+    """Add the parsed ``Retry-After`` to a cooldown answer, in place.
+
+    A ``retry_after`` the body already carries is kept, so a future server
+    field of that name is never overwritten.
+    """
+    if is_cooldown(data) and RETRY_AFTER_KEY not in data:
+        data[RETRY_AFTER_KEY] = parse_retry_after(headers.get("retry-after"))
+    return data
 
 
 class Replay:
@@ -44,7 +103,16 @@ class Replay:
             limit_evals: Max evaluations.
 
         Returns:
-            dict: Replay results.
+            dict: Replay results. ``stats.stop_reason`` says why a replay
+            stopped before covering the window. When it is ``cooldown``
+            (see :func:`is_cooldown`) the replay was not started, and the
+            dict also carries ``retry_after``: the seconds the server asked
+            the caller to wait before sending it again, or ``None``.
+
+        Raises:
+            ApiError: On a non-200 answer, including a gateway timeout. The
+                request is sent once: a gateway timeout is not re-sent,
+                because the scan it started may still be running.
         """
         replay_url = self._get_replay_url()
 
@@ -81,12 +149,19 @@ class Replay:
             "limit_eval": limit_evals or 0,
         }
 
-        return self._org.client.request(
+        headers: dict[str, str] = {}
+        data = self._org.client.request(
             "POST", "",
             alt_root=f"https://{replay_url}/",
             raw_body=json.dumps(req).encode(),
             content_type="application/json",
+            # A replay over sensor data can run for minutes. A gateway timeout
+            # does not stop it server side, so re-sending would start a second
+            # identical scan of the same data.
+            retry_gateway_timeout=False,
+            response_headers=headers,
         )
+        return _annotate_cooldown(data, headers)
 
     def scan_events(self, events: list[dict[str, Any]], rule_name: str | None = None,
                     namespace: str | None = None, rule_content: dict[str, Any] | None = None,
