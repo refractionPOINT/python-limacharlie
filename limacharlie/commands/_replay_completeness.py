@@ -148,13 +148,17 @@ def run_replay(send: Callable[[], Any], wait: bool, sleep: Callable[[float], Any
     return send()
 
 
-def report_cooldown(data: Any) -> bool:
+def report_cooldown(data: Any, waited: bool = False) -> bool:
     """Print an error to stderr when a replay response is a cooldown answer.
 
     Printed even under --quiet, like the partial warning.
 
     Args:
         data: The decoded replay response.
+        waited: True when the caller passed --wait. ``run_replay`` then already
+            slept and sent once more for any usable Retry-After, so a cooldown
+            answer with one is the re-send's answer: the error says so instead
+            of suggesting --wait.
 
     Returns:
         bool: True when ``data`` is a cooldown answer and the error was printed.
@@ -177,6 +181,10 @@ def report_cooldown(data: Any) -> bool:
     if error:
         parts.append(f"Server: {error}")
     if cooldown_wait_seconds(data) is not None:
-        parts.append("Pass --wait to sleep for that long and send it once more.")
+        if waited:
+            parts.append("This was the answer to the re-send after waiting, so waiting "
+                         "again would likely end the same way: narrow it instead.")
+        else:
+            parts.append("Pass --wait to sleep for that long and send it once more.")
     click.echo(" ".join(parts), err=True)
     return True

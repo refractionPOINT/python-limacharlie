@@ -176,7 +176,7 @@ def run(ctx, name, detect_file, respond_file, start, end, sid, selector, wait) -
         selector=selector,
     ), wait)
     _output(ctx, data)
-    if report_cooldown(data):
+    if report_cooldown(data, waited=wait):
         ctx.exit(COOLDOWN_EXIT_CODE)
         return
     warn_if_partial(data)

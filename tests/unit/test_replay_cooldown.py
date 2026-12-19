@@ -354,6 +354,20 @@ class TestCliCooldown:
         assert inst.run.call_args_list[0] == inst.run.call_args_list[1]
         assert "Waiting 120s" in result.stderr
 
+    @pytest.mark.parametrize("args,which", [(_dr_replay("--wait"), 0), (_replay_run("--wait"), 1)],
+                             ids=["dr-replay", "replay-run"])
+    def test_second_cooldown_after_wait_does_not_suggest_wait(self, replay_sdk, args, which):
+        inst = replay_sdk[which]
+        inst.run.side_effect = [{**_cooldown_body(), "retry_after": 120}, {**_cooldown_body(), "retry_after": 90}]
+        with patch("limacharlie.commands._replay_completeness.time.sleep") as sleep:
+            result = CliRunner(mix_stderr=False).invoke(cli, args)
+        assert result.exit_code == COOLDOWN_EXIT_CODE, result.output
+        sleep.assert_called_once_with(120)
+        assert inst.run.call_count == 2
+        assert "about 90 seconds" in result.stderr
+        assert "Pass --wait" not in result.stderr
+        assert "re-send after waiting" in result.stderr
+
     def test_request_deadline_still_warns_and_exits_zero(self, replay_sdk):
         dr_inst, _ = replay_sdk
         dr_inst.run.return_value = _deadline_body()

@@ -722,7 +722,7 @@ def replay(ctx, name, start, end, sid, selector, trace, dry_run, namespace, wait
         dry_run=dry_run,
     ), wait)
     _output(ctx, data)
-    if report_cooldown(data):
+    if report_cooldown(data, waited=wait):
         ctx.exit(COOLDOWN_EXIT_CODE)
         return
     warn_if_partial(data)
