@@ -12,6 +12,7 @@ from click.testing import CliRunner
 
 from limacharlie.cli import cli
 from limacharlie.workflow import Toolchain, WorkflowProject, toolchain
+from limacharlie.workflow.toolchain import COMPILER
 from limacharlie.workflow.contract import CATALOG, binary, canonical, loads, sha256
 from limacharlie.workflow.files import check_path, collect
 from limacharlie.workflow.project import junit, unpack
@@ -20,6 +21,35 @@ GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
 ARTIFACT = "6bdab4191a53662b86488747019c0ae1be1fe0df71332048889cc144da6dbfb4"
 BUNDLE = loads(GOLDEN.read_bytes())
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
+
+
+PROBE_ARGS = "-I -S -c " + toolchain._PYTHON_PROBE
+
+
+def fake_python(path, version="cpython 3 13 7", body=""):
+    """A stand-in interpreter that answers only the isolated version probe."""
+    path.write_text(f"""#!/bin/sh
+[ -z "$SHOULD_NEVER_ESCAPE$HOME" ] || exit 9
+[ "$LC_ALL" = C ] || exit 9
+[ -z "$(ls -A)" ] || exit 9
+[ "$*" = {PROBE_ARGS!r} ] || exit 9
+{body}
+echo {version}
+""")
+    path.chmod(0o700)
+    return path
+
+
+def manifest_doc(exe, **changes):
+    return dict(
+        {
+            "version": "1.0.0",
+            "platform": toolchain.host_platform(),
+            "sha256": sha256(exe.read_bytes()),
+            "pins": LOCK,
+        },
+        **changes,
+    )
 
 
 @pytest.fixture
@@ -34,6 +64,7 @@ def install(tmp_path, monkeypatch):
 import sys,json,os
 req = json.load(sys.stdin)
 assert "SHOULD_NEVER_ESCAPE" not in os.environ
+assert os.environ["WORKFLOW_COMPILER_PYTHON"] == {str(tmp_path / "py" / "python3.13")!r}
 if req["command"] == "catalog":
     print({response.decode()!r})
 elif req["command"] == "validate":
@@ -45,17 +76,11 @@ else:
     import time
     time.sleep(30)
 """)
-    receipt = {
-        "version": "1.0.0",
-        "platform": toolchain.host_platform(),
-        "sha256": sha256(exe.read_bytes()),
-        "python": str(python),
-        "python_sha256": sha256(python.read_bytes()),
-        "pins": LOCK,
-    }
+    (tmp_path / "py").mkdir()
+    interpreter = fake_python(tmp_path / "py" / "python3.13")
     manifest = tmp_path / "manifest"
-    manifest.write_bytes(canonical(receipt))
-    return exe, manifest, sha256(manifest.read_bytes())
+    manifest.write_bytes(canonical(manifest_doc(exe)))
+    return exe, manifest, sha256(manifest.read_bytes()), interpreter
 
 
 @pytest.fixture
@@ -68,29 +93,190 @@ def project(install, tmp_path):
 
 
 def test_install_fail_closed(install, monkeypatch):
-    exe, path, digest = install
+    exe, path, digest, python = install
     monkeypatch.chdir(exe.parent)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="missing workflow-tool"):
         Toolchain()
-    with pytest.raises(ValueError):
-        Toolchain.install(exe, path, "a" * 64)
-    for name, value in [
-        ("version", "latest"),
-        ("platform", "unknown"),
-        ("python", "python3"),
-        ("python_sha256", "0" * 64),
-        ("sha256", "0" * 64),
+    with pytest.raises(ValueError, match="manifest digest mismatch"):
+        Toolchain.install(exe, path, "a" * 64, python)
+    compiler = dict(COMPILER, version="2.0.0")
+    catalog = dict(toolchain.catalog_blob(), size=1)
+    for doc, error in [
+        (manifest_doc(exe, version="latest"), "manifest version"),
+        (manifest_doc(exe, platform="plan9-mips"), "another platform"),
+        (manifest_doc(exe, sha256="0" * 64), "workflow-tool digest mismatch"),
+        (manifest_doc(exe, sha256="not-a-digest"), "invalid hash"),
+        (manifest_doc(exe, python=str(python)), "exactly platform"),
+        (manifest_doc(exe, python_sha256="0" * 64), "exactly platform"),
+        ({k: v for k, v in manifest_doc(exe).items() if k != "pins"}, "exactly platform"),
+        (manifest_doc(exe, pins=dict(LOCK, compiler=compiler)), "Lock|compiler or catalog"),
+        (manifest_doc(exe, pins=dict(LOCK, catalog=catalog)), "catalog pin mismatch"),
+        (manifest_doc(exe, pins={"compiler": COMPILER}), "missing Lock"),
+        ([manifest_doc(exe)], "exactly platform"),
     ]:
-        saved = path.read_bytes()
-        path.write_bytes(canonical(dict(loads(saved), **{name: value})))
-        with pytest.raises(ValueError):
-            Toolchain.install(exe, path, sha256(path.read_bytes()))
-        path.write_bytes(saved)
-    Toolchain.install(exe, path, digest)
+        raw = canonical(doc)
+        bad = exe.parent / "bad-manifest"
+        bad.write_bytes(raw)
+        with pytest.raises(ValueError, match=error):
+            Toolchain.install(exe, bad, sha256(raw), python)
+    # The trusted digest covers exact canonical bytes, not an equivalent document.
+    pretty = json.dumps(manifest_doc(exe), indent=2).encode()
+    path.write_bytes(pretty)
+    with pytest.raises(ValueError, match="canonical JSON"):
+        Toolchain.install(exe, path, sha256(pretty), python)
+    path.write_bytes(canonical(manifest_doc(exe)))
+    assert not toolchain._HOME.exists() or not list(toolchain._HOME.iterdir())
+    result = Toolchain.install(exe, path, digest, python)
+    assert result["manifest_sha256"] == digest
+    assert result["sha256"] == sha256(exe.read_bytes())
+    assert result["python"] == {"path": str(python), "sha256": sha256(python.read_bytes()), "version": "3.13.7"}
+    assert set(result["trust"]) == {"distributor", "local"}
     tool = Toolchain()
     tool._binary.write_text("changed")
-    with pytest.raises(ValueError, match="digest mismatch"):
+    with pytest.raises(ValueError, match="workflow-tool digest mismatch"):
         tool.verify()
+    with pytest.raises(ValueError, match="workflow-tool digest mismatch"):
+        Toolchain()
+
+
+@pytest.mark.parametrize(
+    "case, error",
+    [
+        ("relative", "absolute path"),
+        ("missing", "does not exist"),
+        ("directory", "executable regular file"),
+        ("not_executable", "executable regular file"),
+        ("world_writable", "writable by group or others"),
+        ("group_writable", "writable by group or others"),
+        ("old", "CPython 3.13"),
+        ("pypy", "CPython 3.13"),
+        ("garbage", "CPython 3.13"),
+        ("fails", "CPython 3.13"),
+        ("hangs", "compiler Python timed out"),
+        ("floods", "compiler Python output exceeds limit"),
+    ],
+)
+def test_install_refuses_untrusted_python(install, tmp_path, monkeypatch, case, error):
+    exe, manifest, digest, python = install
+    previous = Toolchain.install(*install)
+    monkeypatch.setattr(toolchain, "PYTHON_TIMEOUT", 1)
+    candidate = tmp_path / "py" / "candidate"
+    if case == "relative":
+        candidate = Path("py/python3.13")
+        monkeypatch.chdir(tmp_path)
+    elif case == "directory":
+        candidate.mkdir()
+    elif case == "not_executable":
+        fake_python(candidate).chmod(0o600)
+    elif case == "world_writable":
+        fake_python(candidate).chmod(0o707)
+    elif case == "group_writable":
+        fake_python(candidate).chmod(0o770)
+    elif case == "old":
+        fake_python(candidate, "cpython 3 12 9")
+    elif case == "pypy":
+        fake_python(candidate, "pypy 3 13 0")
+    elif case == "garbage":
+        fake_python(candidate, "cpython 3 13 x")
+    elif case == "fails":
+        fake_python(candidate, body="exit 1")
+    elif case == "hangs":
+        fake_python(candidate, body="sleep 30")
+    elif case == "floods":
+        fake_python(candidate, body="yes cpython")
+    with pytest.raises(ValueError, match=error):
+        Toolchain.install(exe, manifest, digest, candidate)
+    # The earlier working installation is still active and intact.
+    assert Toolchain().verify() == previous
+    assert {p.name for p in toolchain._HOME.iterdir()} == {"installed.json", previous["sha256"]}
+
+
+def test_install_never_runs_python_before_manifest_checks(install, tmp_path):
+    exe, manifest, digest, _ = install
+    marker = tmp_path / "ran"
+    python = fake_python(tmp_path / "py" / "spy", body=f"touch {marker}")
+    with pytest.raises(ValueError, match="manifest digest mismatch"):
+        Toolchain.install(exe, manifest, "b" * 64, python)
+    exe.write_text("tampered")
+    with pytest.raises(ValueError, match="workflow-tool digest mismatch"):
+        Toolchain.install(exe, manifest, digest, python)
+    assert not marker.exists()
+
+
+def test_install_resolves_and_pins_local_python(install, tmp_path):
+    exe, manifest, digest, python = install
+    link = tmp_path / "py" / "python3"
+    link.symlink_to(python)
+    result = Toolchain.install(exe, manifest, digest, link)
+    receipt = loads((toolchain._HOME / "installed.json").read_bytes())
+    assert receipt["python"] == result["python"]["path"] == str(python)
+    assert receipt["manifest"] == loads(manifest.read_bytes())
+    assert receipt["manifest_sha256"] == digest
+    # The pinned interpreter changing after install fails closed before use.
+    python.write_text(python.read_text() + "# changed\n")
+    with pytest.raises(ValueError, match="compiler Python digest mismatch"):
+        Toolchain()
+
+
+@pytest.mark.parametrize(
+    "tamper, error",
+    [
+        (lambda r: dict(r, manifest_sha256="c" * 64), "receipt was modified"),
+        (lambda r: dict(r, manifest=dict(r["manifest"], sha256="d" * 64)), "receipt was modified"),
+        (lambda r: dict(r, python="py/python3.13"), "receipt was modified"),
+        (lambda r: dict(r, python_sha256="e" * 64), "compiler Python digest mismatch"),
+        (lambda r: dict(r, python_version="3.13.8"), "version changed"),
+        (lambda r: {k: v for k, v in r.items() if k != "python_version"}, "outdated workflow-tool receipt"),
+        (
+            # The earlier single-file receipt is not accepted.
+            lambda r: dict(r["manifest"], python=r["python"], python_sha256=r["python_sha256"]),
+            "outdated workflow-tool receipt",
+        ),
+    ],
+)
+def test_tampered_receipt_refused(install, tamper, error):
+    Toolchain.install(*install)
+    path = toolchain._HOME / "installed.json"
+    path.write_bytes(canonical(tamper(loads(path.read_bytes()))))
+    with pytest.raises(ValueError, match=error):
+        Toolchain().verify()
+
+
+def test_receipt_permissions_checked(install):
+    Toolchain.install(*install)
+    (toolchain._HOME / "installed.json").chmod(0o644)
+    with pytest.raises(ValueError, match="receipt permissions"):
+        Toolchain()
+
+
+def test_cli_install_requires_local_python(install, tmp_path):
+    exe, manifest, digest, python = install
+    base = ["--output", "json", "workflow", "tool", "install", "--binary", str(exe),
+            "--manifest", str(manifest), "--sha256", digest]
+    missing = CliRunner().invoke(cli, base)
+    assert missing.exit_code == 2 and "--python" in missing.output
+    relative = CliRunner().invoke(cli, base + ["--python", "python3.13"])
+    assert relative.exit_code == 4
+    assert "absolute path" in relative.output
+    assert not (toolchain._HOME / "installed.json").exists()
+    result = CliRunner().invoke(cli, base + ["--python", str(python)])
+    assert result.exit_code == 0, result.output
+    installed = json.loads(result.output)
+    assert installed["manifest_sha256"] == digest
+    assert installed["python"]["path"] == str(python)
+    verified = CliRunner().invoke(cli, ["--output", "json", "workflow", "tool", "verify"])
+    assert verified.exit_code == 0 and json.loads(verified.output) == installed
+
+
+def native_install(tmp_path, monkeypatch):
+    """Install the externally built native tool with an explicit local CPython 3.13."""
+    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
+    return Toolchain.install(
+        Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
+        Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
+        os.environ["LC_TEST_WORKFLOW_SHA256"],
+        Path(os.environ["LC_TEST_WORKFLOW_PYTHON"]),
+    )
 
 
 def test_refusal_output_deadline(project, monkeypatch):
@@ -250,12 +436,7 @@ def test_junit_and_partial_report(project, monkeypatch):
     "LC_TEST_WORKFLOW_TOOL" not in os.environ, reason="requires externally pinned native workflow-tool"
 )
 def test_native_workflow_tool(tmp_path, monkeypatch):
-    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
-    Toolchain.install(
-        Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
-        Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
-        os.environ["LC_TEST_WORKFLOW_SHA256"],
-    )
+    native_install(tmp_path, monkeypatch)
     p = WorkflowProject(tmp_path / "local")
     p.init()
     p.lock()
@@ -347,13 +528,13 @@ def test_install_refuses_unsafe_existing_path(install, tmp_path, monkeypatch, pa
 
 def test_rejected_catalog_keeps_active_install(install):
     previous = Toolchain.install(*install)
-    exe, manifest, _ = install
+    exe, manifest, _, python = install
     # A protocol-valid success with no catalog fails the final catalog check.
     exe.write_text('#!/bin/sh\necho \'{"version":1,"ok":true,"diagnostics":[]}\'\n')
     digest = sha256(exe.read_bytes())
     manifest.write_bytes(canonical(dict(loads(manifest.read_bytes()), sha256=digest)))
     with pytest.raises(ValueError, match="wrong workflow-tool catalog"):
-        Toolchain.install(exe, manifest, sha256(manifest.read_bytes()))
+        Toolchain.install(exe, manifest, sha256(manifest.read_bytes()), python)
     assert Toolchain().verify() == previous
     assert {p.name for p in toolchain._HOME.iterdir()} == {"installed.json", previous["sha256"]}
 
@@ -387,12 +568,7 @@ signal.pause()
     "LC_TEST_WORKFLOW_TOOL" not in os.environ, reason="requires externally pinned native workflow-tool"
 )
 def test_native_adapter_composition(tmp_path, monkeypatch):
-    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
-    Toolchain.install(
-        Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
-        Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
-        os.environ["LC_TEST_WORKFLOW_SHA256"],
-    )
+    native_install(tmp_path, monkeypatch)
     project = WorkflowProject(tmp_path / "adapters")
     project.init()
     (project.root / "flow.py").write_bytes(GOLDEN.with_name("adapters.py").read_bytes())
@@ -550,12 +726,7 @@ def _provider_project(tmp_path, name, gate):
 )
 @pytest.mark.parametrize("name", sorted(PROVIDER_FLOWS))
 def test_native_provider_effects(tmp_path, monkeypatch, name):
-    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
-    Toolchain.install(
-        Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
-        Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
-        os.environ["LC_TEST_WORKFLOW_SHA256"],
-    )
+    native_install(tmp_path, monkeypatch)
     result = _provider_project(tmp_path, name, APPROVED).build()
     assert result["ok"], result["diagnostics"]
     nodes = result["plan"]["nodes"]
@@ -572,12 +743,7 @@ def test_native_provider_effects(tmp_path, monkeypatch, name):
 
 @pytest.mark.skipif("LC_TEST_WORKFLOW_TOOL" not in os.environ, reason="requires pinned native tool")
 def test_native_host_read(tmp_path, monkeypatch):
-    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
-    Toolchain.install(
-        Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
-        Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
-        os.environ["LC_TEST_WORKFLOW_SHA256"],
-    )
+    native_install(tmp_path, monkeypatch)
     project = WorkflowProject(tmp_path / "identity")
     project.init()
     with (project.root / "workflow.toml").open("a") as manifest:

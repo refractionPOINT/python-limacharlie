@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Workflows tool install takes a local Python
+
+- `workflow tool install` now needs `--python` with the absolute path of a
+  trusted local CPython 3.13, and `Toolchain.install` takes it as a fourth
+  argument. The distributor's platform manifest is now the canonical JSON
+  object `{platform, version, sha256, pins}`, the same for every machine of
+  a platform, with no interpreter path or digest. `--sha256` still pins the
+  manifest bytes. The SDK records the interpreter's resolved path, digest and
+  version in its private receipt and rechecks them before use.
+- Earlier experimental manifests and receipts are refused. Run
+  `workflow tool install` again with a new manifest and `--python`.
+- `workflow tool verify` reports the distributor's `manifest_sha256`,
+  executable, platform, compiler and catalog digests separately from the
+  local `python` values.
+
 ### Workflows quota, mail, Okta and Jira actions
 
 - Read `quota.sensor_plan@1`, `mail.message@1`, `mail.action@1`,

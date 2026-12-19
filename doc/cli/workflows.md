@@ -7,13 +7,15 @@ experimental inline-source commands and files.
 
 ## Build and test offline
 
-Obtain the native `workflow-tool` binary, its platform manifest and the
-independently trusted SHA-256 of that manifest from the toolchain distributor.
-Use a POSIX host and a trusted Python installation outside the project.
-There is no PATH search, automatic download, account lookup or hosted fallback.
+Obtain the native `workflow-tool` binary and its platform manifest from the
+toolchain distributor, and the SHA-256 of that manifest from a source you
+trust independently of those files. Use a POSIX host and a trusted local
+CPython 3.13 installation outside the project. There is no PATH search,
+automatic download, account lookup or hosted fallback.
 
 ```bash
-limacharlie workflow tool install --binary "$BINARY" --manifest "$MANIFEST" --sha256 "$TRUSTED_SHA256"
+limacharlie workflow tool install --binary "$BINARY" --manifest "$MANIFEST" \
+  --sha256 "$TRUSTED_SHA256" --python /usr/bin/python3.13
 limacharlie workflow tool verify
 limacharlie workflow template list
 limacharlie workflow init demo --template decision@1
@@ -26,14 +28,28 @@ limacharlie --output json workflow test --package demo.json --junit report.xml
 limacharlie workflow simulate --package demo.json --case decision/then
 ```
 
-The platform manifest is a JSON object with `platform` (for example
-`linux-amd64`), `version` (`1.0.0`), binary `sha256`, absolute compiler
-interpreter path `python`, its `python_sha256` and `pins` conforming to
-`limacharlie --output json workflow schema Lock`. The SDK checks the
-embedded compiler and catalog pins, stores the verified tool under
-`~/.limacharlie.d/workflow-tool` and verifies the executables before use.
-Only install a manifest from a trusted source. A hash supplied by a project
-does not establish trust.
+The platform manifest is the canonical (RFC 8785) JSON object with exactly
+`platform` (for example `linux-amd64`), `version` (`1.0.0`), the binary's
+`sha256` and `pins` conforming to `limacharlie --output json workflow schema
+Lock`. Its bytes must match `--sha256` exactly. Before running anything, the
+SDK checks the platform, the binary digest and that the compiler and catalog
+pins equal the ones embedded in this SDK. The manifest names no paths and
+nothing in it is executed.
+
+`--python` is your own choice and is not covered by the distributor's digest.
+Pass an absolute path. The SDK resolves links to the real executable and
+refuses one that its group or other users can write or that another user
+owns. It runs the interpreter once with `-I -S`, in an empty private
+directory and with no environment, to confirm CPython 3.13. The resolved
+path, SHA-256 and version are kept in a private receipt next to the verified
+manifest under `~/.limacharlie.d/workflow-tool`. Every later command rechecks
+the receipt and the digests of the executable and the interpreter, and
+refuses a change. `tool verify` also repeats the version check. Run
+`tool install` again after upgrading Python. A failed install keeps the
+previous working installation. `tool verify` reports the distributor values
+(`manifest_sha256`, `sha256`, `platform`, compiler and catalog digests)
+separately from the local `python` values. A hash supplied by a project does
+not establish trust.
 
 Use `--template-sha256` with a digest from `template list` to check the
 starter files before creation. The default project includes an async
