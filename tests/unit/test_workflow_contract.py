@@ -15,11 +15,10 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 
 def test_contract_provenance():
-    # legion_workflows 2b94c435839cfd407df484b0f35f8cc0a8b21627
     for name, digest in {
-        "schema": "5f85cdfad8839f463da1742cdaa10bb689ad63234366657a291801552cae1f48",
-        "routes": "ac90bcabd0af678d4b2d5114b1fb0532137953e01d669d8a7f6f7812244ece46",
-        "vectors": "0e4d22cc1cd98e45c3d7cae55974f45f9a2956b462b11907dcd35bdd9bf857ba",
+        "schema": "f420ad8ed67cf41c569c6dc9b237e33de39b63f4e900bddde52c985c0bfc7b25",
+        "routes": "3eaa5c9b6293773266c1ef3c06d27686064f3f581b6b48906df023b9fc6bd915",
+        "vectors": "1fae93c2c698b74846ceee933c74394d9411d256f3134685cc7db04444fb3faa",
         "catalog": "b66191fd429eca08a7442e6d8dcb8a308916a607e71c15ba158044ab1bff5f00",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
@@ -81,9 +80,9 @@ def test_adapter_contract():
         ("page", 0),
         ("page", 101),
         ("dec", "01"),
-        ("ProposedPolicy", {"organization_keys": []}),
-        ("ProposedPolicy", {"allow_manual": 1}),
-        ("ProposedPolicy", {"limits": {"max_parallel_jobs": 1.0}}),
+        ("Policy", {**VECTORS["policy_intent"][0]["policy"], "organization_keys": []}),
+        ("Policy", {**VECTORS["policy_intent"][0]["policy"], "allow_manual": 1}),
+        ("Policy", {**VECTORS["policy_intent"][0]["policy"], "limits": {"max_parallel_jobs": 1.0}}),
     ],
 )
 def test_strict_fields(name, value):
@@ -317,3 +316,23 @@ def test_reservation_release(kind):
     for change in ({"outcome": "retry"}, {"evidence_ref": ""}):
         with pytest.raises(ValueError):
             c.validate("ReconcileRunRequest", dict(request, **change))
+
+
+def test_portable_digest_vectors():
+    from limacharlie.sdk._workflow_wire import _policy
+    from limacharlie.workflow.source import _package_id, profile_sha256
+
+    package = VECTORS["package"]
+    for order in ("entries", "shuffled"):
+        assert _package_id(package[order]) == package["package_sha256"]
+    for bad in package["invalid"]:
+        with pytest.raises(ValueError):
+            _package_id(bad)
+    for case in VECTORS["profile"]:
+        assert profile_sha256(case["profile"]) == case["profile_sha256"]
+    for case in VECTORS["policy_intent"]:
+        c.validate("Policy", case["policy"])
+        _policy(case["policy"])
+    assert profile_sha256({"config": {"nested": {}}}) != profile_sha256({})
+    assert profile_sha256({"config": {"n": 1.0}}) == profile_sha256({"config": {"n": 1}})
+    assert not hasattr(WorkflowRoutes, "check_policy_write")

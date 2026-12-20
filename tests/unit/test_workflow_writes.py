@@ -16,7 +16,7 @@ from tests.unit.test_workflow_project import ARTIFACT
 
 def test_read_preserves_authoritative_metadata(sdk, send):
     raw = {
-        "data": {"version": 2},
+        "data": {"version": 3},
         "usr_mtd": {"enabled": True},
         "sys_mtd": {"etag": "same-content", "write_version": "new-version", "guid": "record-guid"},
     }
@@ -30,7 +30,7 @@ def test_versioned_write_preserves_opaque_values(sdk, send):
     send.return_value = 200, canonical(_receipt())
     version, etag = "opaque+&=/é", "same-content"
     assert (
-        sdk.save_workflow("demo", ARTIFACT, {}, etag=etag, expected_version=version) == _receipt()
+        sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag=etag, expected_version=version) == _receipt()
     )
     form = parse_qs(send.call_args.args[2].decode(), keep_blank_values=True)
     assert form["expected_version"] == [version] and form["etag"] == [etag]
@@ -42,7 +42,7 @@ def test_versioned_write_preserves_opaque_values(sdk, send):
 )
 def test_missing_or_inconsistent_precondition_never_sends(sdk, send, etag, version):
     with pytest.raises(ValueError):
-        sdk.save_workflow("demo", ARTIFACT, {}, etag=etag, expected_version=version)
+        sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag=etag, expected_version=version)
     send.assert_not_called()
 
 
@@ -65,7 +65,7 @@ def test_invalid_commit_receipt_stays_unknown(sdk, send, change):
         receipt["extra"] = True
     send.return_value = 200, canonical(receipt)
     with pytest.raises(WorkflowsError, match="outcome_unknown"):
-        sdk.save_workflow("demo", ARTIFACT, {}, etag="same", expected_version="old")
+        sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag="same", expected_version="old")
     assert send.call_count == 1
 
 
@@ -83,7 +83,7 @@ def test_version_errors_never_retry_or_infer_receipt(sdk, send, status, code, ex
         canonical({"error_code": code, "error": "private", "retryable": False}),
     )
     with pytest.raises(WorkflowsError) as error:
-        sdk.save_workflow("demo", ARTIFACT, {}, etag="same", expected_version="old")
+        sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag="same", expected_version="old")
     assert error.value.error_code == expected and not error.value.retryable
     assert "private" not in str(error.value) and send.call_count == 1
 
@@ -103,12 +103,12 @@ def test_guarded_delete_and_unchanged_resource_delete(sdk, send):
 def test_cli_create_requires_explicit_empty_version(sdk, send, monkeypatch, tmp_path):
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
     profiles = tmp_path / "profiles.json"
-    profiles.write_text("{}")
+    profiles.write_text('{"default": {}}')
     args = [
         "workflow",
         "save",
         "demo",
-        "--artifact-sha256",
+        "--package-sha256",
         ARTIFACT,
         "--bindings-file",
         str(profiles),

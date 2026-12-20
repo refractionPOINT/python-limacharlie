@@ -24,21 +24,28 @@ class WorkflowsError(ApiError):
         status: int | None = None,
         *,
         reason: str | None = None,
+        field: str | None = None,
         retryable: bool = False,
         retry_after_ms: int | None = None,
     ):
         self.reason_code = reason
+        self.field = field
         self.retryable = retryable
         self.retry_after_ms = retry_after_ms
-        self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 429: 5}.get(status or 0, 1)
+        self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 422: 4, 429: 5}.get(
+            status or 0, 1
+        )
         hint = (
             "Check the current state and revision before resubmitting with the original key."
             if code == "outcome_unknown"
             else None
         )
-        super().__init__(
-            code, status_code=status, response_body={"error_code": code}, suggestion=hint
-        )
+        body = {"error_code": code}
+        if reason is not None:
+            body["reason_code"] = reason
+        if field is not None:
+            body["field"] = field
+        super().__init__(code, status_code=status, response_body=body, suggestion=hint)
 
 
 def _error(op, status, data, mutation):
@@ -73,6 +80,7 @@ def _error(op, status, data, mutation):
         code = data["error_code"]
         expected = {
             "invalid": 400,
+            "unprocessable": 422,
             "denied": 403,
             "not_found": 404,
             "conflict": 409,
@@ -85,7 +93,12 @@ def _error(op, status, data, mutation):
             status in (502, 504) and code in ("unavailable", "outcome_unknown")
         ):
             return WorkflowsError(
-                code, status, retryable=data["retryable"], retry_after_ms=data.get("retry_after_ms")
+                code,
+                status,
+                reason=data.get("reason_code"),
+                field=data.get("field"),
+                retryable=data["retryable"],
+                retry_after_ms=data.get("retry_after_ms"),
             )
     except ValueError:
         pass
@@ -98,6 +111,7 @@ def _error(op, status, data, mutation):
             403: "denied",
             404: "not_found",
             409: "conflict",
+            422: "unprocessable",
             429: "budget_exceeded",
         }.get(status, "request_failed"),
         status,

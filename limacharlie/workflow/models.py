@@ -3,6 +3,22 @@
 from typing import Any, Literal
 from typing_extensions import NotRequired, TypedDict
 
+ActivationStatus = TypedDict("ActivationStatus", {
+    'author': NotRequired['str'],
+    'intent_sha256': NotRequired['str'],
+    'package_sha256': NotRequired['str'],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE']"],
+    'release_sha256': NotRequired['str'],
+    'revision': NotRequired['str'],
+    'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
+    'workflow': 'str',
+})
+
+ActivationStatusPage = TypedDict("ActivationStatusPage", {
+    'cursor': NotRequired['str'],
+    'items': 'list[ActivationStatus]',
+})
+
 Activity = TypedDict("Activity", {
     'class': 'str',
     'code': 'Blob',
@@ -115,6 +131,7 @@ Build = TypedDict("Build", {
     'build_id': 'str',
     'diagnostics': NotRequired['list[Diagnostic]'],
     'inventory_sha256': NotRequired['str'],
+    'package_sha256': NotRequired['str'],
     'revision': 'str',
     'state': 'str',
 })
@@ -277,6 +294,12 @@ CheckConnectionRequest = TypedDict("CheckConnectionRequest", {
     'workflow': 'str',
 })
 
+CheckPolicyWriteRequest = TypedDict("CheckPolicyWriteRequest", {
+    'dry_run': NotRequired['bool'],
+    'policy': 'dict[str, Any]',
+    'workflow': 'str',
+})
+
 Chunk = TypedDict("Chunk", {
     'data': 'str',
     'eof': 'bool',
@@ -313,7 +336,6 @@ Comparison = TypedDict("Comparison", {
 })
 
 CompileProjectRequest = TypedDict("CompileProjectRequest", {
-    'base_artifact_sha256': NotRequired['str'],
     'idempotency_key': 'str',
     'lock_sha256': 'str',
     'project_sha256': 'str',
@@ -326,18 +348,6 @@ CompileProjectRequest = TypedDict("CompileProjectRequest", {
 Connection = TypedDict("Connection", {
     'adapter': 'str',
     'operations': 'list[str]',
-})
-
-CreateBuildRequest = TypedDict("CreateBuildRequest", {
-    'idempotency_key': 'str',
-    'lock_sha256': 'str',
-    'plan_sha256': 'str',
-    'project_sha256': 'str',
-    'runtime_id': 'str',
-    'source_map_sha256': 'str',
-    'source_tree_sha256': 'str',
-    'suite_sha256': 'str',
-    'upload_id': 'str',
 })
 
 CreateReadSessionRequest = TypedDict("CreateReadSessionRequest", {
@@ -357,6 +367,7 @@ CreateReplayRequest = TypedDict("CreateReplayRequest", {
 CreateUploadRequest = TypedDict("CreateUploadRequest", {
     'files': 'list[UploadFile]',
     'idempotency_key': 'str',
+    'targets': NotRequired['list[str]'],
 })
 
 DecideRequest = TypedDict("DecideRequest", {
@@ -429,8 +440,9 @@ EntityResult = TypedDict("EntityResult", {
 })
 
 Error = TypedDict("Error", {
-    'error_code': "Literal['invalid', 'denied', 'not_found', 'conflict', 'budget_exceeded', 'unavailable', 'incomplete', 'outcome_unknown']",
-    'reason_code': NotRequired['str'],
+    'error_code': "Literal['invalid', 'denied', 'not_found', 'conflict', 'budget_exceeded', 'unavailable', 'incomplete', 'outcome_unknown', 'unprocessable']",
+    'field': NotRequired['str'],
+    'reason_code': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE']"],
     'retry_after_ms': NotRequired['int'],
     'retryable': 'bool',
 })
@@ -485,12 +497,6 @@ ExportEvidenceRequest = TypedDict("ExportEvidenceRequest", {
     'idempotency_key': 'str',
 })
 
-ExportPackageRequest = TypedDict("ExportPackageRequest", {
-    'artifact_sha256': 'str',
-    'idempotency_key': 'str',
-    'target_oid': 'str',
-})
-
 Fence = TypedDict("Fence", {
     'denied': 'bool',
     'generation': 'str',
@@ -500,6 +506,10 @@ Fence = TypedDict("Fence", {
 File = TypedDict("File", {
     'blob': 'Blob',
     'path': 'str',
+})
+
+GetActivationStatusRequest = TypedDict("GetActivationStatusRequest", {
+    'workflow': 'str',
 })
 
 GetApprovalRequest = TypedDict("GetApprovalRequest", {
@@ -561,6 +571,10 @@ GetReplayRequest = TypedDict("GetReplayRequest", {
     'replay_id': 'str',
 })
 
+GetReviewTargetRequest = TypedDict("GetReviewTargetRequest", {
+    'release_sha256': 'str',
+})
+
 GetRunBudgetRequest = TypedDict("GetRunBudgetRequest", {
     'period': 'str',
     'workflow': NotRequired['str'],
@@ -572,17 +586,6 @@ GetRunRequest = TypedDict("GetRunRequest", {
 
 GetScheduleRequest = TypedDict("GetScheduleRequest", {
     'workflow': 'str',
-})
-
-GetTransferRequest = TypedDict("GetTransferRequest", {
-    'transfer_id': 'str',
-})
-
-ImportPackageRequest = TypedDict("ImportPackageRequest", {
-    'artifact_sha256': 'str',
-    'idempotency_key': 'str',
-    'source_oid': 'str',
-    'transfer_id': 'str',
 })
 
 InspectRunRequest = TypedDict("InspectRunRequest", {
@@ -635,6 +638,12 @@ Limits = TypedDict("Limits", {
     'provider_calls': NotRequired['int'],
     'run_seconds': NotRequired['int'],
     'storage_bytes': NotRequired['str'],
+})
+
+ListActivationStatusRequest = TypedDict("ListActivationStatusRequest", {
+    'cursor': NotRequired['str'],
+    'limit': NotRequired['int'],
+    'workflow': NotRequired['str'],
 })
 
 ListEventsRequest = TypedDict("ListEventsRequest", {
@@ -1112,8 +1121,6 @@ Policy = TypedDict("Policy", {
     'allow_manual': NotRequired['bool'],
     'allow_schedule': NotRequired['bool'],
     'allow_subflow': NotRequired['bool'],
-    'approved_artifact_sha256': 'str',
-    'bindings_sha256': 'str',
     'capture': NotRequired['CapturePolicy'],
     'connections': NotRequired['dict[str, PolicyConnection]'],
     'dr_rules': NotRequired['list[str]'],
@@ -1128,15 +1135,28 @@ Policy = TypedDict("Policy", {
     'monitor': NotRequired['Monitor'],
     'operations': NotRequired['list[str]'],
     'owner': NotRequired['str'],
+    'package_sha256': 'str',
     'paused': NotRequired['bool'],
     'private_actions': NotRequired['list[str]'],
+    'profile': 'str',
+    'profile_sha256': 'str',
     'require_review': NotRequired['bool'],
-    'require_tests': NotRequired['bool'],
     'shared_connections': NotRequired['dict[str, str]'],
     'tables': NotRequired["dict[str, Literal['read', 'write']]"],
     'targets': NotRequired['dict[str, Target]'],
-    'version': 'Literal[2]',
+    'version': 'Literal[3]',
     'webhook_secret': NotRequired['str'],
+})
+
+PolicyCheck = TypedDict("PolicyCheck", {
+    'author': NotRequired['str'],
+    'dry_run': 'bool',
+    'intent_sha256': 'str',
+    'package_sha256': 'str',
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE']"],
+    'release_sha256': NotRequired['str'],
+    'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
+    'workflow': 'str',
 })
 
 PolicyConnection = TypedDict("PolicyConnection", {
@@ -1145,15 +1165,6 @@ PolicyConnection = TypedDict("PolicyConnection", {
     'kind': "Literal['bearer', 'basic', 'api_key', 'oauth2']",
     'secret': 'str',
     'token_url': NotRequired['str'],
-})
-
-PrepareReleaseRequest = TypedDict("PrepareReleaseRequest", {
-    'artifact_sha256': 'str',
-    'idempotency_key': 'str',
-    'policy_etag': 'str',
-    'profile': 'str',
-    'proposed_policy': 'ProposedPolicy',
-    'workflow': 'str',
 })
 
 PreviewReadRequest = TypedDict("PreviewReadRequest", {
@@ -1172,36 +1183,12 @@ Probe = TypedDict("Probe", {
     'workflow': 'str',
 })
 
-ProposedPolicy = TypedDict("ProposedPolicy", {
-    'activity_classes': NotRequired['list[str]'],
-    'ai_agents': NotRequired['list[str]'],
-    'ai_max_budget_usd': NotRequired['float'],
-    'ai_max_steps': NotRequired['int'],
-    'allow_manual': NotRequired['bool'],
-    'allow_schedule': NotRequired['bool'],
-    'allow_subflow': NotRequired['bool'],
-    'capture': NotRequired['CapturePolicy'],
-    'connections': NotRequired['dict[str, PolicyConnection]'],
-    'dr_rules': NotRequired['list[str]'],
-    'extensions': NotRequired['list[str]'],
-    'http_hosts': NotRequired['list[str]'],
-    'identity': NotRequired['str'],
-    'inspect_fields': NotRequired['list[str]'],
-    'inspect_seconds': NotRequired['int'],
-    'limits': NotRequired['Limits'],
-    'max_active': NotRequired['int'],
-    'max_starts_per_hour': NotRequired['int'],
-    'monitor': NotRequired['Monitor'],
-    'operations': NotRequired['list[str]'],
-    'owner': NotRequired['str'],
-    'paused': NotRequired['bool'],
-    'private_actions': NotRequired['list[str]'],
-    'require_review': NotRequired['bool'],
-    'require_tests': NotRequired['bool'],
-    'shared_connections': NotRequired['dict[str, str]'],
-    'tables': NotRequired["dict[str, Literal['read', 'write']]"],
-    'targets': NotRequired['dict[str, Target]'],
-    'webhook_secret': NotRequired['str'],
+Profile = TypedDict("Profile", {
+    'children': NotRequired['dict[str, str]'],
+    'config': NotRequired['dict[str, Any]'],
+    'connections': NotRequired['dict[str, str]'],
+    'tables': NotRequired['dict[str, str]'],
+    'targets': NotRequired['dict[str, str]'],
 })
 
 QuotaPlanInput = TypedDict("QuotaPlanInput", {
@@ -1268,13 +1255,6 @@ Receipt = TypedDict("Receipt", {
     'state': 'str',
 })
 
-ReconcileReleaseRequest = TypedDict("ReconcileReleaseRequest", {
-    'idempotency_key': 'str',
-    'policy_etag': 'str',
-    'release_sha256': 'str',
-    'workflow': 'str',
-})
-
 ReconcileRunRequest = TypedDict("ReconcileRunRequest", {
     'at': 'Occurrence',
     'effect_id': 'str',
@@ -1309,16 +1289,19 @@ RecoverRunRequest = TypedDict("RecoverRunRequest", {
 
 Release = TypedDict("Release", {
     'artifact_sha256': 'str',
+    'author': 'str',
     'bindings_sha256': 'str',
     'blockers': 'list[str]',
-    'gate_policy_sha256': 'str',
-    'grant_ceiling_sha256': 'str',
+    'intent_sha256': 'str',
+    'package_sha256': 'str',
     'policy': 'Policy',
     'policy_etag': 'str',
+    'profile': 'str',
     'proof_sha256': 'str',
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE']"],
     'release_sha256': 'str',
     'revision': 'str',
-    'state': 'str',
+    'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
     'workflow': 'str',
 })
 
@@ -1330,11 +1313,12 @@ ReleaseDetails = TypedDict("ReleaseDetails", {
     'config': 'dict[str, Any]',
     'cursor': NotRequired['str'],
     'gate': 'ReleaseGate',
+    'intent_sha256': 'str',
+    'package_sha256': 'str',
     'profile': 'str',
     'proof_sha256': 'str',
     'release_sha256': 'str',
     'revision': 'str',
-    'test_build_id': NotRequired['str'],
     'tested': 'bool',
 })
 
@@ -1355,7 +1339,9 @@ ReleaseSummary = TypedDict("ReleaseSummary", {
     'bindings_sha256': 'str',
     'blockers': 'list[str]',
     'can_review': 'bool',
-    'prepared_ms': 'int',
+    'frozen_ms': 'int',
+    'intent_sha256': 'str',
+    'package_sha256': 'str',
     'profile': 'str',
     'proof_sha256': 'str',
     'release_sha256': 'str',
@@ -1393,6 +1379,18 @@ Retry = TypedDict("Retry", {
     'attempts': 'int',
     'backoff_ms': 'int',
     'max_ms': 'int',
+})
+
+ReviewTarget = TypedDict("ReviewTarget", {
+    'author': 'str',
+    'can_review': 'bool',
+    'package_sha256': 'str',
+    'proof_sha256': 'str',
+    'release_sha256': 'str',
+    'review': "Literal['awaiting_review', 'approved', 'denied', 'revoked']",
+    'reviewer': NotRequired['str'],
+    'revision': 'str',
+    'workflow': 'str',
 })
 
 RevokeRequest = TypedDict("RevokeRequest", {
@@ -1538,6 +1536,13 @@ Slot = TypedDict("Slot", {
     'size': 'int',
     'slot': 'str',
     'url': 'str',
+})
+
+SourceEntry = TypedDict("SourceEntry", {
+    'path': 'str',
+    'role': "Literal['project', 'source', 'lock', 'pylock', 'suite', 'wheel']",
+    'sha256': 'str',
+    'size': 'int',
 })
 
 SourceMap = TypedDict("SourceMap", {
@@ -1698,18 +1703,10 @@ Trace = TypedDict("Trace", {
     'state': 'str',
 })
 
-Transfer = TypedDict("Transfer", {
-    'artifact_sha256': 'str',
-    'expires_at_ms': 'int',
-    'source_oid': 'str',
-    'state': 'str',
-    'target_oid': 'str',
-    'transfer_id': 'str',
-})
-
 Upload = TypedDict("Upload", {
     'expires_at_ms': 'int',
     'slots': 'list[Slot]',
+    'targets': NotRequired['list[str]'],
     'upload_id': 'str',
 })
 
@@ -1745,3 +1742,9 @@ ValueOp = TypedDict("ValueOp", {
 })
 
 Value = ValueLiteral | ValueRef | ValueOp
+
+WorkflowRecord = TypedDict("WorkflowRecord", {
+    'package_sha256': 'str',
+    'profiles': 'dict[str, Profile]',
+    'version': 'Literal[3]',
+})

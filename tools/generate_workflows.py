@@ -19,15 +19,13 @@ HINTS = {
     "period": "Calendar month in YYYY-MM form using the service accounting clock.",
     "expected_revision": "Decimal revision observed before this operation. Refresh on conflict.",
     "expected_generation": "Decimal fence generation observed before this operation.",
-    "policy_etag": "Observed policy etag, or 0 for create only.",
     "idempotency_key": "Stable caller key bound to this exact request. Never change it on an ambiguous outcome.",
     "at": "Step ID, ordered scope path and one-based attempt.",
-    "proposed_policy": "Complete explicit proposal without pins. No permission is inferred.",
     "body": "Exact signed UTF-8 object text including newlines.",
     "etag": "Current record hash, or an empty string for create only.",
     "offset": "Byte offset in the complete object.",
+    "targets": "Unique same-region organization IDs. Requires workflow.set in each.",
     "files": "Ordered kind, digest and length declarations. Protect returned upload URLs.",
-    "base_artifact_sha256": "Optional same-tenant publication supplying only exact locked wheels.",
 }
 
 
@@ -81,7 +79,7 @@ def methods():
         HEADER,
         "from __future__ import annotations\nfrom typing import Any, Literal\n"
         "from ..workflow import models as m\n\n\nclass WorkflowRoutes:",
-        '    """Call the public Workflows v2 operations"""',
+        '    """Call the public Workflows operations"""',
         "\n    def _invoke(self, operation: str, request: dict[str, Any]) -> Any:\n        raise NotImplementedError",
     ]
     for op, r in ROUTES.items():
@@ -112,11 +110,23 @@ def methods():
                     "        revision prevents starts. Both organization and workflow caps apply.",
                 ]
             )
+        if op in {"get_review_target", "add_review"}:
+            out.extend([
+                "",
+                "        A user or API key can review another identity's release. Check",
+                "        can_review and use the exact proof and revision from get_review_target.",
+            ])
+        if op in {"get_activation_status", "list_activation_status"}:
+            out.extend([
+                "",
+                "        Read live policy state and any blocking reason. Writing an enabled",
+                "        policy activates it. No further write is needed after approval.",
+            ])
         if op == "get_current_release":
             out.extend(
                 [
                     "",
-                    "        Return the live policy and etag, even when paused or blocked. No prepared",
+                    "        Return the live policy and etag, even when paused or blocked. No frozen",
                     "        match returns not_found. A concurrent change can return conflict.",
                     "        Use the returned release and binding digests as opaque identifiers.",
                 ]
@@ -127,12 +137,12 @@ def methods():
                 "        Upload source, locks and suite without plan or source-map associations.",
                 "        Two isolated compilations produce the artifact. No candidate is saved.",
             ])
-        if op in {"get_release", "prepare_release"}:
+        if op == "get_release":
             out.extend(
                 [
                     "",
                     "        Read the current policy etag from Hive. A stored release can have a",
-                    "        historical etag. Prepare again with a new key for a changed CAS base.",
+                    "        historical etag. Use the live record for conditional writes.",
                 ]
             )
         if fields:

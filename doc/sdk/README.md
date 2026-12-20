@@ -63,7 +63,7 @@ org = Organization(client)
 | `Cases` | `limacharlie.sdk.cases` | SOC case management, investigation tracking, reporting |
 | `CloudSec` | `limacharlie.sdk.cloudsec` | Cloud and Code Security: posture, findings, repositories, images, and remediation |
 | `Mailsec` | `limacharlie.sdk.mailsec` | Email Security: onboarding, coverage, messages, verdicts, remediation, and reports |
-| `Workflows` | `limacharlie.sdk.workflows` | [Workflows v2](../cli/workflows.md) packages, releases, operations and evidence |
+| `Workflows` | `limacharlie.sdk.workflows` | [Workflows](../cli/workflows.md) publication, v3 Hive rendering, activation status, review, runs and evidence |
 | `WorkflowProject`, `Toolchain` | `limacharlie.workflow` | [Offline authoring and native suite execution](../cli/workflows.md#build-and-test-offline) |
 
 ## Raw API Requests

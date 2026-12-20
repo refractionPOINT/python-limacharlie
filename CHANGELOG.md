@@ -2,12 +2,29 @@
 
 ## Unreleased
 
+### Workflows deployment and permissions (experimental)
+
+- Publish a locked project with `workflow publish` or `Workflows.publish`.
+  This requires `workflow.get` and `workflow.set`, plus `workflow.set` in
+  each same-region `--target`. Package transfer permissions are retired.
+- Use `workflow package-sha256`, `workflow profile-sha256` and `workflow render`
+  offline. Replace v2 records with v3. The two opt-in sync flags remain
+  independent. Writing an enabled `workflow_policy` activates the release.
+  Preparation, policy pinning, release reconciliation and package transfers
+  have been removed. Authored tests run during regional verification.
+- `workflow status get|list` requires `workflow_policy.get`. Review is optional.
+  `get_review_target` and `add_review` now need only `workflow.approve`.
+  A different user or API key can use `workflow review target|approve|deny|revoke`.
+- Sync reports per-record error codes, reasons and fields across hives.
+  Duplicate explicit YAML keys are rejected. Sync refuses redirects and
+  avoids replaying a push after a timeout.
+
 ### Workflows review inbox
 
 - `Workflows.list_releases` and `workflow review list` list the
   organization's releases in one review state: `awaiting_review` (default),
   `approved`, `denied` or `revoked`. You can narrow the list to one workflow
-  with `workflow`. Items come newest prepared first and carry the revision
+  with `workflow`. Items come newest frozen first and carry the revision
   that `add_review` expects, the author, the reviewer, the review-gate
   blockers and `can_review`. Requires `workflow.get` and
   `workflow_policy.get`. A page whose items do not match the requested state
@@ -77,14 +94,14 @@
   matching engine and gateway release; an uncertain write must not be retried
   automatically. Existing incompatible experimental package locks must be rebuilt.
 
-### Workflows v2 (experimental replacement)
+### Workflows projects (experimental)
 
 - Read complete hosted starters with `workflow authoring catalog`, submit
   source-only uploads with `workflow builds compile`, and inspect paginated
   hosted test reports and frozen release details. Compilation returns a build
   receipt and never changes a candidate or policy. Report and detail reads
   require both `workflow.get` and `workflow_policy.get`.
-- Candidate saves, policy pins and their deletes now require the observed
+- Direct candidate saves, policy writes and their deletes now require the observed
   Hive `write_version` alongside the etag. Creation requires an explicitly
   empty version. The returned commit receipt is the ownership evidence;
   a later equal-content read cannot replace a lost receipt. Other Workflows
@@ -93,15 +110,12 @@
   inline source, story, organization-targeting and private action interfaces
   have been removed. Use the [Workflows guide](doc/cli/workflows.md) for
   the pinned offline tool, locked packages and version 2 test suites.
-- Publish a package, save a candidate, review a prepared release and pin
-  its policy explicitly. Only a JWT rejection allows one resend after refresh.
+- Only a JWT rejection allows a Workflows request to be resent after refresh.
   Workflow hives remain opt-in for sync, including when using `--all` or
   `--all-available`. Workflows requests require direct network access.
 
-### New permissions for Workflows v2
+### New permissions for Workflows
 
-- Cross-organization package transfers require `workflow.package.distribute`.
-  Authorize source and target principals separately.
 - Evidence access is split across `workflow.evidence.get`,
   `workflow.evidence.replay`, `workflow.evidence.export` and
   `workflow.evidence.del`. Emergency revocation uses `workflow.revoke`.

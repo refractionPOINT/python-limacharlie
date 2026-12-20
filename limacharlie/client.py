@@ -25,7 +25,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote as urlescape
 from urllib.parse import urlencode
 from urllib.request import Request as URLRequest
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, build_opener, urlopen
 
 from . import _http_compression
 from .config import resolve_credentials
@@ -44,6 +44,16 @@ try:
 except ImportError:
     __version__ = "0.0.0.dev0"
 
+
+
+class _NoSyncRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _is_sync(url, params):
+    return (url.lstrip("/") == "extension/request/ext-infrastructure"
+            and params is not None and params.get("action") in ("fetch", "push"))
 
 
 def _root_from_env(name: str, default: str) -> str:
@@ -825,17 +835,20 @@ class Client:
         # Infrastructure sync carries the whole config on push, even when
         # only some hives are selected, plus an impersonation token both ways.
         path = url.lstrip("/")
-        sensitive_payload = path.startswith((
+        sync = _is_sync(path, params)
+        sensitive_payload = sync or path.startswith((
             "workflows/", "hive/workflow/", "hive/workflow_policy/", "hive/workflow_connection/",
-            "hive/workflow_library/", "hive/workflow_table/")) or (
-            path == "extension/request/ext-infrastructure" and params.get("action") in ("fetch", "push")
-        )
+            "hive/workflow_library/", "hive/workflow_table/"))
         redact_body = redact_body or sensitive_payload
         self._debug_request(verb, full_url, all_headers, body, redact_body)
         self._debug_curl_cmd(verb, full_url, all_headers, body, redact_body)
 
         try:
-            if self._ssl_context is not None and full_url.startswith("https"):
+            if sync:
+                # Never forward a configuration or its credentials to another URL.
+                opener = build_opener(_NoSyncRedirect(), HTTPSHandler(context=self._ssl_context))
+                u = opener.open(request, timeout=effective_timeout)
+            elif self._ssl_context is not None and full_url.startswith("https"):
                 u = urlopen(request, timeout=effective_timeout, context=self._ssl_context)
             else:
                 u = urlopen(request, timeout=effective_timeout)
@@ -946,6 +959,10 @@ class Client:
         if retry_quota_errors is None:
             retry_quota_errors = self._is_retry_quota_errors
 
+        sync = _is_sync(url, params)
+        if sync and params["action"] == "push":
+            # A timed-out configuration write may already have committed.
+            retry_gateway_timeout = retry_quota_errors = retry_service_unavailable = False
         retries = 0
         while retries < max_retries:
             retries += 1
@@ -989,6 +1006,8 @@ class Client:
                                 code=code,
                             )
                         self.refresh_jwt()
+                    if sync and "impersonator_jwt" in params:
+                        params = {**params, "impersonator_jwt": self._jwt}
                     continue
                 break
 

@@ -18,11 +18,15 @@ from .models import (
     TicketSync,
 )
 
-__all__ = ["workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain"]
+__all__ = [
+    "workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain",
+    "package_sha256", "profile_sha256",
+]
 
 
 if TYPE_CHECKING:
     from .project import WorkflowProject
+    from .source import package_sha256, profile_sha256
     from .toolchain import Toolchain
 
 T = TypeVar("T")
@@ -222,6 +226,10 @@ class Flow(FlowControl, Protocol):
 
 
 def __getattr__(name: str) -> Any:
+    if name in {"package_sha256", "profile_sha256"}:
+        from . import source
+
+        return getattr(source, name)
     if name == "WorkflowProject":
         from .project import WorkflowProject
 
