@@ -662,6 +662,13 @@ ListObligationsRequest = TypedDict("ListObligationsRequest", {
     'run_id': NotRequired['str'],
 })
 
+ListReleasesRequest = TypedDict("ListReleasesRequest", {
+    'cursor': NotRequired['str'],
+    'limit': NotRequired['int'],
+    'state': NotRequired["Literal['awaiting_review', 'approved', 'denied', 'revoked']"],
+    'workflow': NotRequired['str'],
+})
+
 ListRunsRequest = TypedDict("ListRunsRequest", {
     'cursor': NotRequired['str'],
     'limit': NotRequired['int'],
@@ -1335,6 +1342,27 @@ ReleaseGate = TypedDict("ReleaseGate", {
     'approved': 'bool',
     'reviewer': NotRequired['str'],
     'revoked': 'bool',
+})
+
+ReleasePage = TypedDict("ReleasePage", {
+    'cursor': NotRequired['str'],
+    'items': 'list[ReleaseSummary]',
+})
+
+ReleaseSummary = TypedDict("ReleaseSummary", {
+    'artifact_sha256': 'str',
+    'author': 'str',
+    'bindings_sha256': 'str',
+    'blockers': 'list[str]',
+    'can_review': 'bool',
+    'prepared_ms': 'int',
+    'profile': 'str',
+    'proof_sha256': 'str',
+    'release_sha256': 'str',
+    'review': "Literal['awaiting_review', 'approved', 'denied', 'revoked']",
+    'reviewer': NotRequired['str'],
+    'revision': 'str',
+    'workflow': 'str',
 })
 
 Replay = TypedDict("Replay", {

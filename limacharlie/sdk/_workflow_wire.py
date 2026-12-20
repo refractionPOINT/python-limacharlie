@@ -330,6 +330,8 @@ def _verify(op, oid, req, out):
             _require(row["cursor"] != req.get("cursor"))
         if op == "list_runs" and "state" in req and row is not out:
             _require(row["state"] == req["state"])
+        if op == "list_releases" and row is not out:
+            _require(row["review"] == req.get("state", "awaiting_review"))
         if op == "search_records" and row is not out:
             _scalars(row["value"], True)
     if model == "RunHealthPage":
