@@ -1100,3 +1100,42 @@ def test_only_inactive_staged_release_can_be_pinned(sdk, send):
     )
     body = parse_qs(send.call_args.args[2].decode())
     assert body["etag"] == ["p1"] and loads(body["data"][0]) == prepared["policy"]
+
+
+def test_review_inbox(sdk, send, monkeypatch):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    item = {
+        "workflow": "demo",
+        "release_sha256": ID,
+        "artifact_sha256": ARTIFACT,
+        "bindings_sha256": ID,
+        "proof_sha256": ID,
+        "revision": "1",
+        "profile": "default",
+        "author": "apikey:automation",
+        "review": "awaiting_review",
+        "can_review": True,
+        "blockers": ["review_required"],
+        "prepared_ms": 1800000000000,
+    }
+    page = {"items": [item], "cursor": "next"}
+    send.return_value = 200, canonical(page)
+    assert sdk.list_releases(workflow="demo", limit=10) == page
+    url, method, raw, *_ = send.call_args.args
+    assert url == f"https://gateway.invalid/v1/workflows/{OID}/releases/search"
+    assert method == "POST" and loads(raw) == {"workflow": "demo", "limit": 10}
+    result = CliRunner().invoke(cli, ["--output", "json", "workflow", "review", "list"])
+    assert result.exit_code == 0 and loads(result.output) == page
+    # The page must match the requested review state and workflow.
+    for kwargs in ({"state": "approved"}, {"workflow": "other"}):
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            sdk.list_releases(**kwargs)
+    approved = dict(item, review="approved", reviewer="user:reviewer", blockers=[])
+    send.return_value = 200, canonical({"items": [approved]})
+    assert sdk.list_releases(state="approved")["items"] == [approved]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.list_releases()
+    for bad in ({"state": "pending"}, {"workflow": "Not A Slug"}, {"limit": 101}):
+        with pytest.raises(ValueError):
+            sdk.list_releases(**bad)
+    assert send.call_count == 6

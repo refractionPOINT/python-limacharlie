@@ -194,7 +194,11 @@ Allow direct access to the API and your configured upload origin.
    takes the workflow, profile, artifact_sha256, policy_etag, full
    proposed_policy without version or pins, and a stable idempotency_key.
    Inspect the proposed grants, proof and blockers. Preparation writes no policy.
-4. For review use `review decide` with the exact release, proof, decision
+4. Reviewers find releases waiting for them with `review list` (optionally
+   `--workflow demo`; `--state approved|denied|revoked` for decided ones).
+   Items are newest first and show the revision, author, blockers and
+   `can_review` (false for the author, contributors and API keys).
+   For review use `review decide` with the exact release, proof, decision
    and expected revision. After review prepare again with a new key and
    current policy etag. The same immutable release can have a fresh CAS
    base. Never take a historical etag from `release get` for a policy write.
@@ -366,6 +370,7 @@ A page limit or repeated cursor raises an error.
 | `release reconcile` | `reconcile_release` | `ReconcileReleaseRequest` | 200 `Release` | `workflow_policy.set`, `workflow_policy.get` |
 | `replays get` | `get_replay` | `GetReplayRequest` | 200 `Replay` | `workflow.get`, `workflow.evidence.get` |
 | `review decide` | `add_review` | `AddReviewRequest` | 200 `Release` | `workflow.approve`, `workflow.get`, `workflow_policy.get` |
+| `review list` | `list_releases` | `ListReleasesRequest` | 200 `ReleasePage` | `workflow.get`, `workflow_policy.get` |
 | `run approval` | `get_approval` | `GetApprovalRequest` | 200 `ApprovalDetail` | `workflow.run.get`, `workflow.approve` |
 | `run cancel` | `cancel_run` | `CancelRunRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.cancel` |
 | `run decide` | `decide` | `DecideRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.approve` |

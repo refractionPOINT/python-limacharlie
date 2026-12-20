@@ -1117,6 +1117,35 @@ class WorkflowRoutes:
             **({"run_id": run_id} if run_id is not None else {}),
         })
 
+    def list_releases(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        state: Literal['awaiting_review', 'approved', 'denied', 'revoked'] | None = None,
+        workflow: str | None = None,
+    ) -> m.ReleasePage:
+        """List releases with workflow.get, workflow_policy.get.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            state: State.
+            workflow: Workflow.
+
+        Returns:
+            ReleasePage: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("list_releases", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+            **({"state": state} if state is not None else {}),
+            **({"workflow": workflow} if workflow is not None else {}),
+        })
+
     def list_runs(self,
         *,
         cursor: str | None = None,

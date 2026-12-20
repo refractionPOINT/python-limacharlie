@@ -117,7 +117,7 @@ PROFILES = {
             "workflow reads preview", "workflow reads sample", "workflow records change",
             "workflow records search", "workflow release current", "workflow release get",
             "workflow release prepare",
-            "workflow release reconcile", "workflow replay", "workflow replays get", "workflow review decide",
+            "workflow release reconcile", "workflow replay", "workflow replays get", "workflow review decide", "workflow review list",
             "workflow run approval", "workflow run cancel", "workflow run decide", "workflow run events",
             "workflow run get", "workflow run inspect", "workflow run jobs", "workflow run list", "workflow run observe",
             "workflow run obligations", "workflow run reconcile", "workflow run recover", "workflow run replay",

@@ -489,6 +489,7 @@ _COMMANDS = {
     "get_current_release": "release current",
     "reconcile_release": "release reconcile",
     "add_review": "review decide",
+    "list_releases": "review list",
     "revoke": "policy revoke",
     "clear_revocation": "policy clear",
     "start_run": "run start",

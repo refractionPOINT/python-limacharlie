@@ -2385,6 +2385,30 @@
       "required": [],
       "type": "object"
     },
+    "ListReleasesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        },
+        "state": {
+          "enum": [
+            "awaiting_review",
+            "approved",
+            "denied",
+            "revoked"
+          ]
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "ListRunsRequest": {
       "additionalProperties": false,
       "properties": {
@@ -4847,6 +4871,95 @@
       "required": [
         "approved",
         "revoked"
+      ],
+      "type": "object"
+    },
+    "ReleasePage": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ReleaseSummary"
+          },
+          "maxItems": 100,
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "ReleaseSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "author": {
+          "$ref": "#/$defs/s",
+          "maxLength": 1024
+        },
+        "bindings_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "blockers": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "can_review": {
+          "$ref": "#/$defs/b"
+        },
+        "prepared_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "profile": {
+          "$ref": "#/$defs/id"
+        },
+        "proof_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "review": {
+          "enum": [
+            "awaiting_review",
+            "approved",
+            "denied",
+            "revoked"
+          ]
+        },
+        "reviewer": {
+          "$ref": "#/$defs/s",
+          "maxLength": 1024
+        },
+        "revision": {
+          "$ref": "#/$defs/dec"
+        },
+        "workflow": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "workflow",
+        "release_sha256",
+        "artifact_sha256",
+        "bindings_sha256",
+        "proof_sha256",
+        "revision",
+        "profile",
+        "author",
+        "review",
+        "can_review",
+        "blockers",
+        "prepared_ms"
       ],
       "type": "object"
     },

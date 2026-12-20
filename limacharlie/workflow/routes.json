@@ -494,6 +494,18 @@
     "response": "ObligationPage",
     "success_status": 200
   },
+  "list_releases": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/releases/search",
+    "permission": [
+      "workflow.get",
+      "workflow_policy.get"
+    ],
+    "request": "ListReleasesRequest",
+    "response": "ReleasePage",
+    "success_status": 200
+  },
   "list_runs": {
     "method": "POST",
     "mutation": false,
