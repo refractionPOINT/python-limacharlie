@@ -6,7 +6,9 @@
 
 - Publish a locked project with `workflow publish` or `Workflows.publish`.
   This requires `workflow.get` and `workflow.set`, plus `workflow.set` in
-  each same-region `--target`. Package transfer permissions are retired.
+  each same-region `--target`. Explicit targets are the full recipient list.
+  Publication waits for verification and grant delivery by default. Use
+  `--wait 0` for the build receipt. Package transfer permissions are retired.
 - Use `workflow package-sha256`, `workflow profile-sha256` and `workflow render`
   offline. Replace v2 records with v3. The two opt-in sync flags remain
   independent. Writing an enabled `workflow_policy` activates the release.

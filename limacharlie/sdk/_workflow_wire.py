@@ -353,6 +353,12 @@ def _verify(op, oid, req, out):
         _text(out["policy_etag"])
         _require(policy["package_sha256"] == out["package_sha256"])
         _require(policy["profile"] == out["profile"])
+    elif model == "ReviewTarget" and op == "add_review":
+        verdict = {"approve": "approved", "deny": "denied", "revoke": "revoked"}
+        _require(
+            out["review"] == verdict[req["decision"]]
+            and int(out["revision"]) == int(req["expected_revision"]) + 1
+        )
     elif model == "Replay":
         # Revisions are opaque. A comparison describes only a completed
         # evaluation, and its own state must agree with the replay.

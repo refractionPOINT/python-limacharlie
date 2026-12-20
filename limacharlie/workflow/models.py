@@ -588,6 +588,10 @@ GetScheduleRequest = TypedDict("GetScheduleRequest", {
     'workflow': 'str',
 })
 
+GetUploadTargetsRequest = TypedDict("GetUploadTargetsRequest", {
+    'upload_id': 'str',
+})
+
 InspectRunRequest = TypedDict("InspectRunRequest", {
     'job_id': NotRequired['str'],
     'run_id': 'str',
@@ -1714,6 +1718,10 @@ UploadFile = TypedDict("UploadFile", {
     'kind': "Literal['source', 'wheel', 'lock', 'plan', 'source_map', 'suite', 'pylock', 'project', 'tree']",
     'sha256': 'str',
     'size': 'int',
+})
+
+UploadTargets = TypedDict("UploadTargets", {
+    'targets': 'list[str]',
 })
 
 Usage = TypedDict("Usage", {

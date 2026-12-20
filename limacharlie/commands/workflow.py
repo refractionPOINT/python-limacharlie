@@ -402,18 +402,20 @@ def sign(ctx, workflow, secret_file, delivery_id, file):
 @click.option("--idempotency-key", required=True, help="Stable key for this publication.")
 @click.option("--wheels-dir", type=Path)
 @click.option(
-    "--target", multiple=True, help="Same-region OID with workflow.set. Repeat per target."
+    "--target",
+    multiple=True,
+    help="Repeat for every same-region recipient, including this org if desired. Requires workflow.set.",
 )
 @click.option(
     "--wait",
-    type=click.IntRange(1, 3600),
+    type=click.IntRange(0, 3600),
     default=600,
     show_default=True,
-    help="Maximum verification wait in seconds.",
+    help="Seconds to wait for verification and grants. Use 0 for the build receipt.",
 )
 @_command
 def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
-    """Upload a locked project, wait for verification and report package_sha256.
+    """Upload a locked project and report package_sha256. Wait for grants by default.
 
     Requires workflow.get and workflow.set. Leaves Hive records unchanged.
     """
@@ -616,7 +618,9 @@ def _remote(op, path):
         service = _get_workflows(ctx)
         result = getattr(service, op)(**data)
         if wait:
-            result = _wait(service, result, wait, data.get("artifact_sha256"))
+            result = _wait(
+                service, result, wait, data.get("artifact_sha256"), package_id=result.get("package_sha256")
+            )
         if out:
             _write(out, canonical(result))
             if private_slots:

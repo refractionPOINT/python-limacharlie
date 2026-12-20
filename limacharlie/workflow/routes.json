@@ -422,6 +422,17 @@
     "response": "ScheduleStatus",
     "success_status": 200
   },
+  "get_upload_targets": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow.set"
+    ],
+    "request": "GetUploadTargetsRequest",
+    "response": "UploadTargets",
+    "success_status": 200
+  },
   "inspect_run": {
     "method": "POST",
     "mutation": false,

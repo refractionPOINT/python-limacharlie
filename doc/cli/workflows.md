@@ -190,12 +190,20 @@ limacharlie --oid "$OID" workflow status list --limit 50
 
 Check that publication succeeds and the reported `package_sha256` matches
 the rendered file before pushing. Publishing requires `workflow.get` and
-`workflow.set`. Add `--target OID` once per additional organization, up to
-2,048 distinct targets in the same region. Each needs `workflow.set`. The
-caller uploads all bytes even when the regional build can be reused.
+`workflow.set`. Omit `--target` to publish to your organization alone.
+Otherwise repeat `--target OID` for **every** recipient, including your
+organization if it needs the package. Select up to 2,048 distinct targets
+in one region. Each needs `workflow.set`. Upload once per region, including
+all bytes even when the regional build can be reused. For child calls,
+include `workflow.test-children.json` in the project's source with a fixture
+config per child alias. Publish the locked children first to the submitting
+organization and every recipient.
 
-Publishing leaves Hive unchanged. A timeout returns a build ID and exits
-nonzero. Resume polling with `builds get --build-id ID --wait 120`. To
+Publishing leaves Hive unchanged. The default wait ends on `completed`
+once the regional suite has passed and grants have been delivered. You can
+then write the policy once. With `--wait 0`, publication returns the build
+receipt immediately. A timeout returns a build ID and exits nonzero.
+Resume polling with `builds get --build-id ID --wait 120`. To
 resume an interrupted upload, use the identical project, target set and
 key while the slots are valid. The service verifies the size and digest of
 each uploaded object. A 202 response acknowledges submission only.
@@ -206,8 +214,8 @@ policy activates it.** Reapplying unchanged intent keeps the same release,
 author and review state. Inspect `status get` or page through `status list`
 with `workflow_policy.get`. States include `ready`, `awaiting_review`,
 `paused`, `disabled`, `denied`, `revoked` and `blocked`. Check the reason
-on blocked records. For example, wait for publication on `PACKAGE_PENDING`
-or render the matching profile again on `PROFILE_MISMATCH`.
+on blocked records. On `PROFILE_MISMATCH`, render the matching profile
+again. Investigate a refused write before submitting another one.
 
 For conditional data writes, `save decision --package-sha256 HASH
 --bindings-file profiles.json --etag 0 --expected-version ''` takes a

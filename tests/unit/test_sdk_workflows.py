@@ -397,7 +397,10 @@ def test_publish_real_put_transport(directory, monkeypatch, sdk):
             if op == "create_upload":
                 return upload
             assert op == "compile_project"
-            return {"state": "queued", "build_id": "build-1", "revision": "1"}
+            return {
+                "state": "queued", "build_id": "build-1", "revision": "1",
+                "package_sha256": package_sha256(directory),
+            }
 
         monkeypatch.setattr("limacharlie.sdk.workflows._request", gateway)
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
@@ -731,11 +734,12 @@ def test_resume_interrupted_publish(directory, sdk, gateway):
     with pytest.raises(WorkflowsError, match="upload_refused"):
         sdk.publish(directory, wait=0, idempotency_key="publish")
     assert len(calls) == 3
-    queued = {"state": "queued", "build_id": "build-1", "revision": "1"}
+    queued = {
+        "state": "queued", "build_id": "build-1", "revision": "1",
+        "package_sha256": package_sha256(directory),
+    }
     replies.extend([(200, upload), (412, {})] + [(201, {})] * (len(data) - 1) + [(202, queued)])
-    assert sdk.publish(directory, wait=0, idempotency_key="publish") == dict(
-        queued, package_sha256=package_sha256(directory)
-    )
+    assert sdk.publish(directory, wait=0, idempotency_key="publish") == queued
     assert not replies
     assert calls[0][2] == calls[3][2] == canonical({"files": files, "idempotency_key": "publish"})
     for (path, headers, body), slot in zip(calls[4:-1], upload["slots"], strict=True):

@@ -2160,6 +2160,18 @@
       ],
       "type": "object"
     },
+    "GetUploadTargetsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "upload_id": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "upload_id"
+      ],
+      "type": "object"
+    },
     "InspectRunRequest": {
       "additionalProperties": false,
       "properties": {
@@ -6256,6 +6268,24 @@
         "kind",
         "sha256",
         "size"
+      ],
+      "type": "object"
+    },
+    "UploadTargets": {
+      "additionalProperties": false,
+      "properties": {
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/oid"
+          },
+          "maxItems": 2048,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "targets"
       ],
       "type": "object"
     },

@@ -72,7 +72,7 @@ def test_offline_render(directory, monkeypatch):
     assert package_sha256(directory) != pkg
 
 
-@pytest.mark.parametrize("state,code", [("verified", 0), ("failed", 4)])
+@pytest.mark.parametrize("state,code", [("completed", 0), ("failed", 4)])
 def test_publish_wait_and_targets(directory, sdk, gateway, monkeypatch, state, code):
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
     monkeypatch.setattr("limacharlie.sdk._workflow_packages.time.sleep", lambda delay: None)
@@ -80,12 +80,16 @@ def test_publish_wait_and_targets(directory, sdk, gateway, monkeypatch, state, c
     files, data, build, upload = _upload(origin, directory)
     package = package_sha256(directory)
     queued = {"build_id": "one", "state": "queued", "revision": "1", "package_sha256": package}
+    terminal = dict(queued, state=state, revision="3")
+    if state == "completed":
+        terminal["artifact_sha256"] = ID
     replies.extend(
         [
             (200, dict(upload, targets=[TARGET])),
             *[(201, {})] * len(data),
             (202, queued),
-            (200, dict(queued, state=state, revision="2")),
+            (200, dict(queued, state="building", revision="2")),
+            (200, terminal),
         ]
     )
     result = invoke(
@@ -94,8 +98,20 @@ def test_publish_wait_and_targets(directory, sdk, gateway, monkeypatch, state, c
     assert result.exit_code == code, result.output
     assert loads(result.output)["package_sha256"] == package
     assert loads(calls[0][2]) == {"targets": [TARGET], "files": files, "idempotency_key": "k"}
-    assert loads(calls[-2][2]) == dict(build, upload_id="up", idempotency_key="k")
+    assert loads(calls[-3][2]) == dict(build, upload_id="up", idempotency_key="k")
     assert calls[-1][0].endswith("/packages/builds/one")
+    assert not replies
+
+
+def test_publish_receipt_only(directory, sdk, gateway, monkeypatch):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    calls, replies, origin = gateway
+    _, data, _, upload = _upload(origin, directory)
+    queued = dict(build_id="one", state="queued", revision="1", package_sha256=package_sha256(directory))
+    replies.extend([(200, upload), *[(201, {})] * len(data), (202, queued)])
+    result = invoke("publish", "--project", str(directory), "--wait", "0", "--idempotency-key", "k")
+    assert result.exit_code == 0 and loads(result.output) == queued
+    assert calls[-1][0].endswith("/packages/compile")
     assert not replies
 
 
@@ -112,13 +128,20 @@ def test_publish_refuses_bad_target_or_digest(directory, sdk, send, monkeypatch)
         sdk.publish(directory, targets=[TARGET], idempotency_key="upload")
     assert send.call_count == 1
     monkeypatch.setattr("limacharlie.sdk._workflow_packages._put", lambda *a: None)
-    for patch in ({}, {"package_sha256": ID}):
+    package = package_sha256(directory)
+    for state, patch, error in [
+        ("queued", {}, "unexpected_package"),
+        ("queued", {"package_sha256": ID}, "unexpected_package"),
+        ("completed", {"artifact_sha256": ID}, "unexpected_package"),
+        ("completed", {"package_sha256": package}, "unexpected_artifact"),
+        ("verified", {"package_sha256": package, "artifact_sha256": ID}, "invalid_response"),
+    ]:
         send.side_effect = [
             (200, canonical(upload)),
-            (202, canonical({"build_id": "one", "state": "verified", "revision": "3", **patch})),
+            (202, canonical({"build_id": "one", "state": state, "revision": "3", **patch})),
         ]
-        with pytest.raises(WorkflowsError, match="unexpected_package"):
-            sdk.publish(directory, idempotency_key="upload")
+        with pytest.raises(WorkflowsError, match=error):
+            sdk.publish(directory, idempotency_key="upload", wait=0)
 
 
 @pytest.mark.parametrize("decision,reviewer", [("approve", "apikey:other"), ("deny", "user:other")])
@@ -174,6 +197,13 @@ def test_approval_only_access(sdk, send, monkeypatch, decision, reviewer):
         input=canonical(dict(loads(send.call_args.args[2]), decision="deny")),
     )
     assert result.exit_code == 4 and send.call_count == 2
+    for patch in ({"review": "awaiting_review"}, {"revision": "7"}):
+        send.return_value = 200, canonical({**response, **patch})
+        with pytest.raises(WorkflowsError, match="outcome_unknown"):
+            sdk.add_review(
+                release_sha256=ID, decision=decision, proof_sha256=ID,
+                expected_revision="7", idempotency_key="one",
+            )
 
 
 def test_activation_status_and_typed_error(sdk, send, monkeypatch):
@@ -208,3 +238,14 @@ def test_activation_status_and_typed_error(sdk, send, monkeypatch):
     )
     assert result.exit_code == 4 and loads(result.output).items() >= err.items()
     assert send.call_count == 3
+
+
+def test_policy_refusal_is_never_retried(sdk, send):
+    send.return_value = 409, canonical(
+        dict(error_code="conflict", reason_code="PACKAGE_PENDING", retryable=True)
+    )
+    policy = dict(version=3, package_sha256=ID, profile="default", profile_sha256=profile_sha256({}))
+    with pytest.raises(WorkflowsError) as refused:
+        sdk.save_policy("demo", policy, etag="0", expected_version="")
+    assert refused.value.reason_code == "PACKAGE_PENDING"
+    send.assert_called_once()

@@ -16,8 +16,8 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "f420ad8ed67cf41c569c6dc9b237e33de39b63f4e900bddde52c985c0bfc7b25",
-        "routes": "3eaa5c9b6293773266c1ef3c06d27686064f3f581b6b48906df023b9fc6bd915",
+        "schema": "25e831180f5490ce84da348080674f96c256d0975480a2f6ac3e5b6d87b4d06c",
+        "routes": "46eed3c0f0f92f5c4a6e6bb8325c858a838342d7bd2cf53eb5d9494b6b833171",
         "vectors": "1fae93c2c698b74846ceee933c74394d9411d256f3134685cc7db04444fb3faa",
         "catalog": "b66191fd429eca08a7442e6d8dcb8a308916a607e71c15ba158044ab1bff5f00",
     }.items():
@@ -25,7 +25,9 @@ def test_contract_provenance():
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
     assert generator["models"]() == Path(models.__file__).read_text()
     assert generator["methods"]() == Path(inspect.getfile(WorkflowRoutes)).read_text()
-    assert not hasattr(WorkflowRoutes, "start_dr_run")
+    for private in ("start_dr_run", "check_policy_write", "get_upload_targets"):
+        assert private not in c.ROUTES
+        assert not hasattr(WorkflowRoutes, private)
     for name, route in c.ROUTES.items():
         method = getattr(WorkflowRoutes, name)
         assert set(inspect.signature(method).parameters) - {"self"} == set(

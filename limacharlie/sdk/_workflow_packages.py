@@ -65,11 +65,20 @@ def _upload_data(directory, wheels_dir):
 def _wait(service, receipt, seconds, expected=None, *, package_id=None):
     deadline = time.monotonic() + seconds
     while True:
-        if package_id and receipt.get("package_sha256", package_id) != package_id:
+        if package_id and receipt.get("package_sha256") != package_id:
             raise WorkflowsError("unexpected_package")
         state = receipt["state"]
-        if not seconds or state not in {"queued", "building", "testing", "verifying"}:
-            break
+        if state == "completed":
+            artifact = receipt.get("artifact_sha256")
+            if not artifact or (expected and artifact != expected):
+                raise WorkflowsError("unexpected_artifact")
+            return receipt
+        if state in {"failed", "cancelled"}:
+            return {**receipt, "ok": False}
+        if state not in {"queued", "building"}:
+            raise WorkflowsError("invalid_response")
+        if not seconds:
+            return receipt
         remaining = deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(1, remaining))
@@ -79,14 +88,6 @@ def _wait(service, receipt, seconds, expected=None, *, package_id=None):
         receipt = service._invoke(
             "get_build", {"build_id": receipt["build_id"]}, timeout=min(40, remaining)
         )
-    if state in {"completed", "verified"}:
-        if expected and receipt.get("artifact_sha256") != expected:
-            raise WorkflowsError("unexpected_artifact")
-        if package_id and receipt.get("package_sha256") != package_id:
-            raise WorkflowsError("unexpected_package")
-    elif seconds:
-        return {**receipt, "ok": False}
-    return receipt
 
 
 class Packages(WorkflowRoutes):
@@ -101,7 +102,7 @@ class Packages(WorkflowRoutes):
         wheels_dir: str | Path | None = None,
         wait: int = 600,
     ) -> dict[str, Any]:
-        """Upload a locked project once and wait for regional verification.
+        """Upload a locked project once and wait for verification and grant delivery.
 
         Requires workflow.get and workflow.set here and workflow.set in each target.
         Publication leaves Hive records untouched.
@@ -109,7 +110,8 @@ class Packages(WorkflowRoutes):
         Args:
             directory: Locked project root.
             idempotency_key: Stable key for this exact project and target selection.
-            targets: Optional same-region organization IDs.
+            targets: Up to 2048 distinct same-region recipients. Omit for this organization
+                alone. An explicit list grants access only to the listed organizations.
             wheels_dir: Local directory with the locked wheels.
             wait: Seconds to poll for verification, or zero to return the receipt.
 
@@ -131,10 +133,7 @@ class Packages(WorkflowRoutes):
         receipt = self.compile_project(
             **build, upload_id=upload["upload_id"], idempotency_key=idempotency_key
         )
-        result = _wait(self, receipt, wait, package_id=package_id)
-        # A failed build can omit the digest. Identify the submitted bytes even
-        # then. A successful build must independently confirm it in _wait.
-        return {"package_sha256": package_id, **result}
+        return _wait(self, receipt, wait, package_id=package_id)
 
     def download_package(self, artifact_sha256: str) -> dict[str, Any]:
         """Read and verify the complete source bundle with workflow.get.
