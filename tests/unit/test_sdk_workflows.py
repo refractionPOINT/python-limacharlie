@@ -27,6 +27,8 @@ from tests.unit.test_workflow_project import ARTIFACT, BUNDLE
 
 OID = "00000000-0000-4000-8000-000000000001"
 TARGET = "00000000-0000-4000-8000-000000000002"
+# sha256("compile/publish"): the compile key Go and Python derive from "publish".
+COMPILE_KEY_PUBLISH = "35f9b09b774da8977e90bc0a98cdf0f0b5cb9dab88337d9eedd455ba82379b96"
 ID = "a" * 64
 AT = {"step_id": "decision", "attempt": 1, "path": [{"scope": "batch", "key": "x"}]}
 FUTURE = 4102444800000
@@ -412,7 +414,8 @@ def test_publish_real_put_transport(directory, monkeypatch, sdk):
             thread.join()
     assert posted == [
         {"files": files, "idempotency_key": "publish"},
-        dict(build, upload_id="up", idempotency_key="publish"),
+        # compile_project gets sha256("compile/" + key), as in the Go SDK.
+        dict(build, upload_id="up", idempotency_key=COMPILE_KEY_PUBLISH),
     ]
     assert len(calls) == len(data)
     for (path, headers, raw), slot in zip(calls, upload["slots"]):
@@ -663,18 +666,29 @@ def test_hive_get_page_and_refresh(sdk, gateway, monkeypatch):
     refresh.assert_called_once_with()
 
 
-@pytest.mark.parametrize("second", [200, 401, 429, 504, None])
-def test_sync_refresh_keeps_form_and_header_together(sdk, gateway, second):
+@pytest.mark.parametrize("second", [200, 401, 429, 503, 504, None])
+def test_sync_refresh_keeps_form_and_header_together(sdk, gateway, monkeypatch, second):
     calls, replies, _ = gateway
     refresh = Mock(side_effect=lambda client: setattr(client, "_jwt", "fresh+token"))
     sdk._org.client._on_refresh_auth = refresh
     configs = Configs(sdk._org)
     replies.extend([(401, {}), (second, {"data": {"ops": []}}) if second else None])
+    sleeps = []
+    monkeypatch.setattr("limacharlie.client.time.sleep", sleeps.append)
 
     def push():
         return configs.push({"hives": {"workflow": {}}}, sync_hives={"workflow": True})
 
-    if second == 200:
+    if second == 429:
+        # A 429 was refused before it ran, so a push still waits and retries it;
+        # a 503 or 504 may have committed and is never replayed.
+        replies.append((200, {"data": {"ops": []}}))
+        assert push() == ([], [])
+        assert len(sleeps) == 1
+        assert len(calls) == 3
+        assert calls[2][2] == calls[1][2] and calls[2][1]["Authorization"] == calls[1][1]["Authorization"]
+        del calls[2]
+    elif second == 200:
         assert push() == ([], [])
     elif second is None:
         with pytest.raises(ConnectionError):
@@ -747,7 +761,7 @@ def test_resume_interrupted_publish(directory, sdk, gateway):
         assert "Authorization" not in headers
         assert headers["x-goog-if-generation-match"] == "0"
     assert calls[-1][0].endswith("/packages/compile")
-    assert loads(calls[-1][2]) == dict(build, upload_id="up", idempotency_key="publish")
+    assert loads(calls[-1][2]) == dict(build, upload_id="up", idempotency_key=COMPILE_KEY_PUBLISH)
 
 
 def test_upload_timeout_scales_and_stops_at_expiry(send, monkeypatch):
@@ -776,7 +790,7 @@ def test_release_identity_is_server_supplied(sdk, send):
 
 
 def test_hive_authoring_fields_round_trip(sdk, send):
-    # legion_config_hive ec202377 TestWorkflowAuthoringFieldClassification
+    # The Hive service's authoring field classification cases.
     fields = {
         "max_tokens": 1024,
         "maxOutputTokens": 4096,
@@ -851,9 +865,9 @@ def test_hive_authoring_credentials_rejected_before_send(sdk, send, field):
     send.assert_not_called()
 
 
-# Captured from legion_config_hive ec202377 ParseWorkflowConfig and
-# ValidateWorkflowLibraryContent on the same object, including every case
-# from TestWorkflowAuthoringFieldClassification. True means accepted.
+# Captured from the Hive service's workflow config and library content
+# validation on the same object, including every authoring field
+# classification case. True means accepted.
 _AUTHORING = loads((Path(__file__).parent / "fixtures/workflows/authoring.json").read_bytes())
 
 

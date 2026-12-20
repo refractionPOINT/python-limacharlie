@@ -90,6 +90,11 @@ def _wait(service, receipt, seconds, expected=None, *, package_id=None):
         )
 
 
+def _compile_key(idempotency_key: str) -> str:
+    """Derive the compile request's key from the publication key, as the Go SDK does."""
+    return sha256(b"compile/" + idempotency_key.encode())
+
+
 class Packages(WorkflowRoutes):
     """Publish projects and retrieve private content through scoped gateway requests"""
 
@@ -131,7 +136,7 @@ class Packages(WorkflowRoutes):
         if upload["expires_at_ms"] <= time.time() * 1000:
             raise WorkflowsError("upload_expired")
         receipt = self.compile_project(
-            **build, upload_id=upload["upload_id"], idempotency_key=idempotency_key
+            **build, upload_id=upload["upload_id"], idempotency_key=_compile_key(idempotency_key)
         )
         return _wait(self, receipt, wait, package_id=package_id)
 

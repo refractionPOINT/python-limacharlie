@@ -18,8 +18,23 @@
   `get_review_target` and `add_review` now need only `workflow.approve`.
   A different user or API key can use `workflow review target|approve|deny|revoke`.
 - Sync reports per-record error codes, reasons and fields across hives.
-  Duplicate explicit YAML keys are rejected. Sync refuses redirects and
-  avoids replaying a push after a timeout.
+  When the server stops a push, `Configs.push` raises `SyncFailedError` (a
+  `ValidationError`) with the server's reason and, when the server names it,
+  the refused record (hive, key, operation, `error_code`, `reason_code`,
+  `field`) in its `errors` attribute; `sync push` prints both. Sync refuses
+  redirects. A push that gets a 503 or 504 is not replayed, since it may
+  have committed; a 429 is still retried when the client retries rate limits.
+- `Workflows.publish` sends the upload its idempotency key and the compile
+  request `sha256("compile/" + key)`, as the Go SDK does, so a publication
+  resumed from either SDK reuses the same build.
+
+### Changed (breaking): sync files with duplicate keys are refused
+
+- `sync push` and `Configs.push_from_file` refuse a configuration file in
+  which a mapping repeats a key, anywhere in the file, with
+  `Invalid sync configuration or ambiguous YAML keys`. YAML loaders used to
+  keep the last value silently, so a file with a repeated hive or record name
+  pushed only one of them. Remove or rename the repeated key.
 
 ### Workflows review inbox
 

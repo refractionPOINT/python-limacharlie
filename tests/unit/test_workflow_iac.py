@@ -98,7 +98,10 @@ def test_publish_wait_and_targets(directory, sdk, gateway, monkeypatch, state, c
     assert result.exit_code == code, result.output
     assert loads(result.output)["package_sha256"] == package
     assert loads(calls[0][2]) == {"targets": [TARGET], "files": files, "idempotency_key": "k"}
-    assert loads(calls[-3][2]) == dict(build, upload_id="up", idempotency_key="k")
+    # Both SDKs send compile_project sha256("compile/" + key) and create_upload the key itself.
+    assert loads(calls[-3][2]) == dict(
+        build, upload_id="up", idempotency_key="51947284c8e2886d940507d53afc449de64449a3f0644635cdc0f380e12e2dbc"
+    )
     assert calls[-1][0].endswith("/packages/builds/one")
     assert not replies
 
@@ -249,3 +252,12 @@ def test_policy_refusal_is_never_retried(sdk, send):
         sdk.save_policy("demo", policy, etag="0", expected_version="")
     assert refused.value.reason_code == "PACKAGE_PENDING"
     send.assert_called_once()
+
+
+def test_package_sha256_shared_fixture():
+    # The Go SDK's tests hold the same project, byte for byte, and assert the
+    # same digest, so both SDKs name a package identically.
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures" / "workflows" / "package"
+    assert package_sha256(fixture) == "1ae36ec82071c70b445b8363eb6aeb37d9f2284a2124249670d1a16c541ea915"

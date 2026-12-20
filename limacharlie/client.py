@@ -961,8 +961,10 @@ class Client:
 
         sync = _is_sync(url, params)
         if sync and params["action"] == "push":
-            # A timed-out configuration write may already have committed.
-            retry_gateway_timeout = retry_quota_errors = retry_service_unavailable = False
+            # A 503 or 504 configuration write may already have committed, so
+            # it is not replayed. A 429 was refused before it ran: retry_quota_errors
+            # still applies.
+            retry_gateway_timeout = retry_service_unavailable = False
         retries = 0
         while retries < max_retries:
             retries += 1

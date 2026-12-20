@@ -13,7 +13,7 @@ from limacharlie.client import Client
 from limacharlie.sdk.organization import Organization
 from limacharlie.workflow import profile_sha256
 from limacharlie.commands.sync import _HIVE_FLAG_MAP, _resolve_sync_flags
-from limacharlie.sdk.configs import Configs, _dump_push_config
+from limacharlie.sdk.configs import Configs, SyncError, SyncFailedError, _dump_push_config
 from tests.unit.test_cli_sync_acl import sync_transport, decode_request  # noqa: F401
 
 # Text a YAML round trip could alter: CRLF, tabs, leading and trailing spaces,
@@ -227,7 +227,8 @@ def test_duplicate_workflow_yaml_refused(tmp_path, sync_transport):  # noqa: F81
     sync_transport.assert_not_called()
 
 
-@pytest.mark.parametrize("response", [{}, {"error": "private", "data": {}}, {"data": {}, "retry": True}])
+@pytest.mark.parametrize("response", [{}, {"error": "server reason", "data": {}}, {"data": {}, "retry": True},
+                                      {"error": "server reason"}])
 @pytest.mark.parametrize("action", ["fetch", "push"])
 def test_application_error_never_looks_like_empty_sync(direct_sync, response, action):
     from limacharlie.errors import ValidationError
@@ -240,8 +241,72 @@ def test_application_error_never_looks_like_empty_sync(direct_sync, response, ac
             service.fetch(sync_hives={"workflow": True})
         else:
             service.push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True})
-    assert "private" not in str(error.value)
+    if "error" in response:
+        # The server's reason is what the caller needs to fix the push.
+        assert isinstance(error.value, SyncFailedError)
+        assert error.value.reason == "server reason"
+        assert "Sync failed: server reason" in str(error.value)
+        assert error.value.errors == []
+    else:
+        assert "Sync did not return a successful response" in str(error.value)
     assert send.call_count == 1
+
+
+# What the Infrastructure extension answers when a push stops at a record the
+# API refused: the error text of the failed write, and that record with the
+# codes the API gave, as the Go SDK's SyncRefusedRecord.
+REFUSED_PUSH = {
+    "error": 'sync_hives "workflow_policy": workflow_policy/demo: 400 Bad Request: '
+             '{"error":"profile is not in the package","error_code":"INVALID_RECORD",'
+             '"reason_code":"policy_enum","field":"data.profile"}',
+    "data": {
+        "ops": [{"type": "hives", "name": "workflow/demo", "is_added": True, "is_removed": False}],
+        "errors": [{
+            "error_code": "INVALID_RECORD", "reason_code": "policy_enum", "field": "data.profile",
+            "hive": "workflow_policy", "key": "demo", "operation": "add", "code": "policy_enum",
+            "error": "profile is not in the package",
+        }],
+    },
+}
+
+
+def test_refused_push_keeps_reason_and_record(direct_sync, tmp_path):
+    org, send = direct_sync
+    send.return_value = copy.deepcopy(REFUSED_PUSH)
+    config = {"version": 3, "hives": _hives("sample")}
+    with pytest.raises(SyncFailedError) as refused:
+        Configs(org).push(config, sync_hives={"workflow": True, "workflow_policy": True})
+    assert refused.value.reason == REFUSED_PUSH["error"]
+    [record] = refused.value.errors
+    assert isinstance(record, SyncError)
+    assert record.details == {
+        "hive": "workflow_policy", "key": "demo", "operation": "add", "code": "policy_enum",
+        "error_code": "INVALID_RECORD", "reason_code": "policy_enum", "field": "data.profile",
+    }
+    assert (record.error_code, record.reason_code, record.field) == ("INVALID_RECORD", "policy_enum", "data.profile")
+
+    path = tmp_path / "push.yaml"
+    path.write_text(yaml.safe_dump(config))
+    result = CliRunner().invoke(cli, [
+        "sync", "push", "--config-file", str(path), "--hive-workflow", "--hive-workflow-policy",
+    ])
+    # The CLI's entry point prints the error and exits with its exit code.
+    assert isinstance(result.exception, SyncFailedError) and result.exception.exit_code == 4
+    shown = str(result.exception)
+    assert "profile is not in the package" in shown
+    assert "key=demo" in shown and "reason_code=policy_enum" in shown and "field=data.profile" in shown
+
+
+def test_successful_push_envelope(direct_sync):
+    org, send = direct_sync
+    send.return_value = {"data": {"ops": [
+        {"type": "hives", "name": "workflow/demo", "is_added": True, "is_removed": False},
+        {"type": "hives", "name": "workflow_policy/demo", "is_added": False, "is_removed": False},
+    ]}}
+    results, errors = Configs(org).push({"version": 3, "hives": _hives("sample")},
+                                        sync_hives={"workflow": True, "workflow_policy": True})
+    assert results == [("+", "hives", "workflow/demo"), ("=", "hives", "workflow_policy/demo")]
+    assert errors == []
 
 
 @pytest.mark.parametrize("hive", ["workflow_policy", "acl"])

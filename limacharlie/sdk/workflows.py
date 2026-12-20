@@ -91,7 +91,7 @@ _RESERVED = set(DEFS["Policy"]["properties"]) - {"version", "webhook_secret"} | 
     "source",
     "revisions",
 }
-# Mirror legion_config_hive ec202377. Conservative name matching protects
+# Mirror the Hive service's credential checks. Conservative name matching protects
 # strings throughout the subtree. Only typed metadata gets scalar exceptions.
 _SENSITIVE = re.compile(
     r"authorization|password|passwd|passphrase|secret|token|api[_-]?key|cookie|credential"

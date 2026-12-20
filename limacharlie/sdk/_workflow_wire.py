@@ -88,7 +88,7 @@ def _policy(policy):
             "max_parallel_jobs": 16,
             "max_activity_attempts": 4,
         }.get(key, 2**63 - 1 if isinstance(value, str) else 2**31 - 1)
-        _require(0 <= int(value) <= maximum, "invalid policy limit")
+        _require(0 < int(value) <= maximum, "invalid policy limit")
     if "capture" in policy:
         capture = policy["capture"]
         fields = capture["fields"]

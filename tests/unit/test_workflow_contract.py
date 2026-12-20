@@ -334,7 +334,22 @@ def test_portable_digest_vectors():
         assert profile_sha256(case["profile"]) == case["profile_sha256"]
     for case in VECTORS["policy_intent"]:
         c.validate("Policy", case["policy"])
-        _policy(case["policy"])
+        if any(int(v) == 0 for v in case["policy"].get("limits", {}).values()):
+            # The schema admits a zero limit, but Hive accepts limits from 1 up.
+            with pytest.raises(ValueError, match="invalid policy limit"):
+                _policy(case["policy"])
+        else:
+            _policy(case["policy"])
     assert profile_sha256({"config": {"nested": {}}}) != profile_sha256({})
     assert profile_sha256({"config": {"n": 1.0}}) == profile_sha256({"config": {"n": 1}})
     assert not hasattr(WorkflowRoutes, "check_policy_write")
+
+
+def test_policy_limits_must_be_positive():
+    from limacharlie.sdk._workflow_wire import _policy
+
+    for key in ("run_seconds", "max_logical_operations", "max_parallel_jobs", "max_activity_attempts"):
+        _policy({"limits": {key: 1}})
+        for bad in (0, -1):
+            with pytest.raises(ValueError, match="invalid policy limit"):
+                _policy({"limits": {key: bad}})

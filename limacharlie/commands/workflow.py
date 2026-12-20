@@ -665,7 +665,7 @@ for _operation, _path in [
 register_explain(
     "workflow.publish",
     "Supply --project, --idempotency-key and any locked --wheels-dir. Repeat --target for "
-    "each additional organization in the region. Compare the verified package_sha256 "
+    "every recipient, including this organization if it needs the package. Compare the verified package_sha256 "
     "with the rendered policy. Resume a timeout with builds get --build-id ID.",
 )
 register_explain(
