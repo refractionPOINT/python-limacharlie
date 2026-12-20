@@ -72,6 +72,24 @@ def _segment(value):
     return value
 
 
+# Limits the contract writes as decimal strings; the others are JSON integers.
+_DECIMAL_LIMITS = frozenset({"cpu_ms", "memory_mib_ms", "storage_bytes", "egress_bytes", "cost_micros"})
+_INTEGER_LIMIT_MAX = {
+    "run_seconds": 2592000,
+    "max_logical_operations": 4096,
+    "max_parallel_jobs": 16,
+    "max_activity_attempts": 4,
+}
+
+
+def _policy_limit(key, value):
+    """Whether value is a canonical positive limit: no bool, float or "01"."""
+    if key in _DECIMAL_LIMITS:
+        return (type(value) is str and re.fullmatch(r"[1-9][0-9]{0,18}", value) is not None
+                and int(value) <= 2**63 - 1)
+    return type(value) is int and 1 <= value <= _INTEGER_LIMIT_MAX.get(key, 2**31 - 1)
+
+
 def _policy(policy):
     refs = [policy[k] for k in ("identity", "webhook_secret") if k in policy]
     refs.extend(c["secret"] for c in policy.get("connections", {}).values())
@@ -82,13 +100,7 @@ def _policy(policy):
         _text(ref, 526)
         _require(re.fullmatch(r"hive://secret/[^/?#\s]+", ref), "expected a Hive Secret reference")
     for key, value in policy.get("limits", {}).items():
-        maximum = {
-            "run_seconds": 2592000,
-            "max_logical_operations": 4096,
-            "max_parallel_jobs": 16,
-            "max_activity_attempts": 4,
-        }.get(key, 2**63 - 1 if isinstance(value, str) else 2**31 - 1)
-        _require(0 < int(value) <= maximum, "invalid policy limit")
+        _require(_policy_limit(key, value), "invalid policy limit")
     if "capture" in policy:
         capture = policy["capture"]
         fields = capture["fields"]

@@ -626,10 +626,11 @@
           "small"
         ],
         "limits": {
-          "run_seconds": 0
+          "run_seconds": 60,
+          "max_parallel_jobs": 1
         }
       },
-      "intent_sha256": "28cec63edfc9d6ae9b16a892d41a233341b7074e681b859f0bebae19d640fe49"
+      "intent_sha256": "98ffe771af7ad63c1db81f686a35b835116e51102aea43b7c915d36baf4e5f36"
     }
   ]
 }

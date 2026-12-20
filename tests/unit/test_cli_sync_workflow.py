@@ -253,37 +253,51 @@ def test_application_error_never_looks_like_empty_sync(direct_sync, response, ac
 
 
 # What the Infrastructure extension answers when a push stops at a record the
-# API refused: the error text of the failed write, and that record with the
-# codes the API gave, as the Go SDK's SyncRefusedRecord.
-REFUSED_PUSH = {
-    "error": 'sync_hives "workflow_policy": workflow_policy/demo: 400 Bad Request: '
-             '{"error":"profile is not in the package","error_code":"INVALID_RECORD",'
-             '"reason_code":"policy_enum","field":"data.profile"}',
-    "data": {
-        "ops": [{"type": "hives", "name": "workflow/demo", "is_added": True, "is_removed": False}],
-        "errors": [{
-            "error_code": "INVALID_RECORD", "reason_code": "policy_enum", "field": "data.profile",
-            "hive": "workflow_policy", "key": "demo", "operation": "add", "code": "policy_enum",
-            "error": "profile is not in the package",
-        }],
-    },
+# API refused: a success whose data carries the error text of the failed
+# write, that record with the codes the API gave (the Go SDK's
+# SyncRefusedRecord) and the records it held back. An older extension sent
+# the reason as the envelope's error instead.
+REFUSED_REASON = ('sync_hives "workflow_policy": workflow_policy/demo: 400 Bad Request: '
+                  '{"error":"profile is not in the package","error_code":"INVALID_RECORD",'
+                  '"reason_code":"policy_enum","field":"data.profile"}')
+REFUSED_DATA = {
+    "ops": [{"type": "hives", "name": "workflow/demo", "is_added": True, "is_removed": False}],
+    "errors": [{
+        "error_code": "INVALID_RECORD", "reason_code": "policy_enum", "field": "data.profile",
+        "hive": "workflow_policy", "key": "demo", "operation": "add", "code": "policy_enum",
+        "error": "profile is not in the package",
+    }],
+    "skipped": [{"hive": "workflow_policy", "key": "other", "operation": "update",
+                 "depends_on": ["workflow_policy/demo"]}],
+}
+REFUSED_PUSHES = {
+    "data_error": {"data": dict(REFUSED_DATA, error=REFUSED_REASON)},
+    "envelope_error": {"error": REFUSED_REASON, "data": REFUSED_DATA},
 }
 
 
-def test_refused_push_keeps_reason_and_record(direct_sync, tmp_path):
+@pytest.mark.parametrize("shape", sorted(REFUSED_PUSHES))
+def test_refused_push_keeps_reason_and_record(direct_sync, tmp_path, shape):
     org, send = direct_sync
-    send.return_value = copy.deepcopy(REFUSED_PUSH)
+    send.return_value = copy.deepcopy(REFUSED_PUSHES[shape])
     config = {"version": 3, "hives": _hives("sample")}
     with pytest.raises(SyncFailedError) as refused:
         Configs(org).push(config, sync_hives={"workflow": True, "workflow_policy": True})
-    assert refused.value.reason == REFUSED_PUSH["error"]
+    assert refused.value.reason == REFUSED_REASON
     [record] = refused.value.errors
     assert isinstance(record, SyncError)
     assert record.details == {
         "hive": "workflow_policy", "key": "demo", "operation": "add", "code": "policy_enum",
         "error_code": "INVALID_RECORD", "reason_code": "policy_enum", "field": "data.profile",
+        "error": "profile is not in the package",
     }
     assert (record.error_code, record.reason_code, record.field) == ("INVALID_RECORD", "policy_enum", "data.profile")
+    assert record.message == "profile is not in the package"
+    assert str(record) == ("hive=workflow_policy key=demo operation=add code=policy_enum "
+                           "error_code=INVALID_RECORD reason_code=policy_enum field=data.profile"
+                           " : profile is not in the package")
+    assert refused.value.skipped == [{"hive": "workflow_policy", "key": "other", "operation": "update",
+                                      "depends_on": ["workflow_policy/demo"]}]
 
     path = tmp_path / "push.yaml"
     path.write_text(yaml.safe_dump(config))
@@ -295,6 +309,35 @@ def test_refused_push_keeps_reason_and_record(direct_sync, tmp_path):
     shown = str(result.exception)
     assert "profile is not in the package" in shown
     assert "key=demo" in shown and "reason_code=policy_enum" in shown and "field=data.profile" in shown
+    assert "Skipped: workflow_policy/other (update) held back by workflow_policy/demo" in shown
+
+
+@pytest.mark.parametrize("data", [
+    {"errors": [{"hive": "workflow", "key": "demo", "operation": "add", "error": "not allowed"}]},
+    {"errors": ["workflow/demo: not allowed"]},
+    {"skipped": [{"hive": "workflow", "key": "demo", "operation": "add", "depends_on": ["workflow/base"]}]},
+])
+def test_push_with_unapplied_records_is_a_failure(direct_sync, data):
+    # Records a push did not apply fail it even when the server gave no reason.
+    org, send = direct_sync
+    send.return_value = {"data": dict(data, ops=[])}
+    with pytest.raises(SyncFailedError) as failed:
+        Configs(org).push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True})
+    assert failed.value.reason == "1 record(s) were not applied"
+    assert len(failed.value.errors) + len(failed.value.skipped) == 1
+
+
+def test_record_without_codes_keeps_hive_key_and_message():
+    from limacharlie.sdk.configs import _record_errors
+
+    [record] = _record_errors([{"hive": "workflow", "key": "demo", "operation": "remove",
+                                "error": "record is locked"}])
+    assert isinstance(record, SyncError)
+    assert str(record) == "hive=workflow key=demo operation=remove : record is locked"
+    assert record.details == {"hive": "workflow", "key": "demo", "operation": "remove",
+                              "error": "record is locked"}
+    assert record.error_code is None
+    assert _record_errors([{"error": "plain"}, "text", 3]) == ["plain", "text", "3"]
 
 
 def test_successful_push_envelope(direct_sync):
@@ -310,15 +353,14 @@ def test_successful_push_envelope(direct_sync):
 
 
 @pytest.mark.parametrize("hive", ["workflow_policy", "acl"])
-@pytest.mark.parametrize("section", ["ops", "errors"])
-def test_sync_reports_typed_record_failures(direct_sync, tmp_path, hive, section):
+def test_sync_reports_typed_op_failures(direct_sync, tmp_path, hive):
     org, send = direct_sync
     error = {"type": f"hive.{hive}", "name": "one", "error_code": "unprocessable",
              "reason_code": "REFERENCE_INVALID", "field": "connections/main"}
-    send.return_value = {"data": {section: [dict(error, error="private server text")]}}
+    send.return_value = {"data": {"ops": [dict(error, error="server text")]}}
     config = {"version": 3, "hives": {hive: {"one": {"data": {}}}}}
     _, errors = Configs(org).push(config, sync_hives={hive: True})
-    assert errors[0].details == error
+    assert errors[0].details == dict(error, error="server text")
     assert errors[0].reason_code == "REFERENCE_INVALID"
     path = tmp_path / "push.yaml"
     path.write_text(yaml.safe_dump(config))
@@ -327,4 +369,25 @@ def test_sync_reports_typed_record_failures(direct_sync, tmp_path, hive, section
     ])
     assert result.exit_code == 1
     assert all(v in result.output for v in error.values())
-    assert "private server text" not in result.output
+    assert "server text" in result.output
+
+
+@pytest.mark.parametrize("hive", ["workflow_policy", "acl"])
+def test_sync_reports_typed_record_failures(direct_sync, tmp_path, hive):
+    org, send = direct_sync
+    error = {"hive": hive, "key": "one", "operation": "add", "error_code": "unprocessable",
+             "reason_code": "REFERENCE_INVALID", "field": "connections/main"}
+    send.return_value = {"data": {"ops": [], "errors": [dict(error, error="server text")]}}
+    config = {"version": 3, "hives": {hive: {"one": {"data": {}}}}}
+    with pytest.raises(SyncFailedError) as failed:
+        Configs(org).push(config, sync_hives={hive: True})
+    assert failed.value.errors[0].details == dict(error, error="server text")
+    assert failed.value.errors[0].reason_code == "REFERENCE_INVALID"
+    path = tmp_path / "push.yaml"
+    path.write_text(yaml.safe_dump(config))
+    result = CliRunner().invoke(cli, [
+        "sync", "push", "--config-file", str(path), "--hive-" + hive.replace("_", "-")
+    ])
+    assert isinstance(result.exception, SyncFailedError) and result.exception.exit_code == 4
+    assert all(v in str(result.exception) for v in error.values())
+    assert "server text" in str(result.exception)

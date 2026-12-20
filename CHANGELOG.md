@@ -18,12 +18,26 @@
   `get_review_target` and `add_review` now need only `workflow.approve`.
   A different user or API key can use `workflow review target|approve|deny|revoke`.
 - Sync reports per-record error codes, reasons and fields across hives.
-  When the server stops a push, `Configs.push` raises `SyncFailedError` (a
-  `ValidationError`) with the server's reason and, when the server names it,
-  the refused record (hive, key, operation, `error_code`, `reason_code`,
-  `field`) in its `errors` attribute; `sync push` prints both. Sync refuses
-  redirects. A push that gets a 503 or 504 is not replayed, since it may
+  `Configs.push` raises `SyncFailedError` (a `ValidationError`, exit code 4)
+  when the response has an `error`, or its data has a non-empty `error`,
+  `errors` or `skipped`. The Infrastructure extension answers a push it
+  stopped or applied only in part with a success that carries those three,
+  so the records reach the caller. `reason` holds the server's reason,
+  `errors` the refused records as `SyncError` strings
+  (`hive=… key=… operation=… code=… : <message>`, with `error_code`,
+  `reason_code`, `field`, `message` and `details`) and `skipped` the
+  records held back by them (`hive`, `key`, `operation`, `depends_on`).
+  `sync push` prints all of it. A push whose data lists records it did not
+  apply used to return them in `errors` and exit with their count; it now
+  raises and exits with 4. Sync refuses redirects. A push that gets a 503 or 504 is not replayed, since it may
   have committed; a 429 is still retried when the client retries rate limits.
+- Policy limits must be canonical positive values: integers from 1 (not
+  `true` or `1.0`) and decimal strings without a leading zero (`"1"`, not
+  `"01"` or `"0"`). The bundled contract schema holds every limit to 1 and
+  up, as Hive does, and its zero-limit policy vector now uses valid limits.
+- `workflow publish --explain`: without `--target`, only this organization
+  receives the package; with any `--target`, list this organization too if
+  it needs it.
 - `Workflows.publish` sends the upload its idempotency key and the compile
   request `sha256("compile/" + key)`, as the Go SDK does, so a publication
   resumed from either SDK reuses the same build.

@@ -2308,37 +2308,37 @@
       "additionalProperties": false,
       "properties": {
         "ai_tokens": {
-          "$ref": "#/$defs/u"
+          "$ref": "#/$defs/limit_count"
         },
         "cost_micros": {
-          "$ref": "#/$defs/dec"
+          "$ref": "#/$defs/pos_dec"
         },
         "cpu_ms": {
-          "$ref": "#/$defs/dec"
+          "$ref": "#/$defs/pos_dec"
         },
         "egress_bytes": {
-          "$ref": "#/$defs/dec"
+          "$ref": "#/$defs/pos_dec"
         },
         "max_activity_attempts": {
-          "$ref": "#/$defs/u"
+          "$ref": "#/$defs/limit_attempts"
         },
         "max_logical_operations": {
-          "$ref": "#/$defs/u"
+          "$ref": "#/$defs/limit_operations"
         },
         "max_parallel_jobs": {
-          "$ref": "#/$defs/u"
+          "$ref": "#/$defs/limit_parallel"
         },
         "memory_mib_ms": {
-          "$ref": "#/$defs/dec"
+          "$ref": "#/$defs/pos_dec"
         },
         "provider_calls": {
-          "$ref": "#/$defs/u"
+          "$ref": "#/$defs/limit_count"
         },
         "run_seconds": {
-          "$ref": "#/$defs/u"
+          "$ref": "#/$defs/limit_run_seconds"
         },
         "storage_bytes": {
-          "$ref": "#/$defs/dec"
+          "$ref": "#/$defs/pos_dec"
         }
       },
       "required": [],
@@ -6489,6 +6489,31 @@
       "type": "string",
       "x-maxBytes": 128
     },
+    "limit_attempts": {
+      "maximum": 4,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "limit_count": {
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "limit_operations": {
+      "maximum": 4096,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "limit_parallel": {
+      "maximum": 16,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "limit_run_seconds": {
+      "maximum": 2592000,
+      "minimum": 1,
+      "type": "integer"
+    },
     "mail_action": {
       "pattern": "^[0-9a-f]{32}$",
       "type": "string"
@@ -6601,6 +6626,10 @@
       "pattern": "^[^/\\\\\\u0000]+(/[^/\\\\\\u0000]+)*$",
       "type": "string",
       "x-maxBytes": 256
+    },
+    "pos_dec": {
+      "pattern": "^[1-9][0-9]{0,18}$",
+      "type": "string"
     },
     "quota_decision": {
       "enum": [
