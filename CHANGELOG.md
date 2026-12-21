@@ -2,12 +2,65 @@
 
 ## Unreleased
 
+### Workflows deployment and permissions (experimental)
+
+- Publish a locked project with `workflow publish` or `Workflows.publish`.
+  This requires `workflow.get` and `workflow.set`, plus `workflow.set` in
+  each same-region `--target`. Explicit targets are the full recipient list.
+  Publication waits for verification and grant delivery by default. Use
+  `--wait 0` for the build receipt. Package transfer permissions are retired.
+- Use `workflow package-sha256`, `workflow profile-sha256` and `workflow render`
+  offline. Replace v2 records with v3. The two opt-in sync flags remain
+  independent. Writing an enabled `workflow_policy` activates the release.
+  Preparation, policy pinning, release reconciliation and package transfers
+  have been removed. Authored tests run during regional verification.
+- `workflow status get|list` requires `workflow_policy.get`. Review is optional.
+  `get_review_target` and `add_review` now need only `workflow.approve`.
+  A different user or API key can use `workflow review target|approve|deny|revoke`.
+- A push the Infrastructure extension refused records of raises
+  `SyncFailedError`, a subclass of the `ApiError` it raised before, with the
+  same status, body and exit code (1). Its message is the extension's text,
+  which names each refused record as `hive/key op: CODE (field): message`
+  (up to 20), and `errors` holds those records as `SyncError` strings,
+  parsed on a best-effort basis. Other failed requests raise as before.
+- A sync answer that carries an `error` is a failure for every sync, not
+  only Workflows ones: it raises `SyncFailedError` with the reason and, for
+  a push, the refused records (`errors`), held-back records (`skipped`) and
+  operations applied before the stop (`ops`) the answer lists. For
+  Workflows hives this replaces the `ValidationError` raised before
+  (`SyncFailedError` is still one), and `sync push` exits with 1, not 4.
+- In the errors `Configs.push` returns, a record naming a hive or key is a
+  `SyncError`, `hive=… key=… operation=… code=… : <message>`, with
+  `error_code`, `reason_code`, `field`, `message` and `details`. Operations
+  marked with an error code and records listed in `skipped` are returned as
+  errors too, so `sync push` exits non-zero for them. Sync refuses
+  redirects. A push that gets a 503 or 504 is not replayed, since it may
+  have committed; a 429 is still retried when the client retries rate limits.
+- Policy limits must be canonical positive values: integers from 1 (not
+  `true` or `1.0`) and decimal strings without a leading zero (`"1"`, not
+  `"01"` or `"0"`). The bundled contract schema holds every limit to 1 and
+  up, as Hive does, and its zero-limit policy vector now uses valid limits.
+- `workflow publish --explain`: without `--target`, only this organization
+  receives the package; with any `--target`, list this organization too if
+  it needs it.
+- `Workflows.publish` sends the upload its idempotency key and the compile
+  request `sha256("compile/" + key)`, as the Go SDK does, so a publication
+  resumed from either SDK reuses the same build.
+
+### Changed (breaking): sync files with duplicate keys are refused
+
+- `sync push` and `Configs.push_from_file` refuse a configuration file in
+  which a mapping repeats a key, anywhere in the file, with
+  `Invalid sync configuration or ambiguous YAML keys`. YAML loaders used to
+  keep the last value silently, so a file with a repeated hive or record name
+  pushed only one of them. Remove or rename the repeated key.
+
 ### Workflows review inbox
 
 - `Workflows.list_releases` and `workflow review list` list the
   organization's releases in one review state: `awaiting_review` (default),
   `approved`, `denied` or `revoked`. You can narrow the list to one workflow
-  with `workflow`. Items come newest prepared first and carry the revision
+  with `workflow`. Items come newest frozen first and carry the revision
   that `add_review` expects, the author, the reviewer, the review-gate
   blockers and `can_review`. Requires `workflow.get` and
   `workflow_policy.get`. A page whose items do not match the requested state
@@ -77,14 +130,14 @@
   matching engine and gateway release; an uncertain write must not be retried
   automatically. Existing incompatible experimental package locks must be rebuilt.
 
-### Workflows v2 (experimental replacement)
+### Workflows projects (experimental)
 
 - Read complete hosted starters with `workflow authoring catalog`, submit
   source-only uploads with `workflow builds compile`, and inspect paginated
   hosted test reports and frozen release details. Compilation returns a build
   receipt and never changes a candidate or policy. Report and detail reads
   require both `workflow.get` and `workflow_policy.get`.
-- Candidate saves, policy pins and their deletes now require the observed
+- Direct candidate saves, policy writes and their deletes now require the observed
   Hive `write_version` alongside the etag. Creation requires an explicitly
   empty version. The returned commit receipt is the ownership evidence;
   a later equal-content read cannot replace a lost receipt. Other Workflows
@@ -93,15 +146,12 @@
   inline source, story, organization-targeting and private action interfaces
   have been removed. Use the [Workflows guide](doc/cli/workflows.md) for
   the pinned offline tool, locked packages and version 2 test suites.
-- Publish a package, save a candidate, review a prepared release and pin
-  its policy explicitly. Only a JWT rejection allows one resend after refresh.
+- Only a JWT rejection allows a Workflows request to be resent after refresh.
   Workflow hives remain opt-in for sync, including when using `--all` or
   `--all-available`. Workflows requests require direct network access.
 
-### New permissions for Workflows v2
+### New permissions for Workflows
 
-- Cross-organization package transfers require `workflow.package.distribute`.
-  Authorize source and target principals separately.
 - Evidence access is split across `workflow.evidence.get`,
   `workflow.evidence.replay`, `workflow.evidence.export` and
   `workflow.evidence.del`. Emergency revocation uses `workflow.revoke`.

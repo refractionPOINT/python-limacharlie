@@ -1,4 +1,4 @@
-"""Workflows v2 packages, releases, durable runs and evidence.
+"""Workflows packages, releases, durable runs and evidence.
 
 Every generated method documents its complete gateway grants. Only a rejected
 JWT permits one resend. A 202 receipt means accepted. Use the returned ID to
@@ -13,19 +13,20 @@ import re
 import time
 import unicodedata
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote_plus, urlencode
 
 from ..workflow.contract import DEFS, ROUTES, canonical, loads, validate
+from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
 from ._workflow_wire import (
     _oid,
     _prepare,
-    _release,
+    _policy,
     _require,
     _response_limit,
-    _reviewed_policy,
     _text,
     _verify,
 )
@@ -90,7 +91,7 @@ _RESERVED = set(DEFS["Policy"]["properties"]) - {"version", "webhook_secret"} | 
     "source",
     "revisions",
 }
-# Mirror legion_config_hive ec202377. Conservative name matching protects
+# Mirror the Hive service's credential checks. Conservative name matching protects
 # strings throughout the subtree. Only typed metadata gets scalar exceptions.
 _SENSITIVE = re.compile(
     r"authorization|password|passwd|passphrase|secret|token|api[_-]?key|cookie|credential"
@@ -262,26 +263,11 @@ def _library(name, data):
         validate("hash", content["suite_sha256"])
 
 
-def _candidate(data, oid):
-    _require(
-        isinstance(data, dict)
-        and set(data) == {"version", "candidate_artifact_sha256", "profiles"},
-        "expected a v2 workflow candidate",
-    )
-    validate("two", data["version"])
-    validate("hash", data["candidate_artifact_sha256"])
-    profiles = data["profiles"]
-    _require(isinstance(profiles, dict) and len(profiles) <= 32, "expected at most 32 profiles")
-    for name, profile in profiles.items():
-        validate("id", name)
-        _require(
-            isinstance(profile, dict)
-            and len(canonical(profile)) <= 65536
-            and profile.keys() <= {"config", "connections", "tables", "children", "targets"},
-            "invalid profile",
-        )
+def _candidate(data, oid=None):
+    validate("WorkflowRecord", data)
+    for profile in data["profiles"].values():
+        _require(len(canonical(profile)) <= 65536, "invalid profile")
         for kind, values in profile.items():
-            _require(isinstance(values, dict), "expected a profile map")
             if kind == "config":
                 _config(values)
                 continue
@@ -291,6 +277,60 @@ def _candidate(data, oid):
                     _require(_oid(value) != oid, "target cannot be this organization")
                 else:
                     validate("hash" if kind == "children" else "id", value)
+
+
+def render(
+    directory: str | Path,
+    name: str,
+    profile: dict,
+    *,
+    profile_name: str = "default",
+    policy: dict | None = None,
+    wheels_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Render a sync document containing two enabled Hive records offline.
+
+    Args:
+        directory: Locked project root.
+        name: Shared workflow and policy record name.
+        profile: Non-secret profile to include and select.
+        profile_name: Name of the selected profile.
+        policy: Explicit grants and live controls. No grants are inferred.
+        wheels_dir: Local directory with the locked wheels.
+
+    Returns:
+        dict: Version 3 sync document. Writing the enabled policy activates it.
+
+    Raises:
+        ValueError: Invalid inputs or an attempt to override generated fields.
+        OSError: Project files could not be read.
+    """
+    validate("id", name)
+    validate("id", profile_name)
+    digest = package_sha256(directory, wheels_dir=wheels_dir)
+    draft = {"version": 3, "package_sha256": digest, "profiles": {profile_name: profile}}
+    _candidate(draft)
+    grant = {
+        "version": 3,
+        "package_sha256": digest,
+        "profile": profile_name,
+        "profile_sha256": profile_sha256(profile),
+    }
+    if policy is not None:
+        _require(
+            isinstance(policy, dict) and not grant.keys() & policy.keys(),
+            "expected policy grants and controls only",
+        )
+        grant.update(policy)
+    validate("Policy", grant)
+    _policy(grant)
+    return {
+        "version": 3,
+        "hives": {
+            hive: {name: {"data": data, "usr_mtd": {"enabled": True}}}
+            for hive, data in (("workflow", draft), ("workflow_policy", grant))
+        },
+    }
 
 
 def webhook_headers(
@@ -342,7 +382,7 @@ def webhook_headers(
 
 
 class Workflows(Packages):
-    """Use an organization's explicit grants for the public Workflows v2 APIs"""
+    """Use an organization's explicit grants for the public Workflows APIs"""
 
     def __init__(self, org: Organization):
         self._org = org
@@ -418,10 +458,7 @@ class Workflows(Packages):
             if operation == "observe_runs":
                 snapshot = result["snapshot_at"]
                 ids = {row["run_id"] for row in result["items"]}
-                if (
-                    health_snapshot is not None and snapshot != health_snapshot
-                    or health_runs & ids
-                ):
+                if health_snapshot is not None and snapshot != health_snapshot or health_runs & ids:
                     raise WorkflowsError("invalid_response")
                 health_snapshot = snapshot
                 health_runs.update(ids)
@@ -518,7 +555,7 @@ class Workflows(Packages):
     def save_workflow(
         self,
         name: str,
-        artifact_sha256: str,
+        package_sha256: str,
         profiles: dict[str, dict],
         *,
         etag: str,
@@ -528,7 +565,7 @@ class Workflows(Packages):
 
         Args:
             name: Workflow slug.
-            artifact_sha256: Exact candidate digest.
+            package_sha256: Portable source package digest.
             profiles: Requested non-secret tenant bindings by profile.
             etag: Observed source etag or 0 for create only.
             expected_version: Observed sys_mtd.write_version, or an empty string for creation.
@@ -540,65 +577,31 @@ class Workflows(Packages):
             ValueError: Invalid candidate or precondition.
             WorkflowsError: Authorization failure, conflict or uncertain result.
         """
-        data = {"version": 2, "candidate_artifact_sha256": artifact_sha256, "profiles": profiles}
+        data = {"version": 3, "package_sha256": package_sha256, "profiles": profiles}
         _candidate(data, self.oid)
         return self._write("workflow", name, data, etag, expected_version)
 
-    def pin_policy(self, release: dict, *, etag: str, expected_version: str) -> dict[str, Any]:
-        """Apply the complete prepared policy once under its original CAS.
-
-        Requires workflow_policy.get, workflow_policy.set and secret.get on
-        affected Secrets. Re-prepare after review or an intervening edit.
+    def save_policy(
+        self, name: str, policy: dict, *, etag: str, expected_version: str
+    ) -> dict[str, Any]:
+        """Write a policy with workflow_policy.set, activating it when enabled.
 
         Args:
-            release: Fresh prepare_release result with the reviewed proof and revision.
-            etag: Independently observed policy etag used in preparation, or 0 for creation.
-            expected_version: Version from that same Hive read, or an empty string for creation.
+            name: Workflow slug.
+            policy: Complete version 3 policy including package and profile digests.
+            etag: Observed policy etag or 0 for create only.
+            expected_version: Matching write version or an empty string for creation.
 
         Returns:
-            dict: Committed record identity, etag and write_version. Reconcile separately.
+            dict: Committed record identity, etag and write_version.
 
         Raises:
-            ValueError: Missing, blocked or inconsistent preparation.
-            WorkflowsError: Gate, authorization or CAS conflict. No automatic retry.
+            ValueError: Invalid policy or precondition.
+            WorkflowsError: Write refused or outcome uncertain.
         """
-        _version_precondition(etag, expected_version)
-        validate("Release", release)
-        _release(release)
-        _require(
-            release["state"] == "prepared"
-            and not release["blockers"]
-            and release["policy_etag"] == etag,
-            "need a fresh, unblocked preparation with matching etag",
-        )
-        live = self.get_release(release_sha256=release["release_sha256"])
-        # get_release reports the historical etag. Only the independent CAS
-        # base supplied to prepare_release is authoritative for this write.
-        # Staged releases cannot become active until this CAS. No other
-        # blocker (especially review_required) authorizes a policy write.
-        eligible = (live["state"] == "ready" and not live["blockers"]) or (
-            live["state"] == "blocked" and live["blockers"] == ["not_active"]
-        )
-        if (
-            not eligible
-            or _reviewed_policy(live["policy"]) != _reviewed_policy(release["policy"])
-            or any(
-                live[k] != release[k]
-                for k in (
-                    "revision",
-                    "proof_sha256",
-                    "workflow",
-                    "artifact_sha256",
-                    "bindings_sha256",
-                    "grant_ceiling_sha256",
-                    "gate_policy_sha256",
-                )
-            )
-        ):
-            raise WorkflowsError("release_conflict", 409)
-        return self._write(
-            "workflow_policy", release["workflow"], release["policy"], etag, expected_version
-        )
+        validate("Policy", policy)
+        _policy(policy)
+        return self._write("workflow_policy", name, policy, etag, expected_version)
 
     def set_resource(self, hive: str, name: str, data: dict, *, etag: str) -> dict[str, Any]:
         """Save a library item with workflow.set or a connection or table with workflow_policy.set.

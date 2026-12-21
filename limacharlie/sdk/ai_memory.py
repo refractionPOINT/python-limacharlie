@@ -18,8 +18,7 @@ that semantic in:
   * :meth:`AiMemory.delete_record` removes the entire agent record
     (no merge semantics involved).
 
-Reference (server-side merge hook): legion_config_hive
-``hives/def_ai_memory.go`` — ``MergeAiMemory``.
+The merge runs in the Hive service, in its ``ai_memory`` hive definition.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ if TYPE_CHECKING:
 from .hive import Hive, HiveRecord
 
 
-# Hive name used by the ai_memory definition in legion_config_hive.
+# Hive name of the ai_memory definition in the Hive service.
 HIVE_NAME = "ai_memory"
 
 # Top-level field in the record's data dict that holds the memories map.

@@ -1,10 +1,9 @@
-"""Offline authoring and explicit Workflows v2 operations."""
+"""Offline authoring and explicit Workflows operations."""
 
 from __future__ import annotations
 
 import functools
 import json
-import time
 from pathlib import Path
 
 import click
@@ -13,8 +12,9 @@ from ..client import Client
 from ..discovery import register_explain
 from ..errors import LimaCharlieError
 from ..sdk.organization import Organization
-from ..sdk.workflows import Workflows, WorkflowsError, webhook_headers
-from ..workflow import Toolchain, WorkflowProject
+from ..sdk._workflow_packages import _wait
+from ..sdk.workflows import Workflows, WorkflowsError, render, webhook_headers
+from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha256
 from ..workflow.contract import DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output
@@ -69,7 +69,9 @@ def _command(fn, *, discovery=False):
             info = {"error": exc.raw_message, "status": exc.status_code}
             if isinstance(exc, WorkflowsError):
                 info.update(
+                    error_code=exc.error_code,
                     reason_code=exc.reason_code,
+                    field=exc.field,
                     retryable=exc.retryable,
                     retry_after_ms=exc.retry_after_ms,
                 )
@@ -97,7 +99,12 @@ def _command(fn, *, discovery=False):
 
 @click.group("workflow")
 def group():
-    """Build projects offline and operate explicitly authorized releases."""
+    """Publish projects, render Hive records and inspect activation status.
+
+    Publish a locked project, then sync the rendered workflow and workflow_policy
+    records. Writing an enabled policy activates it. Optional review accepts a
+    different user or API key with workflow.approve.
+    """
 
 
 register_explain(
@@ -105,10 +112,11 @@ register_explain(
     """Use tool install with the distributor's binary and manifest, the
 manifest SHA-256 from a trusted source and the absolute path of a local CPython
 3.13, then init, lock, validate, build and test without an account. Use schema NAME for exact request
-shapes. Publishing a package, saving a candidate, preparing and reviewing a
-release, applying policy and starting a run are separate actions. Only a JWT
-rejection permits one resend. Keep the idempotency key and check the outcome before
-resubmitting. Workflows hives require explicit sync flags.""",
+shapes. Use render offline for two v3 records, publish for regional verification,
+then sync push --hive-workflow --hive-workflow-policy. Writing the enabled policy
+activates it. Inspect status get or status list. If require_review is true, another
+user or API key with workflow.approve can use review target, then review approve
+or review deny. Retain the same idempotency key on an uncertain submission.""",
 )
 
 
@@ -296,32 +304,78 @@ def replay(ctx, package, evidence, candidate):
     )
 
 
+@group.command("package-sha256")
+@click.option("--project", type=Path, default=".")
+@click.option("--wheels-dir", type=Path)
+@_command
+def package_digest(ctx, project, wheels_dir):
+    """Hash a locked project and its wheels offline."""
+    return {"package_sha256": package_sha256(project, wheels_dir=wheels_dir)}
+
+
+@group.command("profile-sha256")
+@click.option("--file", required=True, help="One non-secret profile as JSON.")
+@_command
+def profile_digest(ctx, file):
+    """Hash a profile offline, including all nested configuration values."""
+    return {"profile_sha256": profile_sha256(_doc(file))}
+
+
+@group.command("render")
+@click.argument("name")
+@click.option("--project", type=Path, default=".")
+@click.option("--wheels-dir", type=Path)
+@click.option("--profile", default="default", show_default=True)
+@click.option("--profile-file", required=True, help="One non-secret profile as JSON.")
+@click.option("--policy-file", help="JSON grants and controls. Defaults to no grants.")
+@click.option("--out", required=True, help="Destination sync YAML with both enabled records.")
+@_command
+def render_command(ctx, name, project, wheels_dir, profile, profile_file, policy_file, out):
+    """Render two v3 Hive records offline. Pushing the enabled policy activates it."""
+    from ..sdk.configs import _dump_push_config
+
+    config = render(
+        project,
+        name,
+        _doc(profile_file),
+        profile_name=profile,
+        policy=_doc(policy_file) if policy_file else None,
+        wheels_dir=wheels_dir,
+    )
+    _write(out, _dump_push_config(config).encode())
+    policy = config["hives"]["workflow_policy"][name]["data"]
+    return {k: policy[k] for k in ("package_sha256", "profile_sha256")}
+
+
 @group.command("save")
 @click.argument("name")
-@click.option("--artifact-sha256", required=True)
+@click.option("--package-sha256", required=True)
 @click.option("--bindings-file", required=True, help="A JSON map of non-secret profiles.")
 @click.option("--etag", required=True, help="Observed candidate etag, or 0 for create only.")
 @click.option(
     "--expected-version", required=True, help="Observed write version; empty for creation."
 )
 @_command
-def save(ctx, name, artifact_sha256, bindings_file, etag, expected_version):
+def save(ctx, name, package_sha256, bindings_file, etag, expected_version):
     """Save a workflow candidate with workflow.set. Does not change policy."""
     return _get_workflows(ctx).save_workflow(
-        name, artifact_sha256, _doc(bindings_file), etag=etag, expected_version=expected_version
+        name, package_sha256, _doc(bindings_file), etag=etag, expected_version=expected_version
     )
 
 
-@_parent("policy").command("pin")
-@click.option("--file", required=True, help="Fresh prepare response after review.")
-@click.option("--etag", required=True, help="Exact observed policy etag used in preparation.")
+@_parent("policy").command("set")
+@click.argument("name")
+@click.option("--file", required=True, help="Complete v3 policy data as JSON.")
+@click.option("--etag", required=True, help="Observed policy etag or 0 for creation.")
 @click.option(
-    "--expected-version", required=True, help="Version from the same read; empty for creation."
+    "--expected-version", required=True, help="Observed write version, empty for creation."
 )
 @_command
-def pin(ctx, file, etag, expected_version):
-    """Apply an explicit prepared policy under one etag after checking gates."""
-    return _get_workflows(ctx).pin_policy(_doc(file), etag=etag, expected_version=expected_version)
+def set_policy(ctx, name, file, etag, expected_version):
+    """Write policy with workflow_policy.set. An enabled policy activates on write."""
+    return _get_workflows(ctx).save_policy(
+        name, _doc(file), etag=etag, expected_version=expected_version
+    )
 
 
 @_parent("webhook").command("sign")
@@ -343,47 +397,35 @@ def sign(ctx, workflow, secret_file, delivery_id, file):
     }
 
 
-def _wait(service, receipt, seconds, expected):
-    deadline = time.monotonic() + seconds
-    while seconds and receipt["state"] in {"queued", "building"}:
-        remaining = deadline - time.monotonic()
-        if remaining > 0:
-            time.sleep(min(1, remaining))
-            remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return {
-                "ok": False,
-                "reason": "wait_timeout",
-                "build_id": receipt["build_id"],
-                "state": receipt["state"],
-            }
-        receipt = service._invoke(
-            "get_build", {"build_id": receipt["build_id"]}, timeout=min(40, remaining)
-        )
-    if receipt["state"] == "completed" and expected and receipt.get("artifact_sha256") != expected:
-        raise WorkflowsError("unexpected_artifact")
-    if seconds and receipt["state"] != "completed":
-        return {**receipt, "ok": False}
-    return receipt
-
-
-@_parent("package").command("publish")
-@click.option("--file", required=True)
-@click.option("--idempotency-key", required=True)
+@group.command("publish")
+@click.option("--project", type=Path, default=".")
+@click.option("--idempotency-key", required=True, help="Stable key for this publication.")
 @click.option("--wheels-dir", type=Path)
 @click.option(
+    "--target",
+    multiple=True,
+    help="Repeat for every same-region recipient, including this org if desired. Requires workflow.set.",
+)
+@click.option(
     "--wait",
-    type=click.IntRange(1, 3600),
-    help="Wait up to this many seconds for the hosted build.",
+    type=click.IntRange(0, 3600),
+    default=600,
+    show_default=True,
+    help="Seconds to wait for verification and grants. Use 0 for the build receipt.",
 )
 @_command
-def publish(ctx, file, idempotency_key, wheels_dir, wait):
-    """Upload an exact package and submit a build. Never save or pin a workflow."""
-    service = _get_workflows(ctx)
-    bundle = _doc(file)
-    result = service.publish_package(bundle, idempotency_key=idempotency_key, wheels=wheels_dir)
-    expected = sha256(canonical(bundle["manifest"]))
-    return _wait(service, result, wait or 0, expected)
+def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
+    """Upload a locked project and report package_sha256. Wait for grants by default.
+
+    Requires workflow.get and workflow.set. Leaves Hive records unchanged.
+    """
+    return _get_workflows(ctx).publish(
+        project,
+        idempotency_key=idempotency_key,
+        wheels_dir=wheels_dir,
+        targets=list(target) or None,
+        wait=wait,
+    )
 
 
 @_parent("package").command("download")
@@ -475,20 +517,17 @@ _COMMANDS = {
     "get_read_session": "reads get",
     "close_read_session": "reads close",
     "create_upload": "package upload",
-    "create_build": "builds create",
     "get_build": "builds get",
     "cancel_build": "builds cancel",
     "get_package": "package get",
     "get_blob": "package blob",
     "test_package": "package test",
-    "export_package": "package export",
-    "import_package": "package import",
-    "get_transfer": "package transfer",
-    "prepare_release": "release prepare",
     "get_release": "release get",
     "get_current_release": "release current",
-    "reconcile_release": "release reconcile",
-    "add_review": "review decide",
+    "get_activation_status": "status get",
+    "list_activation_status": "status list",
+    "get_review_target": "review target",
+    "add_review": "review approve",
     "list_releases": "review list",
     "revoke": "policy revoke",
     "clear_revocation": "policy clear",
@@ -531,8 +570,11 @@ def _remote(op, path):
     params = [click.Option(["--file"], help=f"Complete {route['request']} JSON, or - for stdin.")]
     json_fields = set()
     private_slots = op == "create_upload"
-    waitable = op in {"test_package", "create_build", "compile_project", "get_build"}
+    waitable = op in {"test_package", "compile_project", "get_build"}
+    decision = path.split()[-1] if op == "add_review" else None
     for key, field in schema["properties"].items():
+        if decision and key == "decision":
+            continue
         if "$ref" in field:
             field = DEFS[field["$ref"].split("/")[-1]]
         hint = "Required." if key in schema["required"] else "Optional."
@@ -563,6 +605,10 @@ def _remote(op, path):
         data = _doc(file) if file else {}
         if not isinstance(data, dict):
             raise ValueError("expected a request object")
+        if decision:
+            if data.get("decision", decision) != decision:
+                raise ValueError("decision conflicts with review command")
+            data["decision"] = decision
         for key, value in values.items():
             if value is not None:
                 if key in data:
@@ -572,7 +618,9 @@ def _remote(op, path):
         service = _get_workflows(ctx)
         result = getattr(service, op)(**data)
         if wait:
-            result = _wait(service, result, wait, data.get("artifact_sha256"))
+            result = _wait(
+                service, result, wait, data.get("artifact_sha256"), package_id=result.get("package_sha256")
+            )
         if out:
             _write(out, canonical(result))
             if private_slots:
@@ -584,20 +632,49 @@ def _remote(op, path):
             } | {"saved": True}
         return result
 
+    help_text = getattr(Workflows, op).__doc__.splitlines()[0]
+    if decision:
+        help_text = f"{decision.capitalize()} a release with workflow.approve as a user or API key."
     _add(
         path,
         remote,
         params,
-        getattr(Workflows, op).__doc__.splitlines()[0]
+        help_text
         + (
             " A 202 receipt acknowledges submission only." if route["success_status"] == 202 else ""
         ),
-        discovery=op == "get_current_release",
+        discovery=op in {"get_current_release", "get_activation_status"},
     )
 
 
-for _operation, _path in _COMMANDS.items():
+for _operation, _path in [
+    *_COMMANDS.items(),
+    ("add_review", "review deny"),
+    ("add_review", "review revoke"),
+]:
     _remote(_operation, _path)
+    _explain = getattr(Workflows, _operation).__doc__
+    if _operation == "add_review":
+        _explain = (
+            "Use review target first. Check can_review, author and package, then supply the "
+            "exact release_sha256, proof_sha256 and expected_revision. The command sets the "
+            "decision. Use a stable idempotency key. The release author cannot approve."
+        )
+    register_explain("workflow." + _path.replace(" ", "."), _explain)
 
-for _operation, _path in _COMMANDS.items():
-    register_explain("workflow." + _path.replace(" ", "."), getattr(Workflows, _operation).__doc__)
+register_explain(
+    "workflow.publish",
+    "Supply --project, --idempotency-key and any locked --wheels-dir. Without --target, only this "
+    "organization receives it; with any --target, list this organization too if it needs the package. "
+    "Compare the verified package_sha256 "
+    "with the rendered policy. Resume a timeout with builds get --build-id ID.",
+)
+register_explain(
+    "workflow.render",
+    "Use one non-secret JSON profile with --profile-file. Pass explicit grants and controls "
+    "with --policy-file. Both records in --out are enabled. Sync the draft before the policy.",
+)
+register_explain("workflow.package-sha256", "Include both locks, the suite and every locked wheel.")
+register_explain("workflow.profile-sha256", "Supply one JSON profile object with --file.")
+_parent("status").help = "Read live activation states and reasons with workflow_policy.get."
+_parent("review").help = "Inspect or decide optional release reviews as a user or API key."

@@ -6,11 +6,10 @@ import base64
 import time
 from pathlib import Path
 from typing import Any, Callable
-from ..workflow import models as m
 
 from ..workflow.contract import LIMITS, binary, canonical, loads, sha256, validate
-from ..workflow.files import wheels
 from ..workflow.project import _source, unpack
+from ..workflow.source import _inventory, _package_id
 from ._workflow_http import WorkflowsError, _put
 from ._workflow_routes import WorkflowRoutes
 from ._workflow_wire import _require
@@ -40,61 +39,106 @@ def _assemble(fetch: Callable, *, digest=None, size=None, export=None, limit=16 
     raise ValueError("too many object chunks")
 
 
-def _upload_data(bundle, wheels_dir):
-    data, lock, tree = unpack(bundle)
-    m = bundle["manifest"]
-    paths = _source(m)
-    project = paths["workflow.toml"]
-    files = []
-    build = {"runtime_id": m["runtime"]["id"]}
+def _upload_data(directory, wheels_dir):
+    doc, entries, data = _inventory(directory, wheels_dir)
+    package_id = _package_id(entries)
+    files, source = [], []
+    build = {"runtime_id": doc["runtime"]}
+    for entry in entries:
+        role = entry["role"]
+        blob = {"sha256": entry["sha256"], "size": entry["size"]}
+        files.append({"kind": role, **blob})
+        if role == "source":
+            source.append({"path": entry["path"], "blob": {**blob, "media_type": "text/plain"}})
+        elif role in ("project", "lock", "suite"):
+            build[role + "_sha256"] = entry["sha256"]
+    # collect() orders paths by UTF-8. The derived tree is uploaded but is
+    # not itself a source input to the portable digest.
+    tree = canonical(source)
+    key = sha256(tree)
+    data[key] = tree
+    files.append({"kind": "tree", "sha256": key, "size": len(tree)})
+    build["source_tree_sha256"] = key
+    return files, data, build, package_id
 
-    def add(kind, raw):
-        key = sha256(raw)
-        data[key] = raw
-        files.append({"kind": kind, "sha256": key, "size": len(raw)})
-        return key
 
-    for blob in paths.values():
-        add("source", data[blob["sha256"]])
-    build["project_sha256"] = add("project", data[project["sha256"]])
-    build["source_tree_sha256"] = add("tree", tree)
-    for name in ("lock", "plan", "source_map", "suite"):
-        build[name + "_sha256"] = add(name, data[m[name]["sha256"]])
-    pylock = data[lock["pylock"]["sha256"]]
-    add("pylock", pylock)
-    for raw in wheels(pylock, data[paths["pyproject.toml"]["sha256"]], lock["target"], wheels_dir).values():
-        add("wheel", raw)
-    return files, data, build
+def _wait(service, receipt, seconds, expected=None, *, package_id=None):
+    deadline = time.monotonic() + seconds
+    while True:
+        if package_id and receipt.get("package_sha256") != package_id:
+            raise WorkflowsError("unexpected_package")
+        state = receipt["state"]
+        if state == "completed":
+            artifact = receipt.get("artifact_sha256")
+            if not artifact or (expected and artifact != expected):
+                raise WorkflowsError("unexpected_artifact")
+            return receipt
+        if state in {"failed", "cancelled"}:
+            return {**receipt, "ok": False}
+        if state not in {"queued", "building"}:
+            raise WorkflowsError("invalid_response")
+        if not seconds:
+            return receipt
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(1, remaining))
+            remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {**receipt, "ok": False, "reason": "wait_timeout"}
+        receipt = service._invoke(
+            "get_build", {"build_id": receipt["build_id"]}, timeout=min(40, remaining)
+        )
+
+
+def _compile_key(idempotency_key: str) -> str:
+    """Derive the compile request's key from the publication key, as the Go SDK does."""
+    return sha256(b"compile/" + idempotency_key.encode())
 
 
 class Packages(WorkflowRoutes):
-    """Stage packages and retrieve private content through scoped gateway requests"""
+    """Publish projects and retrieve private content through scoped gateway requests"""
 
-    def publish_package(self, bundle: dict, *, idempotency_key: str, wheels: Path | None = None) -> m.Build:
-        """Submit a verified inventory for a hosted build with workflow.set.
+    def publish(
+        self,
+        directory: str | Path,
+        *,
+        idempotency_key: str,
+        targets: list[str] | None = None,
+        wheels_dir: str | Path | None = None,
+        wait: int = 600,
+    ) -> dict[str, Any]:
+        """Upload a locked project once and wait for verification and grant delivery.
+
+        Requires workflow.get and workflow.set here and workflow.set in each target.
+        Publication leaves Hive records untouched.
 
         Args:
-            bundle: Unmodified local workflow-tool bundle.
-            idempotency_key: Stable publication key, scoped by operation.
-            wheels: Offline store for the selected dependency closure.
+            directory: Locked project root.
+            idempotency_key: Stable key for this exact project and target selection.
+            targets: Up to 2048 distinct same-region recipients. Omit for this organization
+                alone. An explicit list grants access only to the listed organizations.
+            wheels_dir: Local directory with the locked wheels.
+            wait: Seconds to poll for verification, or zero to return the receipt.
 
         Returns:
-            dict: Accepted build with build_id. Check completion and artifact digest before use.
+            dict: Build with build_id and package_sha256. Failed or timed out waits
+                include ok=False. Resume polling with get_build.
 
         Raises:
-            ValueError: Invalid package, wheel selection or upload configuration.
-            WorkflowsError: Refusal or uncertain PUT or build outcome. No retries.
+            ValueError: Invalid project, target list or wait duration.
+            WorkflowsError: Refusal, unexpected digest or uncertain upload or build outcome.
         """
-        files, data, build = _upload_data(bundle, wheels)
-        upload = self.create_upload(files=files, idempotency_key=idempotency_key)
+        _require(type(wait) is int and 0 <= wait <= 3600, "invalid wait duration")
+        files, data, build, package_id = _upload_data(directory, wheels_dir)
+        upload = self.create_upload(files=files, targets=targets, idempotency_key=idempotency_key)
         for slot in upload["slots"]:
             _put(slot["url"], data[slot["sha256"]], upload["expires_at_ms"])
         if upload["expires_at_ms"] <= time.time() * 1000:
             raise WorkflowsError("upload_expired")
-        result = self.create_build(**build, upload_id=upload["upload_id"], idempotency_key=idempotency_key)
-        if "artifact_sha256" in result and result["artifact_sha256"] != sha256(canonical(bundle["manifest"])):
-            raise WorkflowsError("unexpected_artifact")
-        return result
+        receipt = self.compile_project(
+            **build, upload_id=upload["upload_id"], idempotency_key=_compile_key(idempotency_key)
+        )
+        return _wait(self, receipt, wait, package_id=package_id)
 
     def download_package(self, artifact_sha256: str) -> dict[str, Any]:
         """Read and verify the complete source bundle with workflow.get.

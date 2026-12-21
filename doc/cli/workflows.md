@@ -1,9 +1,8 @@
-# Workflows v2
+# Workflows
 
-Use a Python project to build and test an immutable package. A candidate
-selects the package and profile bindings for an organization. A separate,
-reviewed policy controls what may run. The v2 commands replace the earlier
-experimental inline-source commands and files.
+Build and test a locked Python project, publish it and deploy two plain
+Hive records. The draft holds profiles. Writing the enabled policy selects
+the release. Review is optional.
 
 ## Build and test offline
 
@@ -116,108 +115,148 @@ if result["ok"]:
     assert report["ok"], report["diagnostics"]
 ```
 
-## Compile a source upload on the service
+## Publish and deploy with Hive
 
-`workflow authoring catalog` (SDK `get_authoring_catalog`) returns complete
-starter files, including both lock files and the suite, with the currently
-supported runtime, compiler and adapter pins. File values are exact base64
-bytes. The client checks the lock pins and dependency-file hashes before
-returning a catalog. Reading the catalog requires `workflow.get`.
+The package identifies the source bytes, both locks, the authored suite and
+every locked wheel. The regional service builds and tests that package once
+per verification environment. The compiled artifact has a separate digest.
+Use the **package** digest in both Hive records. Use the **artifact** digest
+for downloads and optional diagnostic tests.
 
-For hosted source compilation, use `uploads create` with the exact source,
-project, source-tree, lock, suite and wheel inventory, and upload the bytes to
-the returned create-only slots. Omit plan and source-map associations: the
-service generates those in two isolated compilations. Submit the completed
-upload with `builds compile --file compile.json --wait 120` (SDK
-`compile_project`). Use `workflow schema compile_project` for the request
-shape. `base_artifact_sha256` can identify a same-organization package whose
-retained wheels exactly match the new lock; it does not relax verification.
-Compilation requires `workflow.get` and `workflow.set`.
+### Render offline
 
-The command returns a build receipt. `--wait` polls `builds get`; it does not
-resubmit compilation. An uncertain submission remains uncertain until the
-service can reconcile it. A completed build supplies the artifact digest for
-`package download`. It does not save a candidate, approve a release or alter
-policy. The offline `build` and verified `package publish` path remains
-available when you already have a compiled bundle.
+From the parent of the locked project above, create a non-secret profile
+and a policy containing only the desired grants and controls.
 
-After a hosted package test finishes, `builds report --build-id ID` returns
-bounded authored and bound case results, with step offsets and continuation
-cursors. Reports omit input and output values and expire after 90 days.
-`release details --release-sha256 HASH --expected-revision REVISION` reads the
-frozen profile, configuration, binding projections and current review gate.
-Use the revision from a fresh release read; refresh when the service reports
-a conflict. These two reads require both `workflow.get` and
-`workflow_policy.get`. SDK `pages` follows their opaque cursors; a cursor
-expires after ten minutes, so restart the read if it expires.
+```bash
+echo '{}' > profile.json
+echo '{"allow_manual": true}' > grants.json
+limacharlie workflow package-sha256 --project demo
+limacharlie workflow profile-sha256 --file profile.json
+limacharlie workflow render decision --project demo --profile default \
+  --profile-file profile.json --policy-file grants.json --out deploy.yaml
+```
 
-## Publish and authorize separately
+These commands need no credentials or installed compiler. Provide the same
+`--wheels-dir DIR` to hashing, rendering and publication for locked wheels.
+Keep deployment files outside the project's source includes. Rendering writes
+one sync YAML document with two enabled version 3 records under `hives`.
 
-Put `--oid "$OID"` and `--output json` before `workflow` on hosted commands.
-Use a principal with the listed permissions. Save private output in a
-protected directory and avoid logging signed URLs, evidence or inputs.
+- `workflow/decision` contains `package_sha256` and a map of named profiles.
+  Each profile can include `config`, `connections`, `tables`, `targets` and
+  `children`. Use references and provision Secrets separately.
+- `workflow_policy/decision` selects the package, `profile` and
+  `profile_sha256`. The profile digest ignores empty top-level maps and
+  preserves nested values, including false and zero. The renderer supplies
+  these fields and the version. Omit `--policy-file` to grant nothing.
+  Add `"require_review": true` to the grants to require a second identity.
 
-Workflows API calls, Workflows Hive reads and writes, sync with any Workflows
-hive selected, and signed uploads require direct network access. These
-requests ignore `HTTPS_PROXY` and `HTTP_PROXY` and never follow redirects.
-Allow direct access to the API and your configured upload origin.
+In Python, `limacharlie.workflow` exports `package_sha256` and
+`profile_sha256`. The SDK renderer returns a dictionary for `Configs.push`.
 
-1. Configure the exact trusted HTTPS origin in `WORKFLOWS_UPLOAD_ORIGIN`
-   and first path segment in `WORKFLOWS_UPLOAD_BUCKET`. For a local stack
-   only, set `WORKFLOWS_LOCAL_UPLOAD_ORIGIN=scheme://host:port` instead.
-   `package publish --file demo.json --idempotency-key "$KEY" --wait 60`
-   uploads verified bytes without forwarding API credentials or following
-   redirects. Use `--wheels-dir` for locked wheels. To resume an interrupted
-   upload, use the identical package and key while the slots are valid. A
-   412 for a validated create-only slot means the object already exists.
-   The SDK continues to the remaining slots and submits the build. The
-   service must verify object ownership, generation, size and digest before
-   accepting any content. A 202 response only acknowledges submission.
-   Resume with `builds get --build-id "$BUILD"`
-   and compare the completed artifact digest with `digest`. Run hosted
-   `package test` separately when required. Its request file contains
-   `artifact_sha256`, `idempotency_key`, optional non-secret `config`, and
-   optional `children` mapping declared aliases to exact child release IDs.
-   Omitted configuration and children mean empty objects. The service runs
-   the authored suite and tests the supplied binding separately; both must
-   pass. Changing configuration or a child release requires a matching test
-   proof. Do not put credentials in configuration.
-2. `save demo --artifact-sha256 "$HASH" --bindings-file profiles.json --etag 0 --expected-version ''`
-   creates a candidate with `workflow.set`. For the decision example use
-   `{"default":{}}` as the profiles document. For edits read `get demo`
-   and supply both `sys_mtd.etag` and `sys_mtd.write_version` from that read.
-   Profiles contain non-secret config and
-   references. Native adapters need no mutable connection entry.
-3. Read `policy get demo` from Hive. Use the current etag or `"0"` for
-   confirmed absence. Retain the matching write version, or an empty string
-   for creation. `release prepare --file proposal.json --out prepared.json`
-   takes the workflow, profile, artifact_sha256, policy_etag, full
-   proposed_policy without version or pins, and a stable idempotency_key.
-   Inspect the proposed grants, proof and blockers. Preparation writes no policy.
-4. Reviewers find releases waiting for them with `review list` (optionally
-   `--workflow demo`; `--state approved|denied|revoked` for decided ones).
-   Items are newest first and show the revision, author, blockers and
-   `can_review` (false for the author, contributors and API keys).
-   For review use `review decide` with the exact release, proof, decision
-   and expected revision. After review prepare again with a new key and
-   current policy etag. The same immutable release can have a fresh CAS
-   base. Never take a historical etag from `release get` for a policy write.
-5. Review the entire fresh file, including pause state and limits. Apply
-   `policy pin --file prepared.json --etag "$ETAG" --expected-version "$VERSION"` with
-   `workflow_policy.get`, `workflow_policy.set` and applicable `secret.get`
-   permissions. The SDK verifies readiness, proof, revision and pins and
-   submits one conditional Hive data write. Metadata is preserved. Retain
-   the committing `{record_id,etag,write_version}` receipt and use its etag
-   for `release reconcile` with the prepared release ID.
-   A staged release blocked only by `not_active` can be pinned once the
-   proof and review checks pass. Refresh and re-evaluate on conflict.
-   Verify the result with `release current --workflow demo`.
-6. Start explicitly with `run start --workflow demo --inputs-file event.json
-   --idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
-   `run jobs` and `run events`. An approval is bound to its approval ID,
-   exact job, step, scope path, attempt, intent hash and observed revision.
-   Review outstanding obligations before recovery. Reconcile unknown
-   effects with evidence before attempting more work.
+```python
+from limacharlie.sdk.workflows import Workflows, render
+from limacharlie.sdk.configs import Configs
+
+config = render("demo", "decision", {}, policy={"allow_manual": True})
+service = Workflows(org)
+build = service.publish("demo", idempotency_key=publication_key)
+if build.get("ok") is False:
+    raise RuntimeError(build["build_id"])
+if build["package_sha256"] != config["hives"]["workflow"]["decision"]["data"]["package_sha256"]:
+    raise RuntimeError("project changed after rendering")
+changes, errors = Configs(org).push(config, sync_hives={"workflow": True, "workflow_policy": True})
+if errors:
+    raise RuntimeError(errors)
+status = service.get_activation_status(workflow="decision")
+```
+
+### Publish once and apply
+
+Configure the trusted HTTPS origin in `WORKFLOWS_UPLOAD_ORIGIN` and the bucket
+name in `WORKFLOWS_UPLOAD_BUCKET`. For a local stack only, set
+`WORKFLOWS_LOCAL_UPLOAD_ORIGIN=scheme://host:port` instead. Workflows API
+requests and signed uploads require direct access and refuse redirects.
+Signed PUTs carry no API credentials. Keep signed URLs, inputs and evidence private.
+
+```bash
+limacharlie --oid "$OID" --output json workflow publish --project demo \
+  --idempotency-key "$KEY" --wait 600
+limacharlie --oid "$OID" sync push --config-file deploy.yaml \
+  --hive-workflow --hive-workflow-policy
+limacharlie --oid "$OID" workflow status get --workflow decision
+limacharlie --oid "$OID" workflow status list --limit 50
+```
+
+Check that publication succeeds and the reported `package_sha256` matches
+the rendered file before pushing. Publishing requires `workflow.get` and
+`workflow.set`. Omit `--target` to publish to your organization alone.
+Otherwise repeat `--target OID` for **every** recipient, including your
+organization if it needs the package. Select up to 2,048 distinct targets
+in one region. Each needs `workflow.set`. Upload once per region, including
+all bytes even when the regional build can be reused. For child calls,
+include `workflow.test-children.json` in the project's source with a fixture
+config per child alias. Publish the locked children first to the submitting
+organization and every recipient.
+
+Publishing leaves Hive unchanged. The default wait ends on `completed`
+once the regional suite has passed and grants have been delivered. You can
+then write the policy once. With `--wait 0`, publication returns the build
+receipt immediately. A timeout returns a build ID and exits nonzero.
+Resume polling with `builds get --build-id ID --wait 120`. To
+resume an interrupted upload, use the identical project, target set and
+key while the slots are valid. The service verifies the size and digest of
+each uploaded object. A 202 response acknowledges submission only.
+
+Any Hive client can write the draft followed by the policy. Editing the
+draft alone leaves the active selection unchanged. **Writing an enabled
+policy activates it.** Reapplying unchanged intent keeps the same release,
+author and review state. Inspect `status get` or page through `status list`
+with `workflow_policy.get`. States include `ready`, `awaiting_review`,
+`paused`, `disabled`, `denied`, `revoked` and `blocked`. Check the reason
+on blocked records. On `PROFILE_MISMATCH`, render the matching profile
+again. Investigate a refused write before submitting another one.
+
+For conditional data writes, `save decision --package-sha256 HASH
+--bindings-file profiles.json --etag 0 --expected-version ''` takes a
+**map** of profiles such as `{"default":{}}`. Use `policy set decision
+--file policy.json --etag 0 --expected-version ''` with the full policy
+data object. These create-only examples preserve Hive metadata on edits
+when you supply the observed `sys_mtd.etag` and `sys_mtd.write_version`
+from `get decision` or `policy get decision` in place of the creation values.
+
+### Optional release review
+
+Review defaults to off. When required, a user or API key other than the
+release author can inspect and decide with **only** `workflow.approve`.
+Use the release ID from activation status. Check the target's author,
+package and `can_review`, then use the exact proof and revision returned.
+
+```bash
+limacharlie workflow review target --release-sha256 "$RELEASE"
+limacharlie workflow review approve --release-sha256 "$RELEASE" \
+  --proof-sha256 "$PROOF" --expected-revision "$REVISION" --idempotency-key "$REVIEW_KEY"
+```
+
+Use `review deny` or `review revoke` with the same flags and a separate key
+for a different decision. Refresh the target on conflict. Approval needs
+no further Hive write. The broader `review list` inbox needs `workflow.get`
+and `workflow_policy.get`. Filter by workflow or review state.
+
+### Diagnostics and runs
+
+`authoring catalog` returns starter files and pins. For low-level publication,
+use `package upload` for source, project, source tree, both locks, suite and
+wheels, then `builds compile` with the upload ID and source digests. The
+service generates the plan and source map. For optional tenant diagnostics,
+use `package test` with the artifact digest, an idempotency key and optional
+non-secret `config` and child release IDs. Inspect the results with
+`builds report` and the frozen selection with `release details`.
+
+Start a ready workflow with `run start --workflow decision --inputs-file
+event.json --idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
+`run jobs` and `run events`. Run approvals and recovery are separate from
+release review.
 
 If a job shows a `sensor_quota` or `ticket_pair` hold in
 `held_reservation`, check the destination and record what you found.
@@ -253,14 +292,10 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
 - For workflow candidates use `list`, `get NAME`, `save` and `delete NAME`.
   The `policy`, `connection`, `library` and `table` groups have `list`, `get`
   and `delete`. For the last three use `set NAME --file DATA --etag ETAG`.
-  Hive deletes have no etag precondition. See [Hive permissions and
-  opt-in sync](infrastructure.md). Shared table rows use `records search`
-  and `records change` with an empty etag for creation only.
-- Selecting any Workflows hive for `sync push` requires unique string keys
-  and forbids YAML aliases and merges throughout the file and every include.
-  Use a separate alias-free Workflows file if other sections rely on aliases.
-- Candidate config and library content follow the same credential checks
-  on direct saves and selected sync pushes. Use numbers for settings such
+  See [Hive permissions and opt-in sync](infrastructure.md). Shared table
+  rows use `records search` and `records change` with an empty etag for creation.
+- Direct saves and offline rendering check candidate configuration for
+  credentials. Hive validates synced records. Use numbers for settings such
   as `max_tokens` and `token_count` and booleans for `oauth_enabled`.
   Credential fields such as `password_value` or `secret_key` cannot hold
   numbers either. A sensitive subtree such as `secret_rotation` may contain
@@ -269,16 +304,13 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   values. Library content can describe a canvas edge with `source` and
   `target`, but cannot embed a retired workflow document.
 - `release current --workflow demo` (SDK `get_current_release(workflow="demo")`)
-  needs `workflow_policy.get`. It reads the matching prepared release with
+  needs `workflow_policy.get`. It reads the matching frozen release with
   the live policy and etag, even when paused or blocked. The lookup succeeds
   in either state. Check the state and blockers before starting a run.
-  No prepared match returns `not_found`. A concurrent selection change can
+  No frozen match returns `not_found`. A concurrent selection change can
   return `conflict`. Use the server-issued release and binding digests as
   opaque IDs. `release get` by digest returns the original policy and etag.
-- For artifact distribution, use `package export` as the source principal
-  with an explicit target. Use `package import` as the target principal
-  with the same artifact hash, source OID and issued transfer ID. Check
-  `package transfer` for progress. `package download --artifact-sha256 HASH
+- `package download --artifact-sha256 HASH
   --out bundle.json` retrieves a verified source bundle.
 - Live `connection check`, `reads preview`, `reads open` and `reads sample`
   require explicit `--consent`. A draft session is bound to a candidate,
@@ -317,7 +349,8 @@ with a JSON object or `-` for stdin. Alternatively use field names as
 hyphenated flags and `--FIELD-file` for JSON values. Duplicate fields are
 rejected. Use `--out FILE` to save the private JSON response. This is
 mandatory for `package upload`. Build and hosted test commands support
-`--wait SECONDS` for bounded polling.
+`--wait SECONDS` for bounded polling. The `review approve`, `review deny` and `review revoke`
+commands set the corresponding `add_review` decision for you.
 
 In Python construct `Workflows(org)` from `limacharlie.sdk.workflows` with
 an authenticated `Organization`. Pass request fields as keyword arguments.
@@ -328,15 +361,13 @@ A page limit or repeated cursor raises an error.
 
 | After `workflow` | SDK method | Request | HTTP response | Required access |
 |---|---|---|---|---|
+| `authoring catalog` | `get_authoring_catalog` | `GetAuthoringCatalogRequest` | 200 `AuthoringCatalog` | `workflow.get` |
 | `budget get` | `get_run_budget` | `GetRunBudgetRequest` | 200 `Budget` | `workflow_policy.get` |
 | `budget set` | `set_run_budget` | `SetRunBudgetRequest` | 200 `Budget` | `workflow_policy.set` |
-| `authoring catalog` | `get_authoring_catalog` | `GetAuthoringCatalogRequest` | 200 `AuthoringCatalog` | `workflow.get` |
-| `builds compile` | `compile_project` | `CompileProjectRequest` | 202 `Build` | `workflow.get`, `workflow.set` |
-| `builds report` | `get_build_report` | `GetBuildReportRequest` | 200 `BuildReport` | `workflow.get`, `workflow_policy.get` |
-| `release details` | `get_release_details` | `GetReleaseDetailsRequest` | 200 `ReleaseDetails` | `workflow.get`, `workflow_policy.get` |
 | `builds cancel` | `cancel_build` | `CancelBuildRequest` | 200 `Build` | `workflow.set` |
-| `builds create` | `create_build` | `CreateBuildRequest` | 202 `Build` | `workflow.set` |
+| `builds compile` | `compile_project` | `CompileProjectRequest` | 202 `Build` | `workflow.get`, `workflow.set` |
 | `builds get` | `get_build` | `GetBuildRequest` | 200 `Build` | `workflow.get` |
+| `builds report` | `get_build_report` | `GetBuildReportRequest` | 200 `BuildReport` | `workflow.get`, `workflow_policy.get` |
 | `callback` | `callback` | `CallbackRequest` | 200 `Delivery` | `workflow.exec` |
 | `catalog` | `catalog` | `CatalogRequest` | 200 `Catalog` | `workflow.get` |
 | `connection check` | `check_connection` | `CheckConnectionRequest` | 200 `Probe` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
@@ -349,11 +380,8 @@ A page limit or repeated cursor raises an error.
 | `monitors` | `list_monitors` | `ListMonitorsRequest` | 200 `Monitors` | `workflow.run.get` |
 | `operations` | `operations` | `OperationsRequest` | 200 `Operations` | `workflow.run.get` |
 | `package blob` | `get_blob` | `GetBlobRequest` | 200 `PackageChunk` | `workflow.get` |
-| `package export` | `export_package` | `ExportPackageRequest` | 202 `Transfer` | `workflow.get`, `workflow.package.distribute` |
 | `package get` | `get_package` | `GetPackageRequest` | 200 `Artifact` | `workflow.get` |
-| `package import` | `import_package` | `ImportPackageRequest` | 202 `Transfer` | `workflow.set`, `workflow.package.distribute` |
 | `package test` | `test_package` | `TestPackageRequest` | 202 `Build` | `workflow.get`, `workflow.set`, `workflow_policy.get` |
-| `package transfer` | `get_transfer` | `GetTransferRequest` | 200 `Transfer` | `workflow.package.distribute` |
 | `package upload` | `create_upload` | `CreateUploadRequest` | 200 `Upload` | `workflow.set` |
 | `policy clear` | `clear_revocation` | `ClearRevocationRequest` | 200 `Fence` | `workflow.revoke` |
 | `policy revoke` | `revoke` | `RevokeRequest` | 200 `Fence` | `workflow.revoke` |
@@ -365,12 +393,12 @@ A page limit or repeated cursor raises an error.
 | `records change` | `change_record` | `ChangeRecordRequest` | 200 `RecordChange` | `workflow_policy.get`, `workflow_policy.set` |
 | `records search` | `search_records` | `SearchRecordsRequest` | 200 `RecordPage` | `workflow_policy.get` |
 | `release current` | `get_current_release` | `GetCurrentReleaseRequest` | 200 `Release` | `workflow_policy.get` |
+| `release details` | `get_release_details` | `GetReleaseDetailsRequest` | 200 `ReleaseDetails` | `workflow.get`, `workflow_policy.get` |
 | `release get` | `get_release` | `GetReleaseRequest` | 200 `Release` | `workflow_policy.get` |
-| `release prepare` | `prepare_release` | `PrepareReleaseRequest` | 200 `Release` | `workflow_policy.set`, `workflow_policy.get`, `workflow.get` |
-| `release reconcile` | `reconcile_release` | `ReconcileReleaseRequest` | 200 `Release` | `workflow_policy.set`, `workflow_policy.get` |
 | `replays get` | `get_replay` | `GetReplayRequest` | 200 `Replay` | `workflow.get`, `workflow.evidence.get` |
-| `review decide` | `add_review` | `AddReviewRequest` | 200 `Release` | `workflow.approve`, `workflow.get`, `workflow_policy.get` |
+| `review approve` | `add_review` | `AddReviewRequest` | 200 `ReviewTarget` | `workflow.approve` |
 | `review list` | `list_releases` | `ListReleasesRequest` | 200 `ReleasePage` | `workflow.get`, `workflow_policy.get` |
+| `review target` | `get_review_target` | `GetReviewTargetRequest` | 200 `ReviewTarget` | `workflow.approve` |
 | `run approval` | `get_approval` | `GetApprovalRequest` | 200 `ApprovalDetail` | `workflow.run.get`, `workflow.approve` |
 | `run cancel` | `cancel_run` | `CancelRunRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.cancel` |
 | `run decide` | `decide` | `DecideRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.approve` |
@@ -378,15 +406,17 @@ A page limit or repeated cursor raises an error.
 | `run get` | `get_run` | `GetRunRequest` | 200 `Run` | `workflow.run.get` |
 | `run inspect` | `inspect_run` | `InspectRunRequest` | 200 `Inspection` | `workflow.run.get`, `workflow_policy.get`, `workflow.evidence.get` |
 | `run jobs` | `list_jobs` | `ListJobsRequest` | 200 `JobPage` | `workflow.run.get` |
-| `run observe` | `observe_runs` | `ObserveRunsRequest` | 200 `RunHealthPage` | `workflow.run.get` |
 | `run list` | `list_runs` | `ListRunsRequest` | 200 `RunPage` | `workflow.run.get` |
 | `run obligations` | `list_obligations` | `ListObligationsRequest` | 200 `ObligationPage` | `workflow.run.get` |
+| `run observe` | `observe_runs` | `ObserveRunsRequest` | 200 `RunHealthPage` | `workflow.run.get` |
 | `run reconcile` | `reconcile_run` | `ReconcileRunRequest` | 200 `Receipt` | `workflow.run.get`, `workflow.approve`, `workflow.exec` |
 | `run recover` | `recover_run` | `RecoverRunRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.approve`, `workflow.exec` |
 | `run replay` | `create_replay` | `CreateReplayRequest` | 202 `Replay` | `workflow.get`, `workflow.evidence.replay`, `workflow.evidence.get` |
 | `run signal` | `signal_run` | `SignalRunRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.exec` |
 | `run start` | `start_run` | `StartRunRequest` | 202 `Receipt` | `workflow.exec` |
 | `schedule get` | `get_schedule` | `GetScheduleRequest` | 200 `ScheduleStatus` | `workflow_policy.get` |
+| `status get` | `get_activation_status` | `GetActivationStatusRequest` | 200 `ActivationStatus` | `workflow_policy.get` |
+| `status list` | `list_activation_status` | `ListActivationStatusRequest` | 200 `ActivationStatusPage` | `workflow_policy.get` |
 | `usage` | `run_usage` | `RunUsageRequest` | 200 `Usage` | `workflow_policy.get` |
 | `webhook send` | `start_webhook_run` | `StartWebhookRunRequest` | 202 `Receipt` | Webhook HMAC |
 

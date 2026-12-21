@@ -1,9 +1,7 @@
-"""Workflow hives are synced only when named, and v2 records survive pull and push without restoring grants."""
+"""Workflow hives are synced only when named, and v3 records survive pull and push without restoring grants."""
 
 import copy
 import hashlib
-from types import SimpleNamespace
-from urllib.parse import parse_qs
 from unittest.mock import Mock
 
 import pytest
@@ -13,9 +11,9 @@ from click.testing import CliRunner
 from limacharlie.cli import cli
 from limacharlie.client import Client
 from limacharlie.sdk.organization import Organization
-from limacharlie.workflow.contract import canonical
+from limacharlie.workflow import profile_sha256
 from limacharlie.commands.sync import _HIVE_FLAG_MAP, _resolve_sync_flags
-from limacharlie.sdk.configs import Configs, _dump_push_config
+from limacharlie.sdk.configs import Configs, SyncError, SyncFailedError, _dump_push_config
 from tests.unit.test_cli_sync_acl import sync_transport, decode_request  # noqa: F401
 
 # Text a YAML round trip could alter: CRLF, tabs, leading and trailing spaces,
@@ -36,8 +34,8 @@ def _hives(source):
         "workflow": {
             "inventory": {
                 "data": {
-                    "version": 2,
-                    "candidate_artifact_sha256": sha,
+                    "version": 3,
+                    "package_sha256": sha,
                     "profiles": {"default": {"config": {"note": source}}},
                 },
                 "usr_mtd": {"enabled": True},
@@ -46,9 +44,10 @@ def _hives(source):
         "workflow_policy": {
             "inventory": {
                 "data": {
-                    "version": 2,
-                    "approved_artifact_sha256": sha,
-                    "bindings_sha256": "b" * 64,
+                    "version": 3,
+                    "package_sha256": sha,
+                    "profile": "default",
+                    "profile_sha256": profile_sha256({"config": {"note": source}}),
                     "allow_manual": True,
                     "http_hosts": ["inventory.example.org"],
                     "identity": "hive://secret/inventory-key",
@@ -124,15 +123,8 @@ def direct_sync(monkeypatch):
     org = Organization(Client(oid="test-oid", jwt="sync-test-jwt"))
     monkeypatch.setattr("limacharlie.commands.sync._get_org", lambda _ctx: org)
     send = Mock()
-    monkeypatch.setattr("limacharlie.sdk._workflow_http._http", send)
+    monkeypatch.setattr(org.client, "request", send)
     return org, send
-
-
-def _decode_form(url, verb, body, headers, *args):
-    assert headers["Authorization"] == "Bearer sync-test-jwt"
-    assert url.endswith("/extension/request/ext-infrastructure")
-    params = {k: v[0] for k, v in parse_qs(body.decode()).items()}
-    return decode_request(verb, "extension/request/ext-infrastructure", params=params)
 
 
 @pytest.mark.parametrize("source", SOURCES)
@@ -140,18 +132,18 @@ def test_pull_push_keeps_the_source_bytes(tmp_path, direct_sync, source):
     expected = {"version": 3, "hives": _hives(source)}
     seen = []
 
-    def transport(*args):
-        action, payload = _decode_form(*args)
+    def transport(*args, **kwargs):
+        action, payload = decode_request(*args, **kwargs)
         assert payload["options"]["sync_hives"] == {"workflow": True, "workflow_policy": True}
         seen.append(action)
         if action == "fetch":
-            return 200, canonical({"data": {"org": copy.deepcopy(expected)}})
+            return {"data": {"org": copy.deepcopy(expected)}}
         pushed = yaml.safe_load(payload["config"])
         assert pushed == expected
         assert pushed["hives"]["workflow"]["inventory"]["data"]["profiles"]["default"]["config"][
             "note"
         ].encode("utf-8") == source.encode("utf-8")
-        return 200, canonical({"data": {"ops": []}})
+        return {"data": {"ops": []}}
 
     direct_sync[1].side_effect = transport
     destination = tmp_path / "workflows.yaml"
@@ -189,15 +181,15 @@ def test_sync_debug_redacts_both_directions(hive, curl):
     client = Client(
         oid="org", jwt="private-token", print_debug_fn=lines.append, debug_full_response=True, debug_curl=curl
     )
-    before = lines.copy()
     configs = Configs(Organization(client))
-    with patch("limacharlie.sdk._workflow_http._http") as send:
-        send.return_value = 200, b'{"data":{"org":{"source":"private-result"}}}'
+    with patch("limacharlie.client.build_opener") as opener:
+        send = opener.return_value.open
+        send.return_value.read.return_value = b'{"data":{"org":{"source":"private-result"}}}'
+        send.return_value.getheaders.return_value = []
         assert configs.fetch(sync_hives={hive: True})["source"] == "private-result"
         configs.push({"version": 3, "hives": _hives("private-input")}, sync_hives={hive: True})
         assert send.call_count == 2
     log = "\n".join(lines)
-    assert lines == before  # Direct Workflows transport bypasses all debug and curl tracing.
     assert "private-" not in log
     assert "gzdata=" not in log
 
@@ -206,26 +198,25 @@ def test_source_only_push_strips_even_stale_policy_and_is_sent_once(direct_sync)
     config = {"version": 3, "hives": _hives("sample")}
     config["hives"]["workflow_policy"]["inventory"]["data"] = {"sha256": "obsolete", "allow_manual": True}
     org, send = direct_sync
-    send.return_value = 200, canonical({"data": {"ops": []}})
+    send.return_value = {"data": {"ops": []}}
     Configs(org).push(config, sync_hives={"workflow": True})
     assert send.call_count == 1
-    _, payload = _decode_form(*send.call_args.args)
+    _, payload = decode_request(*send.call_args.args, **send.call_args.kwargs)
     assert set(yaml.safe_load(payload["config"])["hives"]) == {"workflow"}
     assert "workflow_policy" in config["hives"]
 
 
 @pytest.mark.parametrize("extra", [{"is_force": True}, {"ignore_inaccessible": True}, {}])
-def test_missing_selected_hive_and_pruning_refused(sync_transport, extra):  # noqa: F811
-    from limacharlie.errors import ValidationError
-
-    service = Configs(
-        SimpleNamespace(oid="test-oid", client=SimpleNamespace(_jwt="sync-test-jwt", request=sync_transport))
-    )
-    with pytest.raises(ValidationError):
-        service.push(
-            {"version": 3, "hives": _hives("sample") if extra else {}}, sync_hives={"workflow": True}, **extra
-        )
-    sync_transport.assert_not_called()
+def test_ordinary_push_options_and_server_validation(direct_sync, extra):
+    org, send = direct_sync
+    send.return_value = {"data": {"ops": []}}
+    # Server-side validation applies to all hives, including unknown future versions.
+    config = {"version": 3, "hives": {"workflow": {"demo": {"data": {"version": 99}}}}}
+    Configs(org).push(config, sync_hives={"workflow": True}, **extra)
+    _, request = decode_request(*send.call_args.args, **send.call_args.kwargs)
+    assert yaml.safe_load(request["config"]) == config
+    assert all(request["options"][k] == v for k, v in extra.items())
+    assert set(request["options"]["sync_hives"]) == {"workflow"}
 
 
 def test_duplicate_workflow_yaml_refused(tmp_path, sync_transport):  # noqa: F811
@@ -236,18 +227,221 @@ def test_duplicate_workflow_yaml_refused(tmp_path, sync_transport):  # noqa: F81
     sync_transport.assert_not_called()
 
 
-@pytest.mark.parametrize("response", [{}, {"error": "private", "data": {}}, {"data": {}, "retry": True}])
+@pytest.mark.parametrize("response", [{}, {"error": "server reason", "data": {}}, {"data": {}, "retry": True},
+                                      {"error": "server reason"}])
 @pytest.mark.parametrize("action", ["fetch", "push"])
 def test_application_error_never_looks_like_empty_sync(direct_sync, response, action):
     from limacharlie.errors import ValidationError
 
     org, send = direct_sync
     service = Configs(org)
-    send.return_value = 200, canonical(response)
+    send.return_value = response
     with pytest.raises(ValidationError) as error:
         if action == "fetch":
             service.fetch(sync_hives={"workflow": True})
         else:
             service.push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True})
-    assert "private" not in str(error.value)
+    if "error" in response:
+        # The server's reason is what the caller needs to fix the push.
+        assert isinstance(error.value, SyncFailedError)
+        assert error.value.reason == "server reason"
+        assert "Sync failed: server reason" in str(error.value)
+        assert error.value.errors == []
+    else:
+        assert "Sync did not return a successful response" in str(error.value)
     assert send.call_count == 1
+
+
+# What the gateway answers when the Infrastructure extension refused a push:
+# the extension's error text, which names each refused record, behind the
+# extension manager's code.
+REFUSED_TEXT = (
+    "push refused 22 record(s) and held back 1 that depend on them:\n"
+    "workflow_policy/demo add: policy_enum (data.profile): profile is not in the package\n"
+    "acl/finance team update: INVALID: members: must be a list\n"
+    "… and 20 more"
+)
+REFUSED_BODY = {"error": "lc_error_code:EXTENSION_ERROR - " + REFUSED_TEXT}
+
+
+@pytest.fixture
+def gateway(monkeypatch):
+    """An organization whose client sends every request to a fake gateway answer."""
+    org = Organization(Client(oid="test-oid", jwt="sync-test-jwt"))
+    monkeypatch.setattr("limacharlie.commands.sync._get_org", lambda _ctx: org)
+    answer = Mock()
+    monkeypatch.setattr(org.client, "_rest_call", lambda *a, **k: answer())
+    return org, answer
+
+
+def test_refused_push_from_the_gateway(gateway, tmp_path):
+    from limacharlie.errors import ApiError
+
+    org, answer = gateway
+    answer.return_value = (400, copy.deepcopy(REFUSED_BODY))
+    config = {"version": 3, "hives": _hives("sample")}
+    with pytest.raises(SyncFailedError) as refused:
+        Configs(org).push(config, sync_hives={"workflow": True, "workflow_policy": True})
+    err = refused.value
+    # Still the ApiError a refused push always raised, with its exit code.
+    assert isinstance(err, ApiError) and err.status_code == 400 and err.exit_code == 1
+    assert err.response_body == REFUSED_BODY and err.error_code == "EXTENSION_ERROR"
+    assert answer.call_count == 1
+    assert err.reason == REFUSED_TEXT
+    first, second = err.errors
+    assert isinstance(first, SyncError) and isinstance(second, SyncError)
+    assert first.details == {"hive": "workflow_policy", "key": "demo", "operation": "add",
+                             "code": "policy_enum", "field": "data.profile",
+                             "error": "profile is not in the package"}
+    assert second.details == {"hive": "acl", "key": "finance team", "operation": "update",
+                              "code": "INVALID", "error": "members: must be a list"}
+    assert str(err).startswith("Sync failed: " + REFUSED_TEXT + "\n")
+    assert (err.skipped, err.ops) == ([], [])
+
+    path = tmp_path / "push.yaml"
+    path.write_text(yaml.safe_dump(config))
+    result = CliRunner().invoke(cli, [
+        "sync", "push", "--config-file", str(path), "--hive-workflow", "--hive-workflow-policy",
+    ])
+    # The CLI's entry point prints the error and exits with its exit code.
+    assert isinstance(result.exception, SyncFailedError) and result.exception.exit_code == 1
+    assert REFUSED_TEXT in str(result.exception)
+
+
+@pytest.mark.parametrize("text", [
+    "push refused 1 record(s):\nnot a record line",
+    "push refused 1 record(s):",
+])
+def test_refused_push_text_that_does_not_parse(gateway, text):
+    org, answer = gateway
+    answer.return_value = (400, {"error": "lc_error_code:EXTENSION_ERROR - " + text})
+    with pytest.raises(SyncFailedError) as refused:
+        Configs(org).push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True})
+    assert refused.value.reason == text and refused.value.errors == []
+    assert text in str(refused.value)
+
+
+@pytest.mark.parametrize("status,body", [
+    (400, {"error": "lc_error_code:EXTENSION_ERROR - invalid config"}),
+    (400, {"error": "lc_error_code:EXTENSION_ERROR - other: push refused 1 record(s):"}),
+    (500, {"error": "push refused 1 record(s):"}),
+    (400, {"error": "lc_error_code:OTHER - push refused 1 record(s):"}),
+    (403, {"error": "lc_error_code:EXTENSION_ERROR - push refused 1 record(s):"}),
+])
+def test_other_push_failures_are_unchanged(gateway, status, body):
+    from limacharlie.errors import LimaCharlieError, error_from_status_code
+
+    org, answer = gateway
+    answer.return_value = (status, body)
+    with pytest.raises(LimaCharlieError) as failed:
+        Configs(org).push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True})
+    assert not isinstance(failed.value, SyncFailedError)
+    assert type(failed.value) is type(error_from_status_code(status, body))
+
+
+def test_stopped_push_envelope_keeps_records_and_ops(direct_sync):
+    org, send = direct_sync
+    send.return_value = {"error": "server reason", "data": {
+        "ops": [{"type": "hives", "name": "workflow/demo", "is_added": True, "is_removed": False}],
+        "errors": [{"hive": "workflow_policy", "key": "demo", "operation": "add", "code": "policy_enum",
+                    "reason_code": "policy_enum", "error": "profile is not in the package"}],
+        "skipped": [{"hive": "workflow_policy", "key": "other", "operation": "update",
+                     "depends_on": ["workflow_policy/demo"]}, "an entry of an unknown shape"],
+    }}
+    with pytest.raises(SyncFailedError) as refused:
+        Configs(org).push({"version": 3, "hives": _hives("sample")},
+                          sync_hives={"workflow": True, "workflow_policy": True})
+    err = refused.value
+    assert err.reason == "server reason"
+    assert [e.details["key"] for e in err.errors] == ["demo"]
+    assert err.skipped == ["workflow_policy/other (update) held back by workflow_policy/demo",
+                           "an entry of an unknown shape"]
+    assert err.ops == [("+", "hives", "workflow/demo")]
+    shown = str(err)
+    assert "profile is not in the package" in shown
+    assert "Skipped: workflow_policy/other (update) held back by workflow_policy/demo" in shown
+    assert "Applied before the stop: + hives: workflow/demo" in shown
+
+
+def test_push_returns_unapplied_records(direct_sync, tmp_path):
+    # A successful answer that lists records it did not apply returns them,
+    # every skipped entry included whatever its shape.
+    org, send = direct_sync
+    send.return_value = {"data": {"ops": [], "errors": [
+        {"hive": "workflow", "key": "demo", "operation": "add", "error": "not allowed"}, "plain text"],
+        "skipped": [{"hive": "workflow", "key": "next", "operation": "add", "depends_on": ["workflow/demo"]}, 7]}}
+    config = {"version": 3, "hives": _hives("sample")}
+    _, errors = Configs(org).push(config, sync_hives={"workflow": True})
+    assert errors == ["hive=workflow key=demo operation=add : not allowed", "plain text",
+                      "workflow/next (add) held back by workflow/demo", "7"]
+    path = tmp_path / "push.yaml"
+    path.write_text(yaml.safe_dump(config))
+    result = CliRunner().invoke(cli, ["sync", "push", "--config-file", str(path), "--hive-workflow"])
+    # The CLI exits with the number of errors, as before.
+    assert result.exit_code == 4, result.output
+    assert "not allowed" in result.output and "held back by workflow/demo" in result.output
+
+
+def test_record_without_codes_keeps_hive_key_and_message():
+    from limacharlie.sdk.configs import _record_errors
+
+    [record] = _record_errors([{"hive": "workflow", "key": "demo", "operation": "remove",
+                                "error": "record is locked"}])
+    assert isinstance(record, SyncError)
+    assert str(record) == "hive=workflow key=demo operation=remove : record is locked"
+    assert record.details == {"hive": "workflow", "key": "demo", "operation": "remove",
+                              "error": "record is locked"}
+    assert record.error_code is None
+    assert _record_errors([{"error": "plain"}, "text", 3]) == ["plain", "text", "3"]
+
+
+def test_successful_push_envelope(direct_sync):
+    org, send = direct_sync
+    send.return_value = {"data": {"ops": [
+        {"type": "hives", "name": "workflow/demo", "is_added": True, "is_removed": False},
+        {"type": "hives", "name": "workflow_policy/demo", "is_added": False, "is_removed": False},
+    ]}}
+    results, errors = Configs(org).push({"version": 3, "hives": _hives("sample")},
+                                        sync_hives={"workflow": True, "workflow_policy": True})
+    assert results == [("+", "hives", "workflow/demo"), ("=", "hives", "workflow_policy/demo")]
+    assert errors == []
+
+
+@pytest.mark.parametrize("hive", ["workflow_policy", "acl"])
+def test_sync_reports_typed_op_failures(direct_sync, tmp_path, hive):
+    org, send = direct_sync
+    error = {"type": f"hive.{hive}", "name": "one", "error_code": "unprocessable",
+             "reason_code": "REFERENCE_INVALID", "field": "connections/main"}
+    send.return_value = {"data": {"ops": [dict(error, error="server text")]}}
+    config = {"version": 3, "hives": {hive: {"one": {"data": {}}}}}
+    _, errors = Configs(org).push(config, sync_hives={hive: True})
+    assert errors[0].details == dict(error, error="server text")
+    assert errors[0].reason_code == "REFERENCE_INVALID"
+    path = tmp_path / "push.yaml"
+    path.write_text(yaml.safe_dump(config))
+    result = CliRunner().invoke(cli, [
+        "sync", "push", "--config-file", str(path), "--hive-" + hive.replace("_", "-")
+    ])
+    assert result.exit_code == 1
+    assert all(v in result.output for v in error.values())
+    assert "server text" in result.output
+
+
+@pytest.mark.parametrize("hive", ["workflow_policy", "acl"])
+def test_sync_reports_typed_record_failures(direct_sync, tmp_path, hive):
+    org, send = direct_sync
+    error = {"hive": hive, "key": "one", "operation": "add", "error_code": "unprocessable",
+             "reason_code": "REFERENCE_INVALID", "field": "connections/main"}
+    send.return_value = {"data": {"ops": [], "errors": [dict(error, error="server text")]}}
+    config = {"version": 3, "hives": {hive: {"one": {"data": {}}}}}
+    _, errors = Configs(org).push(config, sync_hives={hive: True})
+    assert errors[0].details == dict(error, error="server text")
+    assert errors[0].reason_code == "REFERENCE_INVALID"
+    path = tmp_path / "push.yaml"
+    path.write_text(yaml.safe_dump(config))
+    result = CliRunner().invoke(cli, [
+        "sync", "push", "--config-file", str(path), "--hive-" + hive.replace("_", "-")
+    ])
+    assert result.exit_code == 1
+    assert all(v in result.output for v in error.values())
+    assert "server text" in result.output

@@ -452,7 +452,15 @@ hashes.sha256="{sha256(b"example")}"
     lock.write_text(raw)
     project.lock()
     assert project.vendor(tmp_path / "copies") == [name]
+    from limacharlie.workflow import package_sha256
+    from limacharlie.sdk._workflow_packages import _upload_data
+
+    files, data, _, digest = _upload_data(project.root, project.wheels)
+    assert digest == package_sha256(project.root, wheels_dir=project.wheels)
+    assert [data[f["sha256"]] for f in files if f["kind"] == "wheel"] == [b"example"]
     path.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="digest"):
+        package_sha256(project.root, wheels_dir=project.wheels)
     with pytest.raises(ValueError, match="digest"):
         project.validate()
 

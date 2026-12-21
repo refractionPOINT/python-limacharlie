@@ -1,4 +1,4 @@
-"""Strict Workflows wire documents from legion_workflows 2b94c435839cfd407df484b0f35f8cc0a8b21627."""
+"""Strict Workflows wire documents from the pinned public contract."""
 
 from __future__ import annotations
 
@@ -104,7 +104,7 @@ def _shape(s, value, path):
     # Only the pinned schema vocabulary is interpreted here. Never resolve remote
     # references or interpret a project schema. Compilation belongs to workflow-tool.
     if "$ref" in s:
-        return _shape(DEFS[s["$ref"].split("/")[-1]], value, path)
+        s = {**DEFS[s["$ref"].split("/")[-1]], **{k: v for k, v in s.items() if k != "$ref"}}
     kind = s.get("type")
     if "oneOf" in s:
         matches = 0
@@ -141,6 +141,8 @@ def _shape(s, value, path):
         if s.get("minItems", 0) <= len(value) <= s.get("maxItems", math.inf):
             for index, item in enumerate(value):
                 _shape(s["items"], item, f"{path}/{index}")
+            if s.get("uniqueItems") and len({canonical(v) for v in value}) != len(value):
+                raise ValueError(f"duplicate item in {path}")
             return
     elif kind == "string" and isinstance(value, str):
         if (

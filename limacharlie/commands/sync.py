@@ -15,7 +15,6 @@ from __future__ import annotations
 from typing import Any, Callable
 
 import click
-import yaml
 
 from ..cli import pass_context
 from ..client import Client
@@ -82,7 +81,7 @@ _SYNC_FLAGS = [
     click.option("--hive-workflow", is_flag=True, default=False,
                  help="Sync workflow candidates (hive; experimental). Never part of --all."),
     click.option("--hive-workflow-policy", is_flag=True, default=False,
-                 help="Sync workflow policies (hive; experimental). Never part of --all."),
+                 help="Sync workflow policies. Enabled writes activate. Never part of --all."),
     click.option("--hive-workflow-connection", is_flag=True, default=False,
                  help="Sync shared workflow connections (hive; experimental). Never part of --all."),
     click.option("--hive-workflow-library", is_flag=True, default=False,
@@ -206,7 +205,7 @@ permission for: a "Warning: skipped hive <hive>: this key lacks
 <permission>" line is printed on stderr (even with --quiet) and the
 command still exits 0.  Use --all-available for scheduled backups.  It
 cannot be combined with --all; explicit --hive-* flags are redundant with
-it (the skipping still applies).  A hive named only by an explicit
+it except for opt-in hives (the skipping still applies). A hive named only by an explicit
 --hive-* flag stays strict.  --all-available is pull-only and needs a
 backend that supports skipping (an older one fails on the first
 unreadable hive, as with --all).
@@ -289,7 +288,7 @@ Hive flags (for syncing hive-based resources):
 
 Experimental hives, synced only when named (never by --all or --all-available):
   --hive-workflow        Candidate package digests and non-secret profiles
-  --hive-workflow-policy  Protected policies pinning artifact and binding digests
+  --hive-workflow-policy  Policies selecting a package and profile. Enabled writes activate.
   --hive-workflow-connection  Shared workflow connections (secret names only)
   --hive-workflow-library  Workflow suite references, templates and canvases
   --hive-workflow-table  Shared workflow table schemas (not their rows)
@@ -441,13 +440,11 @@ shows which resources would be added, modified, or removed.
 Use --force to remove cloud resources not present in the local file.
 Without --force, push only adds or updates; it never removes.
 
-Workflows v2 hives require explicit selection. --hive-workflow saves candidate
-digests and non-secret profiles with workflow.set. It never restores policy.
-Select --hive-workflow-library separately for team items. Connections and
-tables require workflow_policy.set. Select --hive-workflow-policy only for
-reviewed policies with explicit artifact and binding pins. Widening access
-requires secret.get on affected Secrets. Packages must be staged separately.
-Workflow pushes refuse --force and partial application.
+Workflows hives are opt-in. Publish the package first. --hive-workflow
+writes drafts with workflow.set. --hive-workflow-policy writes policies
+with workflow_policy.set. Writing an enabled policy activates it. If
+require_review is true, a different user or API key with workflow.approve
+can review the release. Provision referenced Secrets separately.
 
 Use --hive-acl to sync ACL scope membership. Writing scope membership or
 adding/removing acl: tags requires acl.set on the syncing identity, in

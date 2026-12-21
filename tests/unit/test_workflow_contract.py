@@ -15,18 +15,19 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 
 def test_contract_provenance():
-    # legion_workflows 2b94c435839cfd407df484b0f35f8cc0a8b21627
     for name, digest in {
-        "schema": "5f85cdfad8839f463da1742cdaa10bb689ad63234366657a291801552cae1f48",
-        "routes": "ac90bcabd0af678d4b2d5114b1fb0532137953e01d669d8a7f6f7812244ece46",
-        "vectors": "0e4d22cc1cd98e45c3d7cae55974f45f9a2956b462b11907dcd35bdd9bf857ba",
+        "schema": "36e4bca12ab986f62803b8bf067aa078fc500fd0028608bffabe6c4060f7ff27",
+        "routes": "46eed3c0f0f92f5c4a6e6bb8325c858a838342d7bd2cf53eb5d9494b6b833171",
+        "vectors": "be0ad49fc6fa149e6f862893f43d2df46b52ae4d81cc4b36531697e7e224e60f",
         "catalog": "b66191fd429eca08a7442e6d8dcb8a308916a607e71c15ba158044ab1bff5f00",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
     assert generator["models"]() == Path(models.__file__).read_text()
     assert generator["methods"]() == Path(inspect.getfile(WorkflowRoutes)).read_text()
-    assert not hasattr(WorkflowRoutes, "start_dr_run")
+    for private in ("start_dr_run", "check_policy_write", "get_upload_targets"):
+        assert private not in c.ROUTES
+        assert not hasattr(WorkflowRoutes, private)
     for name, route in c.ROUTES.items():
         method = getattr(WorkflowRoutes, name)
         assert set(inspect.signature(method).parameters) - {"self"} == set(
@@ -81,9 +82,9 @@ def test_adapter_contract():
         ("page", 0),
         ("page", 101),
         ("dec", "01"),
-        ("ProposedPolicy", {"organization_keys": []}),
-        ("ProposedPolicy", {"allow_manual": 1}),
-        ("ProposedPolicy", {"limits": {"max_parallel_jobs": 1.0}}),
+        ("Policy", {**VECTORS["policy_intent"][0]["policy"], "organization_keys": []}),
+        ("Policy", {**VECTORS["policy_intent"][0]["policy"], "allow_manual": 1}),
+        ("Policy", {**VECTORS["policy_intent"][0]["policy"], "limits": {"max_parallel_jobs": 1.0}}),
     ],
 )
 def test_strict_fields(name, value):
@@ -317,3 +318,51 @@ def test_reservation_release(kind):
     for change in ({"outcome": "retry"}, {"evidence_ref": ""}):
         with pytest.raises(ValueError):
             c.validate("ReconcileRunRequest", dict(request, **change))
+
+
+def test_portable_digest_vectors():
+    from limacharlie.sdk._workflow_wire import _policy
+    from limacharlie.workflow.source import _package_id, profile_sha256
+
+    package = VECTORS["package"]
+    for order in ("entries", "shuffled"):
+        assert _package_id(package[order]) == package["package_sha256"]
+    for bad in package["invalid"]:
+        with pytest.raises(ValueError):
+            _package_id(bad)
+    for case in VECTORS["profile"]:
+        assert profile_sha256(case["profile"]) == case["profile_sha256"]
+    for case in VECTORS["policy_intent"]:
+        c.validate("Policy", case["policy"])
+        _policy(case["policy"])
+    assert profile_sha256({"config": {"nested": {}}}) != profile_sha256({})
+    assert profile_sha256({"config": {"n": 1.0}}) == profile_sha256({"config": {"n": 1}})
+    assert not hasattr(WorkflowRoutes, "check_policy_write")
+
+
+def test_policy_limits_must_be_positive():
+    from limacharlie.sdk._workflow_wire import _policy
+
+    for key in ("run_seconds", "max_logical_operations", "max_parallel_jobs", "max_activity_attempts"):
+        _policy({"limits": {key: 1}})
+        for bad in (0, -1, True, 1.0, "1"):
+            with pytest.raises(ValueError, match="invalid policy limit"):
+                _policy({"limits": {key: bad}})
+    for key in ("cpu_ms", "memory_mib_ms", "storage_bytes", "egress_bytes", "cost_micros"):
+        _policy({"limits": {key: "1"}})
+        _policy({"limits": {key: str(2**63 - 1)}})
+        for bad in ("0", "01", "-1", "+1", " 1", "1.0", str(2**63), 1, True):
+            with pytest.raises(ValueError, match="invalid policy limit"):
+                _policy({"limits": {key: bad}})
+    for key in ("provider_calls", "ai_tokens"):
+        _policy({"limits": {key: 2**31 - 1}})
+        for bad in (0, 2**31, False, "5"):
+            with pytest.raises(ValueError, match="invalid policy limit"):
+                _policy({"limits": {key: bad}})
+
+
+def test_contract_schema_refuses_zero_limits():
+    # The bundled schema holds every limit to 1 and up, as Hive does.
+    for key, value in (("run_seconds", 0), ("ai_tokens", 0), ("cpu_ms", "0"), ("cpu_ms", "01")):
+        with pytest.raises(Exception):
+            c.validate("Policy", {"limits": {key: value}})

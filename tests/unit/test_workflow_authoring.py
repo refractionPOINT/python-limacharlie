@@ -39,7 +39,6 @@ def compile_request():
         "suite_sha256": ID,
         "runtime_id": LOCK["runtime"]["id"],
         "idempotency_key": "compile-once",
-        "base_artifact_sha256": ARTIFACT,
     }
 
 
@@ -54,7 +53,8 @@ def details():
         "author": "source-author",
         "config": {},
         "tested": True,
-        "test_build_id": "bound-tests",
+        "package_sha256": ID,
+        "intent_sha256": ID,
         "bindings": [
             {
                 "kind": "connection",
@@ -130,11 +130,11 @@ def test_compile_lost_reply_is_not_resubmitted(sdk, send):
 
 def test_cli_compile_wait_reads_build(sdk, send, monkeypatch, tmp_path):
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
-    monkeypatch.setattr(workflow.time, "sleep", lambda delay: None)
+    monkeypatch.setattr("limacharlie.sdk._workflow_packages.time.sleep", lambda delay: None)
     request = tmp_path / "compile.json"
     request.write_bytes(canonical(compile_request()))
     send.side_effect = [
-        (202, canonical({"build_id": "source-build", "state": "queued", "revision": "1"})),
+        (202, canonical(dict(build_id="source-build", state="queued", revision="1", package_sha256=ID))),
         (
             200,
             canonical(
@@ -142,6 +142,7 @@ def test_cli_compile_wait_reads_build(sdk, send, monkeypatch, tmp_path):
                     "build_id": "source-build",
                     "state": "completed",
                     "revision": "7",
+                    "package_sha256": ID,
                     "artifact_sha256": ARTIFACT,
                 }
             ),
@@ -163,6 +164,7 @@ def test_cli_compile_wait_reads_build(sdk, send, monkeypatch, tmp_path):
     )
     assert result.exit_code == 0, result.output
     assert loads(result.output)["artifact_sha256"] == ARTIFACT
+    assert loads(result.output)["package_sha256"] == ID
     assert [call.args[1] for call in send.call_args_list] == ["POST", "GET"]
     assert send.call_args_list[1].args[0].endswith("/packages/builds/source-build")
 

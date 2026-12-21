@@ -4,26 +4,163 @@ from __future__ import annotations
 
 import os
 import glob as glob_module
+import re
 from typing import Any, TYPE_CHECKING
 
 import yaml
+
+from ..errors import ApiError, ValidationError
 
 if TYPE_CHECKING:
     from .organization import Organization
 
 
-class _WorkflowLoader(yaml.SafeLoader):
+class _ConfigLoader(yaml.SafeLoader):
+    """Reject duplicate explicit keys while retaining normal YAML merges and aliases."""
+
     def construct_mapping(self, node, deep=False):
         if isinstance(node, yaml.MappingNode):
             keys = set()
             for key, _ in node.value:
                 if key.tag == "tag:yaml.org,2002:merge":
-                    raise ValueError("YAML merges are ambiguous for Workflows")
+                    continue
                 name = self.construct_object(key)
-                if not isinstance(name, str) or name in keys:
-                    raise ValueError("expected unique string keys in Workflows sync")
-                keys.add(name)
+                if isinstance(name, str):
+                    if name in keys:
+                        raise yaml.YAMLError("Duplicate mapping key in sync configuration.")
+                    keys.add(name)
         return super().construct_mapping(node, deep)
+
+
+class SyncError(str):
+    """A record a sync push did not apply, printable and with its fields kept.
+
+    The text reads ``hive=x key=y operation=add code=c ... : <message>``.
+    ``details`` holds every field the server named, the message under
+    ``error``; ``error_code``, ``reason_code``, ``field`` and ``message`` are
+    also attributes (``None`` when absent).
+    """
+
+    _FIELDS = ("hive", "key", "operation", "type", "name", "code",
+               "error_code", "reason_code", "field")
+
+    def __new__(cls, record: dict[str, Any]):
+        details = {key: record[key] for key in cls._FIELDS
+                   if isinstance(record.get(key), str) and record[key]}
+        text = " ".join(f"{key}={value}" for key, value in details.items())
+        message = record.get("error")
+        message = message if isinstance(message, str) and message else None
+        if message:
+            details["error"] = message
+            text = f"{text} : {message}" if text else message
+        error = super().__new__(cls, text)
+        error.details = details
+        error.error_code = details.get("error_code")
+        error.reason_code = details.get("reason_code")
+        error.field = details.get("field")
+        error.message = message
+        return error
+
+
+def _record_errors(records: Any) -> list[str]:
+    """Turn the records a push did not apply into printable errors.
+
+    A record that names a ``hive`` or ``key``, or carries an ``error_code``,
+    ``reason_code`` or ``field``, becomes a SyncError that keeps them and the
+    server's message. Any other record is shown by its message.
+    """
+    out: list[str] = []
+    for err in records if isinstance(records, list) else []:
+        if isinstance(err, str):
+            out.append(err)
+        elif isinstance(err, dict):
+            if any(err.get(k) for k in ("hive", "key", "error_code", "reason_code", "field")):
+                out.append(SyncError(err))
+            else:
+                out.append(str(err.get("error", err)))
+        else:
+            out.append(str(err))
+    return out
+
+
+def _describe_skipped(rec: Any) -> str:
+    """One record a push held back because a record it depends on failed."""
+    if not isinstance(rec, dict):
+        return str(rec)
+    text = f"{rec.get('hive') or ''}/{rec.get('key') or ''}"
+    if rec.get("operation"):
+        text += f" ({rec['operation']})"
+    depends = rec.get("depends_on")
+    if isinstance(depends, list) and depends:
+        text += " held back by " + ", ".join(str(d) for d in depends)
+    return text
+
+
+# One refused record in the Infrastructure extension's error text:
+# "hive/key op: CODE (field): message", field and message optional.
+_REFUSED_LINE = re.compile(
+    r"(?P<hive>[^/\s]+)/(?P<key>.+?) (?P<operation>add|update|remove): (?P<code>[^\s:()]+)"
+    r"(?: \((?P<field>[^)]*)\))?(?:: (?P<error>.*))?")
+_PUSH_REFUSED = "push refused "
+
+
+def _push_refusal(err: ApiError) -> str | None:
+    """The extension's text for a push the API refused records of, if err is one."""
+    body = err.response_body
+    text = body.get("error") if isinstance(body, dict) else None
+    # The extension manager forwards the extension's error behind its code.
+    prefix = "lc_error_code:EXTENSION_ERROR - " + _PUSH_REFUSED
+    if not isinstance(text, str) or not text.startswith(prefix):
+        return None
+    return text[len(prefix) - len(_PUSH_REFUSED):]
+
+
+def _refused_records(text: str) -> list[str]:
+    """Best-effort SyncErrors for the records named in a push refusal text."""
+    out: list[str] = []
+    for line in text.splitlines()[1:]:
+        match = _REFUSED_LINE.fullmatch(line)
+        if match:
+            out.append(SyncError({k: v for k, v in match.groupdict().items() if v}))
+    return out
+
+
+class SyncFailedError(ApiError, ValidationError):
+    """A sync the server stopped, with its reason and the records it refused.
+
+    It is an ``ApiError``, as a refused push was before, and keeps its exit
+    code (1), ``status_code`` and ``response_body``.
+
+    Attributes:
+        reason: The server's error text. For a push the API refused records
+            of, it names each of them (``hive/key op: CODE (field): message``).
+        errors: The refused records as SyncError strings, parsed from the
+            reason or read from the response; empty when neither names them.
+        skipped: The records held back by a refused one, when the response
+            lists them.
+        ops: The operations applied before the stop, as ``(op, type, name)``
+            tuples, when the response lists them.
+    """
+
+    exit_code = ApiError.exit_code
+
+    def __init__(self, reason: str, errors: list[str] | None = None,
+                 skipped: list[str] | None = None,
+                 ops: list[tuple[str, str, str]] | None = None,
+                 status_code: int | None = None, response_body: Any = None) -> None:
+        self.reason = reason
+        self.errors = list(errors or [])
+        self.skipped = list(skipped or [])
+        self.ops = list(ops or [])
+        message = f"Sync failed: {reason}"
+        if self.errors and not reason.startswith(_PUSH_REFUSED):
+            message += "\nRefused: " + "; ".join(self.errors)
+        if self.skipped:
+            message += "\nSkipped: " + "; ".join(self.skipped)
+        if self.ops:
+            message += "\nApplied before the stop: " + "; ".join(f"{op} {t}: {n}" for op, t, n in self.ops)
+        ApiError.__init__(self, message, status_code=status_code, response_body=response_body,
+                          suggestion="Fix the cause above, then run the sync again.")
 
 
 class ConfigException(Exception):
@@ -163,22 +300,47 @@ class Configs:
     }
 
     @staticmethod
-    def _workflow_response(envelope, *, push):
+    def _push_results(ops: Any) -> tuple[list[tuple[str, str, str]], list[str]]:
+        results: list[tuple[str, str, str]] = []
+        errors: list[str] = []
+        for op in ops if isinstance(ops, list) else []:
+            if not isinstance(op, dict):
+                continue
+            if op.get("error_code") or op.get("reason_code"):
+                errors.append(SyncError(op))
+            elif op.get("is_added"):
+                results.append(("+", op["type"], op["name"]))
+            elif op.get("is_removed"):
+                results.append(("-", op["type"], op["name"]))
+            else:
+                results.append(("=", op["type"], op["name"]))
+        return results, errors
+
+    @classmethod
+    def _sync_response(cls, envelope, *, push):
         from ..errors import ValidationError
 
         # A transport success can carry an application error. Do not turn
         # failures into empty backups or a successful no-op restore.
-        if (not isinstance(envelope, dict) or envelope.get("error") or envelope.get("retry")
-                or not isinstance(envelope.get("data"), dict)):
-            raise ValidationError("Workflows sync did not return a successful response")
-        result = envelope["data"]
+        data = envelope.get("data") if isinstance(envelope, dict) else None
+        if isinstance(envelope, dict) and envelope.get("error"):
+            if push and isinstance(data, dict):
+                skipped = data.get("skipped")
+                raise SyncFailedError(
+                    str(envelope["error"]), _record_errors(data.get("errors")),
+                    [_describe_skipped(r) for r in skipped] if isinstance(skipped, list) else [],
+                    cls._push_results(data.get("ops"))[0])
+            raise SyncFailedError(str(envelope["error"]))
+        if (not isinstance(envelope, dict) or envelope.get("retry")
+                or not isinstance(data, dict)):
+            raise ValidationError("Sync did not return a successful response")
         if push:
-            if (result.get("skipped_hives") or not isinstance(result.get("ops", []), list)
-                    or not isinstance(result.get("errors", []), list)):
-                raise ValidationError("Incomplete Workflows sync response")
-        elif not isinstance(result.get("org"), dict):
-            raise ValidationError("Missing organization in Workflows sync response")
-        return result
+            if any(data.get(k) is not None and not isinstance(data[k], list)
+                   for k in ("ops", "errors", "skipped")):
+                raise ValidationError("Incomplete sync response")
+        elif not isinstance(data.get("org"), dict):
+            raise ValidationError("Missing organization in sync response")
+        return data
 
     @classmethod
     def _selected(cls, config, selected):
@@ -283,13 +445,8 @@ class Configs:
 
         from .extensions import Extensions
         ext = Extensions(self._org)
-        selected = any(sync_hives.get(k) is True for k in self.EXPLICIT_HIVES)
-        data = ext.request("ext-infrastructure", "fetch", {"options": options}, is_impersonated=True,
-                           **({"single_attempt": True} if selected else {}))
-        if selected:
-            data = self._workflow_response(data, push=False)
-        else:
-            data = data.get("data", {})
+        data = ext.request("ext-infrastructure", "fetch", {"options": options}, is_impersonated=True)
+        data = self._sync_response(data, push=False)
         skipped = data.get("skipped_hives") or []
         return {
             "org": self._selected(data.get("org", {}), sync_hives),
@@ -304,9 +461,8 @@ class Configs:
              sync_installation_keys: bool = False, sync_yara: bool = False) -> tuple[list[tuple[str, str, str]], list[str]]:
         """Push configuration to the org in the cloud.
 
-        Workflows hives require explicit selection, complete record sections
-        and one attempt. A candidate-only push excludes all policy records.
-        Review policy pins and grant workflow_policy.set separately.
+        Select opt-in hives individually. Record validation and activation
+        happen on the server during the ordinary Hive write.
 
         Args:
             config: Dict of configuration data to push.
@@ -327,48 +483,33 @@ class Configs:
         Returns:
             tuple: (results, errors) where results is a list of
                 (op_type, resource_type, name) tuples and errors is a list
-                of error strings from the backend.
-                op_type is '+' (added), '-' (removed), or '=' (unchanged).
+                of error strings for what a successful response reports as
+                not applied: its ``errors`` and ``skipped`` records and any
+                operation marked with an error_code or reason_code. A record
+                that names a hive or key, or carries codes, is a SyncError
+                (``hive=… key=… operation=… : <message>``) with
+                error_code, reason_code, field, message and details
+                attributes. op_type is '+' (added), '-' (removed), or
+                '=' (unchanged).
 
         Raises:
-            ValidationError: Ambiguous Workflows input, pruning, skipped records
-                or an incomplete response. Inspect current state before retrying.
+            SyncFailedError: The server stopped the push. It is an
+                ``ApiError`` (exit code 1), as before. ``reason`` holds the
+                server's text, which for a push the API refused records of
+                names each of them; ``errors`` holds those records as
+                SyncError strings, parsed on a best-effort basis.
+            ApiError: Any other failed request.
+            ValidationError: Invalid or incomplete sync response.
         """
         if sync_hives is None:
             sync_hives = {}
 
-        from ..errors import ValidationError
-        selected = {k for k in self.EXPLICIT_HIVES if sync_hives.get(k) is True}
         config = self._selected(config, sync_hives)
-        if selected:
-            if is_force or ignore_inaccessible:
-                raise ValidationError("Workflows sync refuses pruning or skipped resources")
-            from .workflows import _candidate, _library
-            from ._workflow_wire import _policy
-            from ..workflow.contract import validate
-            try:
-                hives = config.get("hives", {})
-                for key in selected:
-                    if not isinstance(hives.get(key), dict):
-                        raise ValueError("selected workflow hive missing or skipped")
-                    for name, item in hives[key].items():
-                        validate("id", name)
-                        if not isinstance(item, dict) or not isinstance(item.get("data"), dict):
-                            raise ValueError("expected a workflow record envelope")
-                        if key == "workflow":
-                            _candidate(item["data"], self._org.oid)
-                        elif key == "workflow_library":
-                            _library(name, item["data"])
-                        elif key == "workflow_policy":
-                            validate("Policy", item["data"])
-                            _policy(item["data"])
-            except (ValueError, TypeError, AttributeError):
-                raise ValidationError("Invalid or missing selected Workflows v2 record") from None
         final_config = _dump_push_config(config)
 
         from .extensions import Extensions
         ext = Extensions(self._org)
-        data = ext.request("ext-infrastructure", "push", {
+        request = {
             "config": final_config,
             "options": {
                 "is_dry_run": is_dry_run,
@@ -385,27 +526,24 @@ class Configs:
                 "sync_installation_keys": sync_installation_keys,
                 "sync_yara": sync_yara,
             },
-        }, is_impersonated=True, **({"single_attempt": True} if selected else {}))
-        data = self._workflow_response(data, push=True) if selected else data.get("data", {})
+        }
+        try:
+            data = ext.request("ext-infrastructure", "push", request, is_impersonated=True)
+        except ApiError as err:
+            # The gateway answers a push the API refused records of with an
+            # error whose text names them: keep that text and those records.
+            reason = _push_refusal(err)
+            if reason is None:
+                raise
+            raise SyncFailedError(reason, _refused_records(reason), status_code=err.status_code,
+                                  response_body=err.response_body) from err
+        data = self._sync_response(data, push=True)
 
-        results: list[tuple[str, str, str]] = []
-        for op in data.get("ops", []):
-            if op.get("is_added"):
-                results.append(("+", op["type"], op["name"]))
-            elif op.get("is_removed"):
-                results.append(("-", op["type"], op["name"]))
-            else:
-                results.append(("=", op["type"], op["name"]))
-
-        errors: list[str] = []
-        for err in data.get("errors", []):
-            if isinstance(err, str):
-                errors.append(err)
-            elif isinstance(err, dict):
-                errors.append(err.get("error", str(err)))
-            else:
-                errors.append(str(err))
-
+        results, errors = self._push_results(data.get("ops"))
+        errors.extend(_record_errors(data.get("errors")))
+        # Every entry counts, so a record the server describes in a form
+        # this SDK does not know still marks the push as not fully applied.
+        errors.extend(_describe_skipped(r) for r in data.get("skipped") or [])
         return results, errors
 
     def fetch_to_file(self, file_path: str, skipped_hives: list[dict[str, Any]] | None = None,
@@ -443,19 +581,14 @@ class Configs:
             tuple: (results, errors) — same as push().
         """
         file_path = os.path.abspath(file_path)
-        selected = kwargs.get("sync_hives") or {}
-        strict = any(selected.get(k) for k in self.EXPLICIT_HIVES)
-        if strict:
-            from ..errors import ValidationError
-            try:
-                config, _ = self._load_effective_config(file_path, strict=True)
-            except (ValueError, yaml.YAMLError):
-                raise ValidationError("Invalid or ambiguous Workflows YAML") from None
-        else:
+        try:
             config, _ = self._load_effective_config(file_path)
+        except (yaml.YAMLError, UnicodeError):
+            from ..errors import ValidationError
+            raise ValidationError("Invalid sync configuration or ambiguous YAML keys") from None
         return self.push(config=config, **kwargs)
 
-    def _load_effective_config(self, config_file: str, *, strict: bool = False) -> tuple[dict[str, Any], list[str]]:
+    def _load_effective_config(self, config_file: str) -> tuple[dict[str, Any], list[str]]:
         """Load a config file and resolve any includes.
 
         Args:
@@ -468,9 +601,7 @@ class Configs:
         config_file = os.path.abspath(config_file)
         with open(config_file, "rb") as f:
             text = f.read().decode()
-            if strict and any(isinstance(e, yaml.AliasEvent) for e in yaml.parse(text)):
-                raise ValueError("Workflows sync forbids aliases")
-            config = _unalias(yaml.load(text, Loader=_WorkflowLoader) if strict else yaml.safe_load(text))
+            config = _unalias(yaml.load(text, Loader=_ConfigLoader))
         if config is None:
             config = {}
         if "version" not in config:
@@ -506,7 +637,7 @@ class Configs:
 
             all_included: list[str] = []
             for include in ordered_includes:
-                sub_config, sub_includes = self._load_effective_config(include, strict=strict)
+                sub_config, sub_includes = self._load_effective_config(include)
                 for included in [include, *sub_includes]:
                     if included not in all_included:
                         all_included.append(included)

@@ -103,22 +103,19 @@ the set permission also covers deletes.
 | `workflow_table` | `--hive-workflow-table` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
 | `yara` | `--hive-yara` | `yara.get.mtd`, `yara.get` | `yara.set` (+ `yara.set.mtd`), `yara.del` |
 
-The five [Workflows](workflows.md) hives are always opt-in. Neither
-`--all` nor `--all-available` selects them. A source-only push with
-`--hive-workflow` sends candidate artifact hashes and profile bindings.
-Unselected Workflows hives are removed from the outgoing document, even
-if the backup contains old grants. Stage the immutable package separately.
-Use `--hive-workflow-policy` only to apply a reviewed v2 policy with exact
-artifact and binding pins. Provision referenced Secrets separately with the
-required `secret.get` access. Never include credential values in profiles.
+The five [Workflows](workflows.md) hives are opt-in. Use their flags even
+with `--all` or `--all-available`. Publish the locked package separately.
+`--hive-workflow` writes version 3 drafts with package IDs and non-secret
+profiles. `--hive-workflow-policy` selects the matching package and profile.
+Writing an enabled policy activates it. If `require_review` is true, another
+user or API key with `workflow.approve` must approve it. Provision referenced
+Secrets separately. The usual sync options, including `--force`, apply.
+Check the selected records before pruning.
 
-An explicit Workflows push rejects missing selected sections, forced
-pruning and skipping inaccessible resources. The entire YAML document and
-all included files must use unique string keys without merges or aliases.
-If other sections use aliases, push Workflows separately from an alias-free
-file. Pull and push use direct connections when a Workflows hive is selected.
-Only a 401 rejection allows a single resend after authentication refresh.
-Inspect the destination before resuming after an uncertain outcome.
+Record failures from any hive include `error_code`, `reason_code` and
+`field` when supplied. In the SDK these are attributes of a printable
+`SyncError` in the returned errors list. Inspect the destination before
+resuming after an uncertain write.
 
 ### ACL scopes
 

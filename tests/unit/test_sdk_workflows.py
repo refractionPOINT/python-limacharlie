@@ -14,17 +14,21 @@ from click.testing import CliRunner
 from limacharlie.cli import cli
 from limacharlie.client import Client
 from limacharlie.commands import workflow
-from limacharlie.sdk import _workflow_http as http
+from limacharlie.sdk import _workflow_http as http, _workflow_packages
+from limacharlie.errors import LimaCharlieError
 from limacharlie.sdk._workflow_packages import _upload_data
 from limacharlie.sdk._workflow_wire import _verify
 from limacharlie.sdk.configs import Configs
 from limacharlie.sdk.organization import Organization
 from limacharlie.sdk.workflows import Workflows, WorkflowsError, webhook_headers
+from limacharlie.workflow import package_sha256
 from limacharlie.workflow.contract import CATALOG, ROUTES, canonical, loads, sha256
 from tests.unit.test_workflow_project import ARTIFACT, BUNDLE
 
 OID = "00000000-0000-4000-8000-000000000001"
 TARGET = "00000000-0000-4000-8000-000000000002"
+# sha256("compile/publish"): the compile key Go and Python derive from "publish".
+COMPILE_KEY_PUBLISH = "35f9b09b774da8977e90bc0a98cdf0f0b5cb9dab88337d9eedd455ba82379b96"
 ID = "a" * 64
 AT = {"step_id": "decision", "attempt": 1, "path": [{"scope": "batch", "key": "x"}]}
 FUTURE = 4102444800000
@@ -64,30 +68,24 @@ def _receipt(hive="workflow"):
 
 def _release():
     policy = {
-        "version": 2,
+        "version": 3,
+        "package_sha256": ID,
+        "profile_sha256": ID,
+        "profile": "default",
         "require_review": True,
-        "require_tests": False,
-        "operations": [],
-        "paused": False,
-        "targets": {},
-        "allow_manual": False,
-        "max_active": 0,
-        "bindings_sha256": ID,
-        "approved_artifact_sha256": ARTIFACT,
+        "allow_manual": True,
     }
-    # Opaque synthetic server identities. Clients must not derive these from policy.
-    grants = "14a0409b0df5c86c60b9c0d6ede499fcf6530626395d949c96041c204ce6eab8"
-    gates = "ae6146836946727000db498589fe923df1f010cc6c7ebd373943a562571f3d66"
-    key = "91167f71e47c4be785f02675a8250d31b2c792940447aaa23b61aa105d661976"
     return {
         "workflow": "demo",
         "artifact_sha256": ARTIFACT,
         "bindings_sha256": ID,
-        "grant_ceiling_sha256": grants,
-        "gate_policy_sha256": gates,
-        "release_sha256": key,
+        "package_sha256": ID,
+        "intent_sha256": ID,
+        "author": "apikey:author",
+        "profile": "default",
+        "release_sha256": ID,
         "proof_sha256": ID,
-        "state": "prepared",
+        "state": "ready",
         "revision": "2",
         "blockers": [],
         "policy": policy,
@@ -292,9 +290,9 @@ def test_candidate_never_writes_metadata_or_policy(sdk, send):
         "create-only"
     )
     assert loads(form["data"][0]) == {
-        "version": 2,
+        "version": 3,
         "profiles": profiles,
-        "candidate_artifact_sha256": ARTIFACT,
+        "package_sha256": ARTIFACT,
     }
     for bad in [
         {"identity": "x"},
@@ -312,59 +310,20 @@ def test_candidate_never_writes_metadata_or_policy(sdk, send):
     assert send.call_count == 1
 
 
-def test_prepare_and_pin_with_fresh_etag(sdk, send):
-    prepared = _release()
-    proposal = {
-        k: v
-        for k, v in prepared["policy"].items()
-        if k not in ("version", "approved_artifact_sha256", "bindings_sha256")
-    }
-    send.return_value = 200, canonical(prepared)
-    assert (
-        sdk.prepare_release(
-            workflow="demo",
-            artifact_sha256=ARTIFACT,
-            profile="default",
-            policy_etag="p1",
-            proposed_policy=proposal,
-            idempotency_key="prepare",
-        )
-        == prepared
-    )
+def test_policy_write_activates_without_a_release_call(sdk, send):
+    policy = _release()["policy"]
+    send.return_value = 200, canonical(_receipt("workflow_policy"))
+    assert sdk.save_policy("demo", policy, etag="p1", expected_version="v1") == _receipt("workflow_policy")
     assert send.call_count == 1
-    assert loads(send.call_args.args[2])["proposed_policy"] == proposal
-    with pytest.raises(ValueError):
-        sdk.pin_policy(prepared, etag="wrong", expected_version="previous-version")
-    assert send.call_count == 1
-    send.return_value = 200, canonical(dict(prepared, state="ready"))
-    with pytest.raises(WorkflowsError, match="release_conflict"):
-        sdk.pin_policy(
-            dict(prepared, policy=dict(prepared["policy"], allow_manual=True)),
-            etag="p1",
-            expected_version="previous-version",
-        )
-    assert send.call_count == 2 and send.call_args.args[1] == "GET"
-    for change in [
-        {"revision": "3"},
-        {"state": "revoked"},
-        {"proof_sha256": ARTIFACT},
-        {"blockers": ["review_required"]},
-    ]:
-        send.return_value = 200, canonical({**prepared, "state": "ready", **change})
-        with pytest.raises(WorkflowsError, match="release_conflict"):
-            sdk.pin_policy(prepared, etag="p1", expected_version="previous-version")
-    ready = dict(prepared, state="ready", policy_etag="old")
-    send.side_effect = [
-        (200, canonical(ready)),
-        (409, b'{"error_code":"conflict","retryable":false}'),
-    ]
-    with pytest.raises(WorkflowsError, match="conflict"):
-        sdk.pin_policy(prepared, etag="p1", expected_version="previous-version")
-    assert send.call_count == 8
     path, method, body, *_ = send.call_args.args
     assert method == "POST" and path.endswith(f"/hive/workflow_policy/{OID}/demo/data")
     form = parse_qs(body.decode())
-    assert form["etag"] == ["p1"] and loads(form["data"][0]) == prepared["policy"]
+    assert form["etag"] == ["p1"] and loads(form["data"][0]) == policy
+    assert form["expected_version"] == ["v1"]
+    for bad in [dict(policy, version=2), dict(policy, require_tests=True), dict(policy, identity="inline")]:
+        with pytest.raises(ValueError):
+            sdk.save_policy("demo", bad, etag="p1", expected_version="v1")
+    assert send.call_count == 1
 
 
 def test_webhook_exact_bytes_and_no_bearer(sdk, send):
@@ -381,40 +340,19 @@ def test_webhook_exact_bytes_and_no_bearer(sdk, send):
     assert send.call_args.args[2:4] == (body, headers)
 
 
-def test_distribution_binds_both_principals(sdk, send):
-    offer = {
-        "transfer_id": ID,
-        "source_oid": OID,
-        "target_oid": TARGET,
-        "state": "offered",
-        "artifact_sha256": ARTIFACT,
-        "expires_at_ms": FUTURE,
-    }
-    send.return_value = 202, canonical(offer)
-    assert (
-        sdk.export_package(artifact_sha256=ARTIFACT, target_oid=TARGET, idempotency_key="share")
-        == offer
-    )
-    other = Workflows(Organization(Client(oid=TARGET, jwt="destination")))
-    send.return_value = 202, canonical(dict(offer, state="queued"))
-    other.import_package(
-        source_oid=OID, artifact_sha256=ARTIFACT, transfer_id=ID, idempotency_key="receive"
-    )
-    assert send.call_args.args[3]["Authorization"] == "Bearer destination"
-    for bad in [
-        dict(offer, target_oid=OID),
-        dict(offer, expires_at_ms=1),
-        dict(offer, artifact_sha256=ID),
-    ]:
-        send.return_value = 202, canonical(bad)
-        with pytest.raises(WorkflowsError):
-            other.import_package(
-                source_oid=OID, artifact_sha256=ARTIFACT, transfer_id=ID, idempotency_key="receive"
-            )
+@pytest.fixture
+def directory(tmp_path):
+    from tests.unit.test_workflow_authoring import catalog
+
+    for name, encoded in catalog()["starters"][0]["files"].items():
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(base64.b64decode(encoded))
+    return tmp_path
 
 
-def _upload(origin):
-    files, data, build = _upload_data(BUNDLE, None)
+def _upload(origin, directory):
+    files, data, build, _ = _upload_data(directory, None)
     slots = [
         {
             "slot": str(i),
@@ -427,7 +365,7 @@ def _upload(origin):
     return files, data, build, {"upload_id": "up", "expires_at_ms": FUTURE, "slots": slots}
 
 
-def test_publish_real_put_transport(monkeypatch, sdk):
+def test_publish_real_put_transport(directory, monkeypatch, sdk):
     calls = []
 
     class Server(BaseHTTPRequestHandler):
@@ -444,7 +382,7 @@ def test_publish_real_put_transport(monkeypatch, sdk):
     with HTTPServer(("127.0.0.1", 0), Server) as server:
         origin = f"http://127.0.0.1:{server.server_port}"
         monkeypatch.setenv("WORKFLOWS_LOCAL_UPLOAD_ORIGIN", origin)
-        files, data, build, upload = _upload(origin)
+        files, data, build, upload = _upload(origin, directory)
         assert len(files) > len(upload["slots"]) and {f["kind"] for f in files} == {
             "source",
             "project",
@@ -452,8 +390,6 @@ def test_publish_real_put_transport(monkeypatch, sdk):
             "pylock",
             "lock",
             "suite",
-            "plan",
-            "source_map",
         }
         assert data[build["source_tree_sha256"]] == canonical(BUNDLE["manifest"]["source"])
         posted = []
@@ -462,20 +398,24 @@ def test_publish_real_put_transport(monkeypatch, sdk):
             posted.append(loads(body))
             if op == "create_upload":
                 return upload
-            assert op == "create_build"
-            return {"state": "queued", "build_id": "build-1", "revision": "1"}
+            assert op == "compile_project"
+            return {
+                "state": "queued", "build_id": "build-1", "revision": "1",
+                "package_sha256": package_sha256(directory),
+            }
 
         monkeypatch.setattr("limacharlie.sdk.workflows._request", gateway)
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
         try:
-            assert sdk.publish_package(BUNDLE, idempotency_key="publish")["state"] == "queued"
+            assert sdk.publish(directory, wait=0, idempotency_key="publish")["state"] == "queued"
         finally:
             server.shutdown()
             thread.join()
     assert posted == [
         {"files": files, "idempotency_key": "publish"},
-        dict(build, upload_id="up", idempotency_key="publish"),
+        # compile_project gets sha256("compile/" + key), as in the Go SDK.
+        dict(build, upload_id="up", idempotency_key=COMPILE_KEY_PUBLISH),
     ]
     assert len(calls) == len(data)
     for (path, headers, raw), slot in zip(calls, upload["slots"]):
@@ -498,22 +438,22 @@ def test_publish_real_put_transport(monkeypatch, sdk):
         "http://127.0.0.1:9876/file",
     ],
 )
-def test_bad_late_slot_prevents_any_put(monkeypatch, sdk, send, url):
+def test_bad_late_slot_prevents_any_put(directory, monkeypatch, sdk, send, url):
     monkeypatch.delenv("WORKFLOWS_LOCAL_UPLOAD_ORIGIN", raising=False)
     monkeypatch.setenv("WORKFLOWS_UPLOAD_ORIGIN", "https://store.invalid")
     monkeypatch.setenv("WORKFLOWS_UPLOAD_BUCKET", "bucket")
-    _, _, _, upload = _upload("https://store.invalid")
+    _, _, _, upload = _upload("https://store.invalid", directory)
     upload["slots"][-1]["url"] = url
     send.return_value = 200, canonical(upload)
     with pytest.raises(WorkflowsError) as e:
-        sdk.publish_package(BUNDLE, idempotency_key="publish")
+        sdk.publish(directory, wait=0, idempotency_key="publish")
     assert "private" not in str(e.value) and send.call_count == 1
 
 
-def test_upload_correspondence_expiry_and_redirect(monkeypatch, sdk, send):
+def test_upload_correspondence_expiry_and_redirect(directory, monkeypatch, sdk, send):
     origin = "http://localhost:8081"
     monkeypatch.setenv("WORKFLOWS_LOCAL_UPLOAD_ORIGIN", origin)
-    files, _, _, upload = _upload(origin)
+    files, _, _, upload = _upload(origin, directory)
     slots = upload["slots"]
     for bad in [
         dict(upload, expires_at_ms=1),
@@ -525,7 +465,7 @@ def test_upload_correspondence_expiry_and_redirect(monkeypatch, sdk, send):
             _verify("create_upload", OID, {"files": files}, bad)
     send.side_effect = [(200, canonical(upload)), (307, b"private")]
     with pytest.raises(WorkflowsError, match="upload_refused"):
-        sdk.publish_package(BUNDLE, idempotency_key="once")
+        sdk.publish(directory, wait=0, idempotency_key="once")
     assert send.call_count == 2
     with pytest.raises(ValueError):
         sdk.create_upload(files=[files[0], dict(files[0], size=0)], idempotency_key="invalid")
@@ -624,7 +564,7 @@ def test_cli_file_and_explicit_args(monkeypatch, sdk, send):
 def test_hive_stale_cas_is_a_conflict(sdk, send):
     send.return_value = 400, canonical({"error": "lc_error_code:ETAG_MISMATCH - private"})
     with pytest.raises(WorkflowsError) as error:
-        sdk.save_workflow("demo", ARTIFACT, {}, etag="p1", expected_version="previous-version")
+        sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag="p1", expected_version="previous-version")
     assert error.value.status_code == 409 and error.value.error_code == "conflict"
     assert "private" not in str(error.value)
     assert send.call_count == 1
@@ -634,7 +574,7 @@ def test_wait_deadline_and_resume_handle(sdk, send, monkeypatch):
     receipt = {"state": "queued", "revision": "1", "build_id": ID}
     clock = Mock()
     clock.monotonic.side_effect = [0, 0, 1, 1, 2, 2]
-    monkeypatch.setattr(workflow, "time", clock)
+    monkeypatch.setattr(_workflow_packages, "time", clock)
     send.return_value = 200, canonical(receipt)
     out = workflow._wait(sdk, receipt, 2, ARTIFACT)
     assert out["ok"] is False and out["reason"] == "wait_timeout" and out["build_id"] == ID
@@ -695,7 +635,7 @@ def test_hive_and_selected_sync_reject_redirects(sdk, gateway):
         start=1,
     ):
         replies.append((302, {}))
-        with pytest.raises(WorkflowsError) as err:
+        with pytest.raises(LimaCharlieError) as err:
             action()
         assert err.value.status_code == 302
         assert len(calls) == index and calls[-1][0] != "/redirect-target"
@@ -707,7 +647,7 @@ def test_hive_get_page_and_refresh(sdk, gateway, monkeypatch):
     client = sdk._org.client
     refresh = Mock(side_effect=lambda: setattr(client, "_jwt", "new"))
     monkeypatch.setattr(client, "refresh_jwt", refresh)
-    record = {"data": {"version": 2}, "usr_mtd": {"enabled": False}, "sys_mtd": {"etag": "p1"}}
+    record = {"data": {"version": 3}, "usr_mtd": {"enabled": False}, "sys_mtd": {"etag": "p1"}}
     replies.extend(
         [(401, {}), (200, record), (200, {"records": {"demo": record}, "next_cursor": "n"})]
     )
@@ -726,21 +666,35 @@ def test_hive_get_page_and_refresh(sdk, gateway, monkeypatch):
     refresh.assert_called_once_with()
 
 
-@pytest.mark.parametrize("second", [200, 401, 429, 504, None])
-def test_sync_refresh_keeps_form_and_header_together(sdk, gateway, second):
+@pytest.mark.parametrize("second", [200, 401, 429, 503, 504, None])
+def test_sync_refresh_keeps_form_and_header_together(sdk, gateway, monkeypatch, second):
     calls, replies, _ = gateway
     refresh = Mock(side_effect=lambda client: setattr(client, "_jwt", "fresh+token"))
     sdk._org.client._on_refresh_auth = refresh
     configs = Configs(sdk._org)
     replies.extend([(401, {}), (second, {"data": {"ops": []}}) if second else None])
+    sleeps = []
+    monkeypatch.setattr("limacharlie.client.time.sleep", sleeps.append)
 
     def push():
         return configs.push({"hives": {"workflow": {}}}, sync_hives={"workflow": True})
 
-    if second == 200:
+    if second == 429:
+        # A 429 was refused before it ran, so a push still waits and retries it;
+        # a 503 or 504 may have committed and is never replayed.
+        replies.append((200, {"data": {"ops": []}}))
         assert push() == ([], [])
+        assert len(sleeps) == 1
+        assert len(calls) == 3
+        assert calls[2][2] == calls[1][2] and calls[2][1]["Authorization"] == calls[1][1]["Authorization"]
+        del calls[2]
+    elif second == 200:
+        assert push() == ([], [])
+    elif second is None:
+        with pytest.raises(ConnectionError):
+            push()
     else:
-        with pytest.raises(WorkflowsError) as err:
+        with pytest.raises(LimaCharlieError) as err:
             push()
         assert err.value.status_code == second
     refresh.assert_called_once_with(sdk._org.client)
@@ -786,25 +740,28 @@ def test_connect_failure_before_mutation_is_unavailable(sdk, monkeypatch):
     connect.assert_called_once()
 
 
-def test_resume_interrupted_publish(sdk, gateway):
+def test_resume_interrupted_publish(directory, sdk, gateway):
     calls, replies, origin = gateway
-    files, data, build, upload = _upload(origin)
+    files, data, build, upload = _upload(origin, directory)
     # First slot committed, then a refused second slot. Only the caller resumes.
     replies.extend([(200, upload), (201, {}), (409, {})])
     with pytest.raises(WorkflowsError, match="upload_refused"):
-        sdk.publish_package(BUNDLE, idempotency_key="publish")
+        sdk.publish(directory, wait=0, idempotency_key="publish")
     assert len(calls) == 3
-    queued = {"state": "queued", "build_id": "build-1", "revision": "1"}
+    queued = {
+        "state": "queued", "build_id": "build-1", "revision": "1",
+        "package_sha256": package_sha256(directory),
+    }
     replies.extend([(200, upload), (412, {})] + [(201, {})] * (len(data) - 1) + [(202, queued)])
-    assert sdk.publish_package(BUNDLE, idempotency_key="publish") == queued
+    assert sdk.publish(directory, wait=0, idempotency_key="publish") == queued
     assert not replies
     assert calls[0][2] == calls[3][2] == canonical({"files": files, "idempotency_key": "publish"})
     for (path, headers, body), slot in zip(calls[4:-1], upload["slots"], strict=True):
         assert origin + path == slot["url"] and body == data[slot["sha256"]]
         assert "Authorization" not in headers
         assert headers["x-goog-if-generation-match"] == "0"
-    assert calls[-1][0].endswith("/packages/builds")
-    assert loads(calls[-1][2]) == dict(build, upload_id="up", idempotency_key="publish")
+    assert calls[-1][0].endswith("/packages/compile")
+    assert loads(calls[-1][2]) == dict(build, upload_id="up", idempotency_key=COMPILE_KEY_PUBLISH)
 
 
 def test_upload_timeout_scales_and_stops_at_expiry(send, monkeypatch):
@@ -826,14 +783,14 @@ def test_release_identity_is_server_supplied(sdk, send):
     opaque = dict(_release(), release_sha256="b" * 64)
     send.return_value = 200, canonical(opaque)
     assert sdk.get_release(release_sha256=opaque["release_sha256"]) == opaque
-    for bad in [_release(), dict(opaque, bindings_sha256="c" * 64)]:
+    for bad in [_release(), dict(opaque, package_sha256="c" * 64), dict(opaque, profile="other")]:
         send.return_value = 200, canonical(bad)
         with pytest.raises(WorkflowsError, match="invalid_response"):
             sdk.get_release(release_sha256=opaque["release_sha256"])
 
 
 def test_hive_authoring_fields_round_trip(sdk, send):
-    # legion_config_hive ec202377 TestWorkflowAuthoringFieldClassification
+    # The Hive service's authoring field classification cases.
     fields = {
         "max_tokens": 1024,
         "maxOutputTokens": 4096,
@@ -898,8 +855,6 @@ def test_hive_authoring_fields_round_trip(sdk, send):
     ],
 )
 def test_hive_authoring_credentials_rejected_before_send(sdk, send, field):
-    from limacharlie.errors import ValidationError
-
     with pytest.raises(ValueError, match="credential"):
         sdk.save_workflow(
             "demo", ARTIFACT, {"default": {"config": field}}, etag="0", expected_version=""
@@ -907,26 +862,19 @@ def test_hive_authoring_credentials_rejected_before_send(sdk, send, field):
     data = {"kind": "template", "content": json.dumps(field)}
     with pytest.raises(ValueError, match="credential"):
         sdk.set_resource("workflow_library", "demo", data, etag="0")
-    with pytest.raises(ValidationError):
-        Configs(sdk._org).push(
-            {"hives": {"workflow_library": {"demo": {"data": data}}}},
-            sync_hives={"workflow_library": True},
-        )
     send.assert_not_called()
 
 
-# Captured from legion_config_hive ec202377 ParseWorkflowConfig and
-# ValidateWorkflowLibraryContent on the same object, including every case
-# from TestWorkflowAuthoringFieldClassification. True means accepted.
+# Captured from the Hive service's workflow config and library content
+# validation on the same object, including every authoring field
+# classification case. True means accepted.
 _AUTHORING = loads((Path(__file__).parent / "fixtures/workflows/authoring.json").read_bytes())
 
 
 @pytest.mark.parametrize("case", _AUTHORING)
-def test_hive_authoring_and_selected_sync(sdk, send, case):
-    from limacharlie.errors import ValidationError
-
+def test_direct_hive_authoring(sdk, send, case):
     profiles = {"default": {"config": case["config"]}}
-    candidate = {"version": 2, "candidate_artifact_sha256": ARTIFACT, "profiles": profiles}
+    candidate = {"version": 3, "package_sha256": ARTIFACT, "profiles": profiles}
     library = {"kind": "template", "content": json.dumps(case["config"])}
     for hive, data, accepted, save in (
         (
@@ -943,21 +891,15 @@ def test_hive_authoring_and_selected_sync(sdk, send, case):
         ),
     ):
         send.reset_mock()
-        config = {"hives": {hive: {"demo": {"data": data}}}}
-        sync = Configs(sdk._org)
         if accepted:
             send.return_value = 200, canonical(_receipt())
             save()
             form = parse_qs(send.call_args.args[2].decode())
             assert canonical(loads(form["data"][0])) == canonical(data)
-            send.return_value = 200, b'{"data":{"ops":[]}}'
-            sync.push(config, sync_hives={hive: True})
-            assert send.call_count == 2
+            assert send.call_count == 1
         else:
             with pytest.raises(ValueError):
                 save()
-            with pytest.raises(ValidationError):
-                sync.push(config, sync_hives={hive: True})
             send.assert_not_called()
 
 
@@ -1039,13 +981,13 @@ def test_cli_follow_pending_replay(sdk, send, monkeypatch):
 
 def test_current_release_discovery(sdk, send, monkeypatch):
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
-    prepared = _release()
+    frozen = _release()
     live = dict(
-        prepared,
+        frozen,
         state="blocked",
         blockers=["not_active"],
         policy_etag="current",
-        policy=dict(prepared["policy"], paused=True),
+        policy=dict(frozen["policy"], paused=True),
         release_sha256="e" * 64,
     )
     send.return_value = 200, canonical(live)
@@ -1072,36 +1014,6 @@ def test_current_release_discovery(sdk, send, monkeypatch):
     assert send.call_count == 5
 
 
-def test_only_inactive_staged_release_can_be_pinned(sdk, send):
-    prepared = _release()
-    staged = dict(
-        prepared,
-        state="blocked",
-        blockers=["not_active"],
-        policy_etag="historical",
-        policy=dict(prepared["policy"], paused=True, owner="previous"),
-    )
-    for change in [
-        {"blockers": ["review_required"]},
-        {"blockers": ["not_active", "review_required"]},
-        {"blockers": []},
-        {"state": "revoked"},
-        {"proof_sha256": ARTIFACT},
-        {"grant_ceiling_sha256": ID},
-        {"policy": dict(staged["policy"], require_review=False)},
-    ]:
-        send.return_value = 200, canonical(dict(staged, **change))
-        with pytest.raises(WorkflowsError, match="release_conflict"):
-            sdk.pin_policy(prepared, etag="p1", expected_version="previous-version")
-    assert all(call.args[1] == "GET" for call in send.call_args_list)
-    send.side_effect = [(200, canonical(staged)), (200, canonical(_receipt("workflow_policy")))]
-    assert sdk.pin_policy(prepared, etag="p1", expected_version="previous-version") == _receipt(
-        "workflow_policy"
-    )
-    body = parse_qs(send.call_args.args[2].decode())
-    assert body["etag"] == ["p1"] and loads(body["data"][0]) == prepared["policy"]
-
-
 def test_review_inbox(sdk, send, monkeypatch):
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
     item = {
@@ -1116,7 +1028,9 @@ def test_review_inbox(sdk, send, monkeypatch):
         "review": "awaiting_review",
         "can_review": True,
         "blockers": ["review_required"],
-        "prepared_ms": 1800000000000,
+        "package_sha256": ID,
+        "intent_sha256": ID,
+        "frozen_ms": 1800000000000,
     }
     page = {"items": [item], "cursor": "next"}
     send.return_value = 200, canonical(page)

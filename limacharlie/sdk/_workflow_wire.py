@@ -16,8 +16,8 @@ from ._workflow_http import _object_path
 _ECHOES = frozenset(
     """
     artifact_sha256 bindings_sha256 release_sha256 proof_sha256 sha256 offset approval_id job_id run_id
-    evidence_id export_id replay_id revocation_id build_id transfer_id source_oid target_oid session_id
-    workflow period policy_etag table key action connection delivery_id at from_ms until_ms
+    evidence_id export_id replay_id revocation_id build_id session_id
+    workflow period table key action connection delivery_id at from_ms until_ms
 """.split()
 )
 
@@ -72,6 +72,24 @@ def _segment(value):
     return value
 
 
+# Limits the contract writes as decimal strings; the others are JSON integers.
+_DECIMAL_LIMITS = frozenset({"cpu_ms", "memory_mib_ms", "storage_bytes", "egress_bytes", "cost_micros"})
+_INTEGER_LIMIT_MAX = {
+    "run_seconds": 2592000,
+    "max_logical_operations": 4096,
+    "max_parallel_jobs": 16,
+    "max_activity_attempts": 4,
+}
+
+
+def _policy_limit(key, value):
+    """Whether value is a canonical positive limit: no bool, float or "01"."""
+    if key in _DECIMAL_LIMITS:
+        return (type(value) is str and re.fullmatch(r"[1-9][0-9]{0,18}", value) is not None
+                and int(value) <= 2**63 - 1)
+    return type(value) is int and 1 <= value <= _INTEGER_LIMIT_MAX.get(key, 2**31 - 1)
+
+
 def _policy(policy):
     refs = [policy[k] for k in ("identity", "webhook_secret") if k in policy]
     refs.extend(c["secret"] for c in policy.get("connections", {}).values())
@@ -82,13 +100,7 @@ def _policy(policy):
         _text(ref, 526)
         _require(re.fullmatch(r"hive://secret/[^/?#\s]+", ref), "expected a Hive Secret reference")
     for key, value in policy.get("limits", {}).items():
-        maximum = {
-            "run_seconds": 2592000,
-            "max_logical_operations": 4096,
-            "max_parallel_jobs": 16,
-            "max_activity_attempts": 4,
-        }.get(key, 2**63 - 1 if isinstance(value, str) else 2**31 - 1)
-        _require(0 < int(value) <= maximum, "invalid policy limit")
+        _require(_policy_limit(key, value), "invalid policy limit")
     if "capture" in policy:
         capture = policy["capture"]
         fields = capture["fields"]
@@ -135,9 +147,9 @@ def _inventory(files):
 def _prepare(op, oid, request):
     route = ROUTES[op]
     validate(route["request"], request)
-    for name in ("source_oid", "target_oid"):
-        if name in request:
-            _require(_oid(request[name]) != oid, "transfer requires a distinct organization")
+    if op == "create_upload":
+        for target in request.get("targets", []):
+            _oid(target)
     for name in (
         "cursor",
         "idempotency_key",
@@ -146,7 +158,6 @@ def _prepare(op, oid, request):
         "build_id",
         "upload_id",
         "runtime_id",
-        "policy_etag",
         "reason",
         "operation",
         "state",
@@ -159,8 +170,6 @@ def _prepare(op, oid, request):
         _require(re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", request["period"]), "expected YYYY-MM")
     if "consent" in request:
         _require(request["consent"] is True, "live access requires explicit consent")
-    if "proposed_policy" in request:
-        _policy(request["proposed_policy"])
     if "files" in request:
         _inventory(request["files"])
     for name in ("inputs", "value"):
@@ -228,7 +237,6 @@ def _response_limit(model):
         "Receipt",
         "Delivery",
         "Budget",
-        "Transfer",
         "Fence",
         "Probe",
         "Usage",
@@ -280,24 +288,6 @@ def _authoring(out):
             and isinstance(project.get("suite"), str)
             and project["suite"] in files
         )
-
-
-def _release(out):
-    policy = out["policy"]
-    _policy(policy)
-    _require(
-        policy["approved_artifact_sha256"] == out["artifact_sha256"]
-        and policy["bindings_sha256"] == out["bindings_sha256"]
-    )
-    _text(out["policy_etag"])
-    validate("id", out["workflow"])
-
-
-def _reviewed_policy(policy):
-    # Operational settings can change on a fresh preparation of the same
-    # release. Compare the reviewed fields directly, preserving false and zero.
-    operational = {"paused", "owner", "max_active", "max_starts_per_hour", "monitor"}
-    return canonical({key: value for key, value in policy.items() if key not in operational})
 
 
 def _verify(op, oid, req, out):
@@ -354,7 +344,6 @@ def _verify(op, oid, req, out):
         _require(all(not row["passed"] or not row["issues"] for row in rows))
     elif model == "ReleaseDetails":
         _require(req["expected_revision"] == out["revision"])
-        _require(out["tested"] == ("test_build_id" in out))
         _require(
             len(out["bindings"]) <= req.get("limit", 100)
             and len(canonical(out["config"])) <= 64 << 10
@@ -371,15 +360,17 @@ def _verify(op, oid, req, out):
                     and endpoint == parsed.scheme + "://" + parsed.netloc
                 )
     elif model == "Release":
-        _release(out)
-        _require("workflow" not in req or out["workflow"] == req["workflow"])
-        if "proposed_policy" in req:
-            proposal = {
-                k: v
-                for k, v in out["policy"].items()
-                if k not in ("version", "approved_artifact_sha256", "bindings_sha256")
-            }
-            _require(canonical(req["proposed_policy"]) == canonical(proposal))
+        policy = out["policy"]
+        _policy(policy)
+        _text(out["policy_etag"])
+        _require(policy["package_sha256"] == out["package_sha256"])
+        _require(policy["profile"] == out["profile"])
+    elif model == "ReviewTarget" and op == "add_review":
+        verdict = {"approve": "approved", "deny": "denied", "revoke": "revoked"}
+        _require(
+            out["review"] == verdict[req["decision"]]
+            and int(out["revision"]) == int(req["expected_revision"]) + 1
+        )
     elif model == "Replay":
         # Revisions are opaque. A comparison describes only a completed
         # evaluation, and its own state must agree with the replay.
@@ -404,6 +395,7 @@ def _verify(op, oid, req, out):
         _segment(out["build_id"])
     elif model == "Upload":
         _segment(out["upload_id"])
+        _require(set(req.get("targets", [])) == set(out.get("targets", [])))
         sizes = _inventory(req["files"])
         _require([(s["sha256"], s["size"]) for s in out["slots"]] == list(sizes.items()))
         _require(len({s["slot"] for s in out["slots"]}) == len(sizes))
@@ -421,11 +413,6 @@ def _verify(op, oid, req, out):
         )
         if out["offset"] == 0 and out["eof"]:
             _require(sha256(b) == out["sha256"])
-    elif model == "Transfer":
-        source, target = _oid(out["source_oid"]), _oid(out["target_oid"])
-        _require(source != target and oid in {source, target})
-        _require(op != "export_package" or source == oid)
-        _require(op != "import_package" or target == oid)
     elif model == "Fence":
         _require(out["denied"] == (op == "revoke"))
     elif model == "ReadSession" and op != "get_read_session":

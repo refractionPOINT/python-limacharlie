@@ -6,7 +6,7 @@ from ..workflow import models as m
 
 
 class WorkflowRoutes:
-    """Call the public Workflows v2 operations"""
+    """Call the public Workflows operations"""
 
     def _invoke(self, operation: str, request: dict[str, Any]) -> Any:
         raise NotImplementedError
@@ -18,8 +18,11 @@ class WorkflowRoutes:
         idempotency_key: str,
         proof_sha256: str,
         release_sha256: str,
-    ) -> m.Release:
-        """Add review with workflow.approve, workflow.get, workflow_policy.get.
+    ) -> m.ReviewTarget:
+        """Add review with workflow.approve.
+
+        A user or API key can review another identity's release. Check
+        can_review and use the exact proof and revision from get_review_target.
 
         Args:
             decision: Decision.
@@ -29,7 +32,7 @@ class WorkflowRoutes:
             release_sha256: Release sha256.
 
         Returns:
-            Release: Validated response.
+            ReviewTarget: Validated response.
 
         Raises:
             ValueError: The request violates the pinned schema.
@@ -267,7 +270,6 @@ class WorkflowRoutes:
 
     def compile_project(self,
         *,
-        base_artifact_sha256: str | None = None,
         idempotency_key: str,
         lock_sha256: str,
         project_sha256: str,
@@ -282,7 +284,6 @@ class WorkflowRoutes:
         Two isolated compilations produce the artifact. No candidate is saved.
 
         Args:
-            base_artifact_sha256: Optional same-tenant publication supplying only exact locked wheels.
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
             lock_sha256: Lock sha256.
             project_sha256: Project sha256.
@@ -299,55 +300,10 @@ class WorkflowRoutes:
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
         return self._invoke("compile_project", {
-            **({"base_artifact_sha256": base_artifact_sha256} if base_artifact_sha256 is not None else {}),
             "idempotency_key": idempotency_key,
             "lock_sha256": lock_sha256,
             "project_sha256": project_sha256,
             "runtime_id": runtime_id,
-            "source_tree_sha256": source_tree_sha256,
-            "suite_sha256": suite_sha256,
-            "upload_id": upload_id,
-        })
-
-    def create_build(self,
-        *,
-        idempotency_key: str,
-        lock_sha256: str,
-        plan_sha256: str,
-        project_sha256: str,
-        runtime_id: str,
-        source_map_sha256: str,
-        source_tree_sha256: str,
-        suite_sha256: str,
-        upload_id: str,
-    ) -> m.Build:
-        """Create build with workflow.set.
-
-        Args:
-            idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
-            lock_sha256: Lock sha256.
-            plan_sha256: Plan sha256.
-            project_sha256: Project sha256.
-            runtime_id: Runtime id.
-            source_map_sha256: Source map sha256.
-            source_tree_sha256: Source tree sha256.
-            suite_sha256: Suite sha256.
-            upload_id: Upload id.
-
-        Returns:
-            Build: Accepted job or delivery, pending completion.
-
-        Raises:
-            ValueError: The request violates the pinned schema.
-            WorkflowsError: Access refused, revision conflict or invalid response.
-        """
-        return self._invoke("create_build", {
-            "idempotency_key": idempotency_key,
-            "lock_sha256": lock_sha256,
-            "plan_sha256": plan_sha256,
-            "project_sha256": project_sha256,
-            "runtime_id": runtime_id,
-            "source_map_sha256": source_map_sha256,
             "source_tree_sha256": source_tree_sha256,
             "suite_sha256": suite_sha256,
             "upload_id": upload_id,
@@ -415,12 +371,14 @@ class WorkflowRoutes:
         *,
         files: list[m.UploadFile],
         idempotency_key: str,
+        targets: list[str] | None = None,
     ) -> m.Upload:
         """Create upload with workflow.set.
 
         Args:
             files: Ordered kind, digest and length declarations. Protect returned upload URLs.
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
+            targets: Unique same-region organization IDs. Requires workflow.set in each.
 
         Returns:
             Upload: Validated response.
@@ -432,6 +390,7 @@ class WorkflowRoutes:
         return self._invoke("create_upload", {
             "files": files,
             "idempotency_key": idempotency_key,
+            **({"targets": targets} if targets is not None else {}),
         })
 
     def decide(self,
@@ -562,30 +521,27 @@ class WorkflowRoutes:
             "idempotency_key": idempotency_key,
         })
 
-    def export_package(self,
+    def get_activation_status(self,
         *,
-        artifact_sha256: str,
-        idempotency_key: str,
-        target_oid: str,
-    ) -> m.Transfer:
-        """Export package with workflow.get, workflow.package.distribute.
+        workflow: str,
+    ) -> m.ActivationStatus:
+        """Get activation status with workflow_policy.get.
+
+        Read live policy state and any blocking reason. Writing an enabled
+        policy activates it. No further write is needed after approval.
 
         Args:
-            artifact_sha256: Artifact sha256.
-            idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
-            target_oid: Target oid.
+            workflow: Workflow.
 
         Returns:
-            Transfer: Accepted job or delivery, pending completion.
+            ActivationStatus: Validated response.
 
         Raises:
             ValueError: The request violates the pinned schema.
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
-        return self._invoke("export_package", {
-            "artifact_sha256": artifact_sha256,
-            "idempotency_key": idempotency_key,
-            "target_oid": target_oid,
+        return self._invoke("get_activation_status", {
+            "workflow": workflow,
         })
 
     def get_approval(self,
@@ -702,7 +658,7 @@ class WorkflowRoutes:
     ) -> m.Release:
         """Get current release with workflow_policy.get.
 
-        Return the live policy and etag, even when paused or blocked. No prepared
+        Return the live policy and etag, even when paused or blocked. No frozen
         match returns not_found. A concurrent change can return conflict.
         Use the returned release and binding digests as opaque identifiers.
 
@@ -807,7 +763,7 @@ class WorkflowRoutes:
         """Get release with workflow_policy.get.
 
         Read the current policy etag from Hive. A stored release can have a
-        historical etag. Prepare again with a new key for a changed CAS base.
+        historical etag. Use the live record for conditional writes.
 
         Args:
             release_sha256: Release sha256.
@@ -870,6 +826,29 @@ class WorkflowRoutes:
         """
         return self._invoke("get_replay", {
             "replay_id": replay_id,
+        })
+
+    def get_review_target(self,
+        *,
+        release_sha256: str,
+    ) -> m.ReviewTarget:
+        """Get review target with workflow.approve.
+
+        A user or API key can review another identity's release. Check
+        can_review and use the exact proof and revision from get_review_target.
+
+        Args:
+            release_sha256: Release sha256.
+
+        Returns:
+            ReviewTarget: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_review_target", {
+            "release_sha256": release_sha256,
         })
 
     def get_run(self,
@@ -938,55 +917,6 @@ class WorkflowRoutes:
             "workflow": workflow,
         })
 
-    def get_transfer(self,
-        *,
-        transfer_id: str,
-    ) -> m.Transfer:
-        """Get transfer with workflow.package.distribute.
-
-        Args:
-            transfer_id: Transfer id.
-
-        Returns:
-            Transfer: Validated response.
-
-        Raises:
-            ValueError: The request violates the pinned schema.
-            WorkflowsError: Access refused, revision conflict or invalid response.
-        """
-        return self._invoke("get_transfer", {
-            "transfer_id": transfer_id,
-        })
-
-    def import_package(self,
-        *,
-        artifact_sha256: str,
-        idempotency_key: str,
-        source_oid: str,
-        transfer_id: str,
-    ) -> m.Transfer:
-        """Import package with workflow.set, workflow.package.distribute.
-
-        Args:
-            artifact_sha256: Artifact sha256.
-            idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
-            source_oid: Source oid.
-            transfer_id: Transfer id.
-
-        Returns:
-            Transfer: Accepted job or delivery, pending completion.
-
-        Raises:
-            ValueError: The request violates the pinned schema.
-            WorkflowsError: Access refused, revision conflict or invalid response.
-        """
-        return self._invoke("import_package", {
-            "artifact_sha256": artifact_sha256,
-            "idempotency_key": idempotency_key,
-            "source_oid": source_oid,
-            "transfer_id": transfer_id,
-        })
-
     def inspect_run(self,
         *,
         job_id: str | None = None,
@@ -1008,6 +938,35 @@ class WorkflowRoutes:
         return self._invoke("inspect_run", {
             **({"job_id": job_id} if job_id is not None else {}),
             "run_id": run_id,
+        })
+
+    def list_activation_status(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        workflow: str | None = None,
+    ) -> m.ActivationStatusPage:
+        """List activation status with workflow_policy.get.
+
+        Read live policy state and any blocking reason. Writing an enabled
+        policy activates it. No further write is needed after approval.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            workflow: Workflow.
+
+        Returns:
+            ActivationStatusPage: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("list_activation_status", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+            **({"workflow": workflow} if workflow is not None else {}),
         })
 
     def list_events(self,
@@ -1236,44 +1195,6 @@ class WorkflowRoutes:
             **({"workflow": workflow} if workflow is not None else {}),
         })
 
-    def prepare_release(self,
-        *,
-        artifact_sha256: str,
-        idempotency_key: str,
-        policy_etag: str,
-        profile: str,
-        proposed_policy: m.ProposedPolicy,
-        workflow: str,
-    ) -> m.Release:
-        """Prepare release with workflow_policy.set, workflow_policy.get, workflow.get.
-
-        Read the current policy etag from Hive. A stored release can have a
-        historical etag. Prepare again with a new key for a changed CAS base.
-
-        Args:
-            artifact_sha256: Artifact sha256.
-            idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
-            policy_etag: Observed policy etag, or 0 for create only.
-            profile: Profile.
-            proposed_policy: Complete explicit proposal without pins. No permission is inferred.
-            workflow: Workflow.
-
-        Returns:
-            Release: Validated response.
-
-        Raises:
-            ValueError: The request violates the pinned schema.
-            WorkflowsError: Access refused, revision conflict or invalid response.
-        """
-        return self._invoke("prepare_release", {
-            "artifact_sha256": artifact_sha256,
-            "idempotency_key": idempotency_key,
-            "policy_etag": policy_etag,
-            "profile": profile,
-            "proposed_policy": proposed_policy,
-            "workflow": workflow,
-        })
-
     def preview_read(self,
         *,
         at: m.Occurrence,
@@ -1330,35 +1251,6 @@ class WorkflowRoutes:
         return self._invoke("read_export", {
             "export_id": export_id,
             "offset": offset,
-        })
-
-    def reconcile_release(self,
-        *,
-        idempotency_key: str,
-        policy_etag: str,
-        release_sha256: str,
-        workflow: str,
-    ) -> m.Release:
-        """Reconcile release with workflow_policy.set, workflow_policy.get.
-
-        Args:
-            idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
-            policy_etag: Observed policy etag, or 0 for create only.
-            release_sha256: Release sha256.
-            workflow: Workflow.
-
-        Returns:
-            Release: Validated response.
-
-        Raises:
-            ValueError: The request violates the pinned schema.
-            WorkflowsError: Access refused, revision conflict or invalid response.
-        """
-        return self._invoke("reconcile_release", {
-            "idempotency_key": idempotency_key,
-            "policy_etag": policy_etag,
-            "release_sha256": release_sha256,
-            "workflow": workflow,
         })
 
     def reconcile_run(self,

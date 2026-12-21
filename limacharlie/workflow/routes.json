@@ -4,12 +4,10 @@
     "mutation": true,
     "path": "/reviews",
     "permission": [
-      "workflow.approve",
-      "workflow.get",
-      "workflow_policy.get"
+      "workflow.approve"
     ],
     "request": "AddReviewRequest",
-    "response": "Release",
+    "response": "ReviewTarget",
     "success_status": 200
   },
   "callback": {
@@ -83,6 +81,17 @@
     "response": "Probe",
     "success_status": 200
   },
+  "check_policy_write": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow_policy.set"
+    ],
+    "request": "CheckPolicyWriteRequest",
+    "response": "PolicyCheck",
+    "success_status": 200
+  },
   "clear_revocation": {
     "method": "POST",
     "mutation": true,
@@ -117,17 +126,6 @@
       "workflow.set"
     ],
     "request": "CompileProjectRequest",
-    "response": "Build",
-    "success_status": 202
-  },
-  "create_build": {
-    "method": "POST",
-    "mutation": true,
-    "path": "/packages/builds",
-    "permission": [
-      "workflow.set"
-    ],
-    "request": "CreateBuildRequest",
     "response": "Build",
     "success_status": 202
   },
@@ -218,17 +216,16 @@
     "response": "Export",
     "success_status": 202
   },
-  "export_package": {
-    "method": "POST",
-    "mutation": true,
-    "path": "/packages/{artifact_sha256}/export",
+  "get_activation_status": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/activations/{workflow}",
     "permission": [
-      "workflow.get",
-      "workflow.package.distribute"
+      "workflow_policy.get"
     ],
-    "request": "ExportPackageRequest",
-    "response": "Transfer",
-    "success_status": 202
+    "request": "GetActivationStatusRequest",
+    "response": "ActivationStatus",
+    "success_status": 200
   },
   "get_approval": {
     "method": "POST",
@@ -381,6 +378,17 @@
     "response": "Replay",
     "success_status": 200
   },
+  "get_review_target": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/reviews/target",
+    "permission": [
+      "workflow.approve"
+    ],
+    "request": "GetReviewTargetRequest",
+    "response": "ReviewTarget",
+    "success_status": 200
+  },
   "get_run": {
     "method": "GET",
     "mutation": false,
@@ -414,28 +422,16 @@
     "response": "ScheduleStatus",
     "success_status": 200
   },
-  "get_transfer": {
-    "method": "GET",
-    "mutation": false,
-    "path": "/packages/transfers/{transfer_id}",
-    "permission": [
-      "workflow.package.distribute"
-    ],
-    "request": "GetTransferRequest",
-    "response": "Transfer",
-    "success_status": 200
-  },
-  "import_package": {
+  "get_upload_targets": {
     "method": "POST",
-    "mutation": true,
-    "path": "/packages/import",
+    "mutation": false,
+    "path": "",
     "permission": [
-      "workflow.set",
-      "workflow.package.distribute"
+      "workflow.set"
     ],
-    "request": "ImportPackageRequest",
-    "response": "Transfer",
-    "success_status": 202
+    "request": "GetUploadTargetsRequest",
+    "response": "UploadTargets",
+    "success_status": 200
   },
   "inspect_run": {
     "method": "POST",
@@ -448,6 +444,17 @@
     ],
     "request": "InspectRunRequest",
     "response": "Inspection",
+    "success_status": 200
+  },
+  "list_activation_status": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/activations/search",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "ListActivationStatusRequest",
+    "response": "ActivationStatusPage",
     "success_status": 200
   },
   "list_events": {
@@ -539,19 +546,6 @@
     "response": "Operations",
     "success_status": 200
   },
-  "prepare_release": {
-    "method": "POST",
-    "mutation": true,
-    "path": "/releases/prepare",
-    "permission": [
-      "workflow_policy.set",
-      "workflow_policy.get",
-      "workflow.get"
-    ],
-    "request": "PrepareReleaseRequest",
-    "response": "Release",
-    "success_status": 200
-  },
   "preview_read": {
     "method": "POST",
     "mutation": true,
@@ -576,18 +570,6 @@
     ],
     "request": "ReadExportRequest",
     "response": "ExportChunk",
-    "success_status": 200
-  },
-  "reconcile_release": {
-    "method": "POST",
-    "mutation": true,
-    "path": "/releases/reconcile",
-    "permission": [
-      "workflow_policy.set",
-      "workflow_policy.get"
-    ],
-    "request": "ReconcileReleaseRequest",
-    "response": "Release",
     "success_status": 200
   },
   "reconcile_run": {
