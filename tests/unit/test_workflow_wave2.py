@@ -1009,7 +1009,7 @@ def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):
     result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "fleet", "status", "--all"])
     assert result.exit_code == 4
     assert loads(result.stdout) == {
-        "ok": False, "error_code": "unavailable", "reason_code": "SITE_UNAVAILABLE", "retryable": True,
+        "ok": False, "error_code": "unavailable", "reason_code": "SITE_UNAVAILABLE",
         "items": [*FIRST_PAGE["items"], *STAYS_DOWN[1]["items"]],
         "cursor": "c0",
     }
@@ -1020,7 +1020,7 @@ def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):
     result = CliRunner(mix_stderr=False).invoke(cli, status)
     assert result.exit_code == 4 and "budget_exceeded" in result.stderr
     assert loads(result.stdout) == {
-        "ok": False, "error_code": "budget_exceeded", "reason_code": None, "retryable": False,
+        "ok": False, "error_code": "budget_exceeded", "reason_code": None,
         "items": FIRST_PAGE["items"], "cursor": "c0"}
     send.side_effect = [quota]
     result = CliRunner(mix_stderr=False).invoke(cli, status)

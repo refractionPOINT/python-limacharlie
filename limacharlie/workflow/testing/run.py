@@ -347,17 +347,16 @@ class _Session:
         found, value = self.fakes.answer(kind, name, argument)
         if not found:
             raise UnfakedCall(kind, name, message["at"]["step_id"])
-        if kind == "activity":
-            try:
+        try:
+            if kind == "activity":
                 value = _sandbox_json(value)
-                canonical(value)
-            except (TypeError, ValueError, RecursionError) as exc:
-                raise WorkflowTestError(
-                    f"step {message['at']['step_id']!r}: fakes.activities[{name!r}] is not JSON: {exc}"
-                ) from None
-        else:
             canonical(value)
-        return value
+        except (TypeError, ValueError, RecursionError) as exc:
+            registry = "activities" if kind == "activity" else kind + "s"
+            raise WorkflowTestError(
+                f"step {message['at']['step_id']!r}: fakes.{registry}[{name!r}] is not JSON: {exc}"
+            ) from None
+        return copy.deepcopy(value)
 
     def _conforms(self, what: str, model: str, value: Any, step_id: str) -> None:
         try:

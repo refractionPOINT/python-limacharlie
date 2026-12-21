@@ -1062,10 +1062,13 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
             raise
         why = exc.reason_code or exc.error_code
         click.echo(f"The list is incomplete ({why}): resume with --cursor.", err=True)
-        error = {"error_code": exc.error_code, "reason_code": exc.reason_code, "retryable": exc.retryable}
-        if exc.retry_after_ms is not None:
-            error["retry_after_ms"] = exc.retry_after_ms
-        return {"ok": False, **error, "items": items, "cursor": cursor}
+        return {
+            "ok": False,
+            "error_code": exc.error_code,
+            "reason_code": exc.reason_code,
+            "items": items,
+            "cursor": cursor,
+        }
     return {"items": items, **({"cursor": cursor} if cursor else {})}
 
 

@@ -1084,10 +1084,13 @@ class Workflows(Packages):
         once more from where it stopped, and a page lists it as unknown unless
         that request shows that it answered. When max_pages or a failed request
         ends the walk before that, the last page lists the org as unknown, and
-        its cursor resumes the walk from there. If the service
-        does not move on, a last page lists the org as unknown and the walk
-        stops with a retryable error: resume later from that page's cursor.
-        An org can be listed as unknown more than once.
+        its cursor resumes the walk from there. If the service does not move
+        on, a last page lists the org as unknown and the walk stops with a
+        retryable error: resume later from that page's cursor. An org can be
+        listed as unknown more than once.
+
+        The walk raises after the last page: keep the items and the cursor of
+        each page as it comes. ``list()`` loses them all when a request fails.
 
         Each unreachable org can cost a wait and extra requests. For a walk of
         many orgs leave ``limit`` at its default: a small limit spreads the
