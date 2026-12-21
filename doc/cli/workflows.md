@@ -99,6 +99,9 @@ def test_low_priority_waits_then_scores():
 - `--case SUITE/CASE` runs one JSON suite case, `--no-suite` only pytest,
   `--junit FILE` writes a report. Options after `--` go to pytest. The
   pytest report is printed on stderr; stdout carries the result.
+- A flow that calls a child workflow (`w.subflow`) does not run offline yet:
+  its cases stop with `missing_evidence`. Test the child in its own project,
+  and the parent with `workflow package test`.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
   "suite/case")` turns a test into a version 3 suite case for the build gate,
   and checks it with the tool. A run that replaced an activity's code with a
@@ -477,6 +480,11 @@ Use `service.pages("list_runs", workflow="demo", limit=50)` to follow
 opaque cursors, with the same filters throughout. The CLI returns one page
 and accepts `--cursor`. Preserve cursors until a page has no successor.
 A page limit or repeated cursor raises an error.
+
+`workflow usage --by source` is different: it reads every page and returns
+one `Usage` with all the source organizations (`service.usage_by_source` in
+Python). Add `--limit` or `--cursor` to read one page. Every page has the
+whole month's totals, so never add the totals of two pages together.
 
 | After `workflow` | SDK method | Request | HTTP response | Required access |
 |---|---|---|---|---|

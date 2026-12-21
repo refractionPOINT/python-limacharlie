@@ -1519,6 +1519,8 @@ class WorkflowRoutes:
     def run_usage(self,
         *,
         by: Literal['source'] | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
         period: str,
         workflow: str | None = None,
     ) -> m.Usage:
@@ -1526,6 +1528,8 @@ class WorkflowRoutes:
 
         Args:
             by: By.
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
             period: Calendar month in YYYY-MM form using the service accounting clock.
             workflow: Workflow.
 
@@ -1538,6 +1542,8 @@ class WorkflowRoutes:
         """
         return self._invoke("run_usage", {
             **({"by": by} if by is not None else {}),
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
             "period": period,
             **({"workflow": workflow} if workflow is not None else {}),
         })

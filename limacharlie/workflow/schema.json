@@ -6419,6 +6419,12 @@
         "by": {
           "const": "source"
         },
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        },
         "period": {
           "$ref": "#/$defs/s"
         },
@@ -7596,6 +7602,9 @@
         },
         "cpu_ms": {
           "$ref": "#/$defs/dec"
+        },
+        "cursor": {
+          "$ref": "#/$defs/s"
         },
         "egress_bytes": {
           "$ref": "#/$defs/dec"

@@ -766,6 +766,46 @@ class Workflows(Packages):
             items.extend(page["items"])
         return items
 
+    def usage_by_source(
+        self, period: str, *, workflow: str | None = None, max_pages: int = 1000
+    ) -> dict[str, Any]:
+        """Return one month's usage with every source organization, with workflow_policy.get.
+
+        Follows the cursor to the last page. All pages come from the same
+        snapshot, so the totals and the sources always agree. Use
+        ``pages("run_usage", by="source", period=...)`` to handle the
+        sources one page at a time.
+
+        Args:
+            period: UTC calendar month, YYYY-MM.
+            workflow: Only this workflow. Default: the whole organization.
+            max_pages: Safety bound on pages of up to 5,000 sources.
+
+        Returns:
+            dict: Usage. ``sources`` has the runs and events of each source
+                organization, ordered by source_oid. There is no cursor.
+
+        Raises:
+            ValueError: Invalid period or workflow name.
+            WorkflowsError: Access refused, or an incomplete listing. A
+                partial list is never returned.
+        """
+        query = {"by": "source", "period": period}
+        if workflow is not None:
+            query["workflow"] = workflow
+        totals: dict[str, Any] | None = None
+        sources: list[dict[str, Any]] = []
+        for page in self.pages("run_usage", max_pages=max_pages, **query):
+            rows = page.get("sources", [])
+            month = {k: v for k, v in page.items() if k not in ("sources", "cursor")}
+            if totals is not None and month != totals:
+                raise WorkflowsError("invalid_response")
+            if sources and rows and rows[0]["source_oid"] <= sources[-1]["source_oid"]:
+                raise WorkflowsError("invalid_response")
+            totals = month
+            sources.extend(rows)
+        return {**(totals or {}), "sources": sources}
+
     def rollback_policy(
         self,
         workflow: str,

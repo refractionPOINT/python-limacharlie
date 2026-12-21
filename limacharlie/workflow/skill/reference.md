@@ -149,6 +149,8 @@ c = await w.subflow("enrich", "enrichment", inputs=event, timeout_s=600)
 
 `mode` is `all`, `settled` or `quorum` (with `quorum=N`). Children of
 `subflow` are declared in `workflow.toml` `children` and pinned by release.
+`workflow test` does not run a flow with a `subflow` yet (`missing_evidence`);
+use `limacharlie workflow package test`.
 
 ## Keyed starts and `collect`
 
@@ -320,7 +322,7 @@ workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...
 workflow history NAME           workflow rollback NAME --back N | --to SHA
 workflow fleet status [--workflow W] [--package P] [--group G] [--oid O ...] [--all]
-workflow usage --period YYYY-MM [--workflow W] [--by source]
+workflow usage --period YYYY-MM [--workflow W] [--by source]    # --by source returns every source org
 workflow review list            workflow webhook sign NAME ... [--key K] [--delay S] [--flush]
 workflow skill install [--dir .claude/skills]
 ```

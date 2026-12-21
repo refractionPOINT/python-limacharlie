@@ -31,6 +31,8 @@ MAX_VALUE_BYTES = 64 << 10
 MAX_KEYED_INPUT_BYTES = LIMITS["queue_message_bytes"]
 # A run graph page holds up to one plan's nodes; every other page 100 rows.
 _PAGE_ROWS = {"RunGraph": 512}
+# The most sources one usage page holds when the request sets no limit.
+_USAGE_SOURCES = 5000
 
 
 def _require(condition, message="inconsistent workflow response"):
@@ -257,6 +259,8 @@ def _prepare(op, oid, request):
         _record_ops(request["ops"])
     if op in ("start_run", "start_webhook_run"):
         _keyed_start(request)
+    if op == "run_usage" and "by" not in request:
+        _require(not {"cursor", "limit"} & request.keys(), "cursor and limit need by: source")
     if op == "revoke":
         if request["selector"] == "org":
             _require(request["value"] == oid, "wrong organization")
@@ -312,7 +316,6 @@ def _response_limit(model):
         "Budget",
         "Fence",
         "Probe",
-        "Usage",
         "Export",
         "Capture",
         "ScheduleStatus",
@@ -427,6 +430,12 @@ def _verify(op, oid, req, out):
             )
         _require(len({row["run_id"] for row in rows}) == len(rows))
         _require(all(out["from_ms"] <= row["created_ms"] < out["until_ms"] for row in rows))
+    elif model == "Usage":
+        # Only a split by source has sources and a cursor. They are ordered.
+        sources = [row["source_oid"] for row in out.get("sources", [])]
+        _require("by" in req or not sources and "cursor" not in out)
+        _require(len(sources) <= req.get("limit", _USAGE_SOURCES) and bool(sources) >= ("cursor" in out))
+        _require(all(a < b for a, b in zip(sources, sources[1:])))
     elif model == "AuthoringCatalog":
         _authoring(out)
     elif model == "BuildReport":

@@ -673,7 +673,8 @@ _POSITIONAL_WORKFLOW = {
     "get_current_release",
 }
 _FIELD_HELP = {
-    "by": "Also break the usage down by the org the events came from.",
+    "by": "Also break the usage down by the org the events came from. "
+    "Without --cursor or --limit, every page is read and all the sources are returned.",
     "key": "Batch key: events with the same key and source org go to the run that owns it, or start one.",
     "start_at_ms": "Hold a new keyed run until this epoch ms (at most 7 days ahead). Not with --delay.",
 }
@@ -773,7 +774,10 @@ def _remote(op, path):
                 data[key] = _doc(value) if key in json_fields else value
         validate(route["request"], data)
         service = _get_workflows(ctx)
-        result = getattr(service, op)(**data)
+        if op == "run_usage" and "by" in data and not {"cursor", "limit"} & data.keys():
+            result = service.usage_by_source(data["period"], workflow=data.get("workflow"))
+        else:
+            result = getattr(service, op)(**data)
         if wait:
             result = _wait(
                 service, result, wait, data.get("artifact_sha256"), package_id=result.get("package_sha256")

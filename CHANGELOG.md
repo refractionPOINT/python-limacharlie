@@ -40,7 +40,11 @@
   checked against the operation's result model and projected as in
   production, `Fault` accepts only what the step can report, and
   `fakes.table_faults` maps a step ID to a `Fault`.
-- `workflow usage --by source` replaces `--by-file`.
+- `workflow usage --by source` replaces `--by-file`. It reads every page and
+  returns all the source organizations; `--limit` and `--cursor` read one page.
+  In the SDK, `usage_by_source` reads every page and `run_usage` takes `cursor`
+  and `limit`. A usage response may now be larger than 16 KiB; before, a month
+  with a few dozen source organizations or more was refused.
 - `workflow fleet status --all` and the SDK's `fleet_pages` ask again when a
   site does not answer, then return what they have with the cursor to resume
   from.

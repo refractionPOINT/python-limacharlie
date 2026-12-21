@@ -127,10 +127,10 @@ def test_webhook_send_puts_the_signed_key_bytes_on_the_wire():
 
     _, raw, headers = _prepare("start_webhook_run", vectors["oid"], {**case["request"], "signature": case["signature"]})
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = threading.Thread(target=server.handle_request)
+        thread = threading.Thread(target=server.handle_request, daemon=True)
         thread.start()
         http._http(f"http://127.0.0.1:{server.server_port}/", "POST", raw, headers, 1024, 10)
-        thread.join()
+        thread.join(30)
     assert seen["key"] == case["request"]["key"].encode()
     assert webhook_headers(b"s" * 32, OID, "score", "e", b"{}", key="\u65e5")["X-Workflow-Key"].encode("latin-1") == "\u65e5".encode()
 
@@ -530,16 +530,88 @@ def test_hive_record_read_modify_write_sends_only_the_etag():
         assert set(params) == {"data", "usr_mtd", "etag"} and _only_preconditions(json.dumps(params))
 
 
-def test_cli_usage_by_source(cli_sdk, send):
+def _usage(first=1, count=0, cursor=None, runs="7"):
     usage = dict.fromkeys(
-        ("run_count", "provider_calls", "cpu_ms", "memory_mib_ms", "storage_bytes", "egress_bytes", "ai_tokens",
-         "cost_micros"), "0")
-    usage["sources"] = [{"source_oid": OTHER, "run_count": "1", "event_count": "2"}]
-    send.return_value = 200, canonical(usage)
-    result = invoke("usage", "--period", "2026-12", "--by", "source")
+        ("provider_calls", "cpu_ms", "memory_mib_ms", "storage_bytes", "egress_bytes", "ai_tokens", "cost_micros"), "0")
+    usage["run_count"] = runs
+    if count:
+        usage["sources"] = [
+            {"source_oid": f"00000000-0000-4000-8000-{n:012d}", "run_count": "1", "event_count": "2"}
+            for n in range(first, first + count)
+        ]
+    if cursor:
+        usage["cursor"] = cursor
+    return usage
+
+
+def _requests(send):
+    return [loads(call.args[2]) for call in send.call_args_list]
+
+
+def test_usage_by_source_follows_every_page(sdk, send):
+    # The first page is a full one, far past 16 KiB.
+    pages = [_usage(1, 5000, "c1"), _usage(5001, 5000, "c2"), _usage(10001, 1)]
+    send.side_effect = [(200, canonical(page)) for page in pages]
+    usage = sdk.usage_by_source("2026-12", workflow="score")
+    assert usage["sources"] == [row for page in pages for row in page["sources"]]
+    # The totals are the month's, not summed over the pages.
+    assert usage["run_count"] == "7" and "cursor" not in usage
+    query = {"period": "2026-12", "by": "source", "workflow": "score"}
+    assert _requests(send) == [query, {**query, "cursor": "c1"}, {**query, "cursor": "c2"}]
+    send.side_effect = [(200, canonical(_usage()))]
+    assert sdk.usage_by_source("2026-12") == {**_usage(), "sources": []}
+
+
+@pytest.mark.parametrize("last", [
+    _usage(3, 1, runs="8"),  # other totals
+    _usage(2, 1),  # a source already read
+    _usage(3, 1, "c1"),  # the same cursor again
+    _usage(cursor="c2"),  # a cursor after no source
+])
+def test_usage_by_source_never_returns_a_partial_list(sdk, send, last):
+    send.side_effect = [(200, canonical(_usage(1, 2, "c1"))), (200, canonical(last))]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.usage_by_source("2026-12")
+
+
+def test_run_usage_checks_the_request_and_the_page(sdk, send):
+    for query in ({"cursor": "c1"}, {"limit": 5}, {"by": "source", "limit": 101}):
+        with pytest.raises(ValueError):
+            sdk.run_usage(period="2026-12", **query)
+    send.assert_not_called()
+    by_source = {"by": "source", "limit": 2}
+    unordered = _usage(1, 2)
+    unordered["sources"].reverse()
+    for query, page, ok in (
+        ({}, _usage(), True),
+        ({}, _usage(1, 1), False),
+        (by_source, _usage(1, 2, "c1"), True),
+        (by_source, _usage(), True),
+        (by_source, _usage(1, 3), False),
+        (by_source, unordered, False),
+    ):
+        send.return_value = 200, canonical(page)
+        if ok:
+            assert sdk.run_usage(period="2026-12", **query) == page
+        else:
+            with pytest.raises(WorkflowsError, match="invalid_response"):
+                sdk.run_usage(period="2026-12", **query)
+
+
+def test_cli_usage_by_source(cli_sdk, send):
+    query = {"period": "2026-12", "by": "source"}
+    args = ("usage", "--period", "2026-12", "--by", "source")
+    send.side_effect = [(200, canonical(_usage(1, 2, "c1"))), (200, canonical(_usage(3, 1)))]
+    result = invoke(*args)
     assert result.exit_code == 0, result.output
-    assert loads(result.output)["sources"] == usage["sources"]
-    assert loads(send.call_args.args[2]) == {"period": "2026-12", "by": "source"}
+    assert loads(result.output) == _usage(1, 3)
+    assert _requests(send) == [query, {**query, "cursor": "c1"}]
+    # With --limit or --cursor the caller pages.
+    send.reset_mock()
+    send.side_effect = [(200, canonical(_usage(1, 2, "c1")))]
+    result = invoke(*args, "--limit", "2")
+    assert loads(result.output) == _usage(1, 2, "c1")
+    assert _requests(send) == [{**query, "limit": 2}]
     assert invoke("usage", "--period", "2026-12", "--by", "workflow").exit_code == 2
 
 

@@ -21,6 +21,8 @@ HINTS = {
     "invalid_suite": "Check the suite against `limacharlie workflow schema Suite`: every step a case reaches needs its "
     "observation, in time order, and every observation is used.",
     "suite_version": 'Suites are format "limacharlie.workflow-tests" version 3.',
+    "missing_evidence": "A step has no recorded answer. A flow that calls a child workflow (`w.subflow`) does not run "
+    "offline yet: test it with `limacharlie workflow package test`.",
     "isolated_runtime_unavailable": "Run activities with `limacharlie workflow test` (pytest) or the regional build.",
 }
 
