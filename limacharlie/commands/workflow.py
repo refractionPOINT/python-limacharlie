@@ -76,6 +76,8 @@ def _command(fn, *, discovery=False):
         except LimaCharlieError as exc:
             info = {"error": exc.raw_message, "status": exc.status_code}
             if isinstance(exc, WorkflowsError):
+                if exc.message is not None:
+                    info.update(error=exc.error_code, message=exc.message)
                 info.update(
                     error_code=exc.error_code,
                     reason_code=exc.reason_code,

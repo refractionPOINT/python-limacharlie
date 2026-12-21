@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 
 from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, sha256, validate
+from ..workflow.explain import plain_name
 from ..workflow.tables import valid_key
 from ._workflow_http import _object_path
 
@@ -110,15 +111,29 @@ def _policy_limit(key, value):
     return type(value) is int and 1 <= value <= _INTEGER_LIMIT_MAX.get(key, 2**31 - 1)
 
 
-def _policy(policy):
-    refs = [policy[k] for k in ("identity", "webhook_secret") if k in policy]
-    refs.extend(c["secret"] for c in policy.get("connections", {}).values())
-    for target in policy.get("targets", {}).values():
-        _oid(target["oid"])
-        refs.append(target["api_key"])
-    for ref in refs:
+def _entry(parent, alias, field):
+    return f"{parent}.{alias if plain_name(alias) else '(name not shown)'}.{field}"
+
+
+def _secret_ref(field, ref):
+    """Refuse anything but a reference, naming the field and never the value"""
+    message = f"{field} must be hive://secret/<name>, the name of a secret and not the secret itself"
+    _require(isinstance(ref, str) and re.fullmatch(r"hive://secret/[^/?#\s]+", ref), message)
+    try:
         _text(ref, 526)
-        _require(re.fullmatch(r"hive://secret/[^/?#\s]+", ref), "expected a Hive Secret reference")
+    except ValueError:
+        raise ValueError(message) from None
+
+
+def _policy(policy):
+    for key in ("identity", "webhook_secret"):
+        if key in policy:
+            _secret_ref(key, policy[key])
+    for alias, connection in policy.get("connections", {}).items():
+        _secret_ref(_entry("connections", alias, "secret"), connection["secret"])
+    for alias, target in policy.get("targets", {}).items():
+        _oid(target["oid"])
+        _secret_ref(_entry("targets", alias, "api_key"), target["api_key"])
     for key, value in policy.get("limits", {}).items():
         _require(_policy_limit(key, value), "invalid policy limit")
     if "capture" in policy:

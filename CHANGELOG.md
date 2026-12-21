@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Workflows: every refusal says why
+
+- A refused start, signal, decision, review, revocation, run control or read
+  shows its reason, the field or limit it is about and one sentence, for
+  example `max_starts_per_hour is reached: the policy allows 100 runs an
+  hour`. `WorkflowsError` has it in `reason_code`, `field` and `message`, and
+  the `workflow` commands print the same keys. Before, most refusals had only
+  `error_code`. The service may send reasons that this version does not list.
+- Without a permission that a request needs, `message` names it, for example
+  `the caller needs the permission workflow.exec`. A caller that may start a
+  workflow but not read its policy is told which permission shows the reason.
+
+### Workflows: a refused record says which field is wrong
+
+- When the service refuses a `workflow`, `workflow_policy`,
+  `workflow_connection`, `workflow_table` or `workflow_library` record, the
+  CLI now shows the field and what is allowed there, for example
+  `queue.ttl_seconds must be a whole number from 300 to 604800`. This covers
+  `hive set`, `hive validate`, the `workflow` commands and `sync push`. The
+  text never holds a value of the record.
+- `WorkflowsError` has a `message` with that text (`None` otherwise), and
+  `str(error)` ends with it. The JSON errors of the `workflow` commands have
+  it under `message`; `error` stays the code.
+- Documents that the SDK checks before it sends them (`workflow policy set`,
+  `workflow render`, `save_policy`) are refused with the same sentences:
+  `queue.ttl_seconds must be a whole number from 300 to 604800` replaces
+  `invalid Policy/queue/ttl_seconds`.
+
 ### Workflows wave 2 (experimental, breaking)
 
 - Keyed starts: `start_run(key=, delay_seconds=, start_at_ms=, flush=)` and

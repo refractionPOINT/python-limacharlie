@@ -336,6 +336,29 @@ def size_limit_suggestion(status_code: int, body: Any) -> str | None:
     return None
 
 
+_REFUSED_RECORD = "Nothing was written. Correct the record and write it again."
+
+
+def _refusal_text(status_code: int, body: Any) -> str | None:
+    """The sentence of an answer that refuses one record, with its codes.
+
+    The gateway repeats the HTTP status in such an answer, next to a sentence
+    that names the field and what is allowed there. Any other answer is None.
+    """
+    if not isinstance(body, dict) or body.get("http_status") != status_code:
+        return None
+    text, code = body.get("error"), body.get("error_code")
+    if not isinstance(text, str) or not text or not isinstance(code, str) or not code:
+        return None
+    details = [code]
+    reason, field = body.get("reason_code"), body.get("field")
+    if isinstance(reason, str) and reason and reason not in text:
+        details.append(reason)
+    if isinstance(field, str) and field:
+        details.append(f"field {field}")
+    return f"{text} ({', '.join(details)})"
+
+
 def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieError:
     """Create the appropriate exception from an HTTP status code.
 
@@ -351,7 +374,8 @@ def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieErr
     Returns:
         A LimaCharlieError subclass instance.
     """
-    body_str = str(body) if body else "No response body"
+    refusal = _refusal_text(status_code, body)
+    body_str = refusal or (str(body) if body else "No response body")
 
     err: LimaCharlieError
     if status_code == 401:
@@ -373,6 +397,7 @@ def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieErr
         err = ValidationError(
             f"Validation error: {body_str}",
             code=status_code,
+            suggestion=_REFUSED_RECORD if refusal else None,
         )
     elif status_code == 429:
         err = RateLimitError(
@@ -384,7 +409,7 @@ def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieErr
             f"API error ({status_code}): {body_str}",
             status_code=status_code,
             response_body=body,
-            suggestion=size_limit_suggestion(status_code, body),
+            suggestion=_REFUSED_RECORD if refusal and status_code == 400 else size_limit_suggestion(status_code, body),
         )
     err.response_body = body
     return err

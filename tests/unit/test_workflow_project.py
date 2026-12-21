@@ -105,13 +105,13 @@ def test_install_fail_closed(install, monkeypatch):
         (manifest_doc(exe, version="latest"), "manifest version"),
         (manifest_doc(exe, platform="plan9-mips"), "another platform"),
         (manifest_doc(exe, sha256="0" * 64), "workflow-tool digest mismatch"),
-        (manifest_doc(exe, sha256="not-a-digest"), "invalid hash"),
+        (manifest_doc(exe, sha256="not-a-digest"), "hash must be a string of 64"),
         (manifest_doc(exe, python=str(python)), "exactly platform"),
         (manifest_doc(exe, python_sha256="0" * 64), "exactly platform"),
         ({k: v for k, v in manifest_doc(exe).items() if k != "pins"}, "exactly platform"),
         (manifest_doc(exe, pins=dict(LOCK, compiler=compiler)), "Lock|compiler or catalog"),
         (manifest_doc(exe, pins=dict(LOCK, catalog=catalog)), "catalog pin mismatch"),
-        (manifest_doc(exe, pins={"compiler": COMPILER}), "missing Lock"),
+        (manifest_doc(exe, pins={"compiler": COMPILER}), "Lock: format is required"),
         ([manifest_doc(exe)], "exactly platform"),
     ]:
         raw = canonical(doc)

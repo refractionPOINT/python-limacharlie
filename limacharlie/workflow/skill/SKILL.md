@@ -157,7 +157,8 @@ It needs the native tool and CPython 3.13 installed once with
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
    (read `reason`).
 
-Policy grants a flow needs: `tables: {runtime_config: read, entity_scores: write}`,
+Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
+`workflow_table` records that the profile binds, not the aliases),
 `dr_rules`, `allow_manual`, `operations`, `connections`. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
 `max_events_per_source_hour`, `queue`, `source_orgs`, `keep_releases`,

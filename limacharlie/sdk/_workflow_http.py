@@ -15,8 +15,36 @@ from ..errors import ApiError, AuthenticationError
 from ..workflow.contract import loads, validate
 
 
+# A refusal is an error of the contract. The service may know more reasons than
+# this version, and sends them and a sentence only to a client that asks.
+_DETAIL = "application/json; errors=detailed"
+_REASON = re.compile(r"[A-Za-z][A-Za-z_]{0,63}")
+_MISSING = re.compile(r"unauthorized: missing permission ([a-z][a-z0-9_.]{0,63})")
+# A refused record: the record store's codes for "this record is not valid".
+_INVALID = re.compile(r"lc_error_code:(?:INVALID|INVALID_RECORD|INVALID_EXPIRY_TIME)\b[ :-]*")
+_MAX_MESSAGE = 1024
+
+
+def _sentence(text):
+    """Bound the service's sentence about a refused record and keep it on one line"""
+    if not isinstance(text, str):
+        return None
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    if len(text) > _MAX_MESSAGE:
+        text = text[:_MAX_MESSAGE] + "..."
+    return text or None
+
+
 class WorkflowsError(ApiError):
-    """Report a closed failure without leaking server text, inputs or signed URLs"""
+    """Report a closed failure without leaking server text, inputs or signed URLs
+
+    ``message`` is the one text of the service that is kept: a sentence that
+    says why a request or a record was refused, which field or limit it is
+    about and what is allowed. It never holds a value that was sent. It is
+    ``None`` when the service gave none. Show it to people; use
+    ``error_code``, ``reason_code`` and ``field`` in code, and expect reasons
+    that this version does not list.
+    """
 
     def __init__(
         self,
@@ -27,9 +55,11 @@ class WorkflowsError(ApiError):
         field: str | None = None,
         retryable: bool = False,
         retry_after_ms: int | None = None,
+        message: str | None = None,
     ):
         self.reason_code = reason
         self.field = field
+        self.message = message
         self.retryable = retryable
         self.retry_after_ms = retry_after_ms
         # The release a failed rollback had chosen.
@@ -47,7 +77,26 @@ class WorkflowsError(ApiError):
             body["reason_code"] = reason
         if field is not None:
             body["field"] = field
-        super().__init__(code, status_code=status, response_body=body, suggestion=hint)
+        super().__init__(
+            code if message is None else f"{code}: {message}",
+            status_code=status,
+            response_body=body,
+            suggestion=hint,
+        )
+
+
+def _contract_error(data):
+    """Split the sentence and a reason that this version does not know from an Error
+
+    Raises ValueError when the rest is not an Error of the contract.
+    """
+    data = dict(data)
+    message = _sentence(data.pop("message", None))
+    reason = data.pop("reason_code", None)
+    if reason is not None and not (isinstance(reason, str) and _REASON.fullmatch(reason)):
+        raise ValueError("invalid reason_code")
+    validate("Error", data)
+    return data, reason, message
 
 
 def _error(op, status, data, mutation):
@@ -72,6 +121,9 @@ def _error(op, status, data, mutation):
                 return WorkflowsError("not_found", 404)
             if code == "lc_error_code:UNAUTHORIZED":
                 return WorkflowsError("denied", 403)
+            invalid = _INVALID.match(error)
+            if invalid is not None:
+                return WorkflowsError("invalid", status, message=_sentence(error[invalid.end() :]))
             if mutation and "retry" in data and not code.startswith("lc_error_code:"):
                 # A write without a version relays any failure as a 400, also
                 # one that came after the record was stored.
@@ -81,12 +133,16 @@ def _error(op, status, data, mutation):
         if reason not in ("inspection_disabled", "inspection_expired", "authorization_revoked"):
             reason = None
         return WorkflowsError("forbidden", status, reason=reason)
+    message = None
     if op == "hive" and data.get("http_status") == status:
         # The gateway decided this before it wrote anything. Its Hive answers
-        # add the status and the text older callers read to the contract's error.
+        # add the status and a sentence to the contract's error. Without a
+        # sentence they repeat a code.
+        if data.get("error") not in (data.get("error_code"), data.get("reason_code")):
+            message = _sentence(data.get("error"))
         data = {k: v for k, v in data.items() if k not in ("http_status", "error")}
     try:
-        validate("Error", data)
+        data, reason, sentence = _contract_error(data)
         code = data["error_code"]
         expected = {
             "invalid": 400,
@@ -105,19 +161,26 @@ def _error(op, status, data, mutation):
             return WorkflowsError(
                 code,
                 status,
-                reason=data.get("reason_code"),
+                reason=reason,
                 field=data.get("field"),
                 retryable=data["retryable"],
                 retry_after_ms=data.get("retry_after_ms"),
+                message=message or sentence,
             )
     except ValueError:
         pass
     if status in (408, 500, 502, 503, 504) and mutation:
         return WorkflowsError("outcome_unknown", status)
+    if status == 401:
+        missing = _MISSING.fullmatch(str(data.get("error")))
+        return WorkflowsError(
+            "unauthorized",
+            status,
+            message=f"the caller needs the permission {missing[1]}" if missing else None,
+        )
     return WorkflowsError(
         {
             400: "invalid",
-            401: "unauthorized",
             403: "denied",
             404: "not_found",
             409: "conflict",
@@ -210,6 +273,8 @@ def _request(
     deadline = time.monotonic() + timeout
     for attempt in range(2):
         attempt_headers = headers.copy()
+        if op != "hive":
+            attempt_headers["Accept"] = _DETAIL
         payload = body
         if client is not None:
             jwt = client._jwt
