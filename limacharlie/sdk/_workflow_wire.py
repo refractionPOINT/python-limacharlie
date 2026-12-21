@@ -32,8 +32,9 @@ MAX_VALUE_BYTES = 64 << 10
 MAX_KEYED_INPUT_BYTES = LIMITS["queue_message_bytes"]
 # A run graph page holds up to one plan's nodes; every other page 100 rows.
 _PAGE_ROWS = {"RunGraph": 512}
-# The most sources one usage page holds when the request sets no limit.
-_USAGE_SOURCES = 5000
+# The sources of one usage page when the caller sets no limit. The service
+# bounds the size of one response, which a page of a few hundred exceeds.
+USAGE_SOURCES = 100
 
 
 def _require(condition, message="inconsistent workflow response"):
@@ -78,8 +79,9 @@ def _text(value, size=512):
     )
 
 
-def _record_key(value):
-    _require(valid_key(value), "a record key is 1 to 256 bytes of UTF-8 without control characters")
+def _key(value):
+    """Run keys and record keys follow one rule"""
+    _require(valid_key(value), "a key is 1 to 256 bytes of UTF-8 without control characters")
 
 
 def _segment(value):
@@ -152,7 +154,7 @@ def _record_ops(ops):
     seen = set()
     tables = set()
     for op in ops:
-        _record_key(op["key"])
+        _key(op["key"])
         kind = op["op"]
         pair = (op["table"], op["key"])
         _require(pair not in seen, "each table and key may appear once per batch")
@@ -180,7 +182,7 @@ def _record_ops(ops):
 
 def _webhook_key(key):
     """Check a key sent in a header, where padding is trimmed on the way."""
-    _text(key, 256)
+    _key(key)
     _require(key.strip(" \t") == key, "a webhook key has no leading or trailing space or tab")
 
 
@@ -199,7 +201,7 @@ def _keyed_start(request):
         "use delay_seconds or start_at_ms, not both",
     )
     if "key" in request:
-        _text(request["key"], 256)
+        _key(request["key"])
         if "body" in request:
             _webhook_key(request["key"])
             _keyed_inputs(loads(request["body"].encode()))
@@ -259,7 +261,7 @@ def _prepare(op, oid, request):
         if name in request:
             _require(len(canonical(request[name])) <= most, f"workflow {name} too large")
     if op == "search_records" and "key" in request:
-        _record_key(request["key"])
+        _key(request["key"])
     if op == "change_records":
         _record_ops(request["ops"])
     if op in ("start_run", "start_webhook_run"):
@@ -444,7 +446,7 @@ def _verify(op, oid, req, out):
         # Only a split by source has sources and a cursor. They are ordered.
         sources = [row["source_oid"] for row in out.get("sources", [])]
         _require("by" in req or not sources and "cursor" not in out)
-        _require(len(sources) <= req.get("limit", _USAGE_SOURCES) and bool(sources) >= ("cursor" in out))
+        _require(len(sources) <= req.get("limit", 0) and bool(sources) >= ("cursor" in out))
         _require(all(a < b for a, b in zip(sources, sources[1:])))
     elif model == "AuthoringCatalog":
         _authoring(out)

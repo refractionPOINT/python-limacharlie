@@ -22,6 +22,7 @@ from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
 from ._workflow_wire import (
+    USAGE_SOURCES,
     _key_header,
     _keyed_inputs,
     _oid,
@@ -44,8 +45,10 @@ _HIVES = {
     "workflow_table",
 }
 _CREATE_ONLY = "create-only: the record must not exist"
-# Seconds before each new try of an org whose site did not answer.
-_FLEET_RETRY_WAITS = (1, 2)
+# Seconds before each new try of an org whose site did not answer. The service
+# moves on after its third retry. When that page lists only the org, it looks
+# like another retry, and one more request, without a wait, tells them apart.
+_FLEET_RETRY_WAITS = (1, 2, 4, 0)
 
 
 class _FleetAuth:
@@ -510,6 +513,8 @@ class Workflows(Packages):
     def _invoke(self, operation: str, request: dict[str, Any], *, timeout: float = 40) -> Any:
         route = ROUTES[operation]
         _require(self._org.oid == self.oid, "organization changed")
+        if operation == "run_usage" and "by" in request:
+            request = {"limit": USAGE_SOURCES, **request}
         path, body, headers = _prepare(operation, self.oid, request)
         client = None if operation == "start_webhook_run" else self._org.client
         out = _request(
@@ -826,8 +831,7 @@ class Workflows(Packages):
             WorkflowsError: Access refused, or an incomplete listing. A
                 partial list is never returned.
         """
-        # Small pages: the service bounds the size of one response.
-        query: dict[str, Any] = {"by": "source", "period": period, "limit": 100}
+        query = {"by": "source", "period": period}
         if workflow is not None:
             query["workflow"] = workflow
         totals: dict[str, Any] | None = None
@@ -1057,13 +1061,13 @@ class Workflows(Packages):
         """Follow the fleet cursor to the last page, with workflow_policy.get in each org.
 
         When the site of an org that a page ended inside does not answer, the
-        rest of that org is asked for up to three times in all, after a short
-        wait each time. If it answers, no page lists the org as unknown for
-        this. If it still does not, a last page lists it as unknown and the
-        walk stops with a retryable error: resume later from that page's
-        cursor. When the service moves on to other orgs before that, the org is
-        asked for once more from where it stopped, and a page lists it as
-        unknown unless that request shows that it answered.
+        rest of that org is asked for again, after waits of 1, 2 and 4 seconds.
+        If it answers, no page lists the org as unknown for this. If it does
+        not, the service moves on to the other orgs. The org is then asked for
+        once more from where it stopped, and a page lists it as unknown unless
+        that request shows that it answered. If the service does not move on, a
+        last page lists the org as unknown and the walk stops with a retryable
+        error: resume later from that page's cursor.
 
         Each unreachable org can cost a wait and extra requests. For a walk of
         many orgs leave ``limit`` at its default: a small limit spreads the
@@ -1090,7 +1094,11 @@ class Workflows(Packages):
         resume = None
         # The pages of the walk, without those that are asked for again.
         pages = tries = 0
-        while pages < max_pages:
+        # A page of the walk takes a few requests at most. More means that the
+        # service never moves on.
+        for _ in range(10 * (max_pages + 1)):
+            if pages >= max_pages:
+                break
             cursor = query.get("cursor")
             page = self.fleet_activations(**query)
             if held is not None and not page["items"] and "cursor" in page:

@@ -597,8 +597,8 @@ def test_run_usage_checks_the_request_and_the_page(sdk, send):
         (by_source, _usage(), True),
         (by_source, _usage(1, 3), False),
         (by_source, unordered, False),
-        ({"by": "source"}, _usage(1, 5000, "c1"), True),
-        ({"by": "source"}, _usage(1, 5001), False),
+        ({"by": "source"}, _usage(1, 100, "c1"), True),
+        ({"by": "source"}, _usage(1, 101), False),
     ):
         send.return_value = 200, canonical(page)
         if ok:
@@ -801,14 +801,18 @@ def no_wait(monkeypatch):
 
 
 FIRST_PAGE = _fleet_page("c0", (1, "a"))
-STAYS_DOWN = [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page("c2", (1, None)), _fleet_page("c3", (1, None))]
+STAYS_DOWN = [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page("c2", (1, None)), _fleet_page("c3", (1, None)),
+              _fleet_page("c4", (1, None)), _fleet_page("c5", (1, None))]
 
 
 @pytest.mark.parametrize("replies, asked, yielded, max_pages, fails", [
     # The org answers at the third try. Tries do not use up the page budget.
     ([*STAYS_DOWN[:3], _fleet_page(None, (1, "b"))], ["c0", "c1", "c2"], [FIRST_PAGE, _fleet_page(None, (1, "b"))], 2, None),
     # It never answers: the last page's cursor asks for the rest of the org again.
-    (STAYS_DOWN, ["c0", "c1", "c2"], [FIRST_PAGE, _fleet_page("c0", (1, None))], 9, "unavailable"),
+    (STAYS_DOWN, ["c0", "c1", "c2", "c3", "c4"], [FIRST_PAGE, _fleet_page("c0", (1, None))], 9, "unavailable"),
+    # The service gives up on the org in a page that lists only it.
+    ([*STAYS_DOWN[:5], _fleet_page(None, (2, "a")), _fleet_page("d1", (1, None))], ["c0", "c1", "c2", "c3", "c4", "c0"],
+     [FIRST_PAGE, _fleet_page("c4", (1, None)), _fleet_page(None, (2, "a"))], 3, None),
     # The service lists the org as unknown and moves on in one page.
     ([*STAYS_DOWN[:2], _fleet_page("c2", (1, None), (2, "a")), _fleet_page(None, (3, "a"))], ["c0", "c1", "c2"],
      [FIRST_PAGE, _fleet_page("c2", (1, None), (2, "a")), _fleet_page(None, (3, "a"))], 3, None),
@@ -829,7 +833,8 @@ STAYS_DOWN = [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page("c2", (1, No
      ["c0", "c1", "c0", "c1"], [FIRST_PAGE, _fleet_page("c1", (1, "b")), _fleet_page(None, (3, "a"))], 3, None),
     # Two orgs do not answer.
     ([*STAYS_DOWN[:2], _fleet_page("c2", (3, None)), _fleet_page("d1", (1, None)), _fleet_page("c3", (3, None)),
-      _fleet_page("c4", (3, None))], ["c0", "c1", "c0", "c2", "c3"],
+      _fleet_page("c4", (3, None)), _fleet_page("c5", (3, None)), _fleet_page("c6", (3, None))],
+     ["c0", "c1", "c0", "c2", "c3", "c4", "c5"],
      [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page("c1", (3, None))], 9, "unavailable"),
     # The first was complete, and only the second does not answer at once.
     ([*STAYS_DOWN[:2], _fleet_page("c2", (3, None)), _fleet_page("d1", (3, None)), _fleet_page(None, (3, "a"))],
@@ -869,11 +874,41 @@ def iter_into(seen, pages):
     return []
 
 
+def test_fleet_pages_bounds_the_requests(sdk, send, no_wait):
+    """A service that never moves on does not hold the caller for ever."""
+    send.side_effect = lambda *a, **k: (200, canonical(_fleet_page(f"e{send.call_count}", (send.call_count, None))))
+    with pytest.raises(WorkflowsError, match="page_limit_reached"):
+        for _ in sdk.fleet_pages(cursor="c0", max_pages=2):
+            pytest.fail("yielded a page")
+    assert send.call_count <= 60
+
+
+@pytest.mark.parametrize("key, ok", [
+    ("a\u0085\u202eb", True), ("invoice\u202egnp.exe", True), ("\u0645\u06cc\u200c\u062e", True), ("k" * 256, True),
+    ("k" * 257, False), ("a\nb", False), ("a\x7fb", False),
+])
+def test_run_keys_and_record_keys_follow_one_rule(sdk, send, key, ok):
+    receipt = {"run_id": ID, "state": "accepted", "revision": "1", "release_sha256": ID, "artifact_sha256": ID, "key": key}
+    for use, answer in (
+        (lambda: sdk.search_records(table="scores", key=key), (200, {"table": "scores", "items": []})),
+        (lambda: sdk.start_run(workflow="triage", inputs={}, key=key, idempotency_key="k1"), (202, receipt)),
+    ):
+        send.reset_mock()
+        send.return_value = answer[0], canonical(answer[1])
+        if ok:
+            use()
+            assert loads(send.call_args.args[2])["key"] == key
+        else:
+            with pytest.raises(ValueError, match="key"):
+                use()
+            send.assert_not_called()
+
+
 def test_fleet_pages_waits_between_tries(sdk, send, no_wait):
     send.side_effect = [(200, canonical(p)) for p in STAYS_DOWN]
     with pytest.raises(WorkflowsError):
         list(sdk.fleet_pages())
-    assert no_wait == [1, 2]
+    assert no_wait == [1, 2, 4, 0]
 
 
 def test_fleet_token_spans_the_users_orgs(send, monkeypatch):

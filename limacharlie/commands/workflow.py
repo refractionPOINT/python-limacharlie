@@ -683,8 +683,8 @@ _FIELD_HELP = {
 }
 _USAGE_HELP = {
     "cursor": "Read one page from this cursor. Needs --by source.",
-    "limit": "Read one page of at most this many sources (1-100; without --limit a page holds "
-    "up to 5,000). Needs --by source.",
+    "limit": "Read one page of at most this many sources (1-100, default 100). "
+    "Needs --by source.",
 }
 _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
@@ -1034,8 +1034,9 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
 
     A result with a cursor is not complete: pass it back with --cursor, or
     use --all. If a site stops answering in the middle of an org, --all asks
-    up to three times, then prints what it read with the cursor to resume
-    from, and exits 4. With a user API key or a login, every org of the user
+    again for some seconds, then lists the org as unknown and goes on. If the
+    walk cannot go on, it prints what it read with the cursor to resume from,
+    and exits 4. With a user API key or a login, every org of the user
     is covered, whatever the global `limacharlie --oid` is. The --oid of this
     command lists only the orgs named.
     """

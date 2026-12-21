@@ -381,9 +381,10 @@ the orgs you can read with `workflow_policy.get`. Filtering is server side. An
 org whose site cannot answer is listed as `unknown` with
 `SITE_UNAVAILABLE`. A page can be empty and still have a `cursor`: only a page
 without one is the last. `--all` follows them. If the site of an org that a
-page ended inside does not answer, `--all` asks two more times, then prints
-the items it has with `"ok": false` and the `cursor` to resume from, and exits
-4. The SDK's `fleet_pages` does the same and yields each page. With a user API
+page ended inside does not answer, `--all` asks again after 1, 2 and 4 seconds,
+then lists the org as `unknown` and goes on with the others. If the walk cannot
+go on, it prints the items it has with `"ok": false` and the `cursor` to resume
+from, and exits 4. The SDK's `fleet_pages` does the same and yields each page. With a user API
 key or a login, both cover every org of the user, not only the selected one.
 An org API key covers its own org.
 
@@ -497,7 +498,7 @@ A page limit or repeated cursor raises an error.
 
 `workflow usage --by source` is different: it reads every page and returns
 one `Usage` with all the source organizations (`service.usage_by_source` in
-Python). Add `--limit` or `--cursor` to read one page. Every page has the
+Python). Add `--limit` or `--cursor` to read one page (100 sources without `--limit`). Every page has the
 whole month's totals, so never add the totals of two pages together.
 
 | After `workflow` | SDK method | Request | HTTP response | Required access |

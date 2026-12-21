@@ -42,22 +42,22 @@
 - `workflow usage --by source` replaces `--by-file`. It reads every page and
   returns all the source organizations; `--limit` and `--cursor` read one page.
   In the SDK, `usage_by_source` reads every page and `run_usage` takes `cursor`
-  and `limit`. The SDK now accepts a usage response larger than 16 KiB.
+  and `limit` (100 when it is not set).
 - `workflow fleet status --all` and the SDK's `fleet_pages` ask again when a
-  site does not answer, then return what they have with the cursor to resume
-  from. With a user API key or a login they cover every org of the user; a
+  site does not answer, then list the org as `unknown` and go on. If the walk
+  cannot go on, they return what they have with the cursor to resume from. With a user API key or a login they cover every org of the user; a
   client given a `jwt` uses that one, whatever credentials the environment has.
 - `workflow test` applies the rules of the regional build and the service: the
   trigger fields, the table rules (keys, columns, TTL, timestamps, 32 ops over
   4 tables), activity input and output models, and the result size. A table
   read of a missing record returns `value: {}`, as in production. A record key
-  is at most 256 bytes, a string value is any text, and a column whose name says
+  follows the rule of a run key (any text without control characters, up to 256 bytes), a string value is any text, and a column whose name says
   that it holds a secret (`password`, `api_key`, `session_id`...) is refused.
 - `workflow replay` accepts the evidence exports of the service; it used to
   refuse them. For an incomplete export it names each step whose value is left
   out, with the reason. When a run used activities, which the local tool cannot
   run, the result lists those steps and points to `workflow run replay`.
-- An approval or a run inspection may be up to 512 KiB (was 128 KiB). Their text
+- The SDK accepts an approval or a run inspection of up to 512 KiB (was 128 KiB). Their text
   may contain `[redacted]`, escapes, and a marker where a long value was cut.
 - `workflow rollback` reports a policy that was written although its status
   could not be read, and names the chosen release when the write fails.
