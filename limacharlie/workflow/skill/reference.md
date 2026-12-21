@@ -121,8 +121,8 @@ receipt = await w.effect("do_open", i, approval=ok, timeout_s=10)
 (`quota.sensor_raise@1`, `mail.quarantine@1`, `okta.suspend@1`,
 `jira.sync@1`) need `approval=`. A denied or late approval ends the run
 (`blocked` or `timed_out`). The approver is a user or an org API key with
-`workflow.approve` that neither started the run nor gave it input; each API
-key counts as its own person. `w.on_cancel("undo", intent)` registers a
+`workflow.approve` that neither started the run nor gave it input. A user's
+API keys count as that user; an org API key is its own person. `w.on_cancel("undo", intent)` registers a
 compensation; `await w.restore("restore", intent, timeout_s=...)` runs one.
 
 ## Waiting

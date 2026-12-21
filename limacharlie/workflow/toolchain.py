@@ -21,6 +21,7 @@ import signal
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -300,44 +301,64 @@ def _session(executable, python, request, handler, timeout):
             env={"WORKFLOW_COMPILER_PYTHON": str(python), "LC_ALL": "C", "TZ": "UTC"},
         ) as proc:
             assert proc.stdin is not None and proc.stdout is not None
-            try:
-                proc.stdin.write(canonical(request) + b"\n")
-                proc.stdin.flush()
-                buffer = bytearray()
-                scanned = 0
-                with selectors.DefaultSelector() as selector:
-                    selector.register(proc.stdout, selectors.EVENT_READ)
-                    while True:
-                        while (end := buffer.find(b"\n", scanned)) < 0:
-                            scanned = len(buffer)
-                            remaining = deadline - time.monotonic()
-                            if remaining <= 0 or not selector.select(remaining):
-                                raise ValueError("workflow-tool timed out")
-                            chunk = os.read(proc.stdout.fileno(), 65536)
-                            if not chunk:
-                                raise ValueError("workflow-tool ended without a result")
-                            buffer.extend(chunk)
-                            if len(buffer) > MAX_LINE:
-                                raise ValueError("workflow-tool line exceeds limit")
-                        message = loads(bytes(buffer[:end]))
-                        del buffer[: end + 1]
-                        scanned = 0
-                        if not isinstance(message, dict):
-                            raise ValueError("invalid workflow-tool message")
-                        if "response" in message:
-                            if set(message) != {"response"}:
-                                raise ValueError("invalid workflow-tool message")
-                            return message["response"]
-                        if not isinstance(message.get("call"), str):
-                            raise ValueError("invalid workflow-tool callback")
-                        proc.stdin.write(canonical(handler(message)) + b"\n")
-                        proc.stdin.flush()
-            except BrokenPipeError:
-                raise ValueError("workflow-tool ended without a result") from None
-            finally:
+
+            def kill():
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
+                    pass
+
+            def ended():
+                why = "timed out" if time.monotonic() >= deadline else "ended without a result"
+                return ValueError("workflow-tool " + why)
+
+            # Killing the tool unblocks a read and also a write it stopped reading.
+            timer = threading.Timer(timeout, kill)
+            timer.daemon = True
+            timer.start()
+            try:
+                try:
+                    proc.stdin.write(canonical(request) + b"\n")
+                    proc.stdin.flush()
+                except BrokenPipeError:
+                    raise ended() from None
+                buffer = bytearray()
+                scanned = 0
+                while True:
+                    while (end := buffer.find(b"\n", scanned)) < 0:
+                        scanned = len(buffer)
+                        chunk = os.read(proc.stdout.fileno(), 65536)
+                        if not chunk:
+                            raise ended()
+                        buffer.extend(chunk)
+                        if len(buffer) > MAX_LINE:
+                            raise ValueError("workflow-tool line exceeds limit")
+                    message = loads(bytes(buffer[:end]))
+                    del buffer[: end + 1]
+                    scanned = 0
+                    if not isinstance(message, dict):
+                        raise ValueError("invalid workflow-tool message")
+                    if "response" in message:
+                        if set(message) != {"response"}:
+                            raise ValueError("invalid workflow-tool message")
+                        return message["response"]
+                    if not isinstance(message.get("call"), str):
+                        raise ValueError("invalid workflow-tool callback")
+                    reply = canonical(handler(message)) + b"\n"
+                    try:
+                        proc.stdin.write(reply)
+                        proc.stdin.flush()
+                    except BrokenPipeError:
+                        raise ended() from None
+            finally:
+                # Before the process is reaped, so the timer never signals a reused PID.
+                timer.cancel()
+                timer.join()
+                kill()
+                try:
+                    proc.stdin.close()
+                except BrokenPipeError:
+                    # Bytes the dead tool never read; Popen would raise this over the real error.
                     pass
 
 

@@ -279,8 +279,9 @@ from `get decision` or `policy get decision` in place of the creation values.
 ### Optional release review
 
 Review defaults to off. When required, a user or API key other than the
-release author can inspect and decide with **only** `workflow.approve`. Each
-API key counts as its own person. When the author of the release is not known,
+release author can inspect and decide with **only** `workflow.approve`. A user
+and all of that user's API keys are one person. An organization API key is its
+own. When the author of the release is not known,
 nobody can approve it: `can_review` is false and `blockers` says why. Write the
 policy again with a change to record its author.
 Use the release ID from activation status. Check the target's author,
@@ -352,7 +353,7 @@ to 4 tables atomically.
 `history NAME` lists the releases the policy retains (`keep_releases`,
 default 10), newest first. `rollback NAME --back 1` (or `--to
 RELEASE_SHA256`) writes the policy once: the chosen release's package,
-profile and grants with today's live controls (`paused`, limits, `queue`,
+profile and grants with today's live controls (`paused`, the `max_*` limits, `queue`,
 `source_orgs`, `keep_releases`, `owner`, `monitor`), conditional on the live
 record. Nothing is uploaded. It prints the activation status after. A release
 older than `keep_releases` must be re-published from its commit. The SDK

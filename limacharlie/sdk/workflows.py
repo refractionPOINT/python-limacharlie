@@ -22,6 +22,7 @@ from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
 from ._workflow_wire import (
+    _key_header,
     _keyed_inputs,
     _oid,
     _prepare,
@@ -414,7 +415,10 @@ def webhook_headers(
         timestamp: Unix seconds, defaulting to now.
 
     Returns:
-        dict: Headers for this exact body, destination and batching.
+        dict: Headers for this exact body, destination and batching. The key
+            header holds the key's UTF-8 bytes as Latin-1 text, which
+            http.client, urllib3 and requests send unchanged. With a library
+            that encodes headers as UTF-8, send the key itself.
 
     Raises:
         ValueError: Invalid input, timestamp, identifier or key.
@@ -447,7 +451,7 @@ def webhook_headers(
         "X-Workflow-Signature": signature,
     }
     if key is not None:
-        headers["X-Workflow-Key"] = key
+        headers["X-Workflow-Key"] = _key_header(key)
     if delay_seconds:
         headers["X-Workflow-Delay"] = str(delay_seconds)
     if flush:
@@ -773,7 +777,8 @@ class Workflows(Packages):
 
         The new policy is the chosen release's executable fields (package,
         profile, grants, require_review) plus the current live controls
-        (paused, limits, queue, source_orgs, keep_releases, owner, monitor),
+        (paused, the max_* limits, queue, source_orgs, keep_releases, owner,
+        monitor),
         written conditionally on the live record's etag and write version.
         Nothing is uploaded or rebuilt: the engine accepts an intent whose
         release is still in the policy's retained history. A release outside

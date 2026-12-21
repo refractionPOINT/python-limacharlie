@@ -9,6 +9,7 @@ set, every scenario also runs through the real tool.
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -428,6 +429,31 @@ def test_tool_crash_and_garbage_are_errors(standin, monkeypatch):
         wf.run(inputs=START, fakes=scoring_fakes())
 
 
+def test_session_deadline_covers_a_tool_that_stops_reading(standin, monkeypatch, tmp_path):
+    """The request is larger than a pipe holds, so writing it blocks until the deadline."""
+    stuck = tmp_path / "stuck"
+    stuck.write_text("#!/bin/sh\nexec sleep 600\n")
+    stuck.chmod(0o700)
+    request = {"fill": "x" * (1 << 20)}
+    with pytest.raises(ValueError, match="timed out"):
+        toolchain._session(stuck, sys.executable, request, lambda m: {}, 0.2)
+
+
+def test_projects_with_the_same_module_names_run_their_own_code(standin, tmp_path):
+    start = {"inputs": START}
+    seen = []
+    for name in ("one", "two", "one"):
+        root = tmp_path / name
+        if not root.exists():
+            shutil.copytree(PROJECTS / "scoring", root)
+            module = root / "workflow_loop_scoring.py"
+            module.write_text(module.read_text() + f"\nWHO = {name!r}\n")
+        project(root, package=package("scoring")).run(fakes=scoring_fakes(), **start)
+        seen.append(sys.modules["workflow_loop_scoring"].WHO)
+    sys.modules.pop("workflow_loop_scoring", None)
+    assert seen == ["one", "two", "one"]
+
+
 def test_session_refuses_non_simulation_commands(standin):
     with pytest.raises(ValueError):
         Toolchain().session("build", lambda m: {})
@@ -460,9 +486,9 @@ def test_plugin_fixtures_and_suite_items(tmp_path, monkeypatch):
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
     }
     args = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "limacharlie.workflow.testing.plugin"]
-    done = subprocess.run([*args, "--workflow-suite", str(root)], cwd=root, env=env, capture_output=True, text=True)
+    done = subprocess.run([*args, "--workflow-suite", str(root)], cwd=root, env=env, capture_output=True, text=True, timeout=300)
     assert done.returncode == 0 and "3 passed" in done.stdout, done.stdout + done.stderr
-    done = subprocess.run([*args, str(root)], cwd=root, env=env, capture_output=True, text=True)
+    done = subprocess.run([*args, str(root)], cwd=root, env=env, capture_output=True, text=True, timeout=300)
     assert done.returncode == 0 and "1 passed" in done.stdout, done.stdout + done.stderr
 
 
@@ -496,6 +522,6 @@ if NATIVE:
         done = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p",
              "limacharlie.workflow.testing.plugin", "--workflow-suite", "."],
-            cwd=root, env=env, capture_output=True, text=True,
+            cwd=root, env=env, capture_output=True, text=True, timeout=300,
         )
         assert done.returncode == 0 and "9 passed" in done.stdout, done.stdout + done.stderr

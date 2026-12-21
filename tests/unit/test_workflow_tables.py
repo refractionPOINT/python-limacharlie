@@ -84,6 +84,15 @@ def test_explicit_zeros_are_kept():
     assert store.live(10**15) == {"c": {"k": {"value": {"n": 0}}}}
 
 
+@pytest.mark.parametrize("held", ["text", True])
+def test_incr_refuses_a_value_that_is_not_a_number(held):
+    store = tables.TableStore({"loose": None})
+    store.apply([{"table": "loose", "key": "k", "op": "put", "value": {"n": held}}], 0)
+    with pytest.raises(tables.TableInvalid):
+        store.apply([{"table": "loose", "key": "k", "op": "incr", "column": "n", "by": 1}], 0)
+    assert store.live(0)["loose"]["k"]["value"] == {"n": held}
+
+
 def test_types_beyond_the_vectors():
     t = tables.Table({"columns": {"at": "timestamp", "run": "run", "det": "detection"}})
     assert t.accepts({"at": "2026-12-20T10:00:00Z", "run": "a" * 64, "det": "abc-1"})

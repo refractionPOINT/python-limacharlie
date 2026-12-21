@@ -4,6 +4,8 @@ import ast
 import hashlib
 import hmac
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import Mock
 from urllib.parse import parse_qs, unquote_plus
 
@@ -20,6 +22,7 @@ from limacharlie.client import Client
 from limacharlie.commands import workflow
 from limacharlie.commands.hive import _record_from_input
 from limacharlie.sdk import _workflow_http as http
+from limacharlie.sdk._workflow_wire import _prepare
 from limacharlie.sdk.hive import Hive
 from limacharlie.sdk.organization import Organization
 from limacharlie.sdk.workflows import (
@@ -97,10 +100,39 @@ def test_webhook_v2_matches_the_contract_vectors():
         signed_json_bodies += 1
         headers = webhook_headers(secret, oid, r["workflow"], r["id"], body, timestamp=int(r["timestamp"]), **batching)
         assert headers["X-Workflow-Signature"] == case["signature"]
-        assert headers.get("X-Workflow-Key") == r.get("key")
+        # HTTP libraries send header text as Latin-1: the bytes on the wire are the signed UTF-8 ones.
+        assert headers.get("X-Workflow-Key", "").encode("latin-1") == r.get("key", "").encode()
         assert headers.get("X-Workflow-Delay") == (str(r["delay_seconds"]) if r.get("delay_seconds") else None)
         assert headers.get("X-Workflow-Flush") == ("1" if r.get("flush") else None)
     assert signed_json_bodies >= 4
+
+
+def test_webhook_send_puts_the_signed_key_bytes_on_the_wire():
+    """A non-ASCII key travels as the UTF-8 bytes the signature covers"""
+    vectors = _webhook_vectors()
+    case = next(c for c in vectors["cases"] if not c["request"].get("key", "").isascii())
+    seen = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen["key"] = self.headers.get("X-Workflow-Key").encode("latin-1")
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(202)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    _, raw, headers = _prepare("start_webhook_run", vectors["oid"], {**case["request"], "signature": case["signature"]})
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        http._http(f"http://127.0.0.1:{server.server_port}/", "POST", raw, headers, 1024, 10)
+        thread.join()
+    assert seen["key"] == case["request"]["key"].encode()
+    assert webhook_headers(b"s" * 32, OID, "score", "e", b"{}", key="\u65e5")["X-Workflow-Key"].encode("latin-1") == "\u65e5".encode()
 
 
 def test_webhook_v2_refuses_bad_batching_fields():

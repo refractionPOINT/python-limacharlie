@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import importlib
+import os
 import random
 import sys
 import traceback
@@ -28,6 +29,8 @@ LOCAL_CASE = "run"
 # The states of a report whose run stopped before its end.
 UNSETTLED = ("", "incomplete")
 _SEED = 1
+# The project root each project module was imported from.
+_IMPORTED: dict[str, str] = {}
 
 
 class WorkflowTestError(AssertionError):
@@ -530,12 +533,22 @@ class Project:
     def importable(self):
         """Import the project's own modules (activities) from its root"""
         root = str(self.root)
+        # Two projects may name their modules alike: forget another project's.
+        for name in [n for n, owner in _IMPORTED.items() if owner != root]:
+            del _IMPORTED[name]
+            sys.modules.pop(name, None)
+        known = set(sys.modules)
         added = root not in sys.path
         if added:
             sys.path.insert(0, root)
         try:
             yield
         finally:
+            for name in set(sys.modules) - known:
+                module = sys.modules[name]
+                paths = [getattr(module, "__file__", None) or "", *getattr(module, "__path__", [])]
+                if any(p.startswith(root + os.sep) for p in paths):
+                    _IMPORTED[name] = root
             if added:
                 try:
                     sys.path.remove(root)

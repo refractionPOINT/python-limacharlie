@@ -177,7 +177,7 @@ Policy grants a flow needs: `tables: {runtime_config: read, entity_scores: write
 - Reviews: `limacharlie workflow review list` lists releases awaiting review.
   A person or an org API key can review or decide, but nobody approves their
   own work: not a release they wrote, nor a run they started or gave input to.
-  Each API key counts as its own person.
+  A user's API keys count as that user; an org API key is its own person.
 - Plan for PR review: `limacharlie workflow graph --format mermaid`.
 
 ## Debugging

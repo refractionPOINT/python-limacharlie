@@ -177,6 +177,11 @@ def _webhook_key(key):
     _require(key.strip(" \t") == key, "a webhook key has no leading or trailing space or tab")
 
 
+def _key_header(key):
+    """The key's UTF-8 bytes, which are what is signed, as the Latin-1 text HTTP libraries send unchanged"""
+    return key.encode().decode("latin-1")
+
+
 def _keyed_inputs(inputs):
     _require(len(canonical(inputs)) <= MAX_KEYED_INPUT_BYTES, "keyed start inputs are limited to 16 KiB")
 
@@ -280,7 +285,7 @@ def _prepare(op, oid, request):
             "X-Workflow-Timestamp": body["timestamp"],
         }
         if "key" in body:
-            headers["X-Workflow-Key"] = body["key"]
+            headers["X-Workflow-Key"] = _key_header(body["key"])
         if body.get("delay_seconds"):
             headers["X-Workflow-Delay"] = str(body["delay_seconds"])
         if body.get("flush"):

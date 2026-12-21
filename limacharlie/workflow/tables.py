@@ -268,7 +268,10 @@ class TableStore:
             elif kind == "merge":
                 value.update(copy.deepcopy(op["value"]))
             else:
-                value[op["column"]] = value.get(op["column"], 0) + op["by"]
+                number = value.get(op["column"], 0)
+                if not _number(number):
+                    raise TableInvalid(f"incr on a column of table {alias!r} that is not a number")
+                value[op["column"]] = number + op["by"]
             if not table.accepts(value):
                 raise TableInvalid(f"result does not match table {alias!r}")
             ttl = op.get("ttl_seconds") or self._ttl(table)

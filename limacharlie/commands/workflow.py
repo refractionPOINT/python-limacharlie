@@ -322,6 +322,7 @@ def test(ctx, project, package, case, junit, no_suite, pytest_args):
 def _run_pytest(project, case, junit, no_suite, extra):
     import importlib.metadata
     import importlib.util
+    import os
     import subprocess
     import sys
 
@@ -332,7 +333,8 @@ def _run_pytest(project, case, junit, no_suite, extra):
         raise ValueError("no workflow.toml in the project directory")
     args = [sys.executable, "-m", "pytest", str(root), "--workflow-project", str(root)]
     entry_points = importlib.metadata.entry_points(group="pytest11")
-    if not any(ep.name == "limacharlie_workflow" for ep in entry_points):
+    autoload = not os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
+    if not (autoload and any(ep.name == "limacharlie_workflow" for ep in entry_points)):
         args[3:3] = ["-p", "limacharlie.workflow.testing.plugin"]
     if case:
         args.extend(["--workflow-case", case])
@@ -968,8 +970,8 @@ def rollback(ctx, name, to, back):
     """Roll a policy back to a retained release with one Hive write.
 
     Writes the old release's package, profile and grants with today's live
-    controls (paused, limits, queue, source_orgs, monitor), conditional on
-    the live record. Nothing is uploaded or rebuilt. Prints the activation
+    controls (paused, the max_* limits, queue, source_orgs, monitor),
+    conditional on the live record. Nothing is uploaded or rebuilt. Prints the activation
     status after. A release older than the policy's keep_releases is gone:
     re-publish that commit instead. Needs workflow_policy.get and
     workflow_policy.set.
