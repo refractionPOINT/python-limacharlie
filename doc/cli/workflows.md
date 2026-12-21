@@ -367,9 +367,11 @@ Start a ready workflow with `run start decision --input-file event.json
 --idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
 `run jobs`, `run events`, `run graph` (per-step counts) and `run io`
 (step values, only inside the policy's inspect window). When a run failed
-because a value is missing or does not fit its schema, the `detail` of its last
-event names that value (add `--output json`: a table does not show it). Run approvals and
-recovery are separate from release review.
+because a value is missing or does not fit its schema, the `detail` of the step
+that failed names that value, in `run events` and `run jobs` (add `--output
+json`: a table does not show it). That step is not always the last one: it can
+be in a map item or a spawned child. Run approvals and recovery are separate
+from release review.
 
 ### Keyed starts
 

@@ -739,6 +739,7 @@ Issue = TypedDict("Issue", {
 Job = TypedDict("Job", {
     'approval_id': NotRequired['str'],
     'at': 'Occurrence',
+    'detail': NotRequired['str'],
     'due_ms': NotRequired['int'],
     'effect_id': NotRequired['str'],
     'held_reservation': NotRequired["Literal['sensor_quota', 'ticket_pair']"],

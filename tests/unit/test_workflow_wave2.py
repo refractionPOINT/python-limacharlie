@@ -700,6 +700,8 @@ _REFUSED = {"error_code": "invalid", "field": "dr_rules[1]", "retryable": False,
     ("hive", dict(_REFUSED, error="x" * 5000), "x" * 1024 + "..."),
     ("hive", {"error": "lc_error_code:INVALID - workflow_policy/score: identity must be hive://secret/<name>",
               "retry": False}, "workflow_policy/score: identity must be hive://secret/<name>"),
+    ("hive", {"error": 'lc_error_code:INVALID - workflow_policy/score: inspect_fields[0] must start with a step id or "input"',
+              "retry": False}, 'workflow_policy/score: inspect_fields[0] must start with a step id or "input"'),
     # An earlier record store showed values: its text is dropped, not its code.
     ("hive", {"error": "lc_error_code:INVALID - workflow_connection/slack: secret hive://secret/canary: this write binds "
                        "the connection's secrets, so the workflow would use that secret", "retry": False}, None),
@@ -794,6 +796,8 @@ def test_refusal_says_what_to_do():
     e = http._error("hive", 400, {"error": "lc_error_code:INVALID - workflow_policy/score: a table could not be read now",
                                   "retry": True}, True)
     assert e.retryable and e.suggestion == "Try again later."
+    e = http._error("hive", 400, {"error": "lc_error_code:INVALID_EXPIRY_TIME", "retry": True}, True)
+    assert not e.retryable and e.suggestion.startswith("Correct")
     e = http._error("hive", 400, _REFUSED, True)
     assert str(e) == f"invalid: {_REFUSED['error']}\nSuggestion: Correct the request or the record and try again."
 

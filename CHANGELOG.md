@@ -102,7 +102,7 @@
   It used to fail the run with `invalid_input`. The fix is in the compiler, so
   run `workflow lock` again and build the package again.
 - A run that ends because a value is missing or does not fit its schema says
-  which one: `detail` in `workflow run events`, and `run.detail` and the
+  which one: `detail` in `workflow run events` and `run jobs`, and `run.detail` and the
   failure message in `workflow test`. It names places of the plan and of
   schemas, not values.
 - A `GraphNode` tells how many of its steps wait for a sandbox (`queued`).

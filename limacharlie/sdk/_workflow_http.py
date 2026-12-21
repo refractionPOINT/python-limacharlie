@@ -41,10 +41,10 @@ def _verdict(text):
     """The record store's sentence about a record, or None when it may hold a value
 
     People paste credentials into the wrong field, and an earlier record store
-    showed what it refused. A refusal quotes only the characters of a name, and
-    refers to a secret only by the form of a reference.
+    showed what it refused. A refusal quotes only the characters of a name and the word
+    "input", and refers to a secret only by the form of a reference.
     """
-    rest = text.replace('"_" or "-"', "").replace("hive://secret/<name>", "")
+    rest = text.replace('"_" or "-"', "").replace('"input"', "").replace("hive://secret/<name>", "")
     if _OLD_VERDICT.search(text) or '"' in rest or "hive://" in rest:
         return None
     return one_sentence(text)
@@ -138,7 +138,8 @@ def _error(op, status, data, mutation):
                 return WorkflowsError(
                     "invalid",
                     status,
-                    retryable=data.get("retry") is True,
+                    # An expiry in the past stays in the past.
+                    retryable=data.get("retry") is True and "INVALID_EXPIRY_TIME" not in invalid[0],
                     message=_verdict(error[invalid.end() :]),
                 )
             if mutation and "retry" in data and not code.startswith("lc_error_code:"):
