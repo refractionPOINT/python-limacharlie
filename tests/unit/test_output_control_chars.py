@@ -5,18 +5,20 @@ email subjects, sender display names, attachment filenames and URLs -- all chose
 whoever sent the mail -- and `limacharlie search` renders event fields the same way.
 A terminal treats ESC-[ sequences in that text as commands rather than data.
 
-JSON and YAML already escape these; these tests pin that the table and CSV paths do
-too, and that the escaping is a rendering change only (JSON is untouched).
+JSON and YAML have escapes of their own; these tests pin that the table and CSV paths
+escape too, and that JSON still parses back to the same data.
 """
 
 import json
 
 import pytest
 
+from limacharlie import json_compat
 from limacharlie.output import (
     escape_control_chars,
     format_csv,
     format_json,
+    format_jsonl,
     format_table,
     set_wide_mode,
 )
@@ -117,10 +119,24 @@ def test_c1_survives_json_encoding_so_dict_cells_need_escaping_too():
     assert C1_CSI not in format_csv([{"payload": {"x": "p" + C1_CSI + "2Jq"}}])
 
 
-def test_json_output_is_unchanged():
-    """The escaping is a TABLE/CSV rendering concern; machine output must not gain it."""
+def test_json_output_parses_back_to_the_same_data():
+    """The visible escapes are a TABLE/CSV rendering concern; machine output must not gain them."""
     out = format_json([{"subject": HOSTILE_SUBJECT}])
     assert json.loads(out)[0]["subject"] == HOSTILE_SUBJECT
+
+
+@pytest.mark.parametrize("without_orjson", [False, True])
+def test_json_escapes_what_the_encoders_leave_raw(monkeypatch, without_orjson):
+    """DEL and C1 come out as JSON escapes, in keys too, and other text stays as it is."""
+    if without_orjson:
+        monkeypatch.setattr(json_compat, "orjson", None)
+    raw = "".join(map(chr, range(0x7F, 0xA0)))
+    text = "a" + raw + "b\u00a0\u00e9\u4e16 \\x9b \\u009b"
+    data = [{"k" + C1_CSI: text}]
+    for out, parsed in ((format_json(data), json.loads), (format_jsonl(data), lambda s: [json.loads(s)])):
+        assert not set(raw) & set(out)
+        assert parsed(out) == data
+        assert without_orjson or "\u00e9\u4e16" in out
 
 
 def test_ordinary_text_is_untouched():

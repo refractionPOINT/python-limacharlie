@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### JSON output escapes every terminal control character
+
+- `--output json` and `--output jsonl` print the characters U+007F to U+009F as
+  `\u` escapes. Some terminals act on them, so text that somebody else wrote,
+  such as an email subject, could change what the screen shows. The output parses
+  to the same data as before.
+
 ### Workflows: the toolchain installs itself
 
 - The first `workflow` command that needs the compiler and simulator downloads
@@ -53,12 +60,12 @@
   `clear_revocation`) refuse a reason over 256 bytes before sending it. The
   service has always refused one.
 - `workflow replays list` (SDK `list_replays`) lists the replays that the same
-  user or API key created, newest first, while `replays get` would show them. It needs `workflow.get` and `workflow.evidence.get`, as `replays get`
-  does.
+  user or API key created, newest first, while `replays get` would show them. It
+  needs `workflow.get` and `workflow.evidence.get`, as `replays get` does.
 - `health get` and `health list` return `counted_since_ms`: the start of the time
   that the numbers of the last hour cover, now the previous full clock hour and
-  the current one. Earlier versions of limacharlie refuse a reply that has it with
-  `invalid_response`, so upgrade.
+  the current one. An install from master before this change refuses a reply that
+  has it with `invalid_response`, so upgrade.
 
 ### Workflows: a lost answer no longer ends a wait
 

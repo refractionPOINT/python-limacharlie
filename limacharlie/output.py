@@ -188,7 +188,7 @@ def format_json(data: Any) -> str:
     Uses orjson when available (~5-10x faster than stdlib json).
     Falls back to stdlib json if orjson is not installed.
     """
-    return _json_dumps_pretty(data)
+    return _json_dumps_pretty(data).translate(_JSON_ESCAPES)
 
 
 def format_yaml(data: Any) -> str:
@@ -328,8 +328,8 @@ def format_jsonl(data: Any) -> str:
     Uses orjson when available for faster serialization.
     """
     if isinstance(data, list):
-        return "\n".join(_json_dumps(item) for item in data)
-    return _json_dumps(data)
+        return "\n".join(_json_dumps(item).translate(_JSON_ESCAPES) for item in data)
+    return _json_dumps(data).translate(_JSON_ESCAPES)
 
 
 def _select_fields(item: Any, fields: list[str]) -> Any:
@@ -441,6 +441,10 @@ _CONTROL_CHARS.update({c: "\\x{:02x}".format(c) for c in range(0x80, 0xA0)})
 
 _CONTROL_TRANSLATION = str.maketrans(_CONTROL_CHARS)
 
+# JSON encoders escape C0 but emit DEL and C1 verbatim. In a JSON document these occur only
+# inside strings, so this escape is always valid there and parses back to the same data.
+_JSON_ESCAPES = {c: "\\u{:04x}".format(c) for c in range(0x7F, 0xA0)}
+
 
 def escape_control_chars(s: str) -> str:
     r"""Render terminal control characters visibly instead of executing them.
@@ -454,8 +458,8 @@ def escape_control_chars(s: str) -> str:
     enough on its own: a subject ending in ``\r`` plus a fabricated row overwrites
     the line the real values were on.
 
-    JSON and YAML output already escape these (``json.dumps`` emits ``\u001b``,
-    PyYAML emits ``\e``), so this is what brings the table and CSV renderers up to
+    JSON and YAML output already escape these (JSON emits ``\u001b``, see also
+    ``_JSON_ESCAPES``, and PyYAML emits ``\e``), so this is what brings the table and CSV renderers up to
     the same standard rather than a new policy.
 
     Tab survives because a table legitimately contains one.  Newline does not: a
