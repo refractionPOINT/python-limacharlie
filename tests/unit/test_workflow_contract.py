@@ -363,6 +363,9 @@ def test_policy_limits_must_be_positive():
 
 def test_contract_schema_refuses_zero_limits():
     # The bundled schema holds every limit to 1 and up, as Hive does.
-    for key, value in (("run_seconds", 0), ("ai_tokens", 0), ("cpu_ms", "0"), ("cpu_ms", "01")):
-        with pytest.raises(Exception):
-            c.validate("Policy", {"limits": {key: value}})
+    policy = VECTORS["policy_intent"][0]["policy"]
+    for key, least, refused in (("run_seconds", 1, (0,)), ("ai_tokens", 1, (0,)), ("cpu_ms", "1", ("0", "01"))):
+        c.validate("Policy", {**policy, "limits": {key: least}})
+        for value in refused:
+            with pytest.raises(ValueError, match=f"limits.{key}"):
+                c.validate("Policy", {**policy, "limits": {key: value}})

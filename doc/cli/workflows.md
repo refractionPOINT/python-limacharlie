@@ -97,11 +97,14 @@ def test_low_priority_waits_then_scores():
 ```
 
 - `--case SUITE/CASE` runs one JSON suite case, `--no-suite` only pytest,
-  `--junit FILE` writes a report. Options after `--` go to pytest. The
-  pytest report is printed on stderr; stdout carries the result.
+  `--junit FILE` writes a report. Options after `--` go to pytest, and a test
+  path there runs only that path. The pytest report is printed on stderr; stdout carries the result.
 - A flow that calls a child workflow (`w.subflow`) does not run offline yet:
-  its cases stop with `missing_evidence`. Test the child in its own project,
-  and the parent with `workflow package test`.
+  its cases stop with `missing_evidence`. Test the child in its own project.
+  The regional build tests the parent when you run `workflow publish`: publish
+  the locked children first, and add `workflow.test-children.json` to the
+  parent's project source (see "Publish once and apply"). `workflow package test` can run the
+  suite of an uploaded package again later.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
   "suite/case")` turns a test into a version 3 suite case for the build gate,
   and checks it with the tool. A run that replaced an activity's code with a
@@ -347,7 +350,8 @@ limacharlie workflow records merge --table runtime_config --key flags --set shad
 `--set COLUMN=VALUE` parses VALUE as JSON when it can (`true`, `5`), and as a
 string otherwise. `--if-etag` and `--if-absent` make the write conditional;
 a failed condition writes nothing and exits 4 with `conflicts`. Each change
-prints its idempotency key; reuse it if the outcome was uncertain. The SDK's
+prints its idempotency key on stderr before it is sent; reuse it with
+`--idempotency-key` if the outcome was uncertain. The SDK's
 `change_records(ops=[...], idempotency_key=...)` applies up to 32 ops on up
 to 4 tables atomically.
 
@@ -358,7 +362,11 @@ default 10), newest first. `rollback NAME --back 1` (or `--to
 RELEASE_SHA256`) writes the policy once: the chosen release's package,
 profile and grants with today's live controls (`paused`, the `max_*` limits, `queue`,
 `source_orgs`, `keep_releases`, `owner`, `monitor`), conditional on the live
-record. Nothing is uploaded. It prints the activation status after. A release
+record. Nothing is uploaded. It prints the activation status after; when that
+cannot be read, the policy is still written, and the state is `unknown` with
+the reason. When the write itself fails, the error names the chosen
+`release_sha256`: try again with `--to`, because `--back` counts from the
+release that is live now. A release
 older than `keep_releases` must be re-published from its commit. The SDK
 helpers are `release_history`, `rollback_policy` and
 `rollback_policy_document`.
@@ -371,7 +379,9 @@ org whose site cannot answer is listed as `unknown` with
 without one is the last. `--all` follows them. If the site of an org that a
 page ended inside does not answer, `--all` asks two more times, then prints
 the items it has with `"ok": false` and the `cursor` to resume from, and exits
-4. The SDK's `fleet_pages` does the same and yields each page.
+4. The SDK's `fleet_pages` does the same and yields each page. With a user API
+key or a login, both cover every org of the user, not only the selected one.
+An org API key covers its own org.
 
 If a job shows a `sensor_quota` or `ticket_pair` hold in
 `held_reservation`, check the destination and record what you found.

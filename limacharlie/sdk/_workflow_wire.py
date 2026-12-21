@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 
 from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, sha256, validate
+from ..workflow.tables import valid_key
 from ._workflow_http import _object_path
 
 _ECHOES = frozenset(
@@ -75,6 +76,10 @@ def _text(value, size=512):
         and all(unicodedata.category(c) not in ("Cc", "Cf") for c in value),
         "invalid workflow identifier",
     )
+
+
+def _record_key(value):
+    _require(valid_key(value), "a record key is 1 to 256 bytes of UTF-8 without control characters")
 
 
 def _segment(value):
@@ -147,7 +152,7 @@ def _record_ops(ops):
     seen = set()
     tables = set()
     for op in ops:
-        _text(op["key"])
+        _record_key(op["key"])
         kind = op["op"]
         pair = (op["table"], op["key"])
         _require(pair not in seen, "each table and key may appear once per batch")
@@ -254,7 +259,7 @@ def _prepare(op, oid, request):
         if name in request:
             _require(len(canonical(request[name])) <= most, f"workflow {name} too large")
     if op == "search_records" and "key" in request:
-        _text(request["key"])
+        _record_key(request["key"])
     if op == "change_records":
         _record_ops(request["ops"])
     if op in ("start_run", "start_webhook_run"):
@@ -369,6 +374,11 @@ def _authoring(out):
 def _verify(op, oid, req, out):
     model = ROUTES[op]["response"]
     validate(model, out)
+    if op == "search_records":
+        # A record may expire between the read and this check: it is gone, the
+        # rest of the page is not.
+        now = time.time() * 1000
+        out["items"] = [r for r in out["items"] if r.get("expires_at_ms", now + 1) > now]
     rows = out.get("items", [])
     if "items" in out:
         most = _PAGE_ROWS.get(model, 100)
@@ -533,7 +543,7 @@ def _verify(op, oid, req, out):
         _require(out["state"] == ("open" if op == "create_read_session" else "closed"))
     elif model in {"Inspection", "ApprovalDetail", "Sample"}:
         _scalars(out["fields"])
-    if op not in {"close_read_session", "delete_evidence"}:
+    if op not in {"close_read_session", "delete_evidence", "search_records"}:
         for row in [out, *rows]:
             if "expires_at_ms" in row:
                 _require(row["expires_at_ms"] > time.time() * 1000, "expired workflow response")

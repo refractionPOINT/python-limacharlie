@@ -32,6 +32,8 @@ class WorkflowsError(ApiError):
         self.field = field
         self.retryable = retryable
         self.retry_after_ms = retry_after_ms
+        # The release a failed rollback had chosen.
+        self.release_sha256: str | None = None
         self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 422: 4, 429: 5}.get(
             status or 0, 1
         )
@@ -70,11 +72,19 @@ def _error(op, status, data, mutation):
                 return WorkflowsError("not_found", 404)
             if code == "lc_error_code:UNAUTHORIZED":
                 return WorkflowsError("denied", 403)
+            if mutation and "retry" in data and not code.startswith("lc_error_code:"):
+                # A write without a version relays any failure as a 400, also
+                # one that came after the record was stored.
+                return WorkflowsError("outcome_unknown", status)
     if status == 403 and op == "inspect_run" and data.get("error") == "forbidden":
         reason = data.get("reason_code")
         if reason not in ("inspection_disabled", "inspection_expired", "authorization_revoked"):
             reason = None
         return WorkflowsError("forbidden", status, reason=reason)
+    if op == "hive" and data.get("http_status") == status:
+        # The gateway decided this before it wrote anything. Its Hive answers
+        # add the status and the text older callers read to the contract's error.
+        data = {k: v for k, v in data.items() if k not in ("http_status", "error")}
     try:
         validate("Error", data)
         code = data["error_code"]

@@ -83,6 +83,12 @@ def _command(fn, *, discovery=False):
                     retryable=exc.retryable,
                     retry_after_ms=exc.retry_after_ms,
                 )
+                if exc.release_sha256 is not None:
+                    # --back counts from the live release, which this write may have changed.
+                    info.update(
+                        release_sha256=exc.release_sha256,
+                        hint=f"To try again use --to {exc.release_sha256}, not --back.",
+                    )
             click.echo(json.dumps(info), err=True)
             ctx.exit(exc.exit_code)
         except (ValueError, OSError, KeyError, RecursionError, TypeError) as exc:
@@ -320,9 +326,7 @@ def test(ctx, project, package, case, junit, no_suite, pytest_args):
 
 
 def _run_pytest(project, case, junit, no_suite, extra):
-    import importlib.metadata
     import importlib.util
-    import os
     import subprocess
     import sys
 
@@ -331,11 +335,10 @@ def _run_pytest(project, case, junit, no_suite, extra):
     root = Path(project).resolve()
     if not (root / "workflow.toml").is_file():
         raise ValueError("no workflow.toml in the project directory")
-    args = [sys.executable, "-m", "pytest", str(root), "--workflow-project", str(root)]
-    entry_points = importlib.metadata.entry_points(group="pytest11")
-    autoload = not os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
-    if not (autoload and any(ep.name == "limacharlie_workflow" for ep in entry_points)):
-        args[3:3] = ["-p", "limacharlie.workflow.testing.plugin"]
+    # The project is the working directory, not an argument: a test path after
+    # -- then selects only that path.
+    args = [sys.executable, "-m", "pytest", "-p", "limacharlie.workflow.testing.plugin"]
+    args.extend(["--workflow-project", str(root)])
     if case:
         args.extend(["--workflow-case", case])
     elif not no_suite:
@@ -678,6 +681,11 @@ _FIELD_HELP = {
     "key": "Batch key: events with the same key and source org go to the run that owns it, or start one.",
     "start_at_ms": "Hold a new keyed run until this epoch ms (at most 7 days ahead). Not with --delay.",
 }
+_USAGE_HELP = {
+    "cursor": "Read one page from this cursor. Needs --by source.",
+    "limit": "Read one page of at most this many sources (1-100; without --limit a page holds "
+    "up to 5,000). Needs --by source.",
+}
 _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
     "release": "Release ownership of the key after this step.",
@@ -720,6 +728,8 @@ def _remote(op, path):
         if "$ref" in field:
             field = DEFS[field["$ref"].split("/")[-1]]
         hint = ("Required. " if key in schema["required"] else "Optional. ") + _FIELD_HELP.get(key, "")
+        if op == "run_usage":
+            hint = _USAGE_HELP.get(key, hint)
         hint = hint.strip()
         option = "--" + key.replace("_", "-")
         if key == "delay_seconds":
@@ -772,6 +782,8 @@ def _remote(op, path):
                 if key in data:
                     raise ValueError("duplicate request field")
                 data[key] = _doc(value) if key in json_fields else value
+        if op == "run_usage" and "by" not in data and {"cursor", "limit"} & data.keys():
+            raise ValueError("--cursor and --limit need --by source")
         validate(route["request"], data)
         service = _get_workflows(ctx)
         if op == "run_usage" and "by" in data and not {"cursor", "limit"} & data.keys():
@@ -862,7 +874,11 @@ def _record_value(pairs, value_file):
 def _records_change(ctx, op, idempotency_key):
     import uuid
 
-    key = idempotency_key or uuid.uuid4().hex
+    key = idempotency_key
+    if key is None:
+        # Shown before anything is sent, so it is known whatever happens next.
+        key = uuid.uuid4().hex
+        click.echo(f"Idempotency key: {key}", err=True)
     result = _get_workflows(ctx).change_records(ops=[op], idempotency_key=key)
     return {**result, "idempotency_key": key}
 
@@ -874,7 +890,8 @@ _RECORD_OPTIONS = [
     click.Option(["--if-absent"], is_flag=True, default=None, help="Write only if no live record exists."),
     click.Option(
         ["--idempotency-key"],
-        help="Stable key for this change. Generated when absent and printed: reuse it after an uncertain outcome.",
+        help="Stable key for this change. Without it one is generated and printed on stderr before the change "
+        "is sent. After an uncertain outcome, send the same change again with the same key.",
     ),
 ]
 _VALUE_OPTIONS = [
@@ -977,12 +994,20 @@ def rollback(ctx, name, to, back):
     controls (paused, the max_* limits, queue, source_orgs, monitor),
     conditional on the live record. Nothing is uploaded or rebuilt. Prints the activation
     status after. A release older than the policy's keep_releases is gone:
-    re-publish that commit instead. Needs workflow_policy.get and
+    re-publish that commit instead. If the write fails, the error names the
+    release that was chosen: try again with --to, because --back counts from
+    the release that is live by then. Needs workflow_policy.get and
     workflow_policy.set.
     """
     if (to is None) == (back is None):
         raise ValueError("give exactly one of --to or --back")
     result = _get_workflows(ctx).rollback_policy(name, to=to, back=back)
+    if result["status"]["state"] == "unknown":
+        click.echo(
+            f"The policy was written, but its status could not be read. Check it with: workflow status get "
+            f"--workflow {name}",
+            err=True,
+        )
     return {
         "workflow": name,
         "release_sha256": result["release"]["release_sha256"],
@@ -1008,8 +1033,10 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
     as unknown with SITE_UNAVAILABLE. Needs workflow_policy.get in each org.
 
     A result with a cursor is not complete: pass it back with --cursor, or
-    use --all. If a site stops answering in the middle of an org, --all stops
-    there, prints what it read with the cursor to resume from, and exits 4.
+    use --all. If a site stops answering in the middle of an org, --all asks
+    up to three times, then prints what it read with the cursor to resume
+    from, and exits 4. With a user API key or a login, every org of the user
+    is covered, whatever --oid is.
     """
     service = _get_workflows(ctx)
     query = dict(

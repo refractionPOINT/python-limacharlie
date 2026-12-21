@@ -74,11 +74,6 @@ dev = [
 [project.scripts]
 limacharlie = "limacharlie.cli:main"
 
-# Local Workflows test loop: fixtures and --workflow-suite. Loaded by pytest
-# only; it adds nothing to a test run that does not use it.
-[project.entry-points.pytest11]
-limacharlie_workflow = "limacharlie.workflow.testing.plugin"
-
 [project.urls]
 Homepage = "https://limacharlie.io"
 Documentation = "https://docs.limacharlie.io"

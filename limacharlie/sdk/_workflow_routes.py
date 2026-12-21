@@ -1527,9 +1527,9 @@ class WorkflowRoutes:
         """Run usage with workflow_policy.get.
 
         Args:
-            by: By.
-            cursor: Opaque next page token for the unchanged query.
-            limit: Page size up to 100, or a decimal string for a monthly budget.
+            by: source also returns the runs and events of each source organization, one page at a time.
+            cursor: Opaque next page token for the unchanged query. Needs by.
+            limit: Sources per page, 1-100. Needs by. Omitted means up to 5,000.
             period: Calendar month in YYYY-MM form using the service accounting clock.
             workflow: Workflow.
 

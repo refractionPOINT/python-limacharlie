@@ -165,11 +165,12 @@ Policy grants a flow needs: `tables: {runtime_config: read, entity_scores: write
   the key) or `pending` (waiting for capacity).
 - Backlog: `limacharlie workflow queue list NAME`, `limacharlie workflow health get NAME`.
 - Flags (not a release): `limacharlie workflow records merge --table runtime_config --key flags --set shadow=true`.
-  Keep the printed idempotency key and reuse it if the outcome was uncertain.
+  It prints its idempotency key on stderr first: pass it back with `--idempotency-key` if the outcome was uncertain.
 - History and rollback: `limacharlie workflow history NAME`, then
   `limacharlie workflow rollback NAME --back 1` (or `--to RELEASE_SHA`). One
   Hive write: the old package, profile and grants with today's live controls.
-  It prints the activation status. A release older than `keep_releases` must be
+  It prints the activation status. If the write fails, try again with `--to` and
+  the `release_sha256` in the error, not `--back`. A release older than `keep_releases` must be
   re-published from its commit.
 - Fleet: `limacharlie workflow fleet status --workflow NAME --all` shows which
   release each org runs. If a region stays down it exits 4 with the items it

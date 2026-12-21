@@ -26,10 +26,9 @@
   `rollback_policy`, `rollback_policy_document` and `fleet_activations`.
   `Workflows.list_reviews` is the review queue.
 - Local dev loop: `workflow test` runs the project's pytest tests with the
-  new `limacharlie.workflow.testing` plugin (registered as a `pytest11` entry
-  point) and every JSON suite case. Activities run in-process; reads,
-  effects, tables, signals and keyed events are faked in memory. JSON suites
-  are now version 3; version 2 suites are refused. `workflow test
+  new `limacharlie.workflow.testing` plugin and every JSON suite case.
+  Activities run in-process; reads, effects, tables, signals and keyed events
+  are faked in memory. JSON suites are now version 3; version 2 suites are refused. `workflow test
   --package FILE` keeps testing a bundle's embedded suite.
 - `workflow graph --format mermaid|json` renders a compiled plan offline.
   Compile errors print as `file:line:col: error[code]: message` with the
@@ -44,10 +43,22 @@
   returns all the source organizations; `--limit` and `--cursor` read one page.
   In the SDK, `usage_by_source` reads every page and `run_usage` takes `cursor`
   and `limit`. A usage response may now be larger than 16 KiB; before, a month
-  with a few dozen source organizations or more was refused.
+  with roughly 130 source organizations or more was refused.
 - `workflow fleet status --all` and the SDK's `fleet_pages` ask again when a
   site does not answer, then return what they have with the cursor to resume
-  from.
+  from. With a user API key or a login they cover every org of the user.
+- `workflow test` applies the rules of the regional build and the service: the
+  trigger fields, the table rules (keys, columns, TTL, timestamps, 32 ops over
+  4 tables), activity input and output models, and the result size. A table
+  read of a missing record returns `value: {}`, as in production.
+- `workflow rollback` reports a policy that was written although its status
+  could not be read, and names the chosen release when the write fails.
+  `workflow records` prints the idempotency key before it sends the change.
+- A refused write of a Workflows Hive record keeps the service's reason and
+  field. An unclassified HTTP 400 to a write without a version is now
+  `outcome_unknown`, because the record may have been stored.
+- A YAML error in a sync config file names the file, line and column, and a
+  duplicate key is refused by name. No value of the file is printed.
 - Request values are bounded as the service bounds them: signal and callback
   values 64 KiB, keyed start inputs 16 KiB. A webhook key that starts or ends
   with a space or tab is refused.

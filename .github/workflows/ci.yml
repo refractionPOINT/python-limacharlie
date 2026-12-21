@@ -49,6 +49,11 @@ jobs:
       - name: Run unit tests and microbenchmarks (correctness only)
         run: pytest tests/unit/ tests/microbenchmarks/ --benchmark-disable -v --reruns 2 --reruns-delay 5
 
+      - name: Say what this run does not cover
+        if: matrix.python-version == '3.13'
+        run: |
+          echo "::notice title=Workflows native tool::The native Workflows compiler and simulator is not publicly downloadable, so CI tests the local loop against tests/unit/workflow_standin.py. Before changing limacharlie/workflow, run the Workflows tests with LC_TEST_WORKFLOW_TOOL, _MANIFEST, _SHA256 and _PYTHON set."
+
   # One stable check name for branch protection. The matrix job names carry the
   # Python version, so they change whenever a version is added or dropped; a
   # required check pinned to one of them would then block every PR. This job

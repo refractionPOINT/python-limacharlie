@@ -54,11 +54,11 @@ class TableKey(TypedDict):
 
 
 class TableRecord(TypedDict):
-    """One record as read: value and etag are absent when no live record exists"""
+    """One record as read: when no live record exists, value is ``{}`` and etag is absent"""
 
     table: str
     key: str
-    value: NotRequired[dict[str, Any]]
+    value: dict[str, Any]
     etag: NotRequired[str]
     expires_at_ms: NotRequired[int]
 
@@ -265,7 +265,7 @@ class FlowControl(Protocol):
     async def table_get(
         self, step: str, /, table: str, key: str, *, timeout_s: int = ...
     ) -> TableRecord:
-        """Read one record live. ``value`` is absent when the record does not exist."""
+        """Read one record live. ``value`` is ``{}`` when the record does not exist."""
         ...
     async def table_write(
         self, step: str, /, *, ops: list[RecordOp], timeout_s: int = ...

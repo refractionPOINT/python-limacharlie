@@ -22,7 +22,7 @@ HINTS = {
     "observation, in time order, and every observation is used.",
     "suite_version": 'Suites are format "limacharlie.workflow-tests" version 3.',
     "missing_evidence": "A step has no recorded answer. A flow that calls a child workflow (`w.subflow`) does not run "
-    "offline yet: test it with `limacharlie workflow package test`.",
+    "offline yet: the regional build tests it when you run `limacharlie workflow publish`.",
     "isolated_runtime_unavailable": "Run activities with `limacharlie workflow test` (pytest) or the regional build.",
 }
 
