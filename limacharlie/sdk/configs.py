@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import os
 import glob as glob_module
+import re
 from typing import Any, TYPE_CHECKING
 
 import yaml
 
-from ..errors import ValidationError
+from ..errors import ApiError, ValidationError
 
 if TYPE_CHECKING:
     from .organization import Organization
@@ -32,33 +33,48 @@ class _ConfigLoader(yaml.SafeLoader):
 
 
 class SyncError(str):
-    """Preserve a record's error_code, reason_code and field on a printable sync error."""
+    """A record a sync push did not apply, printable and with its fields kept.
+
+    The text reads ``hive=x key=y operation=add code=c ... : <message>``.
+    ``details`` holds every field the server named, the message under
+    ``error``; ``error_code``, ``reason_code``, ``field`` and ``message`` are
+    also attributes (``None`` when absent).
+    """
+
+    _FIELDS = ("hive", "key", "operation", "type", "name", "code",
+               "error_code", "reason_code", "field")
 
     def __new__(cls, record: dict[str, Any]):
-        details = {key: record[key] for key in ("hive", "key", "operation", "type", "name", "code",
-                                                "error_code", "reason_code", "field")
+        details = {key: record[key] for key in cls._FIELDS
                    if isinstance(record.get(key), str) and record[key]}
         text = " ".join(f"{key}={value}" for key, value in details.items())
+        message = record.get("error")
+        message = message if isinstance(message, str) and message else None
+        if message:
+            details["error"] = message
+            text = f"{text} : {message}" if text else message
         error = super().__new__(cls, text)
         error.details = details
         error.error_code = details.get("error_code")
         error.reason_code = details.get("reason_code")
         error.field = details.get("field")
+        error.message = message
         return error
 
 
 def _record_errors(records: Any) -> list[str]:
     """Turn the records a push did not apply into printable errors.
 
-    A record with an ``error_code``, ``reason_code`` or ``field`` becomes a
-    SyncError that keeps them; any other record is shown by its message.
+    A record that names a ``hive`` or ``key``, or carries an ``error_code``,
+    ``reason_code`` or ``field``, becomes a SyncError that keeps them and the
+    server's message. Any other record is shown by its message.
     """
     out: list[str] = []
     for err in records if isinstance(records, list) else []:
         if isinstance(err, str):
             out.append(err)
         elif isinstance(err, dict):
-            if any(err.get(k) for k in ("error_code", "reason_code", "field")):
+            if any(err.get(k) for k in ("hive", "key", "error_code", "reason_code", "field")):
                 out.append(SyncError(err))
             else:
                 out.append(str(err.get("error", err)))
@@ -67,22 +83,92 @@ def _record_errors(records: Any) -> list[str]:
     return out
 
 
-class SyncFailedError(ValidationError):
-    """A sync the server stopped, with its reason and any records it refused.
+def _describe_skipped(rec: Any) -> str:
+    """One record a push held back because a record it depends on failed."""
+    if not isinstance(rec, dict):
+        return str(rec)
+    text = f"{rec.get('hive') or ''}/{rec.get('key') or ''}"
+    if rec.get("operation"):
+        text += f" ({rec['operation']})"
+    depends = rec.get("depends_on")
+    if isinstance(depends, list) and depends:
+        text += " held back by " + ", ".join(str(d) for d in depends)
+    return text
+
+
+# One refused record in the Infrastructure extension's error text:
+# "hive/key op: CODE (field): message", field and message optional.
+_REFUSED_LINE = re.compile(
+    r"(?P<hive>[^/\s]+)/(?P<key>.+?) (?P<operation>add|update|remove): (?P<code>[^\s:()]+)"
+    r"(?: \((?P<field>.*?)\))?(?:: (?P<error>.*))?")
+_PUSH_REFUSED = "push refused "
+
+
+def _push_refusal(err: ApiError) -> str | None:
+    """The extension's text for a push the API refused records of, if err is one."""
+    body = err.response_body
+    text = body.get("error") if isinstance(body, dict) else None
+    # The extension manager forwards the extension's error behind its code.
+    prefix = "lc_error_code:EXTENSION_ERROR - " + _PUSH_REFUSED
+    if not isinstance(text, str) or not text.startswith(prefix):
+        return None
+    return text[len(prefix) - len(_PUSH_REFUSED):]
+
+
+def _refused_records(text: str) -> list[str]:
+    """The records named in a push refusal text, one per line after the first.
+
+    A line in the ``hive/key op: CODE (field): message`` form becomes a
+    SyncError that keeps those fields; any other non-empty line is kept as
+    a plain string. Only ``\\n`` separates lines: a message may hold other
+    line or paragraph separators.
+    """
+    out: list[str] = []
+    for line in text.split("\n")[1:]:
+        match = _REFUSED_LINE.fullmatch(line)
+        if match:
+            out.append(SyncError({k: v for k, v in match.groupdict().items() if v}))
+        elif line.strip():
+            out.append(line)
+    return out
+
+
+class SyncFailedError(ApiError, ValidationError):
+    """A sync the server stopped, with its reason and the records it refused.
+
+    It is an ``ApiError``, as a refused push was before, and keeps its exit
+    code (1), ``status_code`` and ``response_body``.
 
     Attributes:
-        reason: The server's error text.
-        errors: The refused records: SyncError strings carrying
-            error_code, reason_code and field when the server named them.
+        reason: The server's error text. For a push the API refused records
+            of, it names each of them (``hive/key op: CODE (field): message``).
+        errors: The refused records as SyncError strings, parsed from the
+            reason or read from the response; empty when neither names them.
+        skipped: The records held back by a refused one, when the response
+            lists them.
+        ops: The operations applied before the stop, as ``(op, type, name)``
+            tuples, when the response lists them.
     """
 
-    def __init__(self, reason: str, errors: list[str] | None = None) -> None:
+    exit_code = ApiError.exit_code
+
+    def __init__(self, reason: str, errors: list[str] | None = None,
+                 skipped: list[str] | None = None,
+                 ops: list[tuple[str, str, str]] | None = None,
+                 status_code: int | None = None, response_body: Any = None) -> None:
         self.reason = reason
         self.errors = list(errors or [])
+        self.skipped = list(skipped or [])
+        self.ops = list(ops or [])
         message = f"Sync failed: {reason}"
-        if self.errors:
+        if self.errors and not reason.startswith(_PUSH_REFUSED):
             message += "\nRefused: " + "; ".join(self.errors)
-        super().__init__(message, suggestion="Fix the cause above, then run the sync again.")
+        if self.skipped:
+            message += "\nSkipped: " + "; ".join(self.skipped)
+        if self.ops:
+            message += "\nApplied before the stop: " + "; ".join(f"{op} {t}: {n}" for op, t, n in self.ops)
+        ApiError.__init__(self, message, status_code=status_code, response_body=response_body,
+                          suggestion="Fix the cause above, then run the sync again.")
 
 
 class ConfigException(Exception):
@@ -222,26 +308,47 @@ class Configs:
     }
 
     @staticmethod
-    def _sync_response(envelope, *, push):
+    def _push_results(ops: Any) -> tuple[list[tuple[str, str, str]], list[str]]:
+        results: list[tuple[str, str, str]] = []
+        errors: list[str] = []
+        for op in ops if isinstance(ops, list) else []:
+            if not isinstance(op, dict):
+                continue
+            if op.get("error_code") or op.get("reason_code"):
+                errors.append(SyncError(op))
+            elif op.get("is_added"):
+                results.append(("+", op["type"], op["name"]))
+            elif op.get("is_removed"):
+                results.append(("-", op["type"], op["name"]))
+            else:
+                results.append(("=", op["type"], op["name"]))
+        return results, errors
+
+    @classmethod
+    def _sync_response(cls, envelope, *, push):
         from ..errors import ValidationError
 
         # A transport success can carry an application error. Do not turn
         # failures into empty backups or a successful no-op restore.
+        data = envelope.get("data") if isinstance(envelope, dict) else None
         if isinstance(envelope, dict) and envelope.get("error"):
-            data = envelope.get("data")
-            refused = _record_errors(data.get("errors")) if push and isinstance(data, dict) else []
-            raise SyncFailedError(str(envelope["error"]), refused)
+            if push and isinstance(data, dict):
+                skipped = data.get("skipped")
+                raise SyncFailedError(
+                    str(envelope["error"]), _record_errors(data.get("errors")),
+                    [_describe_skipped(r) for r in skipped] if isinstance(skipped, list) else [],
+                    cls._push_results(data.get("ops"))[0])
+            raise SyncFailedError(str(envelope["error"]))
         if (not isinstance(envelope, dict) or envelope.get("retry")
-                or not isinstance(envelope.get("data"), dict)):
+                or not isinstance(data, dict)):
             raise ValidationError("Sync did not return a successful response")
-        result = envelope["data"]
         if push:
-            if any(result.get(k) is not None and not isinstance(result[k], list)
-                   for k in ("ops", "errors")):
+            if any(data.get(k) is not None and not isinstance(data[k], list)
+                   for k in ("ops", "errors", "skipped")):
                 raise ValidationError("Incomplete sync response")
-        elif not isinstance(result.get("org"), dict):
+        elif not isinstance(data.get("org"), dict):
             raise ValidationError("Missing organization in sync response")
-        return result
+        return data
 
     @classmethod
     def _selected(cls, config, selected):
@@ -384,16 +491,22 @@ class Configs:
         Returns:
             tuple: (results, errors) where results is a list of
                 (op_type, resource_type, name) tuples and errors is a list
-                of error strings for records a successful response reports as
-                not applied. Typed record failures are SyncError strings
-                with error_code, reason_code, field and details attributes.
-                op_type is '+' (added), '-' (removed), or '=' (unchanged).
+                of error strings for what a successful response reports as
+                not applied: its ``errors`` and ``skipped`` records and any
+                operation marked with an error_code or reason_code. A record
+                that names a hive or key, or carries codes, is a SyncError
+                (``hive=… key=… operation=… : <message>``) with
+                error_code, reason_code, field, message and details
+                attributes. op_type is '+' (added), '-' (removed), or
+                '=' (unchanged).
 
         Raises:
-            SyncFailedError: The server stopped the push. Its message holds
-                the server's reason, and its ``errors`` attribute the record
-                it refused as a SyncError (hive, key, operation, error_code,
-                reason_code, field), when the server named one.
+            SyncFailedError: The server stopped the push. It is an
+                ``ApiError`` (exit code 1), as before. ``reason`` holds the
+                server's text, which for a push the API refused records of
+                names each of them; ``errors`` holds those records as
+                SyncError strings, parsed on a best-effort basis.
+            ApiError: Any other failed request.
             ValidationError: Invalid or incomplete sync response.
         """
         if sync_hives is None:
@@ -404,7 +517,7 @@ class Configs:
 
         from .extensions import Extensions
         ext = Extensions(self._org)
-        data = ext.request("ext-infrastructure", "push", {
+        request = {
             "config": final_config,
             "options": {
                 "is_dry_run": is_dry_run,
@@ -421,23 +534,24 @@ class Configs:
                 "sync_installation_keys": sync_installation_keys,
                 "sync_yara": sync_yara,
             },
-        }, is_impersonated=True)
+        }
+        try:
+            data = ext.request("ext-infrastructure", "push", request, is_impersonated=True)
+        except ApiError as err:
+            # The gateway answers a push the API refused records of with an
+            # error whose text names them: keep that text and those records.
+            reason = _push_refusal(err)
+            if reason is None:
+                raise
+            raise SyncFailedError(reason, _refused_records(reason), status_code=err.status_code,
+                                  response_body=err.response_body) from err
         data = self._sync_response(data, push=True)
 
-        results: list[tuple[str, str, str]] = []
-        errors: list[str] = []
-        for op in data.get("ops") or []:
-            if op.get("error_code") or op.get("reason_code"):
-                errors.append(SyncError(op))
-            elif op.get("is_added"):
-                results.append(("+", op["type"], op["name"]))
-            elif op.get("is_removed"):
-                results.append(("-", op["type"], op["name"]))
-            else:
-                results.append(("=", op["type"], op["name"]))
-
+        results, errors = self._push_results(data.get("ops"))
         errors.extend(_record_errors(data.get("errors")))
-
+        # Every entry counts, so a record the server describes in a form
+        # this SDK does not know still marks the push as not fully applied.
+        errors.extend(_describe_skipped(r) for r in data.get("skipped") or [])
         return results, errors
 
     def fetch_to_file(self, file_path: str, skipped_hives: list[dict[str, Any]] | None = None,

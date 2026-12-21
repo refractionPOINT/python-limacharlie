@@ -16,9 +16,9 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "d4f42276c36858e29b02c45aceec48ed9a04a5f50a390a75a9aebd106fa04510",
+        "schema": "5de22c1ce7dc5854d07d2230a112db9e48b1e0ca5cf8753cd709434f642f02d2",
         "routes": "2012cd2b06aa6d6b88bf087914af9fc4f9e14fd6d7a3ee60d6da74ac2757e45a",
-        "vectors": "32dc82ac71948ee4ebf8d8343662b8d0ac766950c8f9094b9f1cc8e5430f5bfb",
+        "vectors": "4583c37be05a594c39467e807f44f16441de8f79464a5242bfd8ada07837a895",
         "catalog": "da727988750a978d53e0291003db8819327ef4376f2477746b1e5fb8d375e4a2",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
@@ -334,12 +334,7 @@ def test_portable_digest_vectors():
         assert profile_sha256(case["profile"]) == case["profile_sha256"]
     for case in VECTORS["policy_intent"]:
         c.validate("Policy", case["policy"])
-        if any(int(v) == 0 for v in case["policy"].get("limits", {}).values()):
-            # The schema admits a zero limit, but Hive accepts limits from 1 up.
-            with pytest.raises(ValueError, match="invalid policy limit"):
-                _policy(case["policy"])
-        else:
-            _policy(case["policy"])
+        _policy(case["policy"])
     assert profile_sha256({"config": {"nested": {}}}) != profile_sha256({})
     assert profile_sha256({"config": {"n": 1.0}}) == profile_sha256({"config": {"n": 1}})
     assert not hasattr(WorkflowRoutes, "check_policy_write")
@@ -350,6 +345,24 @@ def test_policy_limits_must_be_positive():
 
     for key in ("run_seconds", "max_logical_operations", "max_parallel_jobs", "max_activity_attempts"):
         _policy({"limits": {key: 1}})
-        for bad in (0, -1):
+        for bad in (0, -1, True, 1.0, "1"):
             with pytest.raises(ValueError, match="invalid policy limit"):
                 _policy({"limits": {key: bad}})
+    for key in ("cpu_ms", "memory_mib_ms", "storage_bytes", "egress_bytes", "cost_micros"):
+        _policy({"limits": {key: "1"}})
+        _policy({"limits": {key: str(2**63 - 1)}})
+        for bad in ("0", "01", "-1", "+1", " 1", "1.0", str(2**63), 1, True):
+            with pytest.raises(ValueError, match="invalid policy limit"):
+                _policy({"limits": {key: bad}})
+    for key in ("provider_calls", "ai_tokens"):
+        _policy({"limits": {key: 2**31 - 1}})
+        for bad in (0, 2**31, False, "5"):
+            with pytest.raises(ValueError, match="invalid policy limit"):
+                _policy({"limits": {key: bad}})
+
+
+def test_contract_schema_refuses_zero_limits():
+    # The bundled schema holds every limit to 1 and up, as Hive does.
+    for key, value in (("run_seconds", 0), ("ai_tokens", 0), ("cpu_ms", "0"), ("cpu_ms", "01")):
+        with pytest.raises(Exception):
+            c.validate("Policy", {"limits": {key: value}})

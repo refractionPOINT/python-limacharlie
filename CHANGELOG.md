@@ -65,13 +65,33 @@
 - `workflow status get|list` requires `workflow_policy.get`. Review is optional.
   `get_review_target` and `add_review` now need only `workflow.approve`.
   A different user or API key can use `workflow review target|approve|deny|revoke`.
-- Sync reports per-record error codes, reasons and fields across hives.
-  When the server stops a push, `Configs.push` raises `SyncFailedError` (a
-  `ValidationError`) with the server's reason and, when the server names it,
-  the refused record (hive, key, operation, `error_code`, `reason_code`,
-  `field`) in its `errors` attribute; `sync push` prints both. Sync refuses
+- A push the Infrastructure extension refused records of raises
+  `SyncFailedError`, a subclass of the `ApiError` it raised before, with the
+  same status, body and exit code (1). Its message is the extension's text,
+  which names each refused record as `hive/key op: CODE (field): message`
+  (up to 20), and `errors` holds those records as `SyncError` strings,
+  parsed on a best-effort basis: a line that does not parse is kept as a
+  plain string. Other failed requests raise as before.
+- A sync answer that carries an `error` is a failure for every sync, not
+  only Workflows ones: it raises `SyncFailedError` with the reason and, for
+  a push, the refused records (`errors`), held-back records (`skipped`) and
+  operations applied before the stop (`ops`) the answer lists. For
+  Workflows hives this replaces the `ValidationError` raised before
+  (`SyncFailedError` is still one), and `sync push` exits with 1, not 4.
+- In the errors `Configs.push` returns, a record naming a hive or key is a
+  `SyncError`, `hive=… key=… operation=… code=… : <message>`, with
+  `error_code`, `reason_code`, `field`, `message` and `details`. Operations
+  marked with an error code and records listed in `skipped` are returned as
+  errors too, so `sync push` exits non-zero for them. Sync refuses
   redirects. A push that gets a 503 or 504 is not replayed, since it may
   have committed; a 429 is still retried when the client retries rate limits.
+- Policy limits must be canonical positive values: integers from 1 (not
+  `true` or `1.0`) and decimal strings without a leading zero (`"1"`, not
+  `"01"` or `"0"`). The bundled contract schema holds every limit to 1 and
+  up, as Hive does, and its zero-limit policy vector now uses valid limits.
+- `workflow publish --explain`: without `--target`, only this organization
+  receives the package; with any `--target`, list this organization too if
+  it needs it.
 - `Workflows.publish` sends the upload its idempotency key and the compile
   request `sha256("compile/" + key)`, as the Go SDK does, so a publication
   resumed from either SDK reuses the same build.
