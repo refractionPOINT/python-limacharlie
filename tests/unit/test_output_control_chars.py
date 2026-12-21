@@ -5,19 +5,23 @@ email subjects, sender display names, attachment filenames and URLs -- all chose
 whoever sent the mail -- and `limacharlie search` renders event fields the same way.
 A terminal treats ESC-[ sequences in that text as commands rather than data.
 
-JSON and YAML already escape these; these tests pin that the table and CSV paths do
-too, and that the escaping is a rendering change only (JSON is untouched).
+JSON and YAML have escapes of their own; these tests pin that the table and CSV paths
+escape too, and that JSON still parses back to the same data.
 """
 
 import json
 
 import pytest
+import yaml
 
+from limacharlie import json_compat
 from limacharlie.output import (
     escape_control_chars,
     format_csv,
     format_json,
+    format_jsonl,
     format_table,
+    format_yaml,
     set_wide_mode,
 )
 
@@ -102,7 +106,7 @@ def test_csv_of_a_bare_string_is_escaped():
 
 
 def test_c1_survives_json_encoding_so_dict_cells_need_escaping_too():
-    """orjson and the stdlib both emit C1 verbatim; JSON only escapes C0.
+    """orjson emits C1 verbatim; it only escapes C0.
 
     A dict or list cell goes through the JSON encoder, so without a second pass it would be
     the documented bypass of the C1 escaping this module adds.
@@ -117,10 +121,34 @@ def test_c1_survives_json_encoding_so_dict_cells_need_escaping_too():
     assert C1_CSI not in format_csv([{"payload": {"x": "p" + C1_CSI + "2Jq"}}])
 
 
-def test_json_output_is_unchanged():
-    """The escaping is a TABLE/CSV rendering concern; machine output must not gain it."""
+def test_yaml_escapes_every_control_character_and_keeps_the_data():
+    """PyYAML alone prints U+0085 raw, and then reads something else back."""
+    raw = "".join(map(chr, [*range(0x20), *range(0x7F, 0xA0)]))
+    data = [{c + "k": "a" + c + "b"} for c in raw] + [{"k" + raw: ["v" + raw, "é世 plain", "12", ""]}]
+    out = format_yaml(data)
+    assert not set(raw) - {"\n"} & set(out)
+    assert yaml.safe_load(out) == data
+    assert "- é世 plain\n" in out
+
+
+def test_json_output_parses_back_to_the_same_data():
+    """The visible escapes are a TABLE/CSV rendering concern; machine output must not gain them."""
     out = format_json([{"subject": HOSTILE_SUBJECT}])
     assert json.loads(out)[0]["subject"] == HOSTILE_SUBJECT
+
+
+@pytest.mark.parametrize("without_orjson", [False, True])
+def test_json_escapes_what_the_encoders_leave_raw(monkeypatch, without_orjson):
+    """DEL and C1 come out as JSON escapes, in keys too, and other text stays as it is."""
+    if without_orjson:
+        monkeypatch.setattr(json_compat, "orjson", None)
+    raw = "".join(map(chr, range(0x7F, 0xA0)))
+    text = "a" + raw + "b\u00a0\u00e9\u4e16 \\x9b \\u009b"
+    data = [{"k" + C1_CSI: text}]
+    for out, parsed in ((format_json(data), json.loads), (format_jsonl(data), lambda s: [json.loads(s)])):
+        assert not set(raw) & set(out)
+        assert parsed(out) == data
+        assert without_orjson or "\u00e9\u4e16" in out
 
 
 def test_ordinary_text_is_untouched():
@@ -132,3 +160,8 @@ def test_ordinary_text_is_untouched():
         assert subject in format_table([{"subject": subject, "score": 71}])
     finally:
         set_wide_mode(False)
+
+
+@pytest.mark.parametrize("text", ["a\u00a0", "a\u2003", "a\n", "a ", ""])
+def test_yaml_keeps_the_end_of_the_last_value(text):
+    assert yaml.safe_load(format_yaml({"k": text})) == {"k": text}

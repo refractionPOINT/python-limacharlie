@@ -10,6 +10,7 @@ of output mode based on whether stdout is a TTY.
 import csv
 import io
 import json
+import re
 import shutil
 import sys
 from typing import Any
@@ -188,12 +189,25 @@ def format_json(data: Any) -> str:
     Uses orjson when available (~5-10x faster than stdlib json).
     Falls back to stdlib json if orjson is not installed.
     """
-    return _json_dumps_pretty(data)
+    return _escape_json(_json_dumps_pretty(data))
+
+
+class _YamlDumper(yaml.Dumper):
+    """PyYAML escapes every control character except U+0085, which it takes for a line break
+    and prints raw. A double-quoted string has an escape for it."""
+
+
+def _represent_str(dumper: yaml.Dumper, data: str) -> yaml.Node:
+    return dumper.represent_scalar("tag:yaml.org,2002:str", data, style='"' if "\x85" in data else None)
+
+
+_YamlDumper.add_representer(str, _represent_str)
 
 
 def format_yaml(data: Any) -> str:
     """Format data as YAML."""
-    return yaml.dump(data, default_flow_style=False, allow_unicode=True).rstrip()
+    # Only the newline: PyYAML writes a string that ends in a no-break space without quotes.
+    return yaml.dump(data, Dumper=_YamlDumper, default_flow_style=False, allow_unicode=True).rstrip("\n")
 
 
 def format_toon(data: Any) -> str:
@@ -328,8 +342,13 @@ def format_jsonl(data: Any) -> str:
     Uses orjson when available for faster serialization.
     """
     if isinstance(data, list):
-        return "\n".join(_json_dumps(item) for item in data)
-    return _json_dumps(data)
+        return "\n".join(json_line(item) for item in data)
+    return json_line(data)
+
+
+def json_line(data: Any) -> str:
+    """Encode one value, a list too, as one line of JSON for output."""
+    return _escape_json(_json_dumps(data))
 
 
 def _select_fields(item: Any, fields: list[str]) -> Any:
@@ -441,6 +460,18 @@ _CONTROL_CHARS.update({c: "\\x{:02x}".format(c) for c in range(0x80, 0xA0)})
 
 _CONTROL_TRANSLATION = str.maketrans(_CONTROL_CHARS)
 
+_JSON_RAW_CONTROLS = re.compile("[\x7f-\x9f]")
+
+
+def _escape_json(document: str) -> str:
+    r"""Escape the control characters that an encoder left raw in a JSON document.
+
+    orjson escapes C0 but emits DEL and C1 verbatim. They occur only inside strings, so a
+    ``\uXXXX`` escape is always valid there and parses back to the same data. A pattern,
+    because ``str.translate`` is many times slower on text that is not all ASCII.
+    """
+    return _JSON_RAW_CONTROLS.sub(lambda m: "\\u{:04x}".format(ord(m[0])), document)
+
 
 def escape_control_chars(s: str) -> str:
     r"""Render terminal control characters visibly instead of executing them.
@@ -454,9 +485,9 @@ def escape_control_chars(s: str) -> str:
     enough on its own: a subject ending in ``\r`` plus a fabricated row overwrites
     the line the real values were on.
 
-    JSON and YAML output already escape these (``json.dumps`` emits ``\u001b``,
-    PyYAML emits ``\e``), so this is what brings the table and CSV renderers up to
-    the same standard rather than a new policy.
+    JSON and YAML output escape these in their own syntax (``\u001b`` and ``\e``,
+    see also ``_escape_json`` and ``_YamlDumper``), so this is what brings the table
+    and CSV renderers up to the same standard rather than a new policy.
 
     Tab survives because a table legitimately contains one.  Newline does not: a
     single cell that spans lines breaks the row alignment that makes the table
@@ -471,11 +502,11 @@ def _safe_json(v: Any) -> str:
     r"""JSON-encode a value for a TERMINAL cell.
 
     ``_json_dumps`` is not sufficient on its own.  JSON escapes C0 as ``\uXXXX``,
-    but neither orjson nor the stdlib escapes **C1** (U+0080-U+009F): both emit
-    them verbatim as UTF-8, and a terminal decodes 0x9B as an 8-bit CSI
-    introducer.  That is the same capability ``escape_control_chars`` covers C1
-    for in the first place, so a dict or list cell that skipped this step would
-    be the documented bypass of the documented fix.
+    but orjson does not escape **C1** (U+0080-U+009F): it emits them verbatim as
+    UTF-8, and a terminal decodes 0x9B as an 8-bit CSI introducer.  That is the
+    same capability ``escape_control_chars`` covers C1 for in the first place, so
+    a dict or list cell that skipped this step would be the documented bypass of
+    the documented fix.
 
     JSON's own ``\uXXXX`` escapes are plain ASCII and pass through untouched.
     """

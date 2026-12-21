@@ -759,6 +759,22 @@ class TestStreamSearchOutputDispatch:
         result = _stream_search_output(ctx, iter(results), expand=True)
         assert result is True
 
+    @pytest.mark.parametrize("fmt, expand", [("json", False), ("jsonl", False), ("table", True), ("table", False)])
+    def test_an_event_cannot_drive_the_terminal(self, capsys, fmt, expand):
+        raw = "".join(map(chr, [*range(0x20), *range(0x7F, 0xA0)]))
+        event = {"COMMAND_LINE" + raw: "x" + raw + "2J"}
+        results = [{"type": "events", "rows": [{"mtd": {"ts": 1700000000000, "stream": "s" + raw}, "data": {"event": event}}]}]
+        assert _stream_search_output(self._make_ctx(fmt=fmt, wide=True), iter(results), expand=expand) is True
+        out = capsys.readouterr().out
+        assert "COMMAND_LINE" in out
+        # escape_control_chars, for table cells and the header of a block, keeps tabs.
+        allowed = {"\n", "\t"} if fmt == "table" else {"\n"}
+        assert not (set(raw) - allowed) & set(out)
+        if fmt != "table":
+            assert json.loads(out) == (results if fmt == "json" else results[0])
+        elif expand:
+            assert json.loads(out.split("---\n", 1)[1]) == {"event": event}
+
     def test_table_non_expand_handled(self):
         ctx = self._make_ctx(fmt="table")
         results = [{"type": "events", "rows": [

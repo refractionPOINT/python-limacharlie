@@ -25,8 +25,6 @@ from typing import Any
 
 import click
 from ..json_compat import (
-    dumps as _fast_dumps,
-    dumps_pretty as _fast_dumps_pretty,
     loads as _fast_loads,
     backend_name as _json_backend_name,
 )
@@ -43,7 +41,14 @@ from ..config import get_config_value
 from ..sdk.organization import Organization
 from ..sdk.search import Search, search_stream
 from ..sdk.hive import Hive, HiveRecord
-from ..output import format_output, format_table, detect_output_format, escape_control_chars
+from ..output import (
+    detect_output_format,
+    escape_control_chars,
+    format_json,
+    format_output,
+    format_table,
+    json_line,
+)
 from ..discovery import register_explain
 from ._time_validation import validate_epoch_seconds
 
@@ -470,9 +475,9 @@ def _format_expanded_event_block(row: dict[str, Any]) -> str:
             header_parts.append(etype)
 
     # `stream` and the event type come off the record, so they are escaped like any other
-    # rendered field. The body goes through the JSON pretty-printer, which escapes C0 itself.
+    # rendered field. format_json escapes the body.
     header = " | ".join(escape_control_chars(str(p)) for p in header_parts) if header_parts else "event"
-    body = _fast_dumps_pretty(data)
+    body = format_json(data)
     return f"--- {header} ---\n{body}"
 
 
@@ -548,7 +553,7 @@ def _stream_search_output(
     # JSONL: stream one result per line.
     if fmt == "jsonl":
         for result in results_iter:
-            click.echo(_fast_dumps(result))
+            click.echo(json_line(result))
         return True
 
     # JSON: stream as array without building the full list in memory.
@@ -561,7 +566,7 @@ def _stream_search_output(
                 first = False
             else:
                 click.echo(",")
-            click.echo(f"  {_fast_dumps(result)}", nl=False)
+            click.echo(f"  {json_line(result)}", nl=False)
         if first:
             # No results at all.
             click.echo("[]")

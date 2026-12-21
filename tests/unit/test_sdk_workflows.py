@@ -1424,19 +1424,22 @@ def test_cli_revocations_and_replays(sdk, send, monkeypatch):
 
 def test_the_reason_of_a_revocation_cannot_drive_the_terminal(sdk, send, monkeypatch):
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
-    send.return_value = 200, canonical({"items": [_revocation(reason="a\x1b[2Jb\r\nc\x9bd")]})
-    # format_json leaves C1 characters raw for every command, a known gap (see _safe_json).
-    for output, unsafe in (
-        (["--output", "table"], "\x1b\r\x9b"),
-        (["--output", "table", "--wide"], "\x1b\r\x9b"),
-        (["--output", "yaml"], "\x1b\r\x9b"),
-        (["--output", "json"], "\x1b\r"),
+    send.return_value = 200, canonical({"items": [_revocation(reason="a\x1b[2Jb\rc\x9bd")]})
+    for output in (
+        ["--output", "table", "--wide", "--filter", "items"],
+        ["--output", "csv", "--filter", "items"],
+        ["--output", "csv"],
+        ["--output", "yaml"],
+        ["--output", "json"],
+        ["--output", "jsonl"],
     ):
-        result = CliRunner(mix_stderr=False).invoke(cli, [*output, "workflow", "policy", "revocations"])
-        assert result.exit_code == 0 and result.stdout
-        assert not set(unsafe) & set(result.stdout)
-        if output != ["--output", "table"]:  # The short table only counts the items.
-            assert "[2Jb" in result.stdout
+        # color: without it, click removes the sequences that this test looks for.
+        result = CliRunner(mix_stderr=False).invoke(
+            cli, [*output, "workflow", "policy", "revocations"], color=True
+        )
+        shown = result.stdout_bytes.decode().replace("\r\n", "\n")  # The line ends of CSV.
+        assert result.exit_code == 0 and "[2Jb" in shown
+        assert not {"\x1b", "\r", "\x9b"} & set(shown)
 
 
 def test_current_release_discovery(sdk, send, monkeypatch):
