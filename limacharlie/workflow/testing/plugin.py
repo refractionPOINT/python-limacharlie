@@ -119,7 +119,8 @@ class SuiteCase(pytest.Item):
         report = suite_case(project, self.ref)
         if not report["passed"]:
             issues = ", ".join(report.get("issues", [])) or report["state"]
-            raise WorkflowTestError(f"suite case {self.ref} failed: {issues}")
+            detail = "\n" + report["detail"] if report.get("detail") else ""
+            raise WorkflowTestError(f"suite case {self.ref} failed: {issues}{detail}")
 
     def reportinfo(self):
         return Path(_project(self.config).root / "workflow.toml"), None, f"suite {self.ref}"

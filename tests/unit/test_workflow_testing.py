@@ -483,6 +483,24 @@ def test_a_child_that_does_not_complete(enrich, status, state, reason):
     assert replayed(enrich, run)["passed"]
 
 
+def test_an_optional_field_of_a_whole_value_stays_absent(enrich):
+    for child, owner in (({"owner": "it"}, "team-it"), ({"owner": "it", "site": "b2"}, "team-it-b2")):
+        fakes = Fakes()
+        fakes.children["host-owner"] = child
+        run = enrich.run(inputs=TARGET, fakes=fakes)
+        assert run.state == "completed" and run.output["owner"] == owner and run.detail == ""
+        assert [c["input"] for c in run.calls if c["call"] == "activity"] == [child]
+        assert replayed(enrich, run)["passed"]
+
+
+def test_a_missing_required_field_is_named(enrich):
+    fakes = Fakes()
+    fakes.children["host-owner"] = {"site": "b2"}
+    run = enrich.run(inputs=TARGET, fakes=fakes)
+    assert run.state == "failed" and not [c for c in run.calls if c["call"] == "activity"]
+    assert run.detail.endswith("`/owner` of `lookup` is missing.") and run.detail in repr(run)
+
+
 def test_an_unfaked_child_names_its_fake(enrich):
     with pytest.raises(UnfakedCall, match=r"step 'lookup': child 'host-owner' has no fake; set fakes.children\['host-owner'\]"):
         enrich.run(inputs=TARGET)

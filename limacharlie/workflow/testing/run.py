@@ -131,6 +131,7 @@ class Run:
         reports = response["reports"]
         self.report = reports[0]
         self.state = self.report["state"]
+        self.detail = self.report.get("detail", "")
         self.output = self.report.get("output")
         self.steps = self.report["steps"]
         self.calls = session.calls
@@ -145,6 +146,8 @@ class Run:
 
     def __repr__(self) -> str:
         text = f"Run(state={self.state!r}, steps={len(self.steps)})"
+        if self.detail:
+            text += "\n" + self.detail
         for step_id, tb in self.failures:
             text += f"\n--- activity {step_id!r} raised ---\n{tb}"
         return text
