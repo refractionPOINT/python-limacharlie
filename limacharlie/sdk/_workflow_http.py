@@ -11,7 +11,7 @@ import time
 from urllib.parse import urlsplit
 
 from .. import client as api
-from ..errors import ApiError, AuthenticationError
+from ..errors import ApiError, AuthenticationError, one_sentence
 from ..workflow.contract import loads, validate
 
 
@@ -22,17 +22,30 @@ _REASON = re.compile(r"[A-Za-z][A-Za-z_]{0,63}")
 _MISSING = re.compile(r"unauthorized: missing permission ([a-z][a-z0-9_.]{0,63})")
 # A refused record: the record store's codes for "this record is not valid".
 _INVALID = re.compile(r"lc_error_code:(?:INVALID|INVALID_RECORD|INVALID_EXPIRY_TIME)\b[ :-]*")
-_MAX_MESSAGE = 1024
+# An earlier record store named the kind of record twice, and quoted values.
+_OLD_VERDICT = re.compile(r": workflow(?:_[a-z]+)?: ")
+_HINTS = {
+    "outcome_unknown": "Check the current state and revision before resubmitting with the original key.",
+    "invalid": "Correct the request or the record and try again.",
+    "unprocessable": "Correct the request or the record and try again.",
+    "conflict": "Read the current state and try again.",
+    "incomplete": "Read the current state and try again.",
+    "not_found": "Check the name or ID and the organization.",
+    "denied": "Check the policy of the workflow and the permissions of the caller.",
+    "forbidden": "Check the policy of the workflow and the permissions of the caller.",
+    "budget_exceeded": "Wait, or raise the limit in the policy of the workflow.",
+}
 
 
-def _sentence(text):
-    """Bound the service's sentence about a refused record and keep it on one line"""
-    if not isinstance(text, str):
+def _verdict(text):
+    """The record store's sentence about a record, or None when it may hold a value
+
+    People paste credentials into the wrong field, and an earlier record store
+    quoted what it refused.
+    """
+    if _OLD_VERDICT.search(text) or '"' in text.replace('"_" or "-"', ""):
         return None
-    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
-    if len(text) > _MAX_MESSAGE:
-        text = text[:_MAX_MESSAGE] + "..."
-    return text or None
+    return one_sentence(text)
 
 
 class WorkflowsError(ApiError):
@@ -67,11 +80,6 @@ class WorkflowsError(ApiError):
         self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 422: 4, 429: 5}.get(
             status or 0, 1
         )
-        hint = (
-            "Check the current state and revision before resubmitting with the original key."
-            if code == "outcome_unknown"
-            else None
-        )
         body = {"error_code": code}
         if reason is not None:
             body["reason_code"] = reason
@@ -81,7 +89,7 @@ class WorkflowsError(ApiError):
             code if message is None else f"{code}: {message}",
             status_code=status,
             response_body=body,
-            suggestion=hint,
+            suggestion=_HINTS.get(code),
         )
 
 
@@ -91,7 +99,7 @@ def _contract_error(data):
     Raises ValueError when the rest is not an Error of the contract.
     """
     data = dict(data)
-    message = _sentence(data.pop("message", None))
+    message = one_sentence(data.pop("message", None))
     reason = data.pop("reason_code", None)
     if reason is not None and not (isinstance(reason, str) and _REASON.fullmatch(reason)):
         raise ValueError("invalid reason_code")
@@ -123,7 +131,7 @@ def _error(op, status, data, mutation):
                 return WorkflowsError("denied", 403)
             invalid = _INVALID.match(error)
             if invalid is not None:
-                return WorkflowsError("invalid", status, message=_sentence(error[invalid.end() :]))
+                return WorkflowsError("invalid", status, message=_verdict(error[invalid.end() :]))
             if mutation and "retry" in data and not code.startswith("lc_error_code:"):
                 # A write without a version relays any failure as a 400, also
                 # one that came after the record was stored.
@@ -139,7 +147,7 @@ def _error(op, status, data, mutation):
         # add the status and a sentence to the contract's error. Without a
         # sentence they repeat a code.
         if data.get("error") not in (data.get("error_code"), data.get("reason_code")):
-            message = _sentence(data.get("error"))
+            message = one_sentence(data.get("error"))
         data = {k: v for k, v in data.items() if k not in ("http_status", "error")}
     try:
         data, reason, sentence = _contract_error(data)
@@ -155,8 +163,10 @@ def _error(op, status, data, mutation):
             "budget_exceeded": 429,
             "unavailable": 503,
         }
-        if status == expected[code] or (
-            status in (502, 504) and code in ("unavailable", "outcome_unknown")
+        if (
+            status == expected[code]
+            or (status in (502, 504) and code in ("unavailable", "outcome_unknown"))
+            or (status in (413, 415) and code == "invalid")
         ):
             return WorkflowsError(
                 code,

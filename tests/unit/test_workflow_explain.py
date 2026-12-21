@@ -115,5 +115,5 @@ def test_refusal_never_holds_a_value():
             refused += 1
             text = str(exc)
             assert 0 < len(text) <= 512
-            assert not any(part in text for part in ("4eC39", "Passw0rd", "777123777", "x y")), json.dumps(text)
+            assert not any(part in text for part in (SECRET, "Passw0rd", "777123777", "x y")), json.dumps(text)
     assert refused > 2900

@@ -22,8 +22,9 @@
   `queue.ttl_seconds must be a whole number from 300 to 604800`. This covers
   `hive set`, `hive validate`, the `workflow` commands and `sync push`. The
   text never holds a value of the record.
-- `WorkflowsError` has a `message` with that text (`None` otherwise), and
-  `str(error)` ends with it. The JSON errors of the `workflow` commands have
+- `WorkflowsError` has a `message` with that text (`None` otherwise).
+  `str(error)` has it after the code, followed by a suggestion that fits the
+  code. The JSON errors of the `workflow` commands have
   it under `message`; `error` stays the code.
 - Documents that the SDK checks before it sends them (`workflow policy set`,
   `workflow render`, `save_policy`) are refused with the same sentences:

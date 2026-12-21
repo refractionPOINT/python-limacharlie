@@ -698,6 +698,12 @@ _REFUSED = {"error_code": "invalid", "field": "dr_rules[1]", "retryable": False,
               "retry": False}, "workflow_policy/score: http_hosts[0] must not be an IP address"),
     ("hive", dict(_REFUSED, error="a\x1b[31m\nb"), "a [31m b"),
     ("hive", dict(_REFUSED, error="x" * 5000), "x" * 1024 + "..."),
+    # An earlier record store quoted values: its text is dropped, not its code.
+    ("hive", {"error": 'lc_error_code:INVALID - workflow_policy/score: workflow_policy: http_hosts[0]: host "canary" '
+                       "must be lowercase", "retry": False}, None),
+    ("hive", {"error": 'lc_error_code:INVALID - workflow_policy/score: owner "canary" is wrong', "retry": False}, None),
+    ("hive", {"error": 'lc_error_code:INVALID - workflow_policy/score: letters, "_" or "-"', "retry": False},
+     'workflow_policy/score: letters, "_" or "-"'),
     # No sentence, or a text that is not about a record.
     ("hive", dict(_REFUSED, error="invalid"), None),
     ("hive", {"error": "proxy text"}, None),
@@ -729,6 +735,8 @@ def _error_body(code, retryable=False, **more):
       "max_starts_per_hour is reached: the policy allows 100 runs an hour")),
     (403, _error_body("denied", reason_code="POLICY_PAUSED", field="paused"), ("denied", "POLICY_PAUSED", "paused", None)),
     (400, _error_body("invalid", message="a\x1b[31m\nb"), ("invalid", None, None, "a [31m b")),
+    (413, _error_body("invalid", reason_code="REQUEST_INVALID", message="the request body must be at most 1 MiB"),
+     ("invalid", "REQUEST_INVALID", None, "the request body must be at most 1 MiB")),
     # Not an error of the contract: the code of the status, and none of the text.
     (403, _error_body("denied", reason_code="not a reason!", message="proxy text"), ("denied", None, None, None)),
     (403, _error_body("denied", debug="proxy text"), ("denied", None, None, None)),
@@ -763,8 +771,23 @@ def test_hive_command_shows_the_refusal(status, body, text):
     e = error_from_status_code(status, body)
     assert e.raw_message == text and e.response_body == body and "write it again" in e.suggestion
     # Any other answer is shown as it came.
-    other = {k: v for k, v in body.items() if k != "http_status"}
-    assert str(other) in str(error_from_status_code(status, other))
+    for other in (
+        {k: v for k, v in body.items() if k != "http_status"},
+        {k: v for k, v in body.items() if k != "retryable"},
+        dict(body, error_code="invalid_argument"),
+        dict(body, detail="x"),
+    ):
+        assert str(other) in str(error_from_status_code(status, other))
+
+
+def test_hive_command_bounds_the_refusal():
+    e = error_from_status_code(400, dict(_REFUSED, error="a\x1b[31m\nb\u202e" + "x" * 5000, reason_code="b\nad", field="a b"))
+    assert e.raw_message == "API error (400): a [31m b " + "x" * 1015 + "... (invalid)"
+
+
+def test_refusal_says_what_to_do():
+    e = http._error("hive", 400, _REFUSED, True)
+    assert str(e) == f"invalid: {_REFUSED['error']}\nSuggestion: Correct the request or the record and try again."
 
 
 def test_search_records_leaves_out_expired_rows(sdk, send):

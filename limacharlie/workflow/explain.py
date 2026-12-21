@@ -36,14 +36,21 @@ _KINDS = {
     "boolean": "a boolean",
 }
 
+# How the tokens of common services start.
+_TOKEN = re.compile(
+    r"gh[pousr]_|github_pat_|glpat-|xox[a-z]-|[sr]k[_-](?:live|test|proj|ant)[_-]|A[KS]IA[A-Z0-9]|AIza|eyJ"
+)
+
 
 def plain_name(name: Any) -> bool:
     """Report whether a name written in a document may be shown.
 
-    At most 64 letters, digits, _ and -, and not shaped like a key (a UUID, or
-    16 or more letters and digits mixed in one word).
+    At most 64 letters, digits, _ and -, and not shaped like a key (a UUID, 16
+    or more letters and digits mixed in one word, or a well-known token prefix).
     """
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,63}", name):
+        return False
+    if _TOKEN.match(name):
         return False
     if re.fullmatch(r"[0-9a-fA-F]{32}", name.replace("-", "")):
         return False
@@ -51,20 +58,29 @@ def plain_name(name: Any) -> bool:
 
 
 class _Spot:
-    """A place in a document. When hidden, path is the closest parent that can be shown."""
+    """A place in a document.
 
-    def __init__(self, path="", hidden=False, root="the record"):
-        self.path, self.hidden, self.root = path, hidden, root
+    hidden means that a name below path may not be shown, so path is the closest
+    parent that can be. below is the path under that name, and lost means that
+    it has a name that may not be shown either.
+    """
 
-    def _add(self, part):
-        if self.hidden or len(self.path) + len(part) > _MAX_FIELD_BYTES:
-            return _Spot(self.path, True, self.root)
-        return _Spot(self.path + part, False, self.root)
+    def __init__(self, path="", hidden=False, below="", lost=False, root="the record"):
+        self.path, self.hidden, self.below, self.lost, self.root = path, hidden, below, lost, root
+
+    def _add(self, part, shown=True):
+        if self.lost:
+            return self
+        base = self.below if self.hidden else self.path
+        if shown and len(base) + len(part) <= _MAX_FIELD_BYTES:
+            joined = base + part if base else part.removeprefix(".")
+            if self.hidden:
+                return _Spot(self.path, True, joined, root=self.root)
+            return _Spot(joined, root=self.root)
+        return _Spot(self.path, True, self.below, lost=self.hidden, root=self.root)
 
     def field(self, name):
-        if not plain_name(name):
-            return _Spot(self.path, True, self.root)
-        return self._add("." + name if self.path else name)
+        return self._add(f".{name}", plain_name(name))
 
     def item(self, index):
         return self._add(f"[{index}]")
@@ -72,6 +88,10 @@ class _Spot:
     def says(self, rule):
         if self.hidden:
             where = f"an entry of {self.path} whose name is not shown" if self.path else "a field whose name is not shown"
+            if self.lost:
+                where = f"a part of {where}"
+            elif self.below:
+                where = f"{self.below} in {where}"
         else:
             where = self.path or self.root
         text = f"{where} {rule}"
@@ -232,7 +252,7 @@ class _Explainer:
         known = sorted(props)
         where = at.field(name)
         hint = f"; the known fields are {_list(known, 'and')}" if 0 < len(known) <= 12 else ""
-        if where.hidden:
+        if where.lost or (where.hidden and not at.hidden):
             return at.says("has an unknown field, whose name is not shown" + hint)
         close = _closest(name, known)
         if close:

@@ -12,6 +12,7 @@ Exit codes:
     5 = rate limit error
 """
 
+import re
 from typing import Any
 
 
@@ -339,22 +340,43 @@ def size_limit_suggestion(status_code: int, body: Any) -> str | None:
 _REFUSED_RECORD = "Nothing was written. Correct the record and write it again."
 
 
+_REFUSAL_CODES = frozenset((
+    "invalid", "unprocessable", "denied", "not_found", "conflict", "incomplete", "outcome_unknown",
+    "budget_exceeded", "unavailable",
+))
+_REFUSAL_MEMBERS = frozenset((
+    "error", "error_code", "http_status", "retryable", "reason_code", "field", "retry_after_ms",
+))
+_MAX_SENTENCE = 1024
+
+
+def one_sentence(text: Any) -> str | None:
+    """Bound the service's sentence about a refusal and keep it on one line"""
+    if not isinstance(text, str):
+        return None
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    if len(text) > _MAX_SENTENCE:
+        text = text[:_MAX_SENTENCE] + "..."
+    return text or None
+
+
 def _refusal_text(status_code: int, body: Any) -> str | None:
     """The sentence of an answer that refuses one record, with its codes.
 
     The gateway repeats the HTTP status in such an answer, next to a sentence
-    that names the field and what is allowed there. Any other answer is None.
+    that names the field and what is allowed there. Any other answer is None,
+    also one of another service that repeats its status: it is shown whole.
     """
-    if not isinstance(body, dict) or body.get("http_status") != status_code:
+    if not isinstance(body, dict) or body.get("http_status") != status_code or not _REFUSAL_MEMBERS.issuperset(body):
         return None
-    text, code = body.get("error"), body.get("error_code")
-    if not isinstance(text, str) or not text or not isinstance(code, str) or not code:
+    text, code = one_sentence(body.get("error")), body.get("error_code")
+    if text is None or not isinstance(code, str) or code not in _REFUSAL_CODES or not isinstance(body.get("retryable"), bool):
         return None
     details = [code]
     reason, field = body.get("reason_code"), body.get("field")
-    if isinstance(reason, str) and reason and reason not in text:
+    if isinstance(reason, str) and re.fullmatch("[A-Za-z][A-Za-z_]{0,63}", reason) and reason not in text:
         details.append(reason)
-    if isinstance(field, str) and field:
+    if isinstance(field, str) and re.fullmatch(r"[A-Za-z0-9_./\[\]-]{1,256}", field):
         details.append(f"field {field}")
     return f"{text} ({', '.join(details)})"
 
