@@ -21,6 +21,21 @@
   that it must be installed from its files.
 - A project or a package of another toolchain version is refused with the
   command to run.
+- `workflow tool install` also refreshes an installation whose Python is a
+  launcher that now starts another version.
+
+### Workflows: find the step that failed
+
+- `workflow run jobs --state failed` (SDK `list_jobs(state=...)`) returns only
+  the jobs in one state, looked for in the whole run. `--all` follows every
+  page.
+- A job has the run ID of the child run its step started, `child_run_id`, and a
+  `GraphNode` has up to 5 of them, `child_run_ids`. The tables of `run jobs` and
+  `run graph` have one row per step, and list the child runs in full below.
+- `run jobs`, `run events` and `run graph` say on stderr when there is another
+  page. Before, a failed step on the second page was easy to miss.
+- When a later page fails, `run jobs --all` and `fleet status --all` name the
+  `--cursor` to resume from on stderr too.
 
 ### Workflows: publishing needs no upload settings
 

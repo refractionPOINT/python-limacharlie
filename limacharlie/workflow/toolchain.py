@@ -533,7 +533,7 @@ class Toolchain:
             raise ValueError("workflow-tool requires a POSIX host")
         _private_home()
         tool = Toolchain.__new__(Toolchain)
-        tool._load_release(release.downloads_allowed(), python)
+        tool._load_release(release.downloads_allowed(), python, probe=True)
         result = tool.verify()
         (_HOME / _RECEIPT).unlink(missing_ok=True)
         return result
@@ -585,8 +585,18 @@ class Toolchain:
         self._raw, self._binary, self.pins = raw, binary, receipt["manifest"]["pins"]
         self._trust = _TRUST if name == _RECEIPT else _RELEASE_TRUST
 
-    def _load_release(self, download: bool, python: str | Path | None = None) -> None:
-        """Use the toolchain of this version, installing or repairing it when needed"""
+    def _load_probed(self, name: str, digest: str, probe: bool) -> None:
+        self._load(name, digest)
+        receipt = loads(self._raw)
+        # A launcher can start another Python than before without changing itself.
+        if probe and probe_python(Path(receipt["python"])) != receipt["python_version"]:
+            raise ValueError("compiler Python version changed")
+
+    def _load_release(self, download: bool, python: str | Path | None = None, *, probe: bool = False) -> None:
+        """Use the toolchain of this version, installing or repairing it when needed
+
+        ``probe`` also runs the Python to compare its version.
+        """
         table, host = release.table(), host_platform()
         files = table["platforms"].get(host)
         if files is None:
@@ -600,12 +610,12 @@ class Toolchain:
         name = f"release-{digest}.json"
         if python is None:
             with contextlib.suppress(FileNotFoundError, ValueError):
-                return self._load(name, digest)
+                return self._load_probed(name, digest, probe)
         with _install_lock():
             if python is None:
                 # Another process may have just installed it.
                 with contextlib.suppress(FileNotFoundError, ValueError):
-                    return self._load(name, digest)
+                    return self._load_probed(name, digest, probe)
             self._install_files(table["version"], files, name, download, python)
             self._load(name, digest)
 

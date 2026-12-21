@@ -49,10 +49,12 @@ limacharlie workflow tool verify
 After an upgrade of that Python the next command refreshes the installation
 from the local copy. If that Python is gone, it uses the next safe one it
 finds. `tool verify` does the same, and the line on stderr names the Python
-that is now used. An upgrade of limacharlie that needs another toolchain does
-not remember the choice: run `tool install --python` again. An upgrade of limacharlie downloads the new toolchain
-when it needs another one. A project that was locked with another version is
-refused with the command to run: `limacharlie workflow lock --project DIR`.
+that is now used.
+
+An upgrade of limacharlie downloads the new toolchain when it needs another
+one. It does not remember a Python that you chose: run `tool install --python`
+again. A project that was locked with another version is refused with the
+command to run: `limacharlie workflow lock --project DIR`.
 
 #### Without downloads
 
@@ -427,9 +429,45 @@ Start a ready workflow with `run start decision --input-file event.json
 (step values, only inside the policy's inspect window). When a run failed
 because a value is missing or does not fit its schema, the `detail` of the step
 that failed names that value, in `run events` and `run jobs` (add `--output
-json`: a table does not show it). That step is not always the last one: it can
-be in a map item or a spawned child. Run approvals and recovery are separate
-from release review.
+json` or `-W`: a table cuts it). Run approvals and recovery are separate from
+release review.
+
+### Find the step that failed
+
+The step that failed is not always the last one: it can be in a map item or in
+a child run. Ask for each state that means something went wrong: `failed`,
+`blocked`, `timed_out` and `needs_resolution`. If none of them has a job, look
+in two more:
+
+- `subflow`: a step whose child run needs resolution keeps waiting in this
+  state, while the run itself says `needs_resolution`. Go on in the child run.
+- `cancelled`: the steps of a run that was cancelled.
+
+```bash
+limacharlie workflow run jobs --run-id "$RUN_ID" --state failed --all
+```
+
+`--state` looks in the whole run. A step that failed but took its `error` route
+is not a failed job: `run graph` counts it under `branches`, and its table
+shows `completed: 1 (error: 1)`. A step that
+started a child run (`w.subflow`) has the ID of that run in `child_run_id`, and
+the table lists these IDs in full. Use the ID as the next `--run-id`, and
+repeat until you reach the step that failed. For its values, `run io` needs the
+full `job_id`: a table cuts it, so add `-W` or `--output json`. `run graph` gives at most 5
+`child_run_ids` per step: first the children behind a failed step, then those
+still going.
+Reading a child run needs the same `workflow.run.get`.
+
+In these tables `--fields` and `--sort-by` take the names of the columns
+(`step`, `state`, `reason`, `job_id`, ...). `--filter` and the other output
+formats work on the JSON document.
+
+Without `--all` you get one page, and a line on stderr says when there is more.
+With `--state` a page can be short or empty and still have a `cursor`: only a
+page without one is the last. If a later page fails, `--all` prints what it
+read, then the error and the `--cursor` to resume from on stderr, and exits 4.
+In Python use
+`service.pages("list_jobs", run_id=run_id, state="failed")`.
 
 ### Keyed starts
 
@@ -602,7 +640,7 @@ In Python construct `Workflows(org)` from `limacharlie.sdk.workflows` with
 an authenticated `Organization`. Pass request fields as keyword arguments.
 Use `service.pages("list_runs", workflow="demo", limit=50)` to follow
 opaque cursors, with the same filters throughout. The CLI returns one page
-and accepts `--cursor`. Preserve cursors until a page has no successor.
+and accepts `--cursor`; `run jobs` and `fleet status` also have `--all`. Preserve cursors until a page has no successor.
 A page limit or repeated cursor raises an error.
 
 `workflow usage --by source` is different: it reads every page and returns

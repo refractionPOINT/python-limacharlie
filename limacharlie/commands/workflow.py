@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import functools
 import json
+import shlex
 from pathlib import Path
 
 import click
 
+from .. import output
 from ..client import Client
 from ..discovery import register_explain
 from ..errors import LimaCharlieError
@@ -17,7 +19,7 @@ from ..sdk.workflows import Workflows, WorkflowsError, render, webhook_headers
 from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha256
 from ..workflow.contract import DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
-from ._output_helpers import command_output
+from ._output_helpers import command_output, note
 
 
 def _get_workflows(ctx):
@@ -39,14 +41,62 @@ class _Raw(str):
     """Text printed as is (Mermaid), not formatted as a document"""
 
 
+class _Page(dict):
+    """Items of a list, with what stderr says after them"""
+
+    steps = False  # jobs or graph steps: a table has a row for each
+    more = ""  # left out by --quiet
+    problem = ""
+
+
+def _output_steps(ctx, page):
+    """Print one row per step, and the ID of each child run in full"""
+    rows, children = [], []
+    for item in page["items"]:
+        at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
+        path = [f"{p['scope']}[{p['key']}]" if isinstance(p, dict) else p for p in at["path"]]
+        step = "/".join([*path, at["step_id"]])
+        ids = item.get("child_run_ids") or [i for i in (item.get("child_run_id"),) if i]
+        state = item.get("state") or _counts(item["states"])
+        if item.get("branches"):
+            state += f" ({_counts(item['branches'])})"
+        rows.append({
+            "step": step,
+            "state": state,
+            **{k: item[k] for k in ("reason", "detail", "job_id", "use", "queued", "attempts") if k in item},
+            **({"child_run_id": ", ".join(ids)} if ids else {}),
+        })
+        children += [(step, i) for i in ids]
+    command_output(ctx, rows)
+    if children and not ctx.obj.quiet and "child_run_id" in (output._fields or ["child_run_id"]):
+        # A table cuts long values, and these are here to be copied.
+        click.echo("\nChild runs (limacharlie workflow run jobs --run-id ID):")
+        for step, run_id in children:
+            click.echo(f"  {output.escape_control_chars(step)}  {run_id}")
+
+
+def _counts(counts):
+    return ", ".join(f"{k}: {n}" for k, n in counts.items())
+
+
 def _output(ctx, result, *, discovery=False):
     if isinstance(result, _Raw):
         if not ctx.obj.quiet:
             click.echo(result, nl=False)
         return
+    page = result if isinstance(result, _Page) else _Page()
     if isinstance(result, dict):
         result = {k: v for k, v in result.items() if k != "package" or "diagnostics" not in result}
-    command_output(ctx, result)
+    # A --filter expects the names of the JSON document.
+    if page.steps and not output._filter_expr and (ctx.obj.output_format or output.detect_output_format()) == "table":
+        _output_steps(ctx, result)
+    else:
+        command_output(ctx, result)
+    # Below the list: a long one would scroll these away.
+    if page.more:
+        note(ctx, page.more)
+    if page.problem:
+        click.echo(page.problem, err=True)
     if (
         not discovery
         and isinstance(result, dict)
@@ -711,6 +761,11 @@ _FIELD_HELP = {
     "key": "Batch key: events with the same key and source org go to the run that owns it, or start one.",
     "start_at_ms": "Hold a new keyed run until this epoch ms (at most 7 days ahead). Not with --delay.",
 }
+_JOB_HELP = {
+    "state": "Only jobs in this state, looked for in the whole run. What went wrong is in failed, blocked, "
+    "timed_out and needs_resolution, one at a time. If none has a job, look in subflow (its child run "
+    "may need resolution) and cancelled.",
+}
 _USAGE_HELP = {
     "cursor": "Read one page from this cursor. Needs --by source.",
     "limit": "Read one page of at most this many sources (1-100, default 100). "
@@ -741,6 +796,26 @@ def parse_duration(text) -> int:
     return seconds
 
 
+def _all_pages(pages):
+    """Join the items of all pages. After a later failure, keep what was read and where to resume"""
+    items, cursor = [], None
+    try:
+        for page in pages:
+            items.extend(page["items"])
+            cursor = page.get("cursor")
+    except WorkflowsError as exc:
+        # The items read so far are good: the cursor says where to resume.
+        if not cursor:
+            raise
+        why = exc.reason_code or exc.error_code
+        page = _Page(
+            ok=False, error_code=exc.error_code, reason_code=exc.reason_code, items=items, cursor=cursor
+        )
+        page.problem = f"The list is incomplete ({why}): resume with --cursor={shlex.quote(cursor)}"
+        return page
+    return _Page(items=items, **({"cursor": cursor} if cursor else {}))
+
+
 def _remote(op, path):
     route = ROUTES[op]
     schema = DEFS[route["request"]]
@@ -760,6 +835,8 @@ def _remote(op, path):
         hint = ("Required. " if key in schema["required"] else "Optional. ") + _FIELD_HELP.get(key, "")
         if op == "run_usage":
             hint = _USAGE_HELP.get(key, hint)
+        elif op == "list_jobs":
+            hint = _JOB_HELP.get(key, hint)
         hint = hint.strip()
         option = "--" + key.replace("_", "-")
         if key == "delay_seconds":
@@ -789,11 +866,13 @@ def _remote(op, path):
         params.append(
             click.Option(["--wait"], type=click.IntRange(1, 3600), help="Maximum wait in seconds.")
         )
+    if op == "list_jobs":
+        params.append(click.Option(["--all", "all_pages"], is_flag=True, help="Follow every page."))
     params.append(
         click.Option(["--out"], required=private_slots, help="Write a private JSON response file.")
     )
 
-    def remote(ctx, file, out, wait=None, name=None, **values):
+    def remote(ctx, file, out, wait=None, name=None, all_pages=False, **values):
         data = _doc(file) if file else {}
         if not isinstance(data, dict):
             raise ValueError("expected a request object")
@@ -818,21 +897,34 @@ def _remote(op, path):
         service = _get_workflows(ctx)
         if op == "run_usage" and "by" in data and not {"cursor", "limit"} & data.keys():
             result = service.usage_by_source(data["period"], workflow=data.get("workflow"))
+        elif all_pages:
+            result = _all_pages(service.pages(op, max_pages=1000, **{"limit": 100, **data}))
         else:
             result = getattr(service, op)(**data)
+            if op in {"list_jobs", "list_events", "get_run_graph"}:
+                result = _Page(result)
+                if result.get("cursor"):
+                    # The step someone looks for may be on a later page.
+                    follow = "add --all, or repeat the command" if op == "list_jobs" else "repeat the command"
+                    result.more = f"There is more: {follow} with --cursor={shlex.quote(result['cursor'])}"
         if wait:
             result = _wait(
                 service, result, wait, data.get("artifact_sha256"), package_id=result.get("package_sha256")
             )
         if out:
-            _write(out, canonical(result))
+            _write(out, canonical(dict(result)))
             if private_slots:
                 return {"upload_id": result["upload_id"], "expires_at_ms": result["expires_at_ms"]}
-            return {
+            saved = _Page({
                 k: result[k]
                 for k in ("state", "ok", "blockers", "build_id", "release_sha256")
                 if k in result
-            } | {"saved": True}
+            } | {"saved": True})
+            if isinstance(result, _Page):
+                saved.more, saved.problem = result.more, result.problem
+            return saved
+        if op in {"list_jobs", "get_run_graph"}:
+            result.steps = True
         return result
 
     help_text = getattr(Workflows, op).__doc__.splitlines()[0]
@@ -1081,25 +1173,7 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
     )
     if not all_pages:
         return service.fleet_activations(**query)
-    items, cursor = [], None
-    try:
-        for page in service.fleet_pages(**query):
-            items.extend(page["items"])
-            cursor = page.get("cursor")
-    except WorkflowsError as exc:
-        # The items read so far are good: the cursor says where to resume.
-        if not cursor:
-            raise
-        why = exc.reason_code or exc.error_code
-        click.echo(f"The list is incomplete ({why}): resume with --cursor.", err=True)
-        return {
-            "ok": False,
-            "error_code": exc.error_code,
-            "reason_code": exc.reason_code,
-            "items": items,
-            "cursor": cursor,
-        }
-    return {"items": items, **({"cursor": cursor} if cursor else {})}
+    return _all_pages(service.fleet_pages(**query))
 
 
 @group.command("graph")

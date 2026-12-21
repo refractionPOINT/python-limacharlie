@@ -199,9 +199,12 @@ Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of 
   source line, a caret and a hint (human output; `--output json` keeps the span in
   `diagnostics[].span`). The hint line says what to write instead. The
   common ones are in `reference.md`.
-- A failed run: `limacharlie workflow run get --run-id ID`, `run jobs`,
-  `run graph` (per-step counts), `run io` (step values, only inside the
-  policy's inspect window), `run events`.
+- A failed run: `limacharlie workflow run get --run-id ID`, then
+  `run jobs --run-id ID --state failed --all` (also `blocked`, `timed_out` and
+  `needs_resolution`) finds the step. If all four are empty, look in `subflow`
+  (the step waits for a child run that needs resolution) and `cancelled`. When
+  the step has a `child_run_id`, repeat with that run ID. Then `run graph` (per-step counts), `run io` (step values, only
+  inside the policy's inspect window), `run events`.
 - A failed build: `limacharlie workflow builds get --build-id ID` and
   `builds report`; the diagnostic `step_id` names the phase.
 - Reproduce locally: write a pytest test with the same inputs and fakes, or

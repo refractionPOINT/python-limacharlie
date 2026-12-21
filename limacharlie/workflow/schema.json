@@ -2387,6 +2387,14 @@
           },
           "type": "object"
         },
+        "child_run_ids": {
+          "items": {
+            "$ref": "#/$defs/hash"
+          },
+          "maxItems": 5,
+          "minItems": 0,
+          "type": "array"
+        },
         "first_start_ms": {
           "$ref": "#/$defs/u"
         },
@@ -2771,6 +2779,9 @@
         "at": {
           "$ref": "#/$defs/Occurrence"
         },
+        "child_run_id": {
+          "$ref": "#/$defs/hash"
+        },
         "detail": {
           "$ref": "#/$defs/s"
         },
@@ -2957,6 +2968,28 @@
         },
         "run_id": {
           "$ref": "#/$defs/hash"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "delayed",
+            "executing",
+            "runner",
+            "approval",
+            "callback",
+            "collect",
+            "signal",
+            "timer",
+            "joining",
+            "subflow",
+            "restore_wait",
+            "needs_resolution",
+            "completed",
+            "failed",
+            "blocked",
+            "timed_out",
+            "cancelled"
+          ]
         }
       },
       "required": [

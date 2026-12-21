@@ -34,6 +34,11 @@ USAGE_HINTS = {
     "limit": "Sources per page, 1-100. Needs by. Omitted means 100.",
 }
 
+JOB_HINTS = {
+    "state": "Only jobs in this state, looked for in the whole run. A page can then be short or empty and "
+    "still have a cursor: continue while there is one.",
+}
+
 
 def typename(s, prefix="", nested=None, name=""):
     if "$ref" in s:
@@ -161,6 +166,8 @@ def methods():
                     hint = "Declared child aliases mapped to exact release IDs. Omitted means empty."
                 elif op == "run_usage" and k in USAGE_HINTS:
                     hint = USAGE_HINTS[k]
+                elif op == "list_jobs" and k in JOB_HINTS:
+                    hint = JOB_HINTS[k]
                 out.append(f"            {k}: " + hint)
         response = (
             "Accepted job or delivery, pending completion."

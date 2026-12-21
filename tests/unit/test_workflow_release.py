@@ -339,6 +339,52 @@ def test_changed_python_is_found_again_without_a_download(published, host, insta
     assert [path for path, _ in seen] == ["/1/tool.json", "/1/tool", "/1/tool"]
 
 
+def test_install_refreshes_a_launcher_that_starts_another_python(published, host, install, tmp_path, monkeypatch, capsys):  # noqa: F811
+    _, seen, _ = host
+    version = tmp_path / "version"
+    version.write_text("cpython 3 13 7")
+    launcher = install[3]
+    launcher.write_text(f"#!/bin/sh\ncat {version}\n")
+    assert Toolchain.install_release()["python"]["version"] == "3.13.7"
+    version.write_text("cpython 3 13 8")
+    with pytest.raises(ValueError, match="version changed, run workflow tool install again"):
+        Toolchain().verify()
+    capsys.readouterr()
+    assert Toolchain.install_release()["python"]["version"] == "3.13.8"
+    assert "refreshed" in capsys.readouterr().err and len(seen) == 2
+
+
+def test_interrupted_download_ends(published, host, monkeypatch):
+    """After Ctrl-C the thread stops, although the host goes on sending"""
+    files, _, _ = host
+    over, ended, started = Event(), Event(), Event()
+
+    def forever(out):
+        try:
+            while not over.wait(0.01):
+                out.write(b"x")
+                out.flush()
+                started.set()
+        except OSError:
+            ended.set()
+
+    files["/1/tool"] = (200, {"Content-Length": str(1 << 30)}, forever)
+    entry(published)["binary"]["size"] = 1 << 30
+
+    class Interrupted(Thread):
+        def join(self, timeout=None):
+            assert started.wait(60)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(release.threading, "Thread", Interrupted)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            release.download(entry(published)["binary"]["url"], 1 << 30)
+        assert ended.wait(60)
+    finally:
+        over.set()
+
+
 def test_python_candidates(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     for name in ("here", "bin"):
@@ -395,6 +441,7 @@ def test_private_group(monkeypatch):
     import pwd
 
     me = pwd.getpwuid(os.getuid())
+    monkeypatch.setattr(pwd, "getpwall", lambda: [me])
 
     def group(name, members=()):
         monkeypatch.setattr(grp, "getgrgid", lambda gid: grp.struct_group((name, "x", gid, list(members))))
