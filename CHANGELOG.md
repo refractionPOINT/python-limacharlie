@@ -49,6 +49,9 @@
 - `workflow policy revocations` (SDK `list_revocations`) lists the revocations in
   force with who revoked, when and why. Both need `workflow.revoke`, as
   `policy revoke` does.
+- `policy revoke` and `policy clear` (SDK `revoke` and
+  `clear_revocation`) refuse a reason over 256 bytes before sending it. The
+  service has always refused one.
 - `workflow replays list` (SDK `list_replays`) lists the replays that the same
   user or API key created, newest first, while `replays get` would show them. It needs `workflow.get` and `workflow.evidence.get`, as `replays get`
   does.

@@ -1345,6 +1345,7 @@ def test_preview_revocation(sdk, send):
         _preview(selector="org"),
         _preview(generation=None),
         _preview(items=_preview()["items"] * 2),
+        _preview(items=[{**_preview()["items"][0], "via_child": "a b"}]),
     ):
         send.return_value = 200, canonical(bad)
         with pytest.raises(WorkflowsError, match="invalid_response"):
@@ -1361,6 +1362,20 @@ def test_the_reason_of_a_revocation_is_text(sdk, send, reason):
     page = {"items": [_revocation(reason=reason)]}
     send.return_value = 200, canonical(page)
     assert sdk.list_revocations() == page
+
+
+@pytest.mark.parametrize(
+    "op, query", [("revoke", {"selector": "workflow", "value": "triage"}), ("clear_revocation", {"revocation_id": ID})]
+)
+def test_a_reason_that_the_service_refuses_is_not_sent(sdk, send, op, query):
+    query = {**query, "expected_generation": "0", "idempotency_key": "one"}
+    fence = {"revocation_id": ID, "generation": "1", "denied": op == "revoke"}
+    send.return_value = 200, canonical(fence)
+    assert getattr(sdk, op)(reason="é" * 128, **query) == fence
+    send.reset_mock()
+    with pytest.raises(ValueError):
+        getattr(sdk, op)(reason="é" * 129, **query)
+    send.assert_not_called()
 
 
 def test_list_revocations_and_replays_check_their_filters(sdk, send):
@@ -1498,3 +1513,13 @@ def test_review_inbox(sdk, send, monkeypatch):
         with pytest.raises(ValueError):
             sdk.list_releases(**bad)
     assert send.call_count == 6
+
+
+def test_health_says_since_when_it_counts(sdk, send):
+    health = {
+        "workflow": "triage", "active": "0", "waiting": "0", "pending_keys": "0", "queued_events": "0", "lag_ms": 0,
+        "counted_since_ms": 1797872400000, "starts_last_hour": "1", "events_last_hour": "1", "failures_last_hour": "0",
+        "refusals_last_hour": {}, "thresholds": {}, "state": "ok", "alerts": [],
+    }
+    send.return_value = 200, canonical(health)
+    assert sdk.get_health(workflow="triage") == health

@@ -226,6 +226,10 @@ def _keyed_start(request):
             _keyed_inputs(request["inputs"])
 
 
+# The service's bound on the reason of revoke and clear_revocation.
+REVOCATION_REASON_BYTES = 256
+
+
 def _inventory(files):
     sizes: dict[str, int] = {}
     totals: Counter[str] = Counter()
@@ -265,7 +269,7 @@ def _prepare(op, oid, request):
         "state",
     ):
         if name in request:
-            _text(request[name], 4096 if name == "cursor" else 512)
+            _text(request[name], {"cursor": 4096, "reason": REVOCATION_REASON_BYTES}.get(name, 512))
     if "workflow" in request:
         validate("id", request["workflow"])
     if "period" in request:
@@ -422,11 +426,12 @@ def _verify(op, oid, req, out):
                 continue
             if field == "reason" and op == "list_revocations":
                 # What a person wrote with the revocation, not a code.
-                _require(0 < len(row[field].encode()) <= 256)
+                _require(0 < len(row[field].encode()) <= REVOCATION_REASON_BYTES)
             else:
                 _require(re.fullmatch("[a-zA-Z][a-zA-Z0-9_.:-]{0,127}", row[field]))
-        if "workflow" in row:
-            validate("id", row["workflow"])
+        for field in ("workflow", "via_child"):
+            if field in row:
+                validate("id", row[field])
         if "cursor" in row:
             _text(row["cursor"], 4096)
             _require(row["cursor"] != req.get("cursor"))
