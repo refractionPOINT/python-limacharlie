@@ -34,6 +34,8 @@
   `run graph` have one row per step, and list the child runs in full below.
 - `run jobs`, `run events` and `run graph` say on stderr when there is another
   page. Before, a failed step on the second page was easy to miss.
+- When a later page fails, `run jobs --all` and `fleet status --all` name the
+  `--cursor` to resume from on stderr too.
 
 ### Workflows: publishing needs no upload settings
 

@@ -425,7 +425,8 @@ def test_cli_run_jobs_pages(cli_sdk, send):
     assert loads(send.call_args.args[2]) == {"state": "failed", "limit": 100, "cursor": "c2"}
     send.side_effect = [(200, canonical(first)), (429, canonical({"error": "quota exceeded"}))]
     result = run(cli, [*jobs, "--all"])
-    assert result.exit_code == 4 and "incomplete (budget_exceeded)" in result.stderr
+    assert result.exit_code == 4
+    assert result.stderr == "The list is incomplete (budget_exceeded): resume with --cursor='c 1'\n"
     assert loads(result.stdout)["items"] == first["items"] and loads(result.stdout)["cursor"] == "c 1"
     send.side_effect = None
     result = run(cli, [*jobs[:-1], "succeeded"])
@@ -448,6 +449,58 @@ def test_cli_child_runs_can_be_copied(cli_sdk, send):
     assert f"  each/enrich  {CHILD}\n  each/enrich  {OLD}\n" in result.stdout
     result = run(cli, ["--output", "json", "workflow", "run", "graph", "--run-id", ID])
     assert loads(result.stdout)["items"] == [node]
+    # A failure that took its error route is a completed step.
+    send.return_value = 200, canonical({"run_id": ID, "items": [dict(node, states={"completed": 1}, branches={"error": 1})]})
+    result = run(cli, ["--output", "table", "workflow", "run", "graph", "--run-id", ID])
+    assert "completed: 1 (error: 1)" in result.stdout
+
+
+def test_cli_steps_table_edges(cli_sdk, send, tmp_path):
+    run = CliRunner(mix_stderr=False).invoke
+    jobs = ["--output", "table", "workflow", "run", "jobs", "--run-id", ID]
+    at = {"step_id": "enrich", "path": [{"scope": "each", "key": "\x1b[2J\x9b"}], "attempt": 1}
+    page = {"items": [dict(JOB, at=at, child_run_id=CHILD)], "cursor": "c 1"}
+    send.side_effect = [(200, canonical(page)), (429, canonical({"error": "quota exceeded"}))]
+    result = run(cli, [*jobs, "--all"])
+    # The table has no cursor, so stderr names it.
+    assert result.exit_code == 4 and "--cursor='c 1'" in result.stderr
+    assert "\x1b" not in result.stdout and "\x9b" not in result.stdout
+    assert result.stdout.endswith(f"/enrich  {CHILD}\n")
+    send.side_effect = [(200, canonical({"items": [], "cursor": "c2"}))]
+    result = run(cli, jobs)
+    assert result.exit_code == 0 and "--cursor=c2" in result.stderr
+    request = tmp_path / "request.json"
+    request.write_bytes(canonical({"run_id": ID, "state": "failed", "cursor": "c2"}))
+    send.side_effect = [(200, canonical(p)) for p in ({"items": [], "cursor": "c3"}, {"items": [JOB]})]
+    result = run(cli, ["workflow", "run", "jobs", "--file", str(request), "--all"])
+    assert result.exit_code == 0
+    assert [loads(c.args[2])["cursor"] for c in send.call_args_list[-2:]] == ["c2", "c3"]
+    # Here --fields names columns, and the list of child runs is one of them.
+    send.side_effect = [(200, canonical(page))]
+    result = run(cli, ["--fields", "step,state", *jobs])
+    assert "failed" in result.stdout and "enrich" in result.stdout and CHILD not in result.stdout
+
+
+@pytest.mark.parametrize("command", ["jobs", "events", "graph"])
+def test_cli_run_pages_to_a_file(cli_sdk, send, tmp_path, command):
+    run = CliRunner(mix_stderr=False).invoke
+    out = tmp_path / "page.json"
+    page = {"items": [], "cursor": "c 1", **({"run_id": ID} if command == "graph" else {})}
+    send.return_value = 200, canonical(page)
+    result = run(cli, ["--output", "json", "workflow", "run", command, "--run-id", ID, "--out", str(out)])
+    assert result.exit_code == 0 and loads(result.stdout) == {"saved": True}
+    assert loads(out.read_bytes()) == page and "--cursor='c 1'" in result.stderr
+
+
+def test_cli_all_jobs_to_a_file_keep_the_cursor(cli_sdk, send, tmp_path):
+    out = tmp_path / "jobs.json"
+    send.side_effect = [(200, canonical({"items": [JOB], "cursor": "c 1"})), (429, canonical({"error": "quota exceeded"}))]
+    result = CliRunner(mix_stderr=False).invoke(
+        cli, ["--output", "table", "workflow", "run", "jobs", "--run-id", ID, "--all", "--out", str(out)]
+    )
+    assert result.exit_code == 4 and "--cursor='c 1'" in result.stderr
+    saved = loads(out.read_bytes())
+    assert saved["items"] == [JOB] and saved["cursor"] == "c 1" and saved["ok"] is False
 
 
 def test_step_io_carries_values_only_when_available(sdk, send):

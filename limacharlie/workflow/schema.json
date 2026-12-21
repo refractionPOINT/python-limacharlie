@@ -2391,6 +2391,8 @@
           "items": {
             "$ref": "#/$defs/hash"
           },
+          "maxItems": 5,
+          "minItems": 0,
           "type": "array"
         },
         "first_start_ms": {

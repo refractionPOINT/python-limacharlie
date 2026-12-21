@@ -436,25 +436,37 @@ release review.
 
 The step that failed is not always the last one: it can be in a map item or in
 a child run. Ask for each state that means something went wrong: `failed`,
-`blocked`, `timed_out` and `needs_resolution`.
+`blocked`, `timed_out` and `needs_resolution`. If none of them has a job, look
+in two more:
+
+- `subflow`: a step whose child run needs resolution keeps waiting in this
+  state, while the run itself says `needs_resolution`. Go on in the child run.
+- `cancelled`: the steps of a run that was cancelled.
 
 ```bash
 limacharlie workflow run jobs --run-id "$RUN_ID" --state failed --all
 ```
 
 `--state` looks in the whole run. A step that failed but took its `error` route
-is not a failed job: `run graph` counts it under `branches`. A step that
+is not a failed job: `run graph` counts it under `branches`, and its table
+shows `completed: 1 (error: 1)`. A step that
 started a child run (`w.subflow`) has the ID of that run in `child_run_id`, and
 the table lists these IDs in full. Use the ID as the next `--run-id`, and
-repeat until you reach the step that failed. `run graph` gives at most 5
+repeat until you reach the step that failed. For its values, `run io` needs the
+full `job_id`: a table cuts it, so add `-W` or `--output json`. `run graph` gives at most 5
 `child_run_ids` per step: first the children behind a failed step, then those
 still going.
 Reading a child run needs the same `workflow.run.get`.
 
+In these tables `--fields` and `--sort-by` take the names of the columns
+(`step`, `state`, `reason`, `job_id`, ...). `--filter` and the other output
+formats work on the JSON document.
+
 Without `--all` you get one page, and a line on stderr says when there is more.
 With `--state` a page can be short or empty and still have a `cursor`: only a
 page without one is the last. If a later page fails, `--all` prints what it
-read, with the error and the cursor to resume from, and exits 4. In Python use
+read, then the error and the `--cursor` to resume from on stderr, and exits 4.
+In Python use
 `service.pages("list_jobs", run_id=run_id, state="failed")`.
 
 ### Keyed starts
