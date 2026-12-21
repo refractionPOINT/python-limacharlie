@@ -129,8 +129,8 @@ class Interp:
         if "ref" in v:
             try:
                 return pointer(self.env[v["ref"]], v["pointer"])
-            except (KeyError, IndexError, TypeError):
-                raise MissingValue(f"`{v['pointer']}` of `{v['ref']}` is missing.") from None
+            except (KeyError, IndexError, TypeError, ValueError):
+                raise MissingValue(f"Step `{self.at}`: `{v['pointer']}` of `{v['ref']}` is missing.") from None
         op = v["op"]
         if op == "get":
             source, key, default = v["args"]
@@ -191,6 +191,7 @@ class Interp:
 
     def step(self, n, w, at, trace):
         use = n["use"]
+        self.at = n["id"]
         if use == "value":
             return {"result": self.value(w["value"])}
         if use == "branch":
