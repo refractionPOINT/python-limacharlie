@@ -767,7 +767,8 @@ class TestStreamSearchOutputDispatch:
         assert _stream_search_output(self._make_ctx(fmt=fmt, wide=True), iter(results), expand=expand) is True
         out = capsys.readouterr().out
         assert "COMMAND_LINE" in out
-        allowed = {"\n"} if fmt != "table" or expand else {"\n", "\t"}  # A table keeps tabs.
+        # escape_control_chars, for table cells and the header of a block, keeps tabs.
+        allowed = {"\n", "\t"} if fmt == "table" else {"\n"}
         assert not (set(raw) - allowed) & set(out)
         if fmt != "table":
             assert json.loads(out) == (results if fmt == "json" else results[0])

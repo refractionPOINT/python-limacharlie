@@ -502,9 +502,10 @@ def _safe_json(v: Any) -> str:
 
     ``_json_dumps`` is not sufficient on its own.  JSON escapes C0 as ``\uXXXX``,
     but orjson does not escape **C1** (U+0080-U+009F): it emits them verbatim as
-    UTF-8, and a terminal decodes 0x9B as an 8-bit CSI introducer.  That is the same capability ``escape_control_chars`` covers C1
-    for in the first place, so a dict or list cell that skipped this step would
-    be the documented bypass of the documented fix.
+    UTF-8, and a terminal decodes 0x9B as an 8-bit CSI introducer.  That is the
+    same capability ``escape_control_chars`` covers C1 for in the first place, so
+    a dict or list cell that skipped this step would be the documented bypass of
+    the documented fix.
 
     JSON's own ``\uXXXX`` escapes are plain ASCII and pass through untouched.
     """
