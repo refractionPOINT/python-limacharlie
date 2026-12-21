@@ -614,7 +614,8 @@ class _Session:
             raise refuse(f"the arguments are not a {operation['inputs']}: {exc}") from None
         # A key is one request over all attempts of the step, and counts once.
         asked = self._asked.setdefault(slot, {})
-        if key not in asked:
+        new = key not in asked
+        if new:
             if len(asked) >= LIMITS["read_keys"]:
                 raise refuse(f"an activity makes at most {LIMITS['read_keys']} reads")
             if sum(a == alias for a, _ in asked.values()) >= read["max_calls"]:
@@ -627,7 +628,7 @@ class _Session:
                 value, offset = self._brokered(message, alias, args, key, read["operation"])
                 self._conforms(f"fakes.reads[{alias!r}]", operation["outputs"], value, step_id)
             except Fault as fault:
-                if not fault.asked:
+                if new and not fault.asked:
                     del asked[key]
                 result = fault.result("read")
                 # The platform ends the attempt: the activity never sees it.
@@ -649,6 +650,7 @@ class _Session:
     def _activity(self, message):
         alias = message["alias"]
         if alias in self.fakes.activities:
+            self._check_reserved(message, f"the input of activity {alias!r}", message["input"])
             self.calls[-1]["faked"] = True
             try:
                 value = self._fake("activity", alias, message["input"], message)
@@ -669,7 +671,7 @@ class _Session:
         """Refuse a value the activity's own output schema refuses, naming the field"""
         self._check_reserved(message, what, value)
         path = self.project.manifest["activities"][message["alias"]]["outputs"]
-        wrong =_mismatch(self.project.schema(path), loads(canonical(value)))
+        wrong = _mismatch(self.project.schema(path), loads(canonical(value)))
         if wrong is not None:
             raise WorkflowTestError(f"step {message['at']['step_id']!r}: {what} does not match {path}: {wrong}")
 

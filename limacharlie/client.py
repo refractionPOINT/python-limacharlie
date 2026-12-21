@@ -79,6 +79,9 @@ ROOT_URL = _root_from_env("LC_API_URL", "https://api.limacharlie.io")
 API_VERSION = "v1"
 JWT_URL = _root_from_env("LC_JWT_URL", "https://jwt.limacharlie.io")
 
+# Bounds a token request without a timeout of its own: a silent service must not hang the caller.
+_JWT_TIMEOUT_SECONDS = 60
+
 HTTP_OK = 200
 HTTP_UNAUTHORIZED = 401
 HTTP_TOO_MANY_REQUESTS = 429
@@ -580,7 +583,9 @@ class Client:
 
         return self._jwt
 
-    def refresh_jwt(self, expiry: int | None = None, oid_override: str | None = None) -> None:
+    def refresh_jwt(
+        self, expiry: int | None = None, oid_override: str | None = None, timeout: float | None = None
+    ) -> None:
         """Generate or refresh a JWT token.
 
         Args:
@@ -588,6 +593,8 @@ class Client:
                 absolute timestamp). None uses the server default (1 hour).
             oid_override: Optional OID override. Pass '-' for minimal JWT
                          (UID only, no org permissions).
+            timeout: Seconds to wait for the token service. None waits up to
+                a minute.
         """
         effective_oid = oid_override if oid_override is not None else self._oid
 
@@ -607,7 +614,7 @@ class Client:
 
         # Check if we're using OAuth
         if self._oauth_creds is not None:
-            self._refresh_jwt_oauth(effective_oid, expiry, oid_override)
+            self._refresh_jwt_oauth(effective_oid, expiry, oid_override, timeout)
             return
 
         # Traditional API key flow
@@ -627,7 +634,7 @@ class Client:
             f"key={self._api_key[:8]}..."
         )
 
-        self._jwt = self._call_jwt_endpoint(auth_data)
+        self._jwt = self._call_jwt_endpoint(auth_data, timeout)
         self._debug("JWT: fetched fresh token from jwt.limacharlie.io")
 
         if expiry is None and oid_override is None:
@@ -652,15 +659,21 @@ class Client:
         if self._on_refresh_auth is not None:
             self._on_refresh_auth(self)
 
-    def _refresh_jwt_oauth(self, effective_oid: str | None, expiry: int | None, oid_override: str | None = None) -> None:
+    def _refresh_jwt_oauth(
+        self, effective_oid: str | None, expiry: int | None, oid_override: str | None = None,
+        timeout: float | None = None,
+    ) -> None:
         """Refresh JWT using OAuth credentials."""
-        auth_data = {"fb_auth": self._refreshed_oauth_id_token()}
+        started = time.monotonic()
+        auth_data = {"fb_auth": self._refreshed_oauth_id_token(timeout)}
+        if timeout is not None:
+            timeout = max(0.001, timeout - (time.monotonic() - started))
         if effective_oid is not None:
             auth_data["oid"] = effective_oid
         if expiry is not None:
             auth_data["expiry"] = int(expiry)
 
-        self._jwt = self._call_jwt_endpoint(auth_data)
+        self._jwt = self._call_jwt_endpoint(auth_data, timeout)
         self._debug("JWT: fetched fresh OAuth token from jwt.limacharlie.io")
 
         if expiry is None and oid_override is None:
@@ -685,15 +698,17 @@ class Client:
         if self._on_refresh_auth is not None:
             self._on_refresh_auth(self)
 
-    def _refreshed_oauth_id_token(self) -> str:
+    def _refreshed_oauth_id_token(self, timeout: float | None = None) -> str:
         """Return a valid OAuth id_token, refreshing (and persisting) the
         stored OAuth credentials when needed."""
         from .oauth_simple import SimpleOAuthManager
 
         oauth_manager = SimpleOAuthManager()
-        updated_creds = oauth_manager.ensure_valid_token(dict(self._oauth_creds))
+        updated_creds = oauth_manager.ensure_valid_token(dict(self._oauth_creds), timeout=min(10, timeout or 10))
         if updated_creds is None:
-            raise AuthenticationError("Failed to refresh OAuth token.")
+            error = AuthenticationError("Failed to refresh OAuth token.")
+            error.unanswered = oauth_manager.unanswered
+            raise error
 
         if updated_creds != self._oauth_creds:
             self._oauth_creds = updated_creds
@@ -712,7 +727,7 @@ class Client:
 
         return self._oauth_creds["id_token"]
 
-    def mint_jwt(self, *, oid: str | None = None, expiry: int | None = None) -> str:
+    def mint_jwt(self, *, oid: str | None = None, expiry: int | None = None, timeout: float | None = None) -> str:
         """Mint and return a JWT without touching the client's own token.
 
         Unlike :meth:`refresh_jwt`, this is a pure mint: it does not set
@@ -728,12 +743,15 @@ class Client:
                 user can access.
             expiry: Optional JWT lifetime in seconds from now (not an
                 absolute timestamp). None uses the server default (1 hour).
+            timeout: Seconds to wait for the token service. None waits up to
+                a minute.
 
         Returns:
             The signed JWT string.
         """
+        started = time.monotonic()
         if self._oauth_creds is not None:
-            auth_data: dict[str, Any] = {"fb_auth": self._refreshed_oauth_id_token()}
+            auth_data: dict[str, Any] = {"fb_auth": self._refreshed_oauth_id_token(timeout)}
         elif self._api_key is not None:
             auth_data = {"secret": self._api_key}
             if self._uid is not None:
@@ -744,10 +762,19 @@ class Client:
             auth_data["oid"] = oid
         if expiry is not None:
             auth_data["expiry"] = int(expiry)
-        return self._call_jwt_endpoint(auth_data)
+        if timeout is not None:
+            timeout = max(0.001, timeout - (time.monotonic() - started))
+        return self._call_jwt_endpoint(auth_data, timeout)
 
-    def _call_jwt_endpoint(self, auth_data: dict[str, Any]) -> str:
-        """Call the JWT endpoint and return the JWT string."""
+    def _call_jwt_endpoint(self, auth_data: dict[str, Any], timeout: float | None = None) -> str:
+        """Call the JWT endpoint and return the JWT string.
+
+        Raises:
+            AuthenticationError: ``unanswered`` is true when the endpoint gave
+                no usable answer, and false when it refused the credentials.
+        """
+        if timeout is None:
+            timeout = _JWT_TIMEOUT_SECONDS
         try:
             request = URLRequest(
                 JWT_URL,
@@ -758,9 +785,9 @@ class Client:
             self._add_accept_encoding(request)
 
             if self._ssl_context is not None:
-                u = urlopen(request, context=self._ssl_context)
+                u = urlopen(request, timeout=timeout, context=self._ssl_context)
             else:
-                u = urlopen(request)
+                u = urlopen(request, timeout=timeout)
 
             try:
                 resp_headers = u.getheaders() if hasattr(u, "getheaders") else []
@@ -771,12 +798,16 @@ class Client:
         except HTTPError as e:
             code = e.code
             error_body = self._read_error_body(e).decode() if hasattr(e, "read") else str(e)
-            raise AuthenticationError(
+            error = AuthenticationError(
                 f"Failed to get JWT: {error_body}",
                 code=code,
             )
+            error.unanswered = code in (408, 429) or code >= 500
+            raise error
         except Exception as e:
-            raise AuthenticationError(f"Failed to get JWT: {e}")
+            error = AuthenticationError(f"Failed to get JWT: {e}")
+            error.unanswered = True
+            raise error
 
     def _rest_call(self, url: str, verb: str, params: dict[str, Any] | None = None, alt_root: str | None = None, query_params: dict[str, Any] | list[tuple[str, str]] | None = None,
                    raw_body: bytes | None = None, content_type: str | None = None, is_no_auth: bool = False, timeout: int | None = None,

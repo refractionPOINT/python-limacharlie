@@ -143,6 +143,8 @@ def _command(fn, *, discovery=False):
                 )
                 if exc.hint is not None:
                     info["hint"] = exc.hint
+                if exc.build_id is not None:
+                    info.update(build_id=exc.build_id, hint=_go_on(ctx, exc.build_id))
                 if exc.release_sha256 is not None:
                     # --back counts from the live release, which this write may have changed.
                     info.update(
@@ -602,7 +604,7 @@ def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
 
     Requires workflow.get and workflow.set. Leaves Hive records unchanged.
     """
-    return _waited(_get_workflows(ctx).publish(
+    return _waited(ctx, _get_workflows(ctx).publish(
         project,
         idempotency_key=idempotency_key,
         wheels_dir=wheels_dir,
@@ -824,15 +826,21 @@ def _all_pages(pages):
     return _Page(items=items, **({"cursor": cursor} if cursor else {}))
 
 
-def _waited(build):
+def _go_on(ctx, build_id):
+    """Say how to wait on for a build, for the same organization"""
+    oid = f"--oid {shlex.quote(ctx.obj.oid)} " if ctx.obj.oid else ""
+    return (
+        "The build may still be running. Go on with: "
+        f"limacharlie {oid}workflow builds get --build-id {shlex.quote(build_id)} --wait 600"
+    )
+
+
+def _waited(ctx, build):
     """A build, with how to go on when the wait ended before the build did"""
     page = _Page(build)
     if build.get("ok") is False and build.get("reason") in ("wait_timeout", "unavailable"):
-        why = "The time is up" if build["reason"] == "wait_timeout" else "The service did not answer"
-        page.problem = (
-            f"{why}, and the build may still be running. Go on with: "
-            f"limacharlie workflow builds get --build-id {shlex.quote(build['build_id'])} --wait 600"
-        )
+        why = "The time is up." if build["reason"] == "wait_timeout" else "The service did not answer."
+        page.problem = f"{why} {_go_on(ctx, build['build_id'])}"
     return page
 
 
@@ -843,7 +851,8 @@ _RECORDED = (
 )
 _REFUSED_HELP = {
     ("create_replay", "not_found"): f"Check the run ID. {_RECORDED}",
-    ("create_replay", "denied"): f"The run must have ended. {_RECORDED}",
+    ("create_replay", "denied"): f"Possible causes: the run has not ended, its workflow_policy is disabled, or "
+    f"--candidate-sha256 is not the package of the live release. {_RECORDED}",
 }
 
 
@@ -946,7 +955,7 @@ def _remote(op, path):
                     follow = "add --all, or repeat the command" if op == "list_jobs" else "repeat the command"
                     result.more = f"There is more: {follow} with --cursor={shlex.quote(result['cursor'])}"
         if wait:
-            result = _waited(_wait(service, result, wait, data.get("artifact_sha256")))
+            result = _waited(ctx, _wait(service, result, wait, data.get("artifact_sha256")))
         if out:
             _write(out, canonical(dict(result)))
             if private_slots:

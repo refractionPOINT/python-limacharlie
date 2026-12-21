@@ -16,6 +16,7 @@ import sys
 from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -27,7 +28,7 @@ from limacharlie.workflow.testing import (
 from limacharlie.workflow.testing import plugin
 from limacharlie.workflow.testing.fakes import _FAULTS
 from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, SuiteCase, suite_case, suite_refs
-from limacharlie.workflow.testing.run import suite_of
+from limacharlie.workflow.testing.run import _Session, suite_of
 from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
 
 STANDIN = Path(__file__).with_name("workflow_standin.py")
@@ -869,6 +870,36 @@ def test_object_id_is_a_reserved_key(scoring, monkeypatch):
     fakes.activities["score"] = answer
     with pytest.raises(WorkflowTestError, match=re.escape("fakes.activities['score'] has a key named 'object_id'")):
         scoring.run(inputs=START, fakes=fakes)
+
+
+@pytest.mark.parametrize("faked", [False, True])
+def test_object_id_is_reserved_in_an_input_too(scoring, monkeypatch, faked):
+    activity = _Session._activity
+    monkeypatch.setattr(
+        _Session, "_activity", lambda self, m: activity(self, {**m, "input": {"batch": [{"object_id": "x"}]}})
+    )
+    fakes = scoring_fakes()
+    if faked:
+        fakes.activities["score"] = {"mode": "live", "owner": "", "score": 1}
+    with pytest.raises(WorkflowTestError, match="input of activity 'score' has a key named 'object_id'"):
+        scoring.run(inputs=START, fakes=fakes)
+
+
+def test_an_attempt_that_is_lost_before_its_read_keeps_the_key(scoring, monkeypatch):
+    """The first attempt asked with the key: a later one cannot use it for another request."""
+    before = Fault("failed")
+    before.asked = False
+    monkeypatch.setattr(_Session, "_brokered", Mock(side_effect=[Fault("failed"), before]))
+    values = iter("aab")
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(
+        workflow_loop_scoring, "score",
+        lambda ctx, inputs: ctx.read("owner", {"type": "hostname", "value": next(values)}, key="k"),
+    )
+    with pytest.raises(WorkflowTestError, match="already used"):
+        scoring.run(inputs=START, fakes=scoring_fakes())
 
 
 def test_log_keeps_what_the_platform_keeps(scoring, monkeypatch):

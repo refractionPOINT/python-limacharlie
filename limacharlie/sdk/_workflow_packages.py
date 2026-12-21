@@ -106,15 +106,20 @@ def _wait(service, receipt, seconds, expected=None, *, package_id=None):
             remaining = deadline - time.monotonic()
         if remaining <= 0:
             return {**receipt, "ok": False, "reason": reason}
+        # The very first read has its full time, so that a short wait shows a state.
+        first = "state" not in receipt and not failures
+        timeout = _POLL_SECONDS if first else min(_POLL_SECONDS, remaining)
         try:
-            receipt = service._invoke(
-                "get_build", {"build_id": receipt["build_id"]}, timeout=min(_POLL_SECONDS, remaining)
-            )
+            receipt = service._invoke("get_build", {"build_id": receipt["build_id"]}, timeout=timeout)
             reason, failures, pause = "wait_timeout", 0, 0.0
         except WorkflowsError as exc:
             if not _passing(exc):
+                exc.build_id = receipt["build_id"]
                 raise
-            reason, failures = "unavailable", failures + 1
+            # A poll that the end of the wait cut short says nothing about the service.
+            if timeout == _POLL_SECONDS or exc.status_code is not None:
+                reason = "unavailable"
+            failures += 1
             pause = max(min(2 ** (failures - 1), _MAX_PAUSE_SECONDS), (exc.retry_after_ms or 0) / 1000)
 
 

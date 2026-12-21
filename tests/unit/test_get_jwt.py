@@ -77,7 +77,7 @@ class TestClientGetJwt:
         client._refreshed_oauth_id_token = MagicMock(return_value="tok")
         sent = {}
 
-        def fake_call(auth_data):
+        def fake_call(auth_data, timeout=None):
             sent.update(auth_data)
             return "mock-jwt"
 

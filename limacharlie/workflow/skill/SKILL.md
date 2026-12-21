@@ -222,4 +222,5 @@ Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of 
   `limacharlie workflow replay --package pkg.json --evidence export.json`. A
   run with activities replays only in its region: `limacharlie workflow run replay`.
   Only a recorded run can be replayed or exported: its policy had `capture` when it
-  started. Otherwise the answer is `not_found`.
+  started. Otherwise the answer is `not_found`, or `denied` when the live policy has
+  no `capture`.

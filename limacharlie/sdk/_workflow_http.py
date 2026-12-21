@@ -79,6 +79,8 @@ class WorkflowsError(ApiError):
         self.retry_after_ms = retry_after_ms
         # The release a failed rollback had chosen.
         self.release_sha256: str | None = None
+        # The build whose wait this refusal ended. It may still be running.
+        self.build_id: str | None = None
         # What the CLI adds about the operation that failed.
         self.hint: str | None = None
         self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 422: 4, 429: 5}.get(
@@ -257,15 +259,18 @@ def _http(url, verb, body, headers, limit, timeout, context=None):
         conn.close()
 
 
-def _refresh(client):
+def _refresh(client, deadline):
+    timeout = deadline - time.monotonic()
+    if timeout <= 0:
+        raise WorkflowsError("unavailable")
     try:
         if client._on_refresh_auth is not None:
+            # The caller's own renewal, which bounds itself.
             client._on_refresh_auth(client)
         else:
-            client.refresh_jwt()
+            client.refresh_jwt(timeout=timeout)
     except AuthenticationError as exc:
-        status = exc.status_code or 0
-        if status in (408, 429) or status >= 500 or not status and isinstance(exc.__context__, OSError):
+        if exc.unanswered:
             # No answer about the credentials, and the request was not sent.
             raise WorkflowsError("unavailable") from None
         raise WorkflowsError("unauthorized", 401) from None
@@ -279,11 +284,14 @@ def _request(
     if headers is None:
         headers = {"Content-Type": "application/json"}
     if client is not None:
-        if client._jwt is None:
-            _refresh(client)
         timeout = min(timeout, client._timeout or timeout)
     url = f"{api.ROOT_URL}/{api.API_VERSION}/{path}"
     deadline = time.monotonic() + timeout
+    if client is not None and client._jwt is None:
+        _refresh(client, deadline)
+        timeout = deadline - time.monotonic()
+        if timeout <= 0:
+            raise WorkflowsError("unavailable")
     for attempt in range(2):
         attempt_headers = headers.copy()
         if op != "hive":
@@ -313,7 +321,7 @@ def _request(
         # Only a proven authentication rejection permits another attempt.
         if status != 401 or client is None or attempt:
             break
-        _refresh(client)
+        _refresh(client, deadline)
         timeout = deadline - time.monotonic()
         if timeout <= 0:
             raise WorkflowsError("unavailable")

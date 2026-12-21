@@ -69,8 +69,8 @@ class _FleetAuth:
     def __getattr__(self, name):
         return getattr(self._client, name)
 
-    def refresh_jwt(self):
-        self._jwt = self._client.mint_jwt(oid="-")
+    def refresh_jwt(self, timeout=None):
+        self._jwt = self._client.mint_jwt(oid="-", timeout=timeout)
 
 
 class _GivenAuth(_FleetAuth):
@@ -84,7 +84,7 @@ class _GivenAuth(_FleetAuth):
         super().__init__(client)
         self._jwt = client._given_jwt
 
-    def refresh_jwt(self):
+    def refresh_jwt(self, timeout=None):
         raise AuthenticationError("The given JWT was refused.")
 
 

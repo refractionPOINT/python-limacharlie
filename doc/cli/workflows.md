@@ -346,7 +346,7 @@ organization and every recipient.
 Publishing leaves Hive unchanged. The default wait ends on `completed`
 once the regional suite has passed and grants have been delivered. You can
 then write the policy once. With `--wait 0`, publication returns the build
-receipt immediately. A poll that gets no answer, a 429 or a 5xx is repeated
+receipt immediately. A poll that gets no answer, a 408, a 429 or a 5xx is repeated
 with backoff until the wait is over. Then the command exits 4 with the
 `build_id` and a `reason`: `wait_timeout`, or `unavailable` when the last polls
 got no answer. The build goes on: resume polling with
