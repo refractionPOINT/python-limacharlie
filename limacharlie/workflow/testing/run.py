@@ -153,12 +153,25 @@ class Run:
         return text
 
     def step(self, step_id: str, *, attempt: int | None = None, path: list | None = None) -> Step:
-        """Return a step's last attempt (or the given one) in the root scope or ``path``"""
-        matches = [
-            s
-            for s in self.steps
-            if s["at"]["step_id"] == step_id and (path is None or s["at"]["path"] == path)
-        ]
+        """Return a step that ran: its last attempt, or the given one.
+
+        Args:
+            step_id: The step's ID.
+            attempt: One attempt, from 1.
+            path: Where a step of a ``w.map`` body ran, such as
+                ``[{"scope": "map step ID", "key": "item key"}]``. In a
+                ``w.spawn`` the key is ``""``, and in a ``w.group`` also the
+                scope is ``"<step ID>_child"``. Without it, the last one that
+                ran, anywhere.
+
+        Raises:
+            KeyError: The step did not run (:meth:`ran` tells), the run ended
+                before it did, or the flow has none.
+        """
+        ran = self.ran(step_id, path=path)
+        matches = [s for s in self.steps if self._is_at(s["at"], step_id, path)]
+        if ran and not matches:
+            raise KeyError(f"step {step_id!r} started, but the run ended before it did")
         if not matches:
             raise KeyError(f"step {step_id!r} did not run" + (f". {self.detail}" if self.detail else ""))
         attempts = max(s["at"]["attempt"] for s in matches)
@@ -167,6 +180,44 @@ class Run:
             if not matches:
                 raise KeyError(f"step {step_id!r} has no attempt {attempt}")
         return Step(matches[-1], attempts)
+
+    def ran(self, step_id: str, *, path: list | None = None) -> bool:
+        """Whether a step ran, also when it failed: ``assert not run.ran("save")``.
+
+        A step of a branch that was not taken did not run. One that had started
+        when the run ended did: its effect may have been sent. Only a sleep,
+        ``collect`` or ``join`` that was still waiting is not seen, nor a map
+        whose items all wait in one. ``path`` is as in :meth:`step`.
+
+        Raises:
+            KeyError: The flow has no such step there, so a misspelled ID does
+                not pass. The item keys of ``path`` are not checked.
+            ValueError: ``path`` is not a list of ``{"scope", "key"}``.
+        """
+        if path is not None and not (
+            isinstance(path, list) and all(isinstance(p, dict) and p.keys() == {"scope", "key"} for p in path)
+        ):
+            raise ValueError('path is a list such as [{"scope": "map step ID", "key": "item key"}]')
+        nodes = self._project.steps.get(step_id)
+        if nodes is None:
+            raise KeyError(f"the flow has no step {step_id!r}")
+        if path is not None:
+            nodes = [n for n in nodes if n.get("scope", []) == [p["scope"] for p in path]]
+            if not nodes:
+                raise KeyError(f"the flow has no step {step_id!r} at {path}")
+        # What a step runs has it in its path. A w.group is a spawn and its join.
+        child = f"{step_id}_child"
+        scopes = {step_id, *(child for n in nodes if n["use"] == "join" and n["with"]["group"].get("ref") == child)}
+        started = [s["at"] for s in self.steps] + [c["at"] for c in self.calls if "at" in c]
+        return any(
+            any(self._is_at(at, scope, path) for scope in scopes)
+            or any(p["scope"] in scopes and path in (None, at["path"][:i]) for i, p in enumerate(at["path"]))
+            for at in started
+        )
+
+    @staticmethod
+    def _is_at(at: dict[str, Any], step_id: str, path: list | None) -> bool:
+        return at["step_id"] == step_id and path in (None, at["path"])
 
     def to_case(self, ref: str, *, name: str | None = None) -> dict[str, Any]:
         """Serialize this run as a v3 suite case to promote into the build gate.
@@ -645,6 +696,7 @@ class Project:
         self._built: dict[str, Any] | None = None
         self._schemas: dict[str, dict[str, Any]] = {}
         self._blobs: dict[str, bytes] | None = None
+        self._steps: dict[str, list[dict[str, Any]]] | None = None
         if package is not None:
             # A prebuilt Bundle (for example from `workflow build --out`).
             validate("Bundle", package)
@@ -689,13 +741,24 @@ class Project:
     def schema(self, path: str) -> dict[str, Any]:
         """A schema of the project, as packaged, from any path that workflow.toml names"""
         if path not in self._schemas:
-            from ..project import unpack
-
-            if self._blobs is None:
-                self._blobs = unpack(self.package)[0]
-            blob = next(f["blob"] for f in self.manifest["source"] if f["path"] == path)
-            self._schemas[path] = loads(self._blobs[blob["sha256"]])
+            self._schemas[path] = self._json(next(f["blob"] for f in self.manifest["source"] if f["path"] == path))
         return self._schemas[path]
+
+    @property
+    def steps(self) -> dict[str, list[dict[str, Any]]]:
+        """The nodes of the plan by step ID. ``scope`` names the map, spawn or group steps around one."""
+        if self._steps is None:
+            self._steps = {}
+            for node in self._json(self.manifest["plan"])["nodes"]:
+                self._steps.setdefault(node["id"], []).append(node)
+        return self._steps
+
+    def _json(self, blob: dict[str, Any]) -> Any:
+        from ..project import unpack
+
+        if self._blobs is None:
+            self._blobs = unpack(self.package)[0]
+        return loads(self._blobs[blob["sha256"]])
 
     def activity_entry(self, alias: str) -> str:
         activities = self.manifest.get("activities", {})

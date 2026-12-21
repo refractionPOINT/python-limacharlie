@@ -38,6 +38,7 @@ def test_shadow_mode_scores_without_saving(fakes):
     fakes.tables["runtime_config"]["flags"] = {"shadow": True}
     run = wf.run("score", inputs=LOW, trigger=DR_KEYED, fakes=fakes)
     assert run.output == {"score": 1, "shadow": True}
+    assert not run.ran("save_score")
     assert "ws1" not in fakes.tables["entity_scores"]
 
 

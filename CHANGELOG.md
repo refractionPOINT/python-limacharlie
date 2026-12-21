@@ -32,10 +32,24 @@
 - A job has the run ID of the child run its step started, `child_run_id`, and a
   `GraphNode` has up to 5 of them, `child_run_ids`. The tables of `run jobs` and
   `run graph` have one row per step, and list the child runs in full below.
+  `run graph` also lists there how often each step failed and took its error
+  route, which a narrow table would cut.
 - `run jobs`, `run events` and `run graph` say on stderr when there is another
   page. Before, a failed step on the second page was easy to miss.
 - When a later page fails, `run jobs --all` and `fleet status --all` name the
   `--cursor` to resume from on stderr too.
+
+### Workflows: tests say whether a step ran
+
+- `run.ran("step_id")` in the testing package is true when the step ran, so a
+  test can check that a branch was not taken. `run.step` still raises
+  `KeyError` for a step that did not run, and says so when the flow has no step
+  of that ID. A step that had started when the run ended counts as run, so an
+  effect that was sent is not missed.
+- `workflow test` refuses a suite case whose activity fails without a `fault`
+  observation. Such a case passed locally and then failed in the build.
+- The skill describes what `w.map` returns and its limits, how to write a suite
+  case by hand, and other things that AI-written projects got wrong.
 
 ### Workflows: publishing needs no upload settings
 

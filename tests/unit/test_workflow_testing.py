@@ -9,6 +9,7 @@ set, every scenario also runs through the real tool.
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -143,6 +144,27 @@ def test_keyed_delay_collects_events_then_scores(scoring):
     assert run.step("stored").branch == "then"
     assert run.intents == [] and run.logs[0]["fields"] == {"mode": "shadow"}
     assert replayed(scoring, run)["passed"]
+
+
+def test_a_step_that_did_not_run(scoring):
+    run = scoring.run(inputs=START, fakes=scoring_fakes())
+    assert run.ran("fresh") and not run.ran("existed")
+    with pytest.raises(KeyError, match="'existed' did not run"):
+        run.step("existed")
+    # A misspelled ID must not pass as a step that did not run.
+    for ask in (run.ran, run.step):
+        with pytest.raises(KeyError, match="the flow has no step 'exsited'"):
+            ask("exsited")
+        with pytest.raises(KeyError, match="the flow has no step 'fresh' at"):
+            ask("fresh", path=[{"scope": "each", "key": "a"}])
+    assert run.ran("fresh", path=[])
+    for path in ([{"key": "a"}], ({"scope": "each", "key": "a"},), (), {}, ""):
+        with pytest.raises(ValueError, match="path is a list such as"):
+            run.ran("fresh", path=path)
+    fakes = scoring_fakes()
+    fakes.activities["score"] = raising("failed", "user_error")
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert run.state == "failed" and run.ran("score") and not run.ran("save")
 
 
 def test_flush_event_ends_the_delay(scoring):
@@ -673,6 +695,28 @@ def test_suite_case_reports_what_does_not_hold(scoring):
         report(observations=[o for o in case["observations"] if o.get("op") != "sensor.get@1"])
 
 
+def test_a_suite_case_whose_activity_fails_needs_its_fault(scoring, monkeypatch, capsys):
+    """The regional build takes the failure from the case and refuses code that raises."""
+    case = CaseSession(scoring, "loop/batch").case
+    expect = {"state": "failed", "assertions": []}
+    reads = case["observations"]
+    fault = {"kind": "fault", "at": {"step_id": "score", "path": [], "attempt": 1}, "offset_ms": 0, "op": "python",
+             "result": {"status": "failed", "code": "user_error"}}
+
+    def explode(ctx, inputs):
+        ctx.read("owner", {"type": "hostname", "value": "ws1.s1"}, key="owner")
+        raise RuntimeError("boom")
+
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", explode)
+    for observations in (reads, [*reads, fault]):
+        with pytest.raises(WorkflowTestError, match=r"step 'score': the activity failed \(attempt 1\).*\"user_error\""):
+            CaseSession(scoring, "loop/batch", case={**case, "observations": observations, "expect": expect}).run()
+        assert "RuntimeError: boom" in capsys.readouterr().out
+
+
 def test_tool_crash_and_garbage_are_errors(standin, monkeypatch):
     wf = project(PROJECTS / "scoring", package=package("scoring"))
     real = toolchain._session
@@ -846,3 +890,202 @@ if NATIVE:
             cwd=root, env=env, capture_output=True, text=True, timeout=300,
         )
         assert done.returncode == 0 and "9 passed" in done.stdout, done.stdout + done.stderr
+
+    def skill_blocks(kind, after):
+        text = skills.skill_files()["reference.md"].decode().partition(after)[2]
+        return re.findall(rf"^```{kind}\n(.*?)^```$", text, re.M | re.S)
+
+    def test_native_skill_suite_case(tmp_path, monkeypatch):
+        """The suite case that the reference writes by hand passes on the example."""
+        native_install(tmp_path, monkeypatch)
+        example = project(Path(skills.install(tmp_path)["path"]) / "examples/keyed-scoring")
+        example.build()
+        case = json.loads(skill_blocks("json", "A case can also be written by hand")[0])
+        assert CaseSession(example, "scoring/kept", case=case).run()["passed"]
+
+    def closed(**fields):
+        return {"type": "object", "required": list(fields), "properties": fields, "additionalProperties": False}
+
+    TEXT = {"type": "string"}
+    HOST = closed(host=TEXT)
+    LC = '[connections.lc]\nadapter = "lc@1"\noperations = [{}]\n'
+    SENSOR = '[reads.sensor]\noperation = "sensor.get@1"\nbinding = "lc"\nprojection = ["/hostname"]\nmax_calls = 1\n'
+
+    def skill_project(tmp_path, flow, code, inputs, outputs, activities, toml="", head="", case=None):
+        """The example of the skill with another flow, for the blocks of the reference."""
+        root = Path(skills.install(tmp_path)["path"]) / "examples/keyed-scoring"
+        case = case or {"inputs": {"hosts": []}, "observations": [], "expect": {"state": "completed", "assertions": []}}
+        text = (root / "workflow.toml").read_text().partition("[tables]")[0]
+        entry = re.findall(r"@workflow\nasync def (\w+)", flow)[0]
+        text = text.replace('"flow:score"', f'"flow:{entry}"') + head + toml
+        files = {"schemas/event.json": inputs, "schemas/result.json": outputs,
+                 "tests/workflow.json": suite_of("s", {"id": "c", "name": "c", "config": {}, "clock_ms": 1, "seed": 1, **case})}
+        for alias, (function, takes, gives) in activities.items():
+            files[f"schemas/{alias}_in.json"], files[f"schemas/{alias}_out.json"] = takes, gives
+            text += (f'[activities.{alias}]\nentry = "activities.score:{function}"\ninputs = "schemas/{alias}_in.json"\n'
+                     f'outputs = "schemas/{alias}_out.json"\nreads = []\ntimeout_seconds = 30\nclass = "small"\n\n')
+        for name, value in files.items():
+            (root / name).write_bytes(canonical(value))
+        (root / "flow.py").write_text("from limacharlie.workflow import workflow\n\n\n" + flow)
+        (root / "activities/score.py").write_text(code)
+        (root / "workflow.toml").write_text(text)
+        sys.modules.pop("activities.score", None)
+        WorkflowProject(root).lock()
+        return project(root)
+
+    def test_native_skill_fan_out(tmp_path, monkeypatch):
+        """The map of the reference compiles, and its activity and schema take what the map returns."""
+        native_install(tmp_path, monkeypatch)
+        flow, activity = skill_blocks("python", "## Fan-out and children")[:2]
+        results = json.loads(skill_blocks("json", "## Fan-out and children")[0])
+        checked = results["properties"]["results"]["items"]["properties"]["value"]
+        score = closed(score={"type": "integer"})
+        wf = skill_project(
+            tmp_path, flow,
+            activity + "\n\ndef check(ctx, inputs):\n    return {'host': inputs['host'], 'score': len(inputs['host'])}\n",
+            closed(hosts={"type": "array", "items": HOST}), score,
+            {"check_host": ("check", HOST, checked), "sum_scores": ("activity", results, score)},
+        )
+        run = wf.run(inputs={"hosts": [{"host": "ws1"}, {"host": "srv12"}]})
+        assert run.state == "completed", run
+        assert run.step("each").output == [
+            {"state": "completed", "value": {"host": h, "score": len(h)}} for h in ("ws1", "srv12")
+        ]
+        assert run.output == {"score": 8}
+        path = [{"scope": "each", "key": "ws1"}]
+        assert run.step("check", path=path).output["score"] == 3 and run.step("check").output["score"] == 5
+        assert run.ran("check", path=path) and not run.ran("check", path=[{"scope": "each", "key": "ws2"}])
+        twice = wf.run(inputs={"hosts": [{"host": "ws1"}, {"host": "ws1"}]})
+        assert twice.state == "failed" and "of item 1 is the key of an earlier item" in twice.detail and not twice.ran("each")
+
+    @pytest.mark.parametrize("fault", [("failed", "unknown"), ("timed_out",)])
+    def test_native_skill_fan_out_that_tolerates_failures(tmp_path, monkeypatch, fault):
+        """The two maps of the reference take a sensor that cannot be read, as its schema says."""
+        native_install(tmp_path, monkeypatch)
+        flow = next(b for b in skill_blocks("python", "## Fan-out and children") if "look_up" in b)
+        schema = re.search(r'the schema of its `value` is\s+`(.*?)`', skills.skill_files()["reference.md"].decode())[1]
+
+        def listed(value):
+            return {"type": "array", "items": closed(state=TEXT, value=value)}
+
+        found = closed(sid=TEXT, hostname=TEXT)
+        report = closed(names={"type": "array", "items": TEXT})
+        wf = skill_project(
+            tmp_path, flow,
+            "def report(ctx, inputs):\n    pairs = zip(inputs['tried'], inputs['found'])\n"
+            "    return {'names': [f['value']['hostname'] if t['state'] == 'completed' else '?' for t, f in pairs]}\n",
+            closed(sensors={"type": "array", "items": closed(sid=TEXT)}), report,
+            {"report": ("report", closed(tried=listed(json.loads(schema)), found=listed(found)), report)},
+            head='[tables]\nhosts = "write"\n', toml=LC.format('"sensor.get@1"') + SENSOR,
+            case={"inputs": {"sensors": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
+        )
+        fakes = Fakes()
+        fakes.tables.define("hosts", {"columns": {"hostname": "string"}, "ttl_seconds": 3600})
+
+        def sensor(args):
+            if args["sid"] == "s2":
+                raise Fault(*fault)
+            return {"sid": args["sid"], "hostname": "ws1"}
+
+        fakes.reads["sensor"] = sensor
+        run = wf.run(inputs={"sensors": [{"sid": "s1"}, {"sid": "s2"}]}, fakes=fakes)
+        assert run.state == "completed" and run.output == {"names": ["ws1", "?"]}, run
+        assert [i["value"] for i in run.step("try").output] == [None, None]
+
+    CHANGE = """@workflow
+async def change(w, event):
+    host = await w.read("host", "sensor", args={"sid": event["sid"]}, timeout_s=10)
+    i = w.intent("change", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="d1")
+    await w.effect("disable", i, timeout_s=10)
+    return host
+"""
+
+    def test_native_skill_observations(tmp_path, monkeypatch):
+        """The read, the effect and its assertion that the reference writes by hand fit a flow."""
+        native_install(tmp_path, monkeypatch)
+        block = json.loads(next(b for b in skill_blocks("json", "A case can also be written by hand") if "sensor.get" in b))
+        case = {"inputs": {"sid": "s1"}, **block}
+        toml = LC.format('"adapter.disable@1", "sensor.get@1"') + SENSOR
+        wf = skill_project(tmp_path, CHANGE, "", closed(sid=TEXT), closed(hostname=TEXT), {}, toml=toml,
+                           head='effects = ["adapter.disable@1"]\n', case=case)
+        wf.build()
+        case = {"id": "c", "name": "c", "config": {}, "clock_ms": 1, "seed": 1, **case}
+        report = CaseSession(wf, "s/c", case=case).run()
+        assert report["passed"], report
+
+    IN_FLIGHT = """async def act(w, item):
+    if w.branch("gated", item["gated"]):
+        if w.branch("slow", item["slow"]):
+            await w.sleep_until("pause", 1767225660000, timeout_s=600)
+        i = w.intent("plan", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="a1")
+        await w.approval("ask", i, timeout_s=60)
+    else:
+        j = w.intent("plan2", "adapter.disable@1", connection="lc", target="a2", args={"name": "a2"}, operation_key="a2")
+        if w.branch("also", item["slow"]):
+            await w.sleep_until("past", 1, timeout_s=10)
+        await w.effect("send", j, timeout_s=10)
+        await w.group("rest", fn=nap, inputs=item, timeout_s=600)
+    return None
+
+
+async def nap(w, item):
+    await w.sleep_until("nap", 4102444800000, timeout_s=300)
+    return None
+
+
+async def idle(w, item):
+    return None
+
+
+async def inner(w, item):
+    await w.map("each", fn=act, items=item["items"], key_pointer="/id", concurrency=2, mode="all", timeout_s=600)
+    return None
+
+
+@workflow
+async def outer(w, event):
+    if w.branch("early_child", event["early"]):
+        await w.sleep_until("never", 1, timeout_s=10)
+    await w.group("both", fn=inner, inputs=event, timeout_s=600)
+    await w.sleep_until("after", 1, timeout_s=10)
+    h = await w.spawn("bg", fn=idle, inputs=event, timeout_s=60)
+    await w.join("early", h, timeout_s=60)
+    return {"ok": True}
+"""
+
+    def test_native_a_step_in_flight_when_the_run_ends_ran(tmp_path, monkeypatch):
+        """A denied item ends the run before the effect of its sibling settles: the effect was sent."""
+        native_install(tmp_path, monkeypatch)
+        flag = {"type": "boolean"}
+        items = {"type": "array", "items": closed(id=TEXT, gated=flag, slow=flag)}
+        wf = skill_project(
+            tmp_path, IN_FLIGHT, "", closed(early=flag, items=items), closed(ok=flag), {},
+            toml=LC.format('"adapter.disable@1"'), head='effects = ["adapter.disable@1"]\napprovals = ["ask"]\n',
+            case={"inputs": {"early": False, "items": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
+        )
+        fakes = Fakes()
+        fakes.approvals["ask"] = False
+        fakes.effects["adapter.disable@1"] = lambda intent: {**RECEIPT, "name": intent["target"]}
+
+        def denied(slow):
+            both = [{"id": "a", "gated": True, "slow": slow}, {"id": "b", "gated": False, "slow": slow}]
+            return wf.run(inputs={"early": False, "items": both}, fakes=fakes)
+
+        run = denied(slow=False)
+        assert run.state == "blocked" and len(run.effects) == 1, run
+        group = [{"scope": "both_child", "key": ""}]
+        assert run.ran("send") and run.ran("each") and run.ran("both")
+        assert run.ran("each", path=group) and run.ran("both", path=[])
+        assert run.ran("send", path=[*group, {"scope": "each", "key": "b"}])
+        assert not run.ran("send", path=[*group, {"scope": "each", "key": "a"}])
+        assert not run.ran("after") and not run.ran("never")
+        # This join is no group, although a step has the name of its body.
+        assert run.ran("early_child") and not run.ran("early")
+        with pytest.raises(KeyError, match="'send' started, but the run ended before it did"):
+            run.step("send")
+        with pytest.raises(KeyError, match="no step 'each' at"):
+            run.ran("each", path=[{"scope": "both", "key": ""}])
+        # Denied a minute later: the effect has ended, and the group after it sleeps.
+        run = denied(slow=True)
+        assert run.state == "blocked" and run.step("send").state == "completed", run
+        assert run.ran("rest") and not run.ran("nap")
