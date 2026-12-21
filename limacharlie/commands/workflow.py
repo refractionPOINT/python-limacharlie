@@ -50,8 +50,8 @@ class _Page(dict):
 
 
 def _output_steps(ctx, page):
-    """Print one row per step, and the ID of each child run in full"""
-    rows, children = [], []
+    """Print one row per step. What a narrow table would cut or drop goes below it"""
+    rows, children, errors = [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         path = [f"{p['scope']}[{p['key']}]" if isinstance(p, dict) else p for p in at["path"]]
@@ -67,16 +67,22 @@ def _output_steps(ctx, page):
             **({"child_run_id": ", ".join(ids)} if ids else {}),
         })
         children += [(step, i) for i in ids]
+        if count := (item.get("branches") or {}).get("error"):
+            errors.append((step, count))
     command_output(ctx, rows)
-    if children and not ctx.obj.quiet and "child_run_id" in (output._fields or ["child_run_id"]):
-        # A table cuts long values, and these are here to be copied.
-        click.echo("\nChild runs (limacharlie workflow run jobs --run-id ID):")
-        for step, run_id in children:
-            click.echo(f"  {output.escape_control_chars(step)}  {run_id}")
+    for column, title, values in (
+        ("state", "Failed, then took the error route (times)", errors),
+        ("child_run_id", "Child runs (limacharlie workflow run jobs --run-id ID)", children),
+    ):
+        if values and not ctx.obj.quiet and column in (output._fields or [column]):
+            click.echo(f"\n{title}:")
+            for step, value in values:
+                click.echo(f"  {output.escape_control_chars(step)}  {value}")
 
 
 def _counts(counts):
-    return ", ".join(f"{k}: {n}" for k, n in counts.items())
+    # What went wrong first: a narrow table cuts the end.
+    return ", ".join(f"{k}: {counts[k]}" for k in sorted(counts, key=lambda k: k == "completed"))
 
 
 def _output(ctx, result, *, discovery=False):

@@ -9,6 +9,7 @@ set, every scenario also runs through the real tool.
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -143,6 +144,24 @@ def test_keyed_delay_collects_events_then_scores(scoring):
     assert run.step("stored").branch == "then"
     assert run.intents == [] and run.logs[0]["fields"] == {"mode": "shadow"}
     assert replayed(scoring, run)["passed"]
+
+
+def test_a_step_that_did_not_run(scoring):
+    run = scoring.run(inputs=START, fakes=scoring_fakes())
+    assert run.ran("fresh") and not run.ran("existed")
+    with pytest.raises(KeyError, match="'existed' did not run"):
+        run.step("existed")
+    # A misspelled ID must not pass as a step that did not run.
+    for ask in (run.ran, run.step):
+        with pytest.raises(KeyError, match="the flow has no step 'exsited'"):
+            ask("exsited")
+        with pytest.raises(KeyError, match="the flow has no step 'fresh' at"):
+            ask("fresh", path=[{"scope": "each", "key": "a"}])
+    assert run.ran("fresh", path=[])
+    fakes = scoring_fakes()
+    fakes.activities["score"] = raising("failed", "user_error")
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert run.state == "failed" and run.ran("score") and not run.ran("save")
 
 
 def test_flush_event_ends_the_delay(scoring):
@@ -846,3 +865,60 @@ if NATIVE:
             cwd=root, env=env, capture_output=True, text=True, timeout=300,
         )
         assert done.returncode == 0 and "9 passed" in done.stdout, done.stdout + done.stderr
+
+    def skill_blocks(kind, after):
+        text = skills.skill_files()["reference.md"].decode().partition(after)[2]
+        return re.findall(rf"^```{kind}\n(.*?)^```$", text, re.M | re.S)
+
+    def test_native_skill_suite_case(tmp_path, monkeypatch):
+        """The suite case that the reference writes by hand passes on the example."""
+        native_install(tmp_path, monkeypatch)
+        example = project(Path(skills.install(tmp_path)["path"]) / "examples/keyed-scoring")
+        example.build()
+        case = json.loads(skill_blocks("json", "A case can also be written by hand")[0])
+        assert CaseSession(example, "scoring/kept", case=case).run()["passed"]
+
+    def test_native_skill_fan_out(tmp_path, monkeypatch):
+        """The map of the reference compiles, and its activity and schema take what the map returns."""
+        native_install(tmp_path, monkeypatch)
+        root = Path(skills.install(tmp_path)["path"]) / "examples/keyed-scoring"
+        flow, activity = skill_blocks("python", "## Fan-out and children")[:2]
+        results = skill_blocks("json", "## Fan-out and children")[0]
+        item = json.loads(results)["properties"]["results"]["items"]["properties"]["value"]
+
+        def closed(**fields):
+            return json.dumps({"type": "object", "required": list(fields), "properties": fields,
+                               "additionalProperties": False})
+
+        host = closed(host={"type": "string"})
+        for name, text in {
+            "flow.py": "from limacharlie.workflow import workflow\n\n\n" + flow,
+            "activities/score.py": activity + "\n\ndef check(ctx, inputs):\n"
+            "    return {'host': inputs['host'], 'score': len(inputs['host'])}\n",
+            "schemas/event.json": closed(hosts={"type": "array", "items": json.loads(host)}),
+            "schemas/score_in.json": results,
+            "schemas/host.json": host,
+            "schemas/checked.json": json.dumps(item),
+            "schemas/result.json": closed(score={"type": "integer"}),
+            "tests/workflow.json": canonical(suite_of("s", {
+                "id": "c", "name": "c", "inputs": {"hosts": []}, "config": {}, "clock_ms": 1, "seed": 1,
+                "observations": [], "expect": {"state": "completed", "assertions": []},
+            })).decode(),
+        }.items():
+            (root / name).write_text(text)
+        toml = (root / "workflow.toml").read_text().partition("[tables]")[0].replace('"flow:score"', '"flow:triage"')
+        for alias, entry, inputs, outputs in (("check_host", "check", "host", "checked"),
+                                              ("sum_scores", "activity", "score_in", "result")):
+            toml += (f'[activities.{alias}]\nentry = "activities.score:{entry}"\ninputs = "schemas/{inputs}.json"\n'
+                     f'outputs = "schemas/{outputs}.json"\nreads = []\ntimeout_seconds = 30\nclass = "small"\n\n')
+        (root / "workflow.toml").write_text(toml)
+        sys.modules.pop("activities.score", None)
+        run = project(root).run(inputs={"hosts": [{"host": "ws1"}, {"host": "srv12"}]})
+        assert run.state == "completed", run
+        assert run.step("each").output == [
+            {"state": "completed", "value": {"host": h, "score": len(h)}} for h in ("ws1", "srv12")
+        ]
+        assert run.output == {"score": 8}
+        path = [{"scope": "each", "key": "ws1"}]
+        assert run.step("check", path=path).output["score"] == 3 and run.step("check").output["score"] == 5
+        assert run.ran("check", path=path) and not run.ran("check", path=[{"scope": "each", "key": "ws2"}])

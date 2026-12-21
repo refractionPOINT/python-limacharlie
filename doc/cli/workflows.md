@@ -170,6 +170,10 @@ def test_low_priority_waits_then_scores():
   `workflow.test-children.json` in its project source, even when every case
   fakes them (see "Publish once and apply"). `workflow package test` can run the suite of an
   uploaded package again later.
+- `run.step(id)` returns a step that ran, and raises `KeyError` for one that did
+  not. `run.ran(id)` says whether it ran, for example a step of a branch that was
+  not taken. Both refuse an ID that the flow does not have, so a misspelled
+  one never passes.
 - `trigger` of a test or a suite case takes `rule`, the D&R rule of a start of
   kind `dr`.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
@@ -448,8 +452,8 @@ limacharlie workflow run jobs --run-id "$RUN_ID" --state failed --all
 ```
 
 `--state` looks in the whole run. A step that failed but took its `error` route
-is not a failed job: `run graph` counts it under `branches`, and its table
-shows `completed: 1 (error: 1)`. A step that
+is not a failed job: `run graph` counts it under `branches`, and lists these
+steps with their counts below its table. A step that
 started a child run (`w.subflow`) has the ID of that run in `child_run_id`, and
 the table lists these IDs in full. Use the ID as the next `--run-id`, and
 repeat until you reach the step that failed. For its values, `run io` needs the

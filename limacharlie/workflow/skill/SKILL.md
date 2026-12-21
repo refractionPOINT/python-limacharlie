@@ -45,8 +45,9 @@ The compiler accepts only this, and refuses anything else with a located error:
   start with a docstring.
 - Statements: `x = await w.<op>("step_id", ...)`, `await w.<op>(...)`,
   `x = <expression>`, `if w.branch("step_id", <condition>): ... else: ...`
-  and `return <expression>`.
-- Expressions: literals, names, `a["key"]` / `a.key` with **literal** keys,
+  (also `elif w.branch(...)`) and `return <expression>`.
+- Expressions: literals, names, `a["key"]` / `a.key` with **literal** keys
+  (a list index is text too: `rows["0"]`),
   `a.get("key", <literal default>)`, dicts with literal string keys, lists,
   one comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`), `not`, and `and` / `or`
   of two operands. `a["key"]` and `a.key` fail the run when the key is
@@ -61,8 +62,10 @@ The compiler accepts only this, and refuses anything else with a located error:
   keyed run.
 - No loops, no arithmetic, no function calls other than `w.<op>` and `.get`, no
   rebinding a name inside a branch that was bound before it, no `return` inside
-  a branch body (return after the `if`). Iterate with `w.map`; compute in an
-  activity.
+  a branch body (return after the `if`). A name bound inside a branch does not
+  exist after it. Iterate with `w.map`; compute in an activity.
+- The body of a `w.map`, `w.spawn` or `w.group` sees only its own input,
+  `config` and `trigger`, not the names of the function that calls it.
 - Everything awaited except `w.value`, `w.intent` and `w.on_cancel`.
 
 ## Flow primitives (summary; exact signatures in reference.md)
@@ -74,7 +77,7 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Read platform data | `await w.read("step", "alias", args={...})` |
 | Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(...)` when reviewed |
 | Wait | `await w.signal(...)`, `await w.sleep_until(...)` |
-| Fan out / sub-flows | `w.map`, `w.spawn` + `w.join`, `w.group`, `w.subflow` |
+| Fan out / sub-flows | `w.map`, `w.spawn` + `w.join`, `w.group`, `w.subflow`. `w.map` returns `[{"state": ..., "value": ...}]`, the others the plain value |
 | Batch events for one key | `await w.collect("step", max_items=..., timeout_s=...)` |
 | Live config and flags | `await w.flags("step", table="runtime_config")` |
 | Key-value data | `await w.table_get`, `w.table_read`, `w.table_write` |
@@ -134,6 +137,12 @@ def test_low_priority_waits_then_scores():
   and `max_records`. Seed with `fakes.tables[alias][key] = value`, give
   types with `fakes.tables.define(alias, {"columns": {...}, ...})`, and read
   them back after the run.
+- `run.step(id)` has `state`, `output`, `reason`, `branch` and `attempts`. It
+  raises `KeyError` for a step that did not run, such as one of a branch that was
+  not taken: write `assert not run.ran("save_score")`.
+- A flow that writes a new column needs it in the `workflow_table` record, and
+  in the tests' `fakes.tables.define`: without it the step fails with
+  `table_invalid`.
 - A raising activity fails its step; `repr(run)` shows the traceback.
 - A failed `ctx.read` ends the attempt. The activity cannot catch it, here
   or in production.
@@ -203,8 +212,9 @@ Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of 
   `run jobs --run-id ID --state failed --all` (also `blocked`, `timed_out` and
   `needs_resolution`) finds the step. If all four are empty, look in `subflow`
   (the step waits for a child run that needs resolution) and `cancelled`. When
-  the step has a `child_run_id`, repeat with that run ID. Then `run graph` (per-step counts), `run io` (step values, only
-  inside the policy's inspect window), `run events`.
+  the step has a `child_run_id`, repeat with that run ID. Then `run graph`
+  (per-step counts), `run io` (step values, only inside the policy's inspect
+  window), `run events`.
 - A failed build: `limacharlie workflow builds get --build-id ID` and
   `builds report`; the diagnostic `step_id` names the phase.
 - Reproduce locally: write a pytest test with the same inputs and fakes, or

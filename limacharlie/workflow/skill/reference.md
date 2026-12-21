@@ -91,6 +91,12 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   ```
 - The entry is `def activity(ctx, inputs)`. `ctx.read(alias, args, key=...)`
   reads a declared projection; `ctx.log(level, message, fields)` logs.
+  `ctx.clock` is the time in epoch ms and `ctx.random` a seeded
+  `random.Random`: use them instead of `time`, `datetime.now` and `random`, so
+  that a replay gives the same output.
+- `timeout_s` of a call is at most the `timeout_seconds` declared here, which is
+  at most 120: to give a step longer, raise both. The `inputs` schema is an
+  object; `outputs` can have any type.
 - `key` names the read within the step: a retry of the step reuses the
   result it already has. At most 8 keys, and `max_calls` per alias. A failed
   read ends the attempt and cannot be caught.
@@ -140,20 +146,60 @@ await w.sleep_until("later", event["due_ms"], timeout_s=604800)
 ## Fan-out and children
 
 ```python
-async def one(w, item):
-    r = await w.activity("check", "check_one", item)
-    return r
+async def check_one(w, item):                    # runs once per item
+    out = await w.activity("check", "check_host", item)
+    return out                                   # {"host": "ws1", "score": 3}
 
-results = await w.map("each", fn=one, items=event["items"], key_pointer="/id",
-                      concurrency=8, mode="settled", timeout_s=600)
-h = await w.spawn("bg", fn=one, inputs=event, timeout_s=600)
-r = await w.join("bg_done", h, timeout_s=600)
-r2 = await w.group("inline", fn=one, inputs=event, timeout_s=600)   # spawn + join
+@workflow
+async def triage(w, event):
+    results = await w.map("each", fn=check_one, items=event["hosts"], key_pointer="/host",
+                          concurrency=8, mode="all", timeout_s=600)
+    total = await w.activity("total", "sum_scores", {"results": results})
+    return total
+```
+
+`w.map` returns one entry per item, in the order of the items, with what the
+body returned under `value`:
+`[{"state": "completed", "value": {"host": "ws1", "score": 3}}, ...]`. An
+activity that takes the list unwraps it, and its input schema says the same:
+
+```python
+def activity(ctx, inputs):
+    return {"score": sum(r["value"]["score"] for r in inputs["results"])}
+```
+
+```json
+{"type": "object", "required": ["results"], "additionalProperties": false, "properties": {
+  "results": {"type": "array", "items": {"type": "object", "required": ["state", "value"],
+    "additionalProperties": false, "properties": {"state": {"type": "string"}, "value": {
+      "type": "object", "required": ["host", "score"], "additionalProperties": false,
+      "properties": {"host": {"type": "string"}, "score": {"type": "integer"}}}}}}}}
+```
+
+- `items` is a list of at most 256; an empty one gives `[]`. `key_pointer` names
+  a text field of 1 to 128 bytes that differs in every item, or is `""` when the
+  items are texts. Two items with the same key fail the step: remove duplicates
+  in an activity first. `concurrency` is 1 to 16.
+- The body sees only its item, `config` and `trigger`. When it needs more, build
+  the items with those fields in an activity.
+- `mode="all"`: a failed item fails the run. `"settled"` allows failed items and
+  `"quorum"` with `quorum=N` needs N good ones. A failed item is then
+  `{"state": "failed", "value": null}`. A denied one ends the run in every mode.
+- `null` does not fit the schema of `value`, so no activity can take a list with
+  a failed item. For work that can fail, catch the exception in the activity of
+  the body, return a field such as `"ok": false`, and use `mode="all"`.
+
+The others return the plain value, without `state`:
+
+```python
+h = await w.spawn("bg", fn=check_one, inputs=host, timeout_s=600)
+r = await w.join("bg_done", h, timeout_s=600)                       # on every path after the spawn
+r2 = await w.group("inline", fn=check_one, inputs=host, timeout_s=600)   # spawn + join
 c = await w.subflow("enrich", "enrichment", inputs=event, timeout_s=600)
 ```
 
-`mode` is `all`, `settled` or `quorum` (with `quorum=N`). Children of
-`subflow` are declared in `workflow.toml` `children` and pinned by release.
+Children of `subflow` are declared in `workflow.toml` `children` and pinned by
+release.
 
 Locally a child never runs. In pytest set `fakes.children["enrichment"]`; in a
 JSON suite case add an observation that answers the call:
@@ -288,7 +334,10 @@ and compare with `""`.
 | `Fault(status, code)` | Raise from a fake to fail that step |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
 | `run.detail` | Which value was missing or did not fit its schema, when that ended the run |
-| `run.state`, `run.output`, `run.step(id)`, `run.intents`, `run.effects`, `run.logs` | Assertions |
+| `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
+| `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run |
+| `run.ran(id)` | Whether a step ran, also when it failed: `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
+| `run.step("check", path=[{"scope": "each", "key": "ws1"}])` | The step of one `w.map` item, also with `run.ran`. Without `path`, the last one that ran |
 | `run.to_case(ref)`, `write_case(path, run, ref)` | Promote to the JSON suite |
 
 What each step can report (the first code is the default):
@@ -321,6 +370,25 @@ output and the intents. Add `{"kind": "table", "pointer":
 "/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
 cancels a run with activities runs only in the regional build.
 
+A case can also be written by hand. Activities run their real code, `tables`
+seeds records, and `observations` answers reads, effects, approvals, signals and
+children. This one fits `examples/keyed-scoring`:
+
+```json
+{"id": "kept", "name": "Shadow mode keeps the old score", "clock_ms": 1767225600000, "seed": 1, "config": {},
+ "inputs": {"detect_id": "d1", "priority": 1}, "trigger": {"kind": "dr", "key": "ws1"}, "observations": [],
+ "tables": {"runtime_config": {"flags": {"value": {"shadow": true}}}, "entity_scores": {"ws1": {"value": {"score": 4}}}},
+ "expect": {"state": "completed", "assertions": [
+   {"kind": "output", "equals": {"score": 1, "shadow": true}},
+   {"kind": "table", "pointer": "/entity_scores/ws1/score", "equals": 4},
+   {"kind": "branch", "at": {"step_id": "save", "path": [], "attempt": 1}, "equals": "else"},
+   {"kind": "attempts", "at": {"step_id": "save_score", "path": [], "attempt": 1}, "equals": 0}]}}
+```
+
+`output` with `at` checks a step's output, `step_state` and `reason` how it
+ended. `attempts` 0 says that a step did not run. Every effect needs an `intent`
+assertion.
+
 `limacharlie workflow test` loads the pytest plugin (in a plain pytest run:
 `-p limacharlie.workflow.testing.plugin`). It adds `--workflow-project`, `--workflow-suite`,
 `--workflow-case SUITE/CASE` and the fixtures `workflow_project` and
@@ -352,7 +420,7 @@ cancels a run with activities runs only in the regional build.
 | `activity_abi` | `def activity(ctx, inputs)`, no defaults or decorators. |
 | `invalid_project` | Fix `workflow.toml`. |
 | `unexpected_file` | The file is not part of the package. Add it to `include` only if the flow or an activity uses it; otherwise leave it as it is. Never delete it for this. |
-| `invalid_package` | A declaration does not match its use, or a schema is not closed. The message names the file, the place and what is missing. |
+| `invalid_package` | A declaration does not match its use (also a `timeout_s` over the activity's `timeout_seconds`), or a schema is not closed. The message names the file, the place and what is missing. |
 | `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |

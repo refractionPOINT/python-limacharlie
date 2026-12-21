@@ -449,10 +449,26 @@ def test_cli_child_runs_can_be_copied(cli_sdk, send):
     assert f"  each/enrich  {CHILD}\n  each/enrich  {OLD}\n" in result.stdout
     result = run(cli, ["--output", "json", "workflow", "run", "graph", "--run-id", ID])
     assert loads(result.stdout)["items"] == [node]
-    # A failure that took its error route is a completed step.
-    send.return_value = 200, canonical({"run_id": ID, "items": [dict(node, states={"completed": 1}, branches={"error": 1})]})
-    result = run(cli, ["--output", "table", "workflow", "run", "graph", "--run-id", ID])
-    assert "completed: 1 (error: 1)" in result.stdout
+
+
+@pytest.mark.parametrize("columns", ["200", "80", "20"])
+def test_cli_graph_never_cuts_the_error_route(cli_sdk, send, monkeypatch, columns):
+    """A failure that took its error route is a completed step: only this count tells"""
+    monkeypatch.setenv("COLUMNS", columns)
+    node = {"step_id": "enrich", "scope": [], "use": "python", "states": {"completed": 1200, "failed": 34, "timed_out": 5},
+            "attempts": 1, "job_ids": [], "values_available": False, "branches": {"error": 1100}}
+    choice = dict(node, step_id="choice", use="branch", states={"completed": 7}, branches={"else": 3, "then": 4})
+    send.return_value = 200, canonical({"run_id": ID, "items": [node, choice]})
+    run = CliRunner(mix_stderr=False).invoke
+    graph = ["workflow", "run", "graph", "--run-id", ID]
+    result = run(cli, ["--output", "table", *graph])
+    assert result.exit_code == 0
+    assert result.stdout.endswith("\nFailed, then took the error route (times):\n  enrich  1100\n")
+    # What went wrong comes before what may be cut.
+    assert columns == "20" or "failed: 34" in result.stdout.split("\nFailed, then")[0]
+    assert "error route" not in run(cli, ["--fields", "step", "--output", "table", *graph]).stdout
+    assert run(cli, ["--quiet", "--output", "table", *graph]).stdout == ""
+    assert loads(run(cli, ["--output", "json", *graph]).stdout)["items"] == [node, choice]
 
 
 def test_cli_steps_table_edges(cli_sdk, send, tmp_path):
