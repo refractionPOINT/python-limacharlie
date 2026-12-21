@@ -21,7 +21,8 @@ _ADAPTER_FAULTS = {
 # A child workflow that did not complete has no code.
 _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "read": _ADAPTER_FAULTS,
-    "effect": {**_ADAPTER_FAULTS, "unknown": ("outcome_unknown",)},
+    # An effect never fails with an unknown outcome: that needs resolution.
+    "effect": {**_ADAPTER_FAULTS, "failed": ("not_sent", "conflict"), "unknown": ("outcome_unknown",)},
     "approval": {"denied": _ADAPTER_FAULTS["denied"], "timed_out": ("deadline",)},
     "signal": {"timed_out": ("deadline",)},
     "activity": {
@@ -41,8 +42,9 @@ class Fault(Exception):
 
     - read: ``failed`` (``unknown``, ``not_sent``, ``conflict``), ``denied``
       (``denied``, ``authorization_revoked``), ``timed_out``
-    - effect: as a read, plus ``unknown``, an ambiguous outcome that needs
-      resolution
+    - effect: ``failed`` (``not_sent``, ``conflict``), ``denied`` and
+      ``timed_out`` as a read, and ``unknown``, an ambiguous outcome that
+      needs resolution
     - approval: ``denied``, ``timed_out``
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,

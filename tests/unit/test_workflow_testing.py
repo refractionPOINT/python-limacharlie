@@ -619,6 +619,7 @@ def test_effects_and_denied_approvals(respond):
 @pytest.mark.parametrize(
     "fault,state",
     [
+        (("failed",), "failed"),
         (("failed", "conflict"), "failed"),
         (("denied", "authorization_revoked"), "blocked"),
         (("timed_out",), "timed_out"),
@@ -711,10 +712,62 @@ def test_a_suite_case_whose_activity_fails_needs_its_fault(scoring, monkeypatch,
         import workflow_loop_scoring
 
     monkeypatch.setattr(workflow_loop_scoring, "score", explode)
-    for observations in (reads, [*reads, fault]):
-        with pytest.raises(WorkflowTestError, match=r"step 'score': the activity failed \(attempt 1\).*\"user_error\""):
+    for observations, advice in ((reads, 'add .*"user_error"'), ([*reads, fault], "stands for the whole attempt")):
+        with pytest.raises(WorkflowTestError, match=rf"step 'score': the activity failed \(attempt 1, user_error\)\. .*{advice}"):
             CaseSession(scoring, "loop/batch", case={**case, "observations": observations, "expect": expect}).run()
         assert "RuntimeError: boom" in capsys.readouterr().out
+    # The build has the locked wheels: a module missing here is no failure of the case.
+    monkeypatch.setattr(scoring, "activity_entry", lambda alias: "not_installed_here:score")
+    with pytest.raises(WorkflowTestError, match="import_error.*Install the project's locked dependencies"):
+        CaseSession(scoring, "loop/batch", case={**case, "observations": reads, "expect": expect}).run()
+
+
+@pytest.mark.parametrize(
+    "call,why",
+    [
+        (("warn", "m"), "the level is one of debug, info, warning, error, not 'warn'"),
+        (("info", "é" * 8193), "the message is a text of at most 16384 bytes"),
+        (("info", {"a": 1}), "the message is a text"),
+        (("info", "m", {f"f{i}": i for i in range(65)}), "a dict of at most 64 fields"),
+        (("info", "m", [1]), "a dict of at most 64 fields"),
+        (("info", "m", {"hosts": ["a"]}), "field 'hosts' is a list"),
+        (("info", "m", {"a" * 65: 1}), "1 to 64 bytes of visible text"),
+        (("info", "m", {"a\nb": 1}), "1 to 64 bytes of visible text"),
+        (("info", "m", {"apiKey": "x"}), "field 'apiKey' is named for a secret"),
+        (("info", "m", {"at": object()}), "it is not JSON"),
+        (("info", "m", {f"f{i}": "x" * 1000 for i in range(40)}), "over 32768 bytes together"),
+    ],
+)
+def test_a_log_call_the_platform_refuses_ends_the_test(scoring, monkeypatch, call, why):
+    def score(ctx, inputs):
+        try:
+            ctx.log(*call)
+        except Exception:
+            pass  # The platform ends the activity here too.
+        return {"mode": "live", "owner": "", "score": 1}
+
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", score)
+    with pytest.raises(WorkflowTestError, match=re.escape(why)):
+        scoring.run(inputs=START, fakes=scoring_fakes())
+
+
+def test_log_keeps_what_the_platform_keeps(scoring, monkeypatch):
+    fields = {"author": "a", "auth type": None, "n": 1.5, "ok": True}
+
+    def score(ctx, inputs):
+        ctx.log("debug", "x" * 16384, fields)
+        ctx.log("error", "")
+        return {"mode": "live", "owner": "", "score": 1}
+
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", score)
+    run = scoring.run(inputs=START, fakes=scoring_fakes())
+    assert run.state == "completed" and [(log["level"], log["fields"]) for log in run.logs] == [("debug", fields), ("error", {})]
 
 
 def test_tool_crash_and_garbage_are_errors(standin, monkeypatch):
@@ -960,27 +1013,18 @@ if NATIVE:
 
     @pytest.mark.parametrize("fault", [("failed", "unknown"), ("timed_out",)])
     def test_native_skill_fan_out_that_tolerates_failures(tmp_path, monkeypatch, fault):
-        """The two maps of the reference take a sensor that cannot be read, as its schema says."""
+        """The settled map of the reference takes a sensor that cannot be read, as its schema says."""
         native_install(tmp_path, monkeypatch)
-        flow = next(b for b in skill_blocks("python", "## Fan-out and children") if "look_up" in b)
-        schema = re.search(r'the schema of its `value` is\s+`(.*?)`', skills.skill_files()["reference.md"].decode())[1]
-
-        def listed(value):
-            return {"type": "array", "items": closed(state=TEXT, value=value)}
-
-        found = closed(sid=TEXT, hostname=TEXT)
-        report = closed(names={"type": "array", "items": TEXT})
+        text = "that failed has a `reason` and no `value`"
+        flow, code = skill_blocks("python", text)[:2]
+        report = closed(found={"type": "array", "items": TEXT}, missing={"type": "integer"})
         wf = skill_project(
-            tmp_path, flow,
-            "def report(ctx, inputs):\n    pairs = zip(inputs['tried'], inputs['found'])\n"
-            "    return {'names': [f['value']['hostname'] if t['state'] == 'completed' else '?' for t, f in pairs]}\n",
-            closed(sensors={"type": "array", "items": closed(sid=TEXT)}), report,
-            {"report": ("report", closed(tried=listed(json.loads(schema)), found=listed(found)), report)},
-            head='[tables]\nhosts = "write"\n', toml=LC.format('"sensor.get@1"') + SENSOR,
+            tmp_path, flow, code, closed(sensors={"type": "array", "items": closed(sid=TEXT)}), report,
+            {"report": ("report", json.loads(skill_blocks("json", text)[0]), report)},
+            toml=LC.format('"sensor.get@1"') + SENSOR,
             case={"inputs": {"sensors": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
         )
         fakes = Fakes()
-        fakes.tables.define("hosts", {"columns": {"hostname": "string"}, "ttl_seconds": 3600})
 
         def sensor(args):
             if args["sid"] == "s2":
@@ -989,8 +1033,51 @@ if NATIVE:
 
         fakes.reads["sensor"] = sensor
         run = wf.run(inputs={"sensors": [{"sid": "s1"}, {"sid": "s2"}]}, fakes=fakes)
-        assert run.state == "completed" and run.output == {"names": ["ws1", "?"]}, run
-        assert [i["value"] for i in run.step("try").output] == [None, None]
+        assert run.state == "completed" and run.output == {"found": ["ws1"], "missing": 1}, run
+        good, bad = run.step("hosts").output
+        assert good == {"state": "completed", "value": {"hostname": "ws1"}}
+        assert bad["state"] == fault[0] and bad["reason"] and "value" not in bad
+
+    SEEDS = """async def draw(w, item):
+    out = await w.activity("draw", "draw", item, timeout_s=30, retry={"max_attempts": 2, "backoff_s": 60, "on": ["exception"]})
+    return out
+
+
+@workflow
+async def seeds(w, event):
+    await w.sleep_until("later", event["at"], timeout_s=600)
+    out = await w.map("each", fn=draw, items=event["items"], key_pointer="/id", concurrency=2, mode="all", timeout_s=600)
+    return out
+"""
+
+    def test_native_each_item_has_its_own_random_and_the_current_clock(tmp_path, monkeypatch):
+        native_install(tmp_path, monkeypatch)
+        drawn = closed(id=TEXT, n=TEXT, clock={"type": "integer"})
+        items = {"type": "array", "items": closed(id=TEXT)}
+        code = (
+            "TRIES = []\n\n\ndef draw(ctx, inputs):\n    n = str(ctx.random.random())\n"
+            "    TRIES.append((inputs['id'], n))\n    if inputs['id'] == 'b' and len([t for t in TRIES if t[0] == 'b']) % 2:\n"
+            "        raise RuntimeError('again')\n    return {'id': inputs['id'], 'n': n, 'clock': ctx.clock}\n"
+        )
+        wf = skill_project(
+            tmp_path, SEEDS, code, closed(at={"type": "integer"}, items=items),
+            {"type": "array", "items": closed(state=TEXT, value=drawn)}, {"draw": ("draw", closed(id=TEXT), drawn)},
+            case={"inputs": {"at": 1, "items": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
+        )
+        fakes = Fakes()
+        at = fakes.clock_ms + 300_000
+        inputs = {"at": at, "items": [{"id": "a"}, {"id": "b"}]}
+        run = wf.run(inputs=inputs, fakes=fakes)
+        assert run.state == "completed", run
+        a, b = (i["value"] for i in run.output)
+        assert a["n"] != b["n"]
+        # The body of a map sees the time after the wait, not the start of the run.
+        assert a["clock"] == at
+        # A retry draws the same numbers.
+        first, second = (n for item, n in sys.modules["activities.score"].TRIES if item == "b")
+        assert first == second
+        assert wf.run(inputs=inputs, fakes=Fakes()).output == run.output
+        assert wf.run(inputs=inputs, fakes=Fakes(), seed=2).output[0]["value"]["n"] != a["n"]
 
     CHANGE = """@workflow
 async def change(w, event):

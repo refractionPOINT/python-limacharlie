@@ -14,9 +14,11 @@ import importlib
 import json
 import os
 import random
+import re
 import stat
 import sys
 import traceback
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -81,6 +83,36 @@ def _is_test_outcome(exc: BaseException) -> bool:
     )
 
 
+_LOG_LEVELS = ("debug", "info", "warning", "error")
+# A field that is named, as whole words, for a secret. "author" is an ordinary name.
+_LOG_SECRET = re.compile(
+    r"(?:^|_)(?:passwords?|passwd|secrets?|tokens?|cookies?|credentials?|api_?keys?|private_?keys?|session_?ids?)(?:_|$)"
+)
+
+
+def _log_mismatch(level: Any, message: Any, fields: Any) -> str | None:
+    """Say what a ``ctx.log`` call breaks, or None. The rules are the platform's."""
+    if level not in _LOG_LEVELS:
+        return f"the level is one of {', '.join(_LOG_LEVELS)}, not {level!r}"
+    if not isinstance(message, str) or len(message.encode()) > 16384:
+        return "the message is a text of at most 16384 bytes"
+    if not isinstance(fields, dict) or len(fields) > 64:
+        return "fields is a dict of at most 64 fields"
+    for name, value in fields.items():
+        if not 0 < len(name.encode()) <= 64 or not all(
+            (c := unicodedata.category(x)) == "Zs" or c[0] in "LMNPS" for x in name
+        ):
+            return f"field {name!r}: a name is 1 to 64 bytes of visible text"
+        words = re.sub(r"[^a-z0-9]+", "_", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
+        if _LOG_SECRET.search(words):
+            return f"field {name!r} is named for a secret: a log must not hold one"
+        if isinstance(value, (dict, list)):
+            return f"field {name!r} is a {type(value).__name__}: a value is a text, a number, a boolean or None"
+    if len(canonical({"Level": level, "Message": message, "Fields": fields})) > 32768:
+        return "the message and the fields are over 32768 bytes together"
+    return None
+
+
 class ActivityContext:
     """The broker context passed to an activity running in-process"""
 
@@ -99,9 +131,20 @@ class ActivityContext:
         return self._session.activity_read(self._message, alias, args, key)
 
     def log(self, level: str, message: str, fields: dict[str, Any] | None = None) -> None:
-        """Keep a private diagnostic in the run (never uploaded)"""
-        self.logs.append({"level": level, "message": message, "fields": fields or {}})
-        self._session.logs.append({"step_id": self._message["at"]["step_id"], **self.logs[-1]})
+        """Keep a private diagnostic in the run (never uploaded).
+
+        A call that would fail the activity in production ends the test instead.
+        """
+        step_id = self._message["at"]["step_id"]
+        try:
+            fields = _sandbox_json({} if fields is None else fields)
+            wrong = _log_mismatch(level, message, fields)
+        except (TypeError, ValueError, RecursionError) as exc:
+            wrong = f"it is not JSON: {exc}"
+        if wrong:
+            raise _Stop(error=WorkflowTestError(f"step {step_id!r}: ctx.log: {wrong}"))
+        self.logs.append({"level": level, "message": message, "fields": fields})
+        self._session.logs.append({"step_id": step_id, **self.logs[-1]})
 
 
 class Step:

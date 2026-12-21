@@ -206,8 +206,6 @@ class CaseSession(_Session):
         case = {**self.case, "expect": {**self.case["expect"], "assertions": [a for a in expected if a not in tables]}}
         suite_id = self.ref.partition("/")[0]
         response = self.project._simulate(self, suite_of(suite_id, case), self.ref, 300)
-        for step_id, tb in self.failures:
-            print(f"activity at step {step_id!r} raised:\n{tb}")
         report = dict(response["reports"][0])
         self.snapshots[b""] = self._snapshot(report["clock_ms"])
         issues = ["assertion_table" for a in tables if not self._table_holds(a)]
@@ -316,11 +314,20 @@ class CaseSession(_Session):
         reply = self._call_activity(message)
         if "fault" in reply:
             # The build takes a failure only from the case, never from the code.
-            print(self.failures[-1][1])
+            print(f"activity at step {at['step_id']!r} raised:\n{self.failures[-1][1]}")
+            code = reply["fault"]["code"]
+            if code == "import_error":
+                advice = "Install the project's locked dependencies here, or fix the import"
+            elif fault is not None:
+                advice = "Its fault observation stands for the whole attempt: remove its read observations"
+            else:
+                advice = (
+                    'When the case is about that, add {"kind": "fault", "op": "python", "result": {"status": "failed", '
+                    f'"code": "{code}"' "}} at this step and attempt, and remove its read observations"
+                )
             raise WorkflowTestError(
-                f"suite case {self.ref}: step {at['step_id']!r}: the activity failed (attempt {at['attempt']}). When the "
-                'case is about that, add {"kind": "fault", "op": "python", "result": {"status": "failed", "code": '
-                f'"{reply["fault"]["code"]}"' "}} at this step and attempt, and remove its read observations"
+                f"suite case {self.ref}: step {at['step_id']!r}: the activity failed (attempt {at['attempt']}, {code}). "
+                + advice
             )
         if fault is None:
             return reply

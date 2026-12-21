@@ -48,6 +48,11 @@
   effect that was sent is not missed.
 - `workflow test` refuses a suite case whose activity fails without a `fault`
   observation. Such a case passed locally and then failed in the build.
+- `ctx.log` in a local test refuses what fails the activity in production: another
+  level, a message over 16 KiB, a list or dict as a value, or a field named for a
+  secret.
+- `Fault("failed")` of an effect has the code `not_sent`. An effect whose outcome
+  is unknown is `Fault("unknown")`.
 - The skill describes what `w.map` returns and its limits, how to write a suite
   case by hand, and other things that AI-written projects got wrong.
 
