@@ -14,6 +14,7 @@ import subprocess
 import sys
 from collections import OrderedDict
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,7 +23,8 @@ from limacharlie.workflow.contract import CATALOG, canonical, loads, sha256
 from limacharlie.workflow.testing import (
     Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
-from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, suite_case, suite_refs
+from limacharlie.workflow.testing import plugin
+from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, SuiteCase, suite_case, suite_refs
 from limacharlie.workflow.testing.run import suite_of
 from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
 
@@ -481,6 +483,34 @@ def test_a_child_that_does_not_complete(enrich, status, state, reason):
     run = enrich.run(inputs=TARGET, fakes=fakes)
     assert run.state == state and run.step("lookup").reason == reason
     assert replayed(enrich, run)["passed"]
+
+
+def test_an_optional_field_of_a_whole_value_stays_absent(enrich):
+    for child, owner in (({"owner": "it"}, "team-it"), ({"owner": "it", "site": "b2"}, "team-it-b2")):
+        fakes = Fakes()
+        fakes.children["host-owner"] = child
+        run = enrich.run(inputs=TARGET, fakes=fakes)
+        assert run.state == "completed" and run.output["owner"] == owner and run.detail == ""
+        assert [c["input"] for c in run.calls if c["call"] == "activity"] == [child]
+        assert replayed(enrich, run)["passed"]
+
+
+def test_a_missing_required_field_is_named(enrich, monkeypatch):
+    fakes = Fakes()
+    fakes.children["host-owner"] = {"site": "b2"}
+    run = enrich.run(inputs=TARGET, fakes=fakes)
+    assert run.state == "failed" and not [c for c in run.calls if c["call"] == "activity"]
+    assert run.detail == "Step `label`: `/owner` of `lookup` is missing." and run.detail in repr(run)
+    with pytest.raises(KeyError, match="step 'label' did not run. Step `label`: `/owner`"):
+        run.step("label")
+    # `workflow test` says it for a case of the suite too.
+    case = copy.deepcopy(CaseSession(enrich, "loop/faked").case)
+    case["observations"][0]["result"]["value"] = {}
+    report = CaseSession(enrich, "loop/faked", case=case).run()
+    monkeypatch.setattr(plugin, "_project", lambda config: enrich)
+    monkeypatch.setattr(plugin, "suite_case", lambda project, ref: report)
+    with pytest.raises(WorkflowTestError, match="loop/faked failed: .*\nStep `label`: `/owner` of `lookup` is missing."):
+        SuiteCase.runtest(SimpleNamespace(config=None, ref="loop/faked"))
 
 
 def test_an_unfaked_child_names_its_fake(enrich):

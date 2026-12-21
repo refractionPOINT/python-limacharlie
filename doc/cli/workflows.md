@@ -366,7 +366,9 @@ non-secret `config` and child release IDs. Inspect the results with
 Start a ready workflow with `run start decision --input-file event.json
 --idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
 `run jobs`, `run events`, `run graph` (per-step counts) and `run io`
-(step values, only inside the policy's inspect window). Run approvals and
+(step values, only inside the policy's inspect window). When a run failed
+because a value is missing or does not fit its schema, the `detail` of its last
+event names that value (add `--output json`: a table does not show it). Run approvals and
 recovery are separate from release review.
 
 ### Keyed starts

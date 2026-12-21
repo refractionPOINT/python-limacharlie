@@ -131,6 +131,7 @@ class Run:
         reports = response["reports"]
         self.report = reports[0]
         self.state = self.report["state"]
+        self.detail = self.report.get("detail", "")
         self.output = self.report.get("output")
         self.steps = self.report["steps"]
         self.calls = session.calls
@@ -145,6 +146,8 @@ class Run:
 
     def __repr__(self) -> str:
         text = f"Run(state={self.state!r}, steps={len(self.steps)})"
+        if self.detail:
+            text += "\n" + self.detail
         for step_id, tb in self.failures:
             text += f"\n--- activity {step_id!r} raised ---\n{tb}"
         return text
@@ -157,7 +160,7 @@ class Run:
             if s["at"]["step_id"] == step_id and (path is None or s["at"]["path"] == path)
         ]
         if not matches:
-            raise KeyError(f"step {step_id!r} did not run")
+            raise KeyError(f"step {step_id!r} did not run" + (f". {self.detail}" if self.detail else ""))
         attempts = max(s["at"]["attempt"] for s in matches)
         if attempt is not None:
             matches = [s for s in matches if s["at"]["attempt"] == attempt]

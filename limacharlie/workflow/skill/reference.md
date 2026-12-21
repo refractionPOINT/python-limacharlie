@@ -67,7 +67,9 @@ inside it.
 
 Read an optional field with `.get`: `flags.get("shadow", False)`. The key and
 the default are literals, and the default is None when you leave it out.
-`x["key"]` and `x.key` fail the run when the key is absent.
+`x["key"]` and `x.key` fail the run when the key is absent. The history of the
+run (`workflow run events`) and `run.detail` in a test name the missing value:
+"`/key` of `input` is missing."
 
 ## Activities: run Python
 
@@ -93,7 +95,9 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   result it already has. At most 8 keys, and `max_calls` per alias. A failed
   read ends the attempt and cannot be caught.
 - The third argument is either a dict literal (its keys become the inputs) or
-  a value whose fields are the input schema's properties.
+  a value whose fields are the input schema's properties, such as the `item`
+  of a map. A field the value lacks stays absent in `inputs` (it is not None)
+  when the schema doesn't require it, and fails the run when it does.
 - `retry`: try n+1 waits `min(60, backoff_s * 2**(n-1))` seconds. Without
   `on`, only steps the platform lost are retried. `"exception"` also re-runs
   the activity, with the same input, when its code raises. The final failure
@@ -283,6 +287,7 @@ and compare with `""`.
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
 | `Fault(status, code)` | Raise from a fake to fail that step |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
+| `run.detail` | Which value was missing or did not fit its schema, when that ended the run |
 | `run.state`, `run.output`, `run.step(id)`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.to_case(ref)`, `write_case(path, run, ref)` | Promote to the JSON suite |
 
@@ -345,7 +350,8 @@ cancels a run with activities runs only in the regional build.
 | `invalid_table_key`, `invalid_table_op` | Dict literals as shown under Tables: at most 32, over 4 tables. |
 | `read_key_required` | `ctx.read("alias", args, key="...")`. |
 | `activity_abi` | `def activity(ctx, inputs)`, no defaults or decorators. |
-| `invalid_project`, `unexpected_file` | Fix `workflow.toml`; add the file to `include`. |
+| `invalid_project` | Fix `workflow.toml`. |
+| `unexpected_file` | The file is not part of the package. Add it to `include` only if the flow or an activity uses it; otherwise leave it as it is. Never delete it for this. |
 | `invalid_package` | A declaration does not match its use, or a schema is not closed. The message names the file, the place and what is missing. |
 | `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
