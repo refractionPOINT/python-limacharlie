@@ -901,14 +901,28 @@ def test_resuming_a_stopped_fleet_walk_makes_progress(sdk, monkeypatch, no_wait,
     assert items == _fleet_page(None, (1, None), (6, "a"))["items"]
 
 
+@pytest.mark.parametrize("replies, reached", [
+    ([_fleet_page("c1", (1, None)), _fleet_page("c2")], "c2"),
+    # The request that asks again for the held org fails.
+    ([_fleet_page("c1", (1, None)), _fleet_page("c2"), _fleet_page(None, (3, "a"))], "c2"),
+])
+def test_a_failed_request_does_not_lose_the_position_of_a_fleet_walk(sdk, send, no_wait, replies, reached):
+    send.side_effect = [*((200, canonical(p)) for p in replies), (429, canonical({"error": "quota exceeded"}))]
+    got = []
+    with pytest.raises(WorkflowsError, match="budget_exceeded"):
+        got.extend(iter_into(got, sdk.fleet_pages(cursor="c0")))
+    assert got == [_fleet_page(reached, (1, None))]
+
+
 def test_fleet_pages_bounds_the_requests(sdk, send, no_wait):
     """A service that never moves on does not hold the caller for ever."""
     send.side_effect = lambda *a, **k: (200, canonical(_fleet_page(f"e{send.call_count}", (send.call_count, None))))
     got = []
     with pytest.raises(WorkflowsError, match="page_limit_reached"):
         got.extend(iter_into(got, sdk.fleet_pages(cursor="c0", max_pages=2)))
-    # The last page's cursor resumes the walk.
-    assert len(got) == 1 and got[0]["cursor"].startswith("e")
+    # The last page's cursor is the position reached. The last request asked
+    # again for an org before it.
+    assert [page["cursor"] for page in got] == [f"e{send.call_count - 1}"]
     assert send.call_count <= 60
 
 
@@ -995,7 +1009,8 @@ def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):
     result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "fleet", "status", "--all"])
     assert result.exit_code == 4
     assert loads(result.stdout) == {
-        "ok": False, "error_code": "unavailable", "items": [*FIRST_PAGE["items"], *STAYS_DOWN[1]["items"]],
+        "ok": False, "error_code": "unavailable", "reason_code": "SITE_UNAVAILABLE",
+        "items": [*FIRST_PAGE["items"], *STAYS_DOWN[1]["items"]],
         "cursor": "c0",
     }
     # Any later failure keeps what was read; one on the first page has nothing to keep.
@@ -1005,7 +1020,8 @@ def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):
     result = CliRunner(mix_stderr=False).invoke(cli, status)
     assert result.exit_code == 4 and "budget_exceeded" in result.stderr
     assert loads(result.stdout) == {
-        "ok": False, "error_code": "budget_exceeded", "items": FIRST_PAGE["items"], "cursor": "c0"}
+        "ok": False, "error_code": "budget_exceeded", "reason_code": None,
+        "items": FIRST_PAGE["items"], "cursor": "c0"}
     send.side_effect = [quota]
     result = CliRunner(mix_stderr=False).invoke(cli, status)
     assert result.exit_code != 0 and not result.stdout

@@ -215,7 +215,10 @@ class Fakes:
         self.tables = Tables(self)
 
     def answer(self, kind: str, key: str, argument: Any) -> tuple[bool, Any]:
-        """Return ``(found, value)`` for a read, effect, approval or activity fake"""
+        """Return ``(found, value)`` for a read, effect, approval or activity fake.
+
+        The value of a constant fake is the test's own object: copy it before use.
+        """
         registry: dict[str, Any] = {
             "read": self.reads,
             "effect": self.effects,
@@ -225,5 +228,4 @@ class Fakes:
         if key not in registry:
             return False, None
         fake = registry[key]
-        value = fake(copy.deepcopy(argument)) if isinstance(fake, Callable) else copy.deepcopy(fake)
-        return True, value
+        return True, fake(copy.deepcopy(argument)) if isinstance(fake, Callable) else fake
