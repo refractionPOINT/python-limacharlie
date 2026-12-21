@@ -352,10 +352,13 @@ class _Stop(BaseException):
     failed read or a missing fake into an ordinary answer.
     """
 
-    def __init__(self, *, error: WorkflowTestError | None = None, fault: dict[str, Any] | None = None):
+    def __init__(
+        self, *, error: WorkflowTestError | None = None, fault: dict[str, Any] | None = None, offset_ms: int = 0
+    ):
         super().__init__()
         self.error = error
         self.fault = fault
+        self.offset_ms = offset_ms
 
 
 def _pointer(value: Any, pointer: str) -> Any:
@@ -598,7 +601,7 @@ class _Session:
                 result = fault.result("read")
                 # The platform ends the attempt: the activity never sees it.
                 code = "user_error" if result["status"] == "denied" else "infrastructure"
-                raise _Stop(fault={"status": "failed", "code": code}) from None
+                raise _Stop(fault={"status": "failed", "code": code}, offset_ms=fault.offset_ms) from None
             except WorkflowTestError as exc:
                 raise _Stop(error=exc) from None
             done[key] = {
@@ -644,6 +647,12 @@ class _Session:
         module_name, _, function = self.project.activity_entry(message["alias"]).partition(":")
         # As the sandbox: whatever the code raises fails the attempt, even SystemExit.
         code = "import_error"
+
+        def settled(offset_ms=0):
+            # The step settles once its last read has arrived.
+            reads = message.get("reads", {}).values()
+            return max([self._offset(message), offset_ms, *(r["offset_ms"] for r in reads)])
+
         try:
             with self.project.importable():
                 fn = getattr(importlib.import_module(module_name), function)
@@ -654,22 +663,21 @@ class _Session:
         except _Stop as stop:
             if stop.error is not None:
                 raise stop.error from None
-            return {"fault": stop.fault}
+            return {"fault": stop.fault, "offset_ms": settled(stop.offset_ms)}
         except KeyboardInterrupt:
             raise
         except BaseException as exc:
             if _is_test_outcome(exc):
                 raise
             self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8)))
-            return {"fault": {"status": "failed", "code": code}}
+            return {"fault": {"status": "failed", "code": code}, "offset_ms": settled()}
         if size > LIMITS["max_result_bytes"]:
             why = f"the output is {size} bytes, over the limit of {LIMITS['max_result_bytes']}"
             self.failures.append((message["at"]["step_id"], why))
-            return {"fault": {"status": "failed", "code": "output_too_large"}}
+            return {"fault": {"status": "failed", "code": "output_too_large"}, "offset_ms": settled()}
         self._check_output(message, f"the output of activity {message['alias']!r}", output)
         record["reads"] = [copy.deepcopy(r) for r in message.get("reads", {}).values()]
-        # The step settles once its last read has arrived.
-        return {"result": output, "offset_ms": max([self._offset(message), *(r["offset_ms"] for r in record["reads"])])}
+        return {"result": output, "offset_ms": settled()}
 
 
 # 30 days, the longest offset the simulator takes: past any step's deadline.

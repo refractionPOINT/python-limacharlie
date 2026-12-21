@@ -42,9 +42,9 @@ class Fault(Exception):
 
     - read: ``failed`` (``unknown``, ``not_sent``, ``conflict``), ``denied``
       (``denied``, ``authorization_revoked``), ``timed_out``
-    - effect: ``failed`` (``not_sent``, ``conflict``), ``denied`` and
-      ``timed_out`` as a read, and ``unknown``, an ambiguous outcome that
-      needs resolution
+    - effect: ``failed`` (``not_sent``, ``conflict``), ``denied`` as a read,
+      and ``unknown`` or ``timed_out``, an ambiguous outcome that needs
+      resolution
     - approval: ``denied``, ``timed_out``
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,
@@ -55,6 +55,9 @@ class Fault(Exception):
     - table step (``fakes.table_faults``): ``failed`` (``table_invalid``,
       ``reference_invalid``), ``denied``
     """
+
+    # When the answer arrived, where a suite case says so.
+    offset_ms = 0
 
     def __init__(self, status: str = "failed", code: str | None = None):
         super().__init__(status if code is None else f"{status}:{code}")

@@ -497,7 +497,7 @@ def test_a_child_is_faked_by_alias(enrich):
     ("failed", "failed", "child_outcome"),
     ("denied", "blocked", "child_outcome"),
     ("timed_out", "timed_out", "child_timeout"),
-    ("unknown", "needs_resolution", "needs_resolution"),
+    ("unknown", "needs_resolution", "child_needs_resolution"),
 ])
 def test_a_child_that_does_not_complete(enrich, status, state, reason):
     fakes = Fakes()
@@ -622,7 +622,7 @@ def test_effects_and_denied_approvals(respond):
         (("failed",), "failed"),
         (("failed", "conflict"), "failed"),
         (("denied", "authorization_revoked"), "blocked"),
-        (("timed_out",), "timed_out"),
+        (("timed_out",), "needs_resolution"),
         (("unknown",), "needs_resolution"),
     ],
 )
@@ -696,13 +696,12 @@ def test_suite_case_reports_what_does_not_hold(scoring):
         report(observations=[o for o in case["observations"] if o.get("op") != "sensor.get@1"])
 
 
-def test_a_suite_case_whose_activity_fails_needs_its_fault(scoring, monkeypatch, capsys):
-    """The regional build takes the failure from the case and refuses code that raises."""
+def test_a_suite_case_whose_activity_fails(scoring, monkeypatch, capsys):
+    """The code runs and fails its step, as in the build. A fault says how the platform ended the attempt."""
     case = CaseSession(scoring, "loop/batch").case
-    expect = {"state": "failed", "assertions": []}
     reads = case["observations"]
-    fault = {"kind": "fault", "at": {"step_id": "score", "path": [], "attempt": 1}, "offset_ms": 0, "op": "python",
-             "result": {"status": "failed", "code": "user_error"}}
+    at = {"step_id": "score", "path": [], "attempt": 1}
+    fault = {"kind": "fault", "at": at, "offset_ms": 9000, "op": "python", "result": {"status": "failed", "code": "oom"}}
 
     def explode(ctx, inputs):
         ctx.read("owner", {"type": "hostname", "value": "ws1.s1"}, key="owner")
@@ -712,14 +711,29 @@ def test_a_suite_case_whose_activity_fails_needs_its_fault(scoring, monkeypatch,
         import workflow_loop_scoring
 
     monkeypatch.setattr(workflow_loop_scoring, "score", explode)
-    for observations, advice in ((reads, 'add .*"user_error"'), ([*reads, fault], "stands for the whole attempt")):
-        with pytest.raises(WorkflowTestError, match=rf"step 'score': the activity failed \(attempt 1, user_error\)\. .*{advice}"):
-            CaseSession(scoring, "loop/batch", case={**case, "observations": observations, "expect": expect}).run()
-        assert "RuntimeError: boom" in capsys.readouterr().out
-    # The build has the locked wheels: a module missing here is no failure of the case.
-    monkeypatch.setattr(scoring, "activity_entry", lambda alias: "not_installed_here:score")
-    with pytest.raises(WorkflowTestError, match="import_error.*Install the project's locked dependencies"):
-        CaseSession(scoring, "loop/batch", case={**case, "observations": reads, "expect": expect}).run()
+
+    def ends(observations, reason, attempts):
+        last = {**at, "attempt": attempts}
+        expect = {"state": "failed", "assertions": [{"kind": "reason", "at": last, "equals": reason}]}
+        observations = sorted(observations, key=lambda o: o["offset_ms"])
+        report = CaseSession(scoring, "loop/batch", case={**case, "observations": observations, "expect": expect}).run()
+        assert report["passed"], report
+        return report["clock_ms"] - case["clock_ms"]
+
+    ends(reads, "user_error", 3)
+    assert "RuntimeError: boom" in capsys.readouterr().out
+    assert ends([*reads, fault], "oom", 1) == 9000
+    # Each attempt asks again for a read that failed, and ends when its answer comes.
+    owner = next(o for o in reads if o.get("key") == "owner")
+    others = [o for o in reads if o is not owner]
+    for status, code, reason in (("denied", "denied", "user_error"), ("failed", "unknown", "infrastructure")):
+        lost = [{**owner, "at": {**at, "attempt": n}, "offset_ms": 7000 * n, "result": {"status": status, "code": code}}
+                for n in (1, 2, 3)]
+        assert ends([*others, *lost], reason, 3) == 21000
+    # The attempt ended after its first read: the case has no answer for the second.
+    monkeypatch.setattr(workflow_loop_scoring, "score", lambda ctx, inputs: [
+        ctx.read("owner", {"type": "hostname", "value": "ws1.s1"}, key=key) for key in ("owner", "again")])
+    ends([*reads, fault], "oom", 1)
 
 
 @pytest.mark.parametrize(
@@ -1010,6 +1024,8 @@ if NATIVE:
         assert run.ran("check", path=path) and not run.ran("check", path=[{"scope": "each", "key": "ws2"}])
         twice = wf.run(inputs={"hosts": [{"host": "ws1"}, {"host": "ws1"}]})
         assert twice.state == "failed" and "of item 1 is the key of an earlier item" in twice.detail and not twice.ran("each")
+        many = wf.run(inputs={"hosts": [{"host": f"ws{n}"} for n in range(257)]})
+        assert many.state == "failed" and "`each`" in many.detail and "257" in many.detail and "256" in many.detail
 
     @pytest.mark.parametrize("fault", [("failed", "unknown"), ("timed_out",)])
     def test_native_skill_fan_out_that_tolerates_failures(tmp_path, monkeypatch, fault):
@@ -1101,31 +1117,27 @@ async def change(w, event):
         assert report["passed"], report
 
     IN_FLIGHT = """async def act(w, item):
-    if w.branch("gated", item["gated"]):
-        if w.branch("slow", item["slow"]):
-            await w.sleep_until("pause", 1767225660000, timeout_s=600)
-        i = w.intent("plan", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="a1")
-        await w.approval("ask", i, timeout_s=60)
-    else:
-        j = w.intent("plan2", "adapter.disable@1", connection="lc", target="a2", args={"name": "a2"}, operation_key="a2")
-        if w.branch("also", item["slow"]):
-            await w.sleep_until("past", 1, timeout_s=10)
-        await w.effect("send", j, timeout_s=10)
-        await w.group("rest", fn=nap, inputs=item, timeout_s=600)
+    answer = await w.signal("answer", "go", timeout_s=600)
+    return None
+
+
+async def fan(w, item):
+    await w.map("each", fn=act, items=item["items"], key_pointer="/id", concurrency=2, mode="all", timeout_s=600)
     return None
 
 
 async def nap(w, item):
-    await w.sleep_until("nap", 4102444800000, timeout_s=300)
+    await w.sleep_until("nap", 4102444800000, timeout_s=600)
     return None
 
 
-async def idle(w, item):
+async def aside(w, item):
+    await w.group("rest", fn=nap, inputs=item, timeout_s=600)
     return None
 
 
 async def inner(w, item):
-    await w.map("each", fn=act, items=item["items"], key_pointer="/id", concurrency=2, mode="all", timeout_s=600)
+    await w.group("both", fn=fan, inputs=item, timeout_s=600)
     return None
 
 
@@ -1133,18 +1145,22 @@ async def inner(w, item):
 async def outer(w, event):
     if w.branch("early_child", event["early"]):
         await w.sleep_until("never", 1, timeout_s=10)
-    await w.group("both", fn=inner, inputs=event, timeout_s=600)
-    await w.sleep_until("after", 1, timeout_s=10)
-    h = await w.spawn("bg", fn=idle, inputs=event, timeout_s=60)
+    h = await w.spawn("bg", fn=inner, inputs=event, timeout_s=900)
+    g = await w.spawn("aside", fn=aside, inputs=event, timeout_s=900)
+    await w.sleep_until("pause", 1767225660000, timeout_s=600)
+    i = w.intent("plan", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="a1")
+    ok = await w.approval("ask", i, timeout_s=60)
+    await w.effect("send", i, approval=ok, timeout_s=10)
     await w.join("early", h, timeout_s=60)
+    await w.join("last", g, timeout_s=60)
     return {"ok": True}
 """
 
     def test_native_a_step_in_flight_when_the_run_ends_ran(tmp_path, monkeypatch):
-        """A denied item ends the run before the effect of its sibling settles: the effect was sent."""
+        """A denied approval ends the run while the bodies of its spawns still wait."""
         native_install(tmp_path, monkeypatch)
         flag = {"type": "boolean"}
-        items = {"type": "array", "items": closed(id=TEXT, gated=flag, slow=flag)}
+        items = {"type": "array", "items": closed(id=TEXT)}
         wf = skill_project(
             tmp_path, IN_FLIGHT, "", closed(early=flag, items=items), closed(ok=flag), {},
             toml=LC.format('"adapter.disable@1"'), head='effects = ["adapter.disable@1"]\napprovals = ["ask"]\n',
@@ -1152,27 +1168,20 @@ async def outer(w, event):
         )
         fakes = Fakes()
         fakes.approvals["ask"] = False
-        fakes.effects["adapter.disable@1"] = lambda intent: {**RECEIPT, "name": intent["target"]}
-
-        def denied(slow):
-            both = [{"id": "a", "gated": True, "slow": slow}, {"id": "b", "gated": False, "slow": slow}]
-            return wf.run(inputs={"early": False, "items": both}, fakes=fakes)
-
-        run = denied(slow=False)
-        assert run.state == "blocked" and len(run.effects) == 1, run
-        group = [{"scope": "both_child", "key": ""}]
-        assert run.ran("send") and run.ran("each") and run.ran("both")
-        assert run.ran("each", path=group) and run.ran("both", path=[])
-        assert run.ran("send", path=[*group, {"scope": "each", "key": "b"}])
-        assert not run.ran("send", path=[*group, {"scope": "each", "key": "a"}])
-        assert not run.ran("after") and not run.ran("never")
+        run = wf.run(inputs={"early": False, "items": [{"id": "a"}, {"id": "b"}]}, fakes=fakes)
+        assert run.state == "blocked" and not run.effects and not run.ran("send"), run
+        spawn = [{"scope": "bg", "key": ""}]
+        group = [*spawn, {"scope": "both_child", "key": ""}]
+        assert run.ran("answer") and run.ran("each") and run.ran("both")
+        assert run.ran("each", path=group) and run.ran("both", path=spawn)
+        assert run.ran("answer", path=[*group, {"scope": "each", "key": "b"}])
+        assert not run.ran("answer", path=[*group, {"scope": "each", "key": "c"}])
+        assert not run.ran("never") and not run.ran("last")
+        # A sleep is not seen, but the group around it is.
+        assert run.ran("rest") and not run.ran("nap")
         # This join is no group, although a step has the name of its body.
         assert run.ran("early_child") and not run.ran("early")
-        with pytest.raises(KeyError, match="'send' started, but the run ended before it did"):
-            run.step("send")
+        with pytest.raises(KeyError, match="'answer' started, but the run ended before it did"):
+            run.step("answer")
         with pytest.raises(KeyError, match="no step 'each' at"):
-            run.ran("each", path=[{"scope": "both", "key": ""}])
-        # Denied a minute later: the effect has ended, and the group after it sleeps.
-        run = denied(slow=True)
-        assert run.state == "blocked" and run.step("send").state == "completed", run
-        assert run.ran("rest") and not run.ran("nap")
+            run.ran("each", path=[*spawn, {"scope": "both", "key": ""}])

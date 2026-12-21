@@ -197,7 +197,7 @@ def activity(ctx, inputs):
   the items with those fields in an activity.
 - `mode="all"`: a failed item fails the run. `"settled"` allows failed items and
   `"quorum"` with `quorum=N` needs N good ones. A denied item, or an effect whose
-  outcome is unknown, ends the run in every mode.
+  outcome is unknown, ends the run in every mode (`blocked`, `needs_resolution`).
 - An item that failed has a `reason` and no `value`:
   `{"state": "failed", "reason": "user_error"}`. The state can also be
   `"timed_out"`: compare it with `"completed"`. With `"settled"` or `"quorum"`,
@@ -376,7 +376,7 @@ and compare with `""`.
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
 | `Fault(status, code)` | Raise from a fake to fail that step |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
-| `run.detail` | Which value was missing or did not fit its schema, when that ended the run |
+| `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
 | `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
@@ -388,14 +388,17 @@ What each step can report (the first code is the default):
 | Step | `Fault` |
 |---|---|
 | read | `failed` (`unknown`, `not_sent`, `conflict`), `denied` (`denied`, `authorization_revoked`), `timed_out` |
-| effect | `failed` (`not_sent`, `conflict`), `denied` and `timed_out` as a read, `unknown`: the change may or may not have happened (`needs_resolution`) |
+| effect | `failed` (`not_sent`, `conflict`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
 | activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`) |
 | child (`w.subflow`) | `failed`, `timed_out`, `denied`, `unknown`, without a code. `failed` is any child that did not complete, also cancelled or partial |
 | table step | `failed` (`table_invalid`, `reference_invalid`), `denied` |
 
 A signal with no fake times out. `on: ["lost"]` retries `infrastructure` and
-`lease_expired`; `"exception"` retries `user_error`.
+`lease_expired`; `"exception"` retries `user_error`. The `reason` of a step is
+that code, `user_error` for an activity that raises, `deadline` for a wait out of
+time, `child_timeout` for a child out of time, `child_outcome` for a map, join or
+child that failed, and `outcome_unknown` for an effect without an answer.
 
 Read and effect fakes return the operation's full result, checked against its
 model, not the projection. Tables a test seeds must be declared under
@@ -460,10 +463,11 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
   of the signal, no `request`.
 - A failure: `"result": {"status": "failed", "code": "not_sent"}`, without `value`
   (the `Fault` table has the codes).
-- An activity attempt that raises needs its `fault`: `kind` `fault`, `op`
-  `python`, no `request`, code `user_error`. A failed `ctx.read` is the same with
-  the code `infrastructure`, and a denied one with `user_error`. Such an attempt
-  has no `read` at all, also not of the reads that worked.
+- A failed `ctx.read` is such a `read`. It ends the attempt: the step fails with
+  `infrastructure`, or `user_error` when the read was denied.
+- An activity that raises needs no observation: its step fails with `user_error`.
+  To make the platform lose an attempt, add `kind` `fault`, `op` `python`, no
+  `request`, code `infrastructure`.
 - A step in a map has its item in `path`: `[{"scope": "each", "key": "ws1"}]`.
 
 `limacharlie workflow test` loads the pytest plugin (in a plain pytest run:

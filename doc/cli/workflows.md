@@ -177,9 +177,10 @@ def test_low_priority_waits_then_scores():
   `join`, and a map whose items all wait in one. Both refuse a step ID that the
   flow does not have, so a misspelled one never passes. They don't check the item
   keys of `path`.
-- A suite case whose activity fails needs a `fault` observation for that attempt,
-  without its `read` observations. `workflow test` refuses a case without it, as
-  the regional build does.
+- An activity that raises in a suite case fails its step, in `workflow test` and in
+  the regional build. A `read` observation with a failure as its result ends the
+  attempt. A `fault` observation is for what the platform does, such as a lost
+  attempt.
 - `trigger` of a test or a suite case takes `rule`, the D&R rule of a start of
   kind `dr`.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
