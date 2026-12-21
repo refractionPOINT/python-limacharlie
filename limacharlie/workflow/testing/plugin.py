@@ -9,8 +9,9 @@ To load it in a plain pytest run, pass ``-p limacharlie.workflow.testing.plugin`
   Everything else in a case is answered by its own observations and seeds.
   A case that calls a child workflow it does not fake is reported as "not
   decided locally": not passed, not failed, and never a green run. It does not
-  stop a run with ``-x``. When nothing else is wrong, the exit status is
-  ``NOT_DECIDED_EXIT``.
+  stop a run with ``-x``, except under pytest-xdist, which counts failed
+  reports itself, as ``--stepwise`` does. When nothing else is wrong, the exit
+  status is ``NOT_DECIDED_EXIT``.
 """
 
 from __future__ import annotations
@@ -54,9 +55,11 @@ class _Undecided:
             # reaches --maxfail, and the failures left are the real ones.
             self.session.testsfailed -= 1
 
-    @pytest.hookimpl(trylast=True)
-    def pytest_sessionfinish(self, session, exitstatus):
-        if self.count and exitstatus == pytest.ExitCode.OK:
+    @pytest.hookimpl(hookwrapper=True, tryfirst=True)
+    def pytest_sessionfinish(self, session):
+        # Outermost: other plugins, and --max-warnings, fail the session here.
+        yield
+        if self.count and session.exitstatus == pytest.ExitCode.OK:
             session.exitstatus = NOT_DECIDED_EXIT
 
 

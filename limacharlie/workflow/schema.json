@@ -2391,6 +2391,9 @@
         "last_end_ms": {
           "$ref": "#/$defs/u"
         },
+        "queued": {
+          "$ref": "#/$defs/u"
+        },
         "reason": {
           "$ref": "#/$defs/s"
         },

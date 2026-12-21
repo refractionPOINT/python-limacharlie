@@ -747,7 +747,13 @@ def test_plugin_reports_undecided_cases_apart(tmp_path, monkeypatch):
     assert result["pytest_exit_code"] == NOT_DECIDED_EXIT and result["not_decided_locally"], done.stderr
     done, result = run("--", "-p", "no:terminal")
     assert result["pytest_exit_code"] == NOT_DECIDED_EXIT, done.stderr
-    (root / "conftest.py").write_text((root / "conftest.py").read_text() + (
+    conftest = (root / "conftest.py").read_text()
+    for hook in ("@pytest.hookimpl(trylast=True)\ndef pytest_sessionfinish(session):\n",
+                 "@pytest.hookimpl(hookwrapper=True)\ndef pytest_sessionfinish(session):\n    yield\n"):
+        (root / "conftest.py").write_text(conftest + "\n\n" + hook + "    session.exitstatus = 1\n")
+        done, result = run()
+        assert result["pytest_exit_code"] == 1 and "not_decided_locally" not in result, done.stderr
+    (root / "conftest.py").write_text(conftest + (
         "\n\n@pytest.hookimpl(hookwrapper=True)\n"
         "def pytest_runtestloop(session):\n    yield\n    session.testsfailed += 1\n"
     ))

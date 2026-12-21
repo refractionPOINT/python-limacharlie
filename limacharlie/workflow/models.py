@@ -647,6 +647,7 @@ GraphNode = TypedDict("GraphNode", {
     'first_start_ms': NotRequired['int'],
     'job_ids': 'list[str]',
     'last_end_ms': NotRequired['int'],
+    'queued': NotRequired['int'],
     'reason': NotRequired['str'],
     'scope': 'list[str]',
     'states': 'dict[str, int]',
