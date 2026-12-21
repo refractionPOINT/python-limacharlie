@@ -600,7 +600,8 @@ def test_read_hints_follow_broker_projections(project):
         generate(doc, files)
 
 
-def test_invalid_bundle_writes_private_junit_error(tmp_path):
+def test_invalid_bundle_writes_private_junit_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "config" / "tool")
     source = tmp_path / "bad.json"
     source.write_text("not JSON")
     dest = tmp_path / "report.xml"
@@ -637,8 +638,9 @@ def test_install_refuses_unsafe_existing_path(install, tmp_path, monkeypatch, pa
     before = target.stat().st_mode
     if symlink:
         path.symlink_to(target, target_is_directory=True)
-    with pytest.raises(ValueError, match="unsafe workflow-tool"):
+    with pytest.raises(ValueError, match="unsafe workflow-tool") as e:
         Toolchain.install(*install)
+    assert str(e.value).endswith(f"chmod go-w {path}")
     assert target.stat().st_mode == before
     assert not list(target.iterdir())
 

@@ -24,7 +24,8 @@ limacharlie workflow simulate --package demo.json --case decision/then
 
 The first command that needs the toolchain (the compiler and simulator)
 downloads the one that belongs to this version of limacharlie, about 7 MB, and
-says so in one line on stderr. Later commands use it from
+says so in one line on stderr. That line is plain text also with `--output
+json`, and comes before the JSON of an error. Later commands use it from
 `~/.limacharlie.d/workflow-tool` and need no network. There is no account
 lookup and no hosted fallback.
 
@@ -46,7 +47,10 @@ limacharlie workflow tool verify
 ```
 
 After an upgrade of that Python the next command refreshes the installation
-from the local copy. An upgrade of limacharlie downloads the new toolchain
+from the local copy. If that Python is gone, it uses the next safe one it
+finds. `tool verify` does the same, and the line on stderr names the Python
+that is now used. An upgrade of limacharlie that needs another toolchain does
+not remember the choice: run `tool install --python` again. An upgrade of limacharlie downloads the new toolchain
 when it needs another one. A project that was locked with another version is
 refused with the command to run: `limacharlie workflow lock --project DIR`.
 
@@ -88,8 +92,10 @@ digest matches.
 The SDK resolves links on installation. It checks that the resolved executable
 and its parent directories belong to you or root. The executable must have
 execute permission. Public write permission is refused, and so is group write
-permission, except for a group that holds only you and for the group `admin` of
-macOS, whose members can become root. Sticky directories such as `/tmp` are
+permission, except for your own group when the system lists no other user in it
+and for the group `admin` of macOS, whose members can become root. A directory
+service may not list every user: with one, keep Python in a directory that no
+group can write. Sticky directories such as `/tmp` are
 accepted, where each child is also checked. The SDK repeats these checks before
 use and rejects a redirected path. It runs the interpreter once with `-I -S`,
 in an empty private directory and with no environment, to confirm CPython 3.13.

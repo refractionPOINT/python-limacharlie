@@ -15,7 +15,6 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 
 def test_contract_provenance():
-    # The files of the engine contract at 51c66db.
     for name, digest in {
         "schema": "82b8449cd7988b6cd24c4ad79293c3818c0128c56b49da24406f97b38b325e7f",
         "routes": "2012cd2b06aa6d6b88bf087914af9fc4f9e14fd6d7a3ee60d6da74ac2757e45a",

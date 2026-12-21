@@ -29,3 +29,15 @@ def _no_real_network(monkeypatch):
             "unit test attempted a real network call (limacharlie.client.urlopen)"
         )
     monkeypatch.setattr("limacharlie.client.urlopen", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def _no_toolchain_download(monkeypatch):
+    """Unit tests never download the Workflows toolchain, also once one is published.
+
+    ``test_workflow_release.py`` serves its own from a local server.
+    """
+    monkeypatch.setattr(
+        "limacharlie.workflow.release.table",
+        lambda: {"version": "", "compiler_sha256": "", "catalog_sha256": "", "platforms": {}},
+    )

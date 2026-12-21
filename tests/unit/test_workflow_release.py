@@ -1,7 +1,10 @@
 """The toolchain that limacharlie downloads: the whole path against a local HTTPS server."""
 
+import contextlib
+import errno
 import json
 import os
+import re
 import runpy
 import ssl
 import subprocess
@@ -9,7 +12,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 import pytest
 from click.testing import CliRunner
@@ -22,6 +25,7 @@ from tests.unit.test_workflow_project import LOCK, fake_python, install, manifes
 ROOT = Path(__file__).parents[2]
 FILL = runpy.run_path(str(ROOT / "tools/workflow_toolchain.py"))
 HOST = toolchain.host_platform()
+SHIPPED = release.table()
 
 
 @pytest.fixture(scope="session")
@@ -50,9 +54,11 @@ def host(certificate, monkeypatch):
             answer = files.get(self.path, (404, {}, b""))
             status, headers, body = answer if isinstance(answer, tuple) else (200, {}, answer)
             self.send_response(status)
-            for name, value in {"Content-Length": str(len(body)), **headers}.items():
+            for name, value in {"Content-Length": str(0 if callable(body) else len(body)), **headers}.items():
                 self.send_header(name, value)
             self.end_headers()
+            if callable(body):
+                return body(self.wfile)
             self.wfile.write(body)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -164,6 +170,8 @@ def test_download_failures_are_explained(refused, published, host, monkeypatch, 
     refused((200, {"Content-Length": str(len(good))}, good[:-5]), "expected size")
     for url in ("http://localhost:1/x", "file:///etc/hostname", "ftp://localhost/x"):
         refused((302, {"Location": url}, b""), "not https|HTTP 302")
+    for url in ("https://[bad/", f"https://{'a' * 64}.test/x", "https://localhost:port/"):
+        refused((302, {"Location": url}, b""), "cannot download .*/1/tool: .+ Try again")
     # A host with another certificate is not trusted, digest or not.
     monkeypatch.setenv("SSL_CERT_FILE", os.devnull)
     refused(good, "(?i)certificate")
@@ -174,6 +182,50 @@ def test_redirect_to_https_is_followed(published, host):
     files["/elsewhere"], files["/1/tool"] = files["/1/tool"], (302, {"Location": f"{origin}/elsewhere"}, b"")
     assert Toolchain().verify()["platform"] == HOST
     assert [path for path, _ in seen] == ["/1/tool.json", "/1/tool", "/elsewhere"]
+
+
+def test_redirect_body_is_not_read(published, host):
+    files, seen, origin = host
+    more = Event()
+
+    def endless(out):
+        # Not one byte of the announced body comes before the test is over.
+        more.wait()
+
+    files["/elsewhere"] = files["/1/tool"]
+    files["/1/tool"] = (302, {"Location": f"{origin}/elsewhere", "Content-Length": str(600 << 20)}, endless)
+    try:
+        assert Toolchain().verify()["platform"] == HOST
+    finally:
+        more.set()
+
+
+@pytest.mark.parametrize("status, line", [
+    (100, b"HTTP/1.1 100 Continue\r\n\r\n"),
+    (100, b"x"),
+    (200, b"x"),
+    (200, b""),
+])
+def test_deadline_covers_every_step(refused, monkeypatch, status, line):
+    """Endless interim answers, status line and body, and silence: no idle timeout ends the first three"""
+    over, download = Event(), release.download
+
+    def forever(out):
+        with contextlib.suppress(OSError):
+            while not over.wait(0.01):
+                out.write(line)
+                out.flush()
+
+    def hurry(url, size):
+        # Only the executable: the manifest before it must arrive.
+        monkeypatch.setattr(release, "_BASE_SECONDS", 0.3 if url.endswith("/tool") else 60)
+        return download(url, size)
+
+    monkeypatch.setattr(release, "download", hurry)
+    try:
+        refused((status, {"Content-Length": str(1 << 20)}, forever), "cannot download .*/1/tool: too slow")
+    finally:
+        over.set()
 
 
 def test_table_url_must_be_https(published, host):
@@ -238,6 +290,37 @@ def test_upgrade_leaves_an_old_installation_behind(published, host, install, mon
         Toolchain()
 
 
+def test_changed_installation_from_files_is_refused(published, host, install):  # noqa: F811
+    """Also when the change makes it look like one of another version"""
+    Toolchain.install(*install)
+    path = toolchain._HOME / "installed.json"
+    receipt = loads(path.read_bytes())
+    receipt["manifest"]["version"] = "0.9.0"
+    path.write_bytes(canonical(receipt))
+    with pytest.raises(ValueError, match="receipt was modified"):
+        Toolchain()
+    assert host[1] == []
+
+
+def test_release_receipt_must_be_the_one_of_this_version(published, host, install, tmp_path):  # noqa: F811
+    """A receipt that is only consistent with itself does not vouch for its executable"""
+    files, seen, _ = host
+    Toolchain()
+    path = toolchain._HOME / f"release-{entry(published)['manifest']['sha256']}.json"
+    good, marker = path.read_bytes(), tmp_path / "ran"
+    other = f"#!/bin/sh\ntouch {marker}\n".encode()
+    receipt = loads(good)
+    receipt["manifest"]["sha256"] = sha256(other)
+    receipt["manifest_sha256"] = sha256(canonical(receipt["manifest"]))
+    toolchain.write_file(toolchain._HOME / sha256(other), other, 0o700)
+    path.write_bytes(canonical(receipt))
+    with pytest.raises(ValueError, match="download it with"):
+        Toolchain(download=False)
+    assert Toolchain().verify()["sha256"] == sha256(files["/1/tool"])
+    assert path.read_bytes() == good and not marker.exists()
+    assert [p for p, _ in seen] == ["/1/tool.json", "/1/tool", "/1/tool.json"]
+
+
 def test_changed_python_is_found_again_without_a_download(published, host, install, capsys):  # noqa: F811
     _, seen, _ = host
     python = install[3]
@@ -271,6 +354,31 @@ def test_python_candidates(tmp_path, monkeypatch):
     assert release.python_candidates(str(first)) == [first, Path(sys.executable), tmp_path / "bin/python3.13"]
 
 
+@pytest.mark.parametrize("content", ["#!/nonexistent/interpreter\n", "\x7fELF not for this machine"])
+def test_broken_python_is_passed_over(published, install, tmp_path, monkeypatch, content):  # noqa: F811
+    bad = tmp_path / "py" / "broken"
+    bad.write_text(content)
+    bad.chmod(0o755)
+    monkeypatch.setattr(release, "python_candidates", lambda preferred=None: [bad, install[3]])
+    assert Toolchain().verify()["python"]["path"] == str(install[3])
+    with pytest.raises(ValueError, match=f"cannot run {bad}: "):
+        Toolchain.install_release(bad)
+    monkeypatch.setattr(release, "python_candidates", lambda preferred=None: [bad])
+    install[3].unlink()
+    with pytest.raises(ValueError, match=f"none was found. {bad} was refused: cannot run"):
+        Toolchain()
+
+
+def test_system_errors_name_the_directory(published, monkeypatch):
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(toolchain, "write_file", full)
+    with pytest.raises(ValueError, match=f"toolchain in {toolchain._HOME}: .*No space left") as e:
+        Toolchain()
+    assert type(e.value) is ValueError
+
+
 def test_no_usable_python_downloads_nothing(published, host, tmp_path, monkeypatch):
     bad = fake_python(tmp_path / "py" / "other", "cpython 3 12 1")
     monkeypatch.setattr(release, "python_candidates", lambda preferred=None: [bad])
@@ -296,6 +404,11 @@ def test_private_group(monkeypatch):
     assert not group("users") and not group(me.pw_name, ["someone"])
     monkeypatch.setattr(grp, "getgrgid", lambda gid: grp.struct_group((me.pw_name, "x", gid, [])))
     assert not toolchain._private_group(me.pw_gid + 1)
+    # A user whose primary group it is does not appear among the members.
+    other = pwd.struct_passwd(("bob", "x", me.pw_uid + 1, me.pw_gid, "", "/", "/bin/sh"))
+    with monkeypatch.context() as patch:
+        patch.setattr(pwd, "getpwall", lambda: [me, other])
+        assert not group(me.pw_name)
     monkeypatch.setattr(sys, "platform", "darwin")
     assert toolchain._private_group(80)
     for mode, shared in [(0o755, False), (0o775, False), (0o777, True), (0o757, True)]:
@@ -342,13 +455,14 @@ def test_project_of_another_toolchain_says_what_to_run(published, tmp_path):
         project.build()
     toml = (root / "workflow.toml").read_text()
     (root / "workflow.toml").write_text(toml.replace("runtime = ", "runtime = 'other' # "))
-    with pytest.raises(ValueError, match=f'set runtime = "{LOCK["runtime"]["id"]}" and target = .* in it, then run'):
-        project.lock()
+    want = f'set runtime = "{LOCK["runtime"]["id"]}" and target = .* in it, then run {re.escape(command)} --wheels-dir wheels$'
+    with pytest.raises(ValueError, match=want):
+        WorkflowProject(root, wheels_dir="wheels").lock()
 
 
 def test_shipped_table():
     """Empty until the toolchain is published. Once filled it must fit this version."""
-    table = release.table()
+    table = SHIPPED
     assert set(table) == set(FILL["EMPTY"])
     if not table["platforms"]:
         assert table == FILL["EMPTY"]

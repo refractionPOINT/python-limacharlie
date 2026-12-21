@@ -14,9 +14,9 @@
 - `workflow tool install` without files installs ahead of time. With `--binary`,
   `--manifest`, `--sha256` and `--python` it works as before, without network.
   `LC_NO_TOOLCHAIN_DOWNLOAD=1` turns every download off.
-- A Python in a directory that only your own group can write is accepted, as
-  is one of the group `admin` on macOS. That is how uv, Homebrew and python.org
-  install it on many machines.
+- A Python in a directory that only your own group can write is accepted when
+  the system lists no other user in that group, as is one of the group `admin`
+  on macOS. That is how uv, Homebrew and python.org install it on many machines.
 - No toolchain is published for this version yet: a command that needs one says
   that it must be installed from its files.
 - A project or a package of another toolchain version is refused with the

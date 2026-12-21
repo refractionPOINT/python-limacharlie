@@ -326,12 +326,19 @@ class WorkflowProject:
 
     def _files(self, locked=True):
         doc, files = collect(self.root, locked=locked)
-        lock = lock_bytes(doc, files, self.tool.pins)
+        lock = lock_bytes(doc, files, self.tool.pins, self._relock())
         if locked and files["workflow.lock"] != lock:
             raise ValueError(self._stale_lock(files["workflow.lock"], loads(lock)))
         dependencies = wheels(files["pylock.toml"], files["pyproject.toml"], doc["target"], self.wheels)
         files["workflow.lock"] = lock
         return doc, files, dependencies
+
+    def _relock(self) -> str:
+        """The command that locks this project again"""
+        command = ["limacharlie", "workflow", "lock", "--project", str(self.root)]
+        if self.wheels is not None:
+            command += ["--wheels-dir", str(self.wheels)]
+        return shlex.join(command)
 
     def _stale_lock(self, raw: bytes, lock: dict) -> str:
         """Say why the lock does not match, and the command that makes it match"""
@@ -340,7 +347,7 @@ class WorkflowProject:
             old = loads(raw)
             if any(canonical(old[k]) != canonical(lock[k]) for k in ("compiler", "catalog", "runtime")):
                 why = "the project was locked with another version of the toolchain than the one of this limacharlie"
-        return f"{why}: run limacharlie workflow lock --project {shlex.quote(str(self.root))}"
+        return f"{why}: run {self._relock()}"
 
     def lock(self) -> dict:
         """Freeze the explicit toolchain and verify the existing offline Python resolution"""

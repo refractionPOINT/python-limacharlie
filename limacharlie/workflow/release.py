@@ -11,11 +11,14 @@ toolchain is installed from its files.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
+import socket
 import ssl
 import sys
+import threading
 import time
 from importlib.resources import files
 from pathlib import Path
@@ -37,6 +40,7 @@ _PYTHON_DIRS = (
     "~/.local/bin",
 )
 _IDLE_SECONDS = 30
+_BASE_SECONDS = 60
 _MIN_BYTES_PER_SECOND = 32 << 10
 
 
@@ -54,9 +58,64 @@ class _HttpsOnly(HTTPRedirectHandler):
     """Follow a redirect, which file hosts use, only to another https URL"""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # The base class reads the whole body of the redirect, whatever its
+        # size. Reading a closed response gives nothing.
+        fp.close()
         if not newurl.lower().startswith("https://"):
             raise URLError("redirected to a URL that is not https")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class _Connection(http.client.HTTPSConnection):
+    """A connection that another thread can end, and that never starts or continues late"""
+
+    deadline = 0.0
+    live: socket.socket | None = None
+
+    def connect(self):
+        self._check()
+        super().connect()
+        self.live = self.sock
+        # abort() may have run before there was a socket to end.
+        self._check()
+
+    def _check(self):
+        if time.monotonic() >= self.deadline:
+            raise TimeoutError("too slow")
+
+    def abort(self):
+        # The plain shutdown leaves the TLS state to the thread that uses it.
+        with contextlib.suppress(OSError):
+            if sock := self.live or self.sock:
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+
+
+class _Https(HTTPSHandler):
+    def __init__(self, deadline: float):
+        super().__init__()
+        self.deadline = deadline
+        self.connections: list[_Connection] = []
+
+    def https_open(self, req):
+        def connect(host, **kwargs):
+            connection = _Connection(host, context=ssl.create_default_context(), **kwargs)
+            connection.deadline = self.deadline
+            self.connections.append(connection)
+            return connection
+
+        return self.do_open(connect, req)
+
+
+def _fetch(url: str, size: int, https: _Https) -> bytes:
+    """Read at most one byte more than ``size``, which shows that the file is too long"""
+    request = Request(url, headers={"User-Agent": "limacharlie", "Accept-Encoding": "identity"})
+    data = bytearray()
+    with build_opener(_HttpsOnly(), https).open(request, timeout=_IDLE_SECONDS) as response:
+        while len(data) <= size and (chunk := response.read1(min(1 << 16, size + 1 - len(data)))):
+            data.extend(chunk)
+            if time.monotonic() >= https.deadline:
+                raise TimeoutError("too slow")
+    return bytes(data)
 
 
 def download(url: str, size: int) -> bytes:
@@ -67,27 +126,38 @@ def download(url: str, size: int) -> bytes:
     """
     if not url.startswith("https://"):
         raise ValueError("the toolchain table has a URL that is not https")
-    opener = build_opener(_HttpsOnly(), HTTPSHandler(context=ssl.create_default_context()))
-    request = Request(url, headers={"User-Agent": "limacharlie", "Accept-Encoding": "identity"})
-    deadline = time.monotonic() + 60 + size / _MIN_BYTES_PER_SECOND
-    data = bytearray()
-    try:
-        with opener.open(request, timeout=_IDLE_SECONDS) as response:
-            # One byte more than expected shows that the file is too long.
-            while len(data) <= size and (chunk := response.read1(min(1 << 16, size + 1 - len(data)))):
-                data.extend(chunk)
-                if time.monotonic() > deadline:
-                    raise TimeoutError("too slow")
-    except HTTPError as exc:
-        why = f"HTTP {exc.code}"
-    except URLError as exc:
-        why = str(exc.reason)
-    except (OSError, http.client.HTTPException) as exc:
-        why = str(exc) or type(exc).__name__
-    else:
-        if len(data) == size:
-            return bytes(data)
+    seconds = _BASE_SECONDS + size / _MIN_BYTES_PER_SECOND
+    https = _Https(time.monotonic() + seconds)
+    result: list[bytes | Exception] = []
+
+    def work():
+        try:
+            result.append(_fetch(url, size, https))
+        except Exception as exc:
+            result.append(exc)
+
+    # The other side chooses how long each step takes and how many there are:
+    # names, addresses, a proxy, interim answers, redirects. So the deadline is
+    # kept from outside, over all of them.
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    got = result[0] if result else TimeoutError("too slow")
+    if not result:
+        for connection in list(https.connections):
+            connection.abort()
+    if isinstance(got, bytes):
+        if len(got) == size:
+            return got
         why = "the file does not have the expected size"
+    elif isinstance(got, HTTPError):
+        got.close()
+        why = f"HTTP {got.code}"
+    elif isinstance(got, (OSError, http.client.HTTPException, ValueError)):
+        # A ValueError is a redirect to something that is not a URL.
+        why = str(getattr(got, "reason", None) or got) or type(got).__name__
+    else:
+        raise got
     raise ValueError(
         f"cannot download {url}: {why}. Try again, or install the toolchain from its files: {FROM_FILES}"
     )
