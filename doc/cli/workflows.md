@@ -108,11 +108,12 @@ def test_low_priority_waits_then_scores():
 - A suite case that calls a child without a fake is reported as `not decided
   locally`: neither passed nor failed. The command then exits 4 and its JSON result
   has `"not_decided_locally": true` when nothing else failed (pytest itself
-  exits 10). The regional build runs the real child for that case when you run
-  `workflow publish`: publish the locked children first, and add
-  `workflow.test-children.json` to the parent's project source (see "Publish
-  once and apply"). Keep at least one such case: only it proves that parent
-  and child fit together. `workflow package test` can run the suite of an
+  exits 10). A JUnit report has no such state: it shows the case as a failure
+  that says so. The regional build runs the real child for that case. Keep at
+  least one such case: only it proves that parent and child fit together.
+- A parent always needs its locked children published first, and
+  `workflow.test-children.json` in its project source, even when every case
+  fakes them (see "Publish once and apply"). `workflow package test` can run the suite of an
   uploaded package again later.
 - `trigger` of a test or a suite case takes `rule`, the D&R rule of a start of
   kind `dr`.

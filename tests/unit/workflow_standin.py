@@ -81,7 +81,11 @@ class Observations:
     def step(self, interp, kind, at, **fields):
         op = {"signal": fields.get("name"), "subflow": fields.get("name"), "activity": "python"}.get(kind, fields.get("op", kind))
         for o in self.left:
-            if not same(o["at"], at) or o["op"] != op or "request" in o and not same(o["request"], fields.get("request", fields.get("input"))):
+            if not same(o["at"], at) or o["op"] != op:
+                continue
+            if "request" in o and not same(o["request"], fields.get("request", fields.get("input"))):
+                if kind == "subflow":
+                    raise Stop("invalid_suite")
                 continue
             if kind == "activity" and o["kind"] != "fault":
                 continue
@@ -168,7 +172,7 @@ class Interp:
             state = "completed" if fault is None else STATES[fault["status"]]
             self.env[n["id"]] = trace["output"] = reply.get("result")
             if fault is not None:
-                child = {"timed_out": "child_timeout"}.get(fault["status"], "child_outcome")
+                child = {"timed_out": "child_timeout", "unknown": "needs_resolution"}.get(fault["status"], "child_outcome")
                 trace["reason"] = child if n["use"] == "subflow" else fault["code"]
             self.steps.append({**trace, "state": state, "clock_ms": self.now})
             retry = n.get("retry", {"max_attempts": 1})
@@ -239,6 +243,11 @@ class Interp:
         raise ValueError("unsupported assertion " + a["kind"])
 
 
+def refused(code):
+    diagnostic = {"code": code, "severity": "error", "message": "The case was refused."}
+    return {"version": 1, "ok": False, "diagnostics": [diagnostic], "reports": []}
+
+
 def evaluate(req, callback):
     package = req["package"]
     suite = req.get("suite")
@@ -246,6 +255,9 @@ def evaluate(req, callback):
         suite = json.loads(base64.b64decode(package["blobs"][package["manifest"]["suite"]["sha256"]]))
     suite_id, _, case_id = req["case"].partition("/")
     case = next(c for s in suite["suites"] if s["id"] == suite_id for c in s["cases"] if c["id"] == case_id)
+    trigger = case.get("trigger", {})
+    if "rule" in trigger and trigger["kind"] != "dr":
+        return refused("invalid_suite")
     host = Callbacks() if callback else Observations(case)
     interp = Interp(package, suite_id, case, host)
     report = {"suite_id": suite_id, "case_id": case_id, "steps": interp.steps, "issues": [], "passed": False}

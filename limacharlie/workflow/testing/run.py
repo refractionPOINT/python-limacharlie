@@ -435,9 +435,16 @@ class _Session:
 
     def _subflow(self, message):
         try:
-            return {"result": self._fake("child", message["name"], message["input"], message)}
+            value = self._fake("child", message["name"], message["input"], message)
         except Fault as fault:
             return self._failed(fault, "child", message)
+        size = len(canonical(value))
+        if size > LIMITS["result_bytes"]:
+            raise WorkflowTestError(
+                f"step {message['at']['step_id']!r}: fakes.children[{message['name']!r}] is {size} bytes, over the "
+                f"limit of {LIMITS['result_bytes']}"
+            )
+        return {"result": value}
 
     def _table(self, message, run):
         fault = self.fakes.table_faults.get(message["at"]["step_id"])

@@ -8,8 +8,9 @@ To load it in a plain pytest run, pass ``-p limacharlie.workflow.testing.plugin`
   build gate) also runs as a test item, offline, with activities in-process.
   Everything else in a case is answered by its own observations and seeds.
   A case that calls a child workflow it does not fake is reported as "not
-  decided locally": not passed, not failed, and never a green run. When
-  nothing else is wrong, the exit status is ``NOT_DECIDED_EXIT``.
+  decided locally": not passed, not failed, and never a green run. It does not
+  stop a run with ``-x``. When nothing else is wrong, the exit status is
+  ``NOT_DECIDED_EXIT``.
 """
 
 from __future__ import annotations
@@ -29,6 +30,42 @@ _PROJECT = pytest.StashKey[Project]()
 # pytest's own statuses are 0 to 5.
 NOT_DECIDED_EXIT = 10
 _OUTCOME = "not decided locally"
+
+
+class _Undecided:
+    """Counts the undecided cases of one session apart from its failures.
+
+    Their reports stay failed, so no other reporter shows them as passed.
+    """
+
+    def __init__(self):
+        self.count = 0
+        self.session = None
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_sessionstart(self, session):
+        self.session = session
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_logreport(self, report):
+        if _undecided(report) and self.session is not None:
+            self.count += 1
+            # The session counts this report next. Undone in advance, it never
+            # reaches --maxfail, and the failures left are the real ones.
+            self.session.testsfailed -= 1
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_sessionfinish(self, session, exitstatus):
+        if self.count and exitstatus == pytest.ExitCode.OK:
+            session.exitstatus = NOT_DECIDED_EXIT
+
+
+def _undecided(report) -> bool:
+    return report.failed and getattr(report, "workflow_not_decided", False)
+
+
+def pytest_configure(config):
+    config.pluginmanager.register(_Undecided())
 
 
 def pytest_addoption(parser):
@@ -99,7 +136,7 @@ def pytest_runtest_makereport(item, call):
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_report_teststatus(report):
-    if getattr(report, "workflow_not_decided", False):
+    if _undecided(report):
         return _OUTCOME, "N", ("NOT DECIDED", {"yellow": True})
     return None
 
@@ -112,15 +149,6 @@ def pytest_terminal_summary(terminalreporter):
     for report in reports:
         terminalreporter.line(report.nodeid)
         terminalreporter.line(report.longreprtext)
-
-
-@pytest.hookimpl(trylast=True)
-def pytest_sessionfinish(session, exitstatus):
-    terminal = session.config.pluginmanager.get_plugin("terminalreporter")
-    if terminal is None or exitstatus != pytest.ExitCode.TESTS_FAILED:
-        return
-    if terminal.stats.get(_OUTCOME) and not terminal.stats.get("failed") and not terminal.stats.get("error"):
-        session.exitstatus = NOT_DECIDED_EXIT
 
 
 def suite_case(project: Project, ref: str) -> dict[str, Any]:

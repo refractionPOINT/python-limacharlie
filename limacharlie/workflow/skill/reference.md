@@ -168,9 +168,12 @@ Without a fake the regional build runs the real child, and a local run reports
 the case as `not decided locally`: neither passed nor failed, and
 `workflow test` does not succeed. Fake a child to test what the parent does
 when it fails. Keep at least one case with the real child: only that proves
-they fit together. For it, publish the locked children first and add
-`workflow.test-children.json` to the parent's project source, with a fixture
-config per child alias.
+they fit together.
+
+A parent always needs its locked children published first, and
+`workflow.test-children.json` in its project source with a fixture config per
+child alias, even when every case fakes them. Without both the build refuses
+the package.
 
 ## Keyed starts and `collect`
 

@@ -317,7 +317,11 @@ def test(ctx, project, package, case, junit, no_suite, pytest_args):
     """
     if package is not None:
         try:
-            return WorkflowProject().test(_doc(package), case=case, junit_path=junit)
+            result = WorkflowProject().test(_doc(package), case=case, junit_path=junit)
+            open_cases = [r for r in result.get("reports", []) if not r["passed"]]
+            if open_cases and all(r["state"] == "not_decided" for r in open_cases):
+                result["not_decided_locally"] = True
+            return result
         except (ValueError, OSError, KeyError, RecursionError, TypeError):
             if junit is not None:
                 from ..workflow.project import junit as harness_report

@@ -22,7 +22,8 @@ from limacharlie.workflow.contract import CATALOG, canonical, loads, sha256
 from limacharlie.workflow.testing import (
     Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
-from limacharlie.workflow.testing.plugin import CaseSession, suite_case, suite_refs
+from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, suite_case, suite_refs
+from limacharlie.workflow.testing.run import suite_of
 from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
 
 STANDIN = Path(__file__).with_name("workflow_standin.py")
@@ -86,7 +87,9 @@ def respond(tool):
 
 @pytest.fixture
 def enrich(tool):
-    return project(PROJECTS / "enrich", package=package("enrich"))
+    sys.modules.pop("workflow_loop_enrich", None)
+    yield project(PROJECTS / "enrich", package=package("enrich"))
+    sys.modules.pop("workflow_loop_enrich", None)
 
 
 def raising(*fault):
@@ -458,7 +461,7 @@ def test_a_child_is_faked_by_alias(enrich):
     asked = []
     fakes.children["host-owner"] = lambda inputs: asked.append(inputs) or {"owner": "it"}
     run = enrich.run(inputs=TARGET, trigger={"kind": "dr", "rule": "r1"}, fakes=fakes)
-    assert run.state == "completed" and run.output == {"owner": "it", "rule": "r1"}
+    assert run.state == "completed" and run.output == {"owner": "team-it", "rule": "r1"}
     assert asked == [TARGET]
     assert replayed(enrich, run)["passed"]
     case = run.to_case("loop/promoted")["case"]
@@ -470,6 +473,7 @@ def test_a_child_is_faked_by_alias(enrich):
     ("failed", "failed", "child_outcome"),
     ("denied", "blocked", "child_outcome"),
     ("timed_out", "timed_out", "child_timeout"),
+    ("unknown", "needs_resolution", "needs_resolution"),
 ])
 def test_a_child_that_does_not_complete(enrich, status, state, reason):
     fakes = Fakes()
@@ -479,18 +483,15 @@ def test_a_child_that_does_not_complete(enrich, status, state, reason):
     assert replayed(enrich, run)["passed"]
 
 
-def test_a_child_that_needs_resolution(enrich):
-    fakes = Fakes()
-    fakes.children["host-owner"] = raising("unknown")
-    assert enrich.run(inputs=TARGET, fakes=fakes).state == "needs_resolution"
-
-
 def test_an_unfaked_child_names_its_fake(enrich):
     with pytest.raises(UnfakedCall, match=r"step 'lookup': child 'host-owner' has no fake; set fakes.children\['host-owner'\]"):
         enrich.run(inputs=TARGET)
     fakes = Fakes()
     fakes.children["host-owner"] = raising("failed", "user_error")
     with pytest.raises(WorkflowTestError, match="is not a fault of a child step; use failed; timed_out; denied; unknown"):
+        enrich.run(inputs=TARGET, fakes=fakes)
+    fakes.children["host-owner"] = {"owner": "x" * CATALOG["limits"]["result_bytes"]}
+    with pytest.raises(WorkflowTestError, match=r"fakes.children\['host-owner'\] is \d+ bytes, over the limit of 65536"):
         enrich.run(inputs=TARGET, fakes=fakes)
 
 
@@ -510,6 +511,9 @@ def test_a_child_observation_with_other_inputs_is_refused(enrich):
     case["observations"][0]["request"] = {"name": "other"}
     with pytest.raises(WorkflowTestError, match="with other inputs than the `request`"):
         CaseSession(enrich, "loop/faked", case=case).run()
+    # The tool refuses it too, before any activity runs.
+    response = enrich._tool.run("simulate", package=enrich.package, suite=suite_of("loop", case), case="loop/faked")
+    assert [d["code"] for d in response["diagnostics"]] == ["invalid_suite"]
     del case["observations"][0]["request"]
     assert CaseSession(enrich, "loop/faked", case=case).run()["passed"]
 
@@ -701,6 +705,7 @@ def test_plugin_reports_undecided_cases_apart(tmp_path, monkeypatch):
     root.mkdir()
     shutil.copyfile(PROJECTS / "enrich.json", root / "bundle.json")
     (root / "workflow.toml").write_text("")
+    shutil.copy(PROJECTS / "enrich/workflow_loop_enrich.py", root)
     (root / "conftest.py").write_text(
         "import json\n"
         "from limacharlie.workflow.testing import plugin, Project\n\n\n"
@@ -728,6 +733,26 @@ def test_plugin_reports_undecided_cases_apart(tmp_path, monkeypatch):
     done, result = run()
     assert done.returncode == 4 and result["pytest_exit_code"] == 1 and "not_decided_locally" not in result, done.stderr
     assert "1 failed" in done.stderr and "1 not decided locally" in done.stderr, done.stderr
+    # Nor behind -x: the undecided case, first here, does not end the run.
+    (root / "conftest.py").write_text((root / "conftest.py").read_text() + (
+        "\n\nimport pytest\n\n\n@pytest.hookimpl(trylast=True)\n"
+        "def pytest_collection_modifyitems(items):\n    items.reverse()\n"
+    ))
+    done, result = run("--", "-x")
+    assert "1 failed, 2 passed, 1 not decided locally" in done.stderr, done.stderr
+    assert result["pytest_exit_code"] == 1 and "not_decided_locally" not in result, done.stderr
+    # Nor when a plugin fails the session without a failed test, as pytest-cov does.
+    (root / "test_flow.py").write_text("def test_right():\n    pass\n")
+    done, result = run()
+    assert result["pytest_exit_code"] == NOT_DECIDED_EXIT and result["not_decided_locally"], done.stderr
+    done, result = run("--", "-p", "no:terminal")
+    assert result["pytest_exit_code"] == NOT_DECIDED_EXIT, done.stderr
+    (root / "conftest.py").write_text((root / "conftest.py").read_text() + (
+        "\n\n@pytest.hookimpl(hookwrapper=True)\n"
+        "def pytest_runtestloop(session):\n    yield\n    session.testsfailed += 1\n"
+    ))
+    done, result = run()
+    assert result["pytest_exit_code"] == 1 and "not_decided_locally" not in result, done.stderr
 
 
 def test_skill_example_is_locked_to_this_sdk():

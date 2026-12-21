@@ -12,3 +12,11 @@ triggers = ["dr", "manual"]
 
 [children]
 host-owner = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[activities.label]
+entry = "workflow_loop_enrich:label"
+inputs = "schemas/owner.json"
+outputs = "schemas/owner.json"
+class = "small"
+timeout_seconds = 30
+reads = []
