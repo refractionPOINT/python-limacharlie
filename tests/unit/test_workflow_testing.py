@@ -326,9 +326,10 @@ def test_activity_output_is_read_as_the_sandbox_reads_it(scoring, monkeypatch):
     fakes = scoring_fakes()
     fakes.activities["score"] = lambda inputs: output
     assert scoring.run(inputs=START, fakes=fakes).output["mode"] == "m"
-    fakes.activities["score"] = lambda inputs: {**output, "score": float("nan")}
-    with pytest.raises(WorkflowTestError, match=r"step 'score': fakes.activities\['score'\] is not JSON"):
-        scoring.run(inputs=START, fakes=fakes)
+    for bad in ({"score": float("nan")}, {"score": 2**60}, {"mode": "\ud800"}):
+        fakes.activities["score"] = lambda inputs: {**output, **bad}
+        with pytest.raises(WorkflowTestError, match=r"step 'score': fakes.activities\['score'\] is not JSON"):
+            scoring.run(inputs=START, fakes=fakes)
 
 
 @pytest.mark.parametrize("end", [pytest.fail, pytest.skip, pytest.xfail, pytest.exit])

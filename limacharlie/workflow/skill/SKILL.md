@@ -173,8 +173,10 @@ Policy grants a flow needs: `tables: {runtime_config: read, entity_scores: write
   the `release_sha256` in the error, not `--back`. A release older than `keep_releases` must be
   re-published from its commit.
 - Fleet: `limacharlie workflow fleet status --workflow NAME --all` shows which
-  release each org runs. If a region stays down it exits 4 with the items it
-  has and a `cursor` to resume from.
+  release each org runs. Look for `unknown` items: an org whose site does not
+  answer is listed as `unknown` with `SITE_UNAVAILABLE`, and the exit status is
+  still 0. If a later page fails, it exits 4 with the items it has and a
+  `cursor` to resume from.
 - Reviews: `limacharlie workflow review list` lists releases awaiting review.
   A person or an org API key can review or decide, but nobody approves their
   own work: not a release they wrote, nor a run they started or gave input to.

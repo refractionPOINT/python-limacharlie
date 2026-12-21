@@ -82,6 +82,12 @@ def test_column_names(name, ok):
                 use(columns, op)
 
 
+@pytest.mark.parametrize("name", ["api__key", "private--key", "session_-id"])
+def test_a_secret_column_name_may_have_several_separators(name):
+    with pytest.raises(tables.TableInvalid, match="names a secret"):
+        tables.Table({"columns": {name: "string"}})
+
+
 def test_read_reports_absent_records_with_an_empty_value():
     store = tables.TableStore({"flags": {"columns": {"shadow": "boolean"}, "ttl_seconds": 0, "max_records": 4}})
     store.apply([{"table": "flags", "key": "f", "op": "put", "value": {"shadow": True}}], 0)

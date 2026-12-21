@@ -32,7 +32,7 @@ _COLUMN = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 # "headers" and "signature" are ordinary names.
 _SECRET = re.compile(
     r"(?:^|[_-])(?:passwords?|passwd|secrets?|tokens?|cookies?|credentials?"
-    r"|api[_-]?keys?|private[_-]?keys?|session[_-]?ids?)(?:[_-]|$)"
+    r"|api[_-]*keys?|private[_-]*keys?|session[_-]*ids?)(?:[_-]|$)"
 )
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # RFC 3339: a date, a time and a timezone. A fraction may have any length.

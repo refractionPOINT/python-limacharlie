@@ -1082,9 +1082,11 @@ class Workflows(Packages):
         If it answers, no page lists the org as unknown for this. If it does
         not, the service moves on to the other orgs. The org is then asked for
         once more from where it stopped, and a page lists it as unknown unless
-        that request shows that it answered. If the service does not move on, a
-        last page lists the org as unknown and the walk stops with a retryable
-        error: resume later from that page's cursor.
+        that request shows that it answered. When max_pages ends the walk
+        before that, the last page lists the org as unknown. If the service
+        does not move on, a last page lists the org as unknown and the walk
+        stops with a retryable error: resume later from that page's cursor.
+        An org can be listed as unknown more than once.
 
         Each unreachable org can cost a wait and extra requests. For a walk of
         many orgs leave ``limit`` at its default: a small limit spreads the
@@ -1119,8 +1121,10 @@ class Workflows(Packages):
             cursor = query.get("cursor")
             page = self.fleet_activations(**query)
             if held is not None and not page["items"] and "cursor" in page:
-                # The rest of the held org may still follow.
+                # The rest of the held org may still follow. The service counts
+                # its retries anew from here.
                 pages += 1
+                tries = 0
                 query["cursor"] = page["cursor"]
                 continue
             if held is not None and (not page["items"] or page["items"][0]["oid"] != held["oid"]):
@@ -1160,8 +1164,10 @@ class Workflows(Packages):
                 return
             query["cursor"] = page["cursor"]
         if held is not None:
-            # Only empty pages followed: the walk resumes at this org.
-            yield {"items": [held], "cursor": resume}
+            # The budget ended before the org answered. The cursor is the
+            # position that the walk reached, so that resuming always makes
+            # progress.
+            yield {"items": [held], "cursor": query["cursor"]}
         raise WorkflowsError("page_limit_reached")
 
 

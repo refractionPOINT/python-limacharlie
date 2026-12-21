@@ -44,8 +44,9 @@
   In the SDK, `usage_by_source` reads every page and `run_usage` takes `cursor`
   and `limit` (100 when it is not set).
 - `workflow fleet status --all` and the SDK's `fleet_pages` ask again when a
-  site does not answer, then list the org as `unknown` and go on. If the walk
-  cannot go on, they return what they have with the cursor to resume from. With a user API key or a login they cover every org of the user; a
+  site does not answer, then list the org as `unknown` and go on. If a later
+  page fails, `--all` prints what it has with the cursor to resume from and
+  exits 4. With a user API key or a login they cover every org of the user; a
   client given a `jwt` uses only that one, and the call fails as `unauthorized`
   when it expires, unless the client has an `on_refresh_auth`.
 - `workflow test` applies the rules of the regional build and the service: the

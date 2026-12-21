@@ -819,6 +819,11 @@ STAYS_DOWN = [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page("c2", (1, No
     # An empty page: the rest of the org may still follow.
     ([*STAYS_DOWN[:2], _fleet_page("c2"), _fleet_page(None, (1, "b"))], ["c0", "c1", "c2"],
      [FIRST_PAGE, _fleet_page(None, (1, "b"))], 3, None),
+    # An empty page is an answer: the service then retries three times again.
+    ([*STAYS_DOWN[:3], _fleet_page("c3"), _fleet_page("c4", (1, None)), _fleet_page("c5", (1, None)),
+      _fleet_page("c6", (1, None)), _fleet_page("c7", (1, None), (2, "a")), _fleet_page(None, (3, "a"))],
+     ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7"],
+     [FIRST_PAGE, _fleet_page("c7", (1, None), (2, "a")), _fleet_page(None, (3, "a"))], 9, None),
     # Another org follows. Asked again, the first one still does not answer.
     ([*STAYS_DOWN[:2], _fleet_page(None, (3, "a")), _fleet_page("d1", (1, None))], ["c0", "c1", "c0"],
      [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page(None, (3, "a"))], 3, None),
@@ -851,7 +856,7 @@ STAYS_DOWN = [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page("c2", (1, No
     # Never more pages than asked for, and the last one's cursor resumes the walk.
     ([*STAYS_DOWN[:2], _fleet_page(None, (3, "a")), _fleet_page("d1", (1, None))], ["c0", "c1", "c0"],
      [FIRST_PAGE, _fleet_page("c1", (1, None))], 2, "page_limit_reached"),
-    ([*STAYS_DOWN[:2], _fleet_page("c2")], ["c0", "c1"], [FIRST_PAGE, _fleet_page("c0", (1, None))], 2, "page_limit_reached"),
+    ([*STAYS_DOWN[:2], _fleet_page("c2")], ["c0", "c1"], [FIRST_PAGE, _fleet_page("c2", (1, None))], 2, "page_limit_reached"),
 ])
 def test_fleet_pages_asks_again(sdk, send, no_wait, replies, asked, yielded, max_pages, fails):
     send.side_effect = [(200, canonical(p)) for p in replies]
@@ -874,6 +879,28 @@ def iter_into(seen, pages):
     return []
 
 
+@pytest.mark.parametrize("budget", range(1, 9))
+def test_resuming_a_stopped_fleet_walk_makes_progress(sdk, monkeypatch, no_wait, budget):
+    """Also when an org never answers and as many empty pages follow it as the budget allows."""
+    def answer(cursor, **query):  # org 1 is unreachable, org 6 is the only one with a policy
+        n = int(cursor[1:])
+        return _fleet_page(None, (6, "a")) if n == 6 else _fleet_page(f"p{n + 1}", *([(1, None)] if n == 1 else []))
+
+    monkeypatch.setattr(sdk, "fleet_activations", answer)
+    items, cursor = [], "p1"
+    for _ in range(10):
+        try:
+            for page in sdk.fleet_pages(cursor=cursor, max_pages=budget):
+                items += page["items"]
+                cursor = page.get("cursor")
+            break
+        except WorkflowsError as exc:
+            assert exc.error_code == "page_limit_reached"
+    else:
+        pytest.fail("the walk never ends")
+    assert items == _fleet_page(None, (1, None), (6, "a"))["items"]
+
+
 def test_fleet_pages_bounds_the_requests(sdk, send, no_wait):
     """A service that never moves on does not hold the caller for ever."""
     send.side_effect = lambda *a, **k: (200, canonical(_fleet_page(f"e{send.call_count}", (send.call_count, None))))
@@ -881,7 +908,7 @@ def test_fleet_pages_bounds_the_requests(sdk, send, no_wait):
     with pytest.raises(WorkflowsError, match="page_limit_reached"):
         got.extend(iter_into(got, sdk.fleet_pages(cursor="c0", max_pages=2)))
     # The last page's cursor resumes the walk.
-    assert len(got) == 1 and got[0]["cursor"] in {loads(c.args[2])["cursor"] for c in send.call_args_list}
+    assert len(got) == 1 and got[0]["cursor"].startswith("e")
     assert send.call_count <= 60
 
 
@@ -968,8 +995,20 @@ def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):
     result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "fleet", "status", "--all"])
     assert result.exit_code == 4
     assert loads(result.stdout) == {
-        "ok": False, "items": [*FIRST_PAGE["items"], *STAYS_DOWN[1]["items"]], "cursor": "c0",
+        "ok": False, "error_code": "unavailable", "items": [*FIRST_PAGE["items"], *STAYS_DOWN[1]["items"]],
+        "cursor": "c0",
     }
+    # Any later failure keeps what was read; one on the first page has nothing to keep.
+    status = ["--output", "json", "workflow", "fleet", "status", "--all"]
+    quota = 429, canonical({"error": "quota exceeded"})
+    send.side_effect = [(200, canonical(FIRST_PAGE)), quota]
+    result = CliRunner(mix_stderr=False).invoke(cli, status)
+    assert result.exit_code == 4 and "budget_exceeded" in result.stderr
+    assert loads(result.stdout) == {
+        "ok": False, "error_code": "budget_exceeded", "items": FIRST_PAGE["items"], "cursor": "c0"}
+    send.side_effect = [quota]
+    result = CliRunner(mix_stderr=False).invoke(cli, status)
+    assert result.exit_code != 0 and not result.stdout
 
 
 def test_cli_fleet_status_all_pages(cli_sdk, send):

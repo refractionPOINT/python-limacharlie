@@ -350,11 +350,13 @@ class _Session:
         if kind == "activity":
             try:
                 value = _sandbox_json(value)
+                canonical(value)
             except (TypeError, ValueError) as exc:
                 raise WorkflowTestError(
                     f"step {message['at']['step_id']!r}: fakes.activities[{name!r}] is not JSON: {exc}"
                 ) from None
-        canonical(value)
+        else:
+            canonical(value)
         return value
 
     def _conforms(self, what: str, model: str, value: Any, step_id: str) -> None:

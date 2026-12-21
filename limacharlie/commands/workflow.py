@@ -1034,10 +1034,10 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
 
     A result with a cursor is not complete: pass it back with --cursor, or
     use --all. If a site stops answering in the middle of an org, --all asks
-    again for some seconds, then lists the org as unknown and goes on. If the
-    walk cannot go on, it prints what it read with the cursor to resume from,
-    and exits 4. With a user API key or a login, every org of the user
-    is covered, whatever the global `limacharlie --oid` is. The --oid of this
+    again for some seconds, then lists the org as unknown and goes on. If a
+    later page fails, it prints what it read with the error code and the cursor
+    to resume from, and exits 4. With a user API key or a login, every org of
+    the user is covered, whatever the global `limacharlie --oid` is. The --oid of this
     command lists only the orgs named.
     """
     service = _get_workflows(ctx)
@@ -1058,10 +1058,11 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
             cursor = page.get("cursor")
     except WorkflowsError as exc:
         # The items read so far are good: the cursor says where to resume.
-        if not (exc.retryable and exc.reason_code == "SITE_UNAVAILABLE" and cursor):
+        if not cursor:
             raise
-        click.echo("A site did not answer, so the list is incomplete: resume with --cursor.", err=True)
-        return {"ok": False, "items": items, "cursor": cursor}
+        why = exc.reason_code or exc.error_code
+        click.echo(f"The list is incomplete ({why}): resume with --cursor.", err=True)
+        return {"ok": False, "error_code": exc.error_code, "items": items, "cursor": cursor}
     return {"items": items, **({"cursor": cursor} if cursor else {})}
 
 
