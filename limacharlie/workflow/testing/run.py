@@ -160,7 +160,7 @@ class Run:
             if s["at"]["step_id"] == step_id and (path is None or s["at"]["path"] == path)
         ]
         if not matches:
-            raise KeyError(f"step {step_id!r} did not run")
+            raise KeyError(f"step {step_id!r} did not run" + (f". {self.detail}" if self.detail else ""))
         attempts = max(s["at"]["attempt"] for s in matches)
         if attempt is not None:
             matches = [s for s in matches if s["at"]["attempt"] == attempt]

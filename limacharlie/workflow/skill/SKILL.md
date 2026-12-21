@@ -126,7 +126,8 @@ def test_low_priority_waits_then_scores():
   the command does not succeed: the regional build runs the real child.
 - Raise `Fault(status, code)` from a fake to fail that step, for example
   `Fault("failed", "not_sent")` or `Fault("denied")`. A failed step ends the
-  run: check `run.state` and `run.step(id).reason`.
+  run: check `run.state` and `run.step(id).reason`. A step that reads a
+  missing value ends the run without running: `run.detail` names the value.
 - Tables are in memory with the engine's TTL, preconditions, `merge`/`incr`
   and `max_records`. Seed with `fakes.tables[alias][key] = value`, give
   types with `fakes.tables.define(alias, {"columns": {...}, ...})`, and read
