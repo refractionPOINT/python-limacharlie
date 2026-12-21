@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"score":{"type":"integer"},"shadow":{"type":"boolean"}},"required":["score","shadow"],"type":"object"}

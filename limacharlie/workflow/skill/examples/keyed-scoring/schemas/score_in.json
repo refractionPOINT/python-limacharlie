@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"first":{"type":"object"},"more":{"type":"array"},"flags":{"type":"object"}},"required":["first","more","flags"],"type":"object"}

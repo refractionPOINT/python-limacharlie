@@ -15,7 +15,7 @@ QUERY = {"workflow": "demo", "release_sha256": "a" * 64, "from_ms": 1000, "until
 RUN = {
     "run_id": "b" * 64, "workflow": "demo", "release_sha256": "a" * 64,
     "artifact_sha256": "c" * 64, "bindings_sha256": "d" * 64,
-    "created_ms": 1500, "deadline_ms": 3000, "state": "completed", "revision": "1",
+    "created_ms": 1500, "deadline_ms": 3000, "state": "completed", "revision": "1", "trigger": "manual",
 }
 PAGE = {**QUERY, "snapshot_at": "1970-01-01T00:00:02Z", "covered_through_ms": 2000, "items": [RUN]}
 

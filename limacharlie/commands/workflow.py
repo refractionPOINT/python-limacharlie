@@ -35,7 +35,15 @@ def _get_workflows(ctx):
     )
 
 
+class _Raw(str):
+    """Text printed as is (Mermaid), not formatted as a document"""
+
+
 def _output(ctx, result, *, discovery=False):
+    if isinstance(result, _Raw):
+        if not ctx.obj.quiet:
+            click.echo(result, nl=False)
+        return
     if isinstance(result, dict):
         result = {k: v for k, v in result.items() if k != "package" or "diagnostics" not in result}
     command_output(ctx, result)
@@ -224,10 +232,10 @@ def _project_command(name, description):
         p = WorkflowProject(project, wheels_dir=wheels_dir)
         if name == "lock":
             return p.lock()
-        if name == "validate":
-            return p.validate()
-        if name == "build":
-            return p.build(out)
+        if name in ("validate", "build"):
+            result = p.validate() if name == "validate" else p.build(out)
+            _explain_diagnostics(ctx, result, p.root)
+            return result
         if name == "vendor":
             return {"wheels": p.vendor(out)}
         p.stubs(out)
@@ -263,21 +271,79 @@ def digest(ctx, package):
     return {"artifact_sha256": WorkflowProject().digest(_doc(package))}
 
 
-@group.command("test")
-@click.option("--package", required=True)
-@click.option("--case", help="Select SUITE/CASE for a diagnostic run.")
-@click.option("--junit", type=Path)
-@_command
-def test(ctx, package, case, junit):
-    """Run the embedded suite offline. Local reports never confer release authority."""
-    try:
-        return WorkflowProject().test(_doc(package), case=case, junit_path=junit)
-    except (ValueError, OSError, KeyError, RecursionError, TypeError):
-        if junit is not None:
-            from ..workflow.project import junit as harness_report
+def _explain_diagnostics(ctx, result, root):
+    """Print compiler-style diagnostics (file:line:col, source line, caret) to stderr.
 
-            write_file(junit, harness_report({"ok": False}))
-        raise
+    Only for human output: JSON and YAML keep stderr clean, and their
+    diagnostics already carry the file and byte span.
+    """
+    from ..output import detect_output_format
+    from ..workflow.diagnostics import render as render_diagnostics
+
+    if (ctx.obj.output_format or detect_output_format()) != "table":
+        return
+    if isinstance(result, dict) and not result.get("ok", True) and result.get("diagnostics"):
+        if not ctx.obj.quiet:
+            click.echo(render_diagnostics(result["diagnostics"], root), err=True)
+
+
+@group.command(
+    "test", context_settings={"ignore_unknown_options": True, "allow_extra_args": True}
+)
+@click.option("--project", type=Path, default=".", show_default=True)
+@click.option("--package", help="Test only this bundle's embedded JSON suite (no pytest).")
+@click.option("--case", help="Select SUITE/CASE of the JSON suite.")
+@click.option("--junit", type=Path, help="Write a JUnit XML report.")
+@click.option("--no-suite", is_flag=True, help="Run only pytest, not the embedded JSON suite cases.")
+@click.argument("pytest_args", nargs=-1, type=click.UNPROCESSED)
+@_command
+def test(ctx, project, package, case, junit, no_suite, pytest_args):
+    """Run the project's pytest tests and every JSON suite case, offline.
+
+    Flows run in the installed workflow-tool's simulator (the regional build's)
+    on a virtual clock; activities run in this Python, so coverage and fixtures
+    work. Reads, effects, tables, signals and events come from in-memory fakes
+    (limacharlie.workflow.testing). Nothing is uploaded. Extra arguments go to
+    pytest, for example: workflow test -- -k keyed --cov=. Local reports never
+    confer release authority.
+    """
+    if package is not None:
+        try:
+            return WorkflowProject().test(_doc(package), case=case, junit_path=junit)
+        except (ValueError, OSError, KeyError, RecursionError, TypeError):
+            if junit is not None:
+                from ..workflow.project import junit as harness_report
+
+                write_file(junit, harness_report({"ok": False}))
+            raise
+    return _run_pytest(project, case, junit, no_suite, list(pytest_args))
+
+
+def _run_pytest(project, case, junit, no_suite, extra):
+    import importlib.metadata
+    import importlib.util
+    import subprocess
+    import sys
+
+    if importlib.util.find_spec("pytest") is None:
+        raise ValueError("workflow test needs pytest: pip install pytest")
+    root = Path(project).resolve()
+    if not (root / "workflow.toml").is_file():
+        raise ValueError("no workflow.toml in the project directory")
+    args = [sys.executable, "-m", "pytest", str(root), "--workflow-project", str(root)]
+    entry_points = importlib.metadata.entry_points(group="pytest11")
+    if not any(ep.name == "limacharlie_workflow" for ep in entry_points):
+        args[3:3] = ["-p", "limacharlie.workflow.testing.plugin"]
+    if case:
+        args.extend(["--workflow-case", case])
+    elif not no_suite:
+        args.append("--workflow-suite")
+    if junit is not None:
+        args.extend(["--junitxml", str(Path(junit).resolve())])
+    args.extend(extra)
+    # pytest's report goes to stderr so stdout carries only this command's result.
+    code = subprocess.call(args, cwd=root, stdout=2)
+    return {"ok": code == 0, "pytest_exit_code": code, "project": str(root)}
 
 
 @group.command("simulate")
@@ -286,7 +352,7 @@ def test(ctx, package, case, junit):
 @click.option("--suite")
 @_command
 def simulate(ctx, package, case, suite):
-    """Run offline diagnostics with an optional version 2 suite."""
+    """Run offline diagnostics with an optional version 3 suite."""
     return WorkflowProject().simulate(
         _doc(package), suite=_doc(suite) if suite else None, case=case
     )
@@ -383,18 +449,42 @@ def set_policy(ctx, name, file, etag, expected_version):
 @click.option("--secret-file", required=True, help="Exact secret bytes. Do not append a newline.")
 @click.option("--delivery-id", required=True)
 @click.option("--file", required=True, help="Exact input object bytes.")
+@click.option("--key", help="Batch key: the event joins the run that owns this key, or starts one.")
+@click.option("--delay", help="Hold a new keyed run this long: 90, 90s, 15m (max 7 days).")
+@click.option("--flush", is_flag=True, help="Start now and wake the key's owner run.")
 @_command
-def sign(ctx, workflow, secret_file, delivery_id, file):
-    """Sign a webhook for the explicit --oid without sending it."""
+def sign(ctx, workflow, secret_file, delivery_id, file, key, delay, flush):
+    """Sign a webhook (signature v2) for the explicit --oid without sending it.
+
+    The v2 signature covers the key, delay and flush along with the body, so
+    nobody can re-batch a signed event. Pass the output to webhook send --file.
+    """
     raw = _file(file, 65536)
-    headers = webhook_headers(_file(secret_file, 65536), ctx.obj.oid, workflow, delivery_id, raw)
-    return {
+    delay_seconds = parse_duration(delay) if delay is not None else None
+    headers = webhook_headers(
+        _file(secret_file, 65536),
+        ctx.obj.oid,
+        workflow,
+        delivery_id,
+        raw,
+        key=key,
+        delay_seconds=delay_seconds,
+        flush=flush,
+    )
+    request = {
         "workflow": workflow,
         "body": raw.decode(),
         "timestamp": headers["X-Workflow-Timestamp"],
         "id": delivery_id,
         "signature": headers["X-Workflow-Signature"],
     }
+    if key is not None:
+        request["key"] = key
+    if delay_seconds:
+        request["delay_seconds"] = delay_seconds
+    if flush:
+        request["flush"] = True
+    return request
 
 
 @group.command("publish")
@@ -740,3 +830,249 @@ register_explain("workflow.package-sha256", "Include both locks, the suite and e
 register_explain("workflow.profile-sha256", "Supply one JSON profile object with --file.")
 _parent("status").help = "Read live activation states and reasons with workflow_policy.get."
 _parent("review").help = "Inspect or decide optional release reviews as a user or API key."
+
+
+# ---- Wave 2: tables as live config, rollback, fleet, graph and the skill ----
+
+
+def _record_value(pairs, value_file):
+    value = _doc(value_file) if value_file else {}
+    if not isinstance(value, dict):
+        raise ValueError("a record value is a JSON object")
+    for pair in pairs:
+        column, sep, raw = pair.partition("=")
+        if not sep or not column:
+            raise ValueError("use --set COLUMN=VALUE")
+        try:
+            value[column] = json.loads(raw)
+        except ValueError:
+            value[column] = raw
+    return value
+
+
+def _records_change(ctx, op, idempotency_key):
+    import uuid
+
+    key = idempotency_key or uuid.uuid4().hex
+    result = _get_workflows(ctx).change_records(ops=[op], idempotency_key=key)
+    return {**result, "idempotency_key": key}
+
+
+_RECORD_OPTIONS = [
+    click.Option(["--table"], required=True, help="The workflow_table record name."),
+    click.Option(["--key"], required=True, help="Record key."),
+    click.Option(["--if-etag"], help="Write only if the record's current etag is this."),
+    click.Option(["--if-absent"], is_flag=True, default=None, help="Write only if no live record exists."),
+    click.Option(
+        ["--idempotency-key"],
+        help="Stable key for this change. Generated when absent and printed: reuse it after an uncertain outcome.",
+    ),
+]
+_VALUE_OPTIONS = [
+    click.Option(["--set", "pairs"], multiple=True, help="COLUMN=VALUE; VALUE is JSON when it parses (true, 3, \"x\")."),
+    click.Option(["--value-file"], help="The record value as a JSON object."),
+    click.Option(["--ttl-seconds"], type=int, help="Shorter TTL for this record (60 up to the table TTL)."),
+]
+
+
+def _record_op(kind, table, key, if_etag, if_absent, **extra):
+    op = {"table": table, "key": key, "op": kind}
+    if if_etag:
+        op["if_etag"] = if_etag
+    if if_absent:
+        op["if_absent"] = True
+    op.update({k: v for k, v in extra.items() if v is not None})
+    return op
+
+
+def _records_put_merge(kind):
+    def run(ctx, table, key, if_etag, if_absent, idempotency_key, pairs, value_file, ttl_seconds):
+        op = _record_op(
+            kind, table, key, if_etag, if_absent,
+            value=_record_value(pairs, value_file), ttl_seconds=ttl_seconds,
+        )
+        return _records_change(ctx, op, idempotency_key)
+
+    return run
+
+
+def _records_incr(ctx, table, key, if_etag, if_absent, idempotency_key, column, by, ttl_seconds):
+    op = _record_op("incr", table, key, if_etag, if_absent, column=column, by=by, ttl_seconds=ttl_seconds)
+    return _records_change(ctx, op, idempotency_key)
+
+
+def _records_delete(ctx, table, key, if_etag, if_absent, idempotency_key):
+    return _records_change(ctx, _record_op("delete", table, key, if_etag, if_absent), idempotency_key)
+
+
+def _records_get(ctx, table, key):
+    page = _get_workflows(ctx).search_records(table=table, key=key, limit=1)
+    for item in page["items"]:
+        if item.get("key") == key:
+            return item
+    raise WorkflowsError("not_found", 404)
+
+
+def _records_list(ctx, table, cursor, limit):
+    return _get_workflows(ctx).search_records(table=table, cursor=cursor, limit=limit)
+
+
+_PERMS = "Needs workflow_policy.get and workflow_policy.set."
+_add(
+    "records put", _records_put_merge("put"), _RECORD_OPTIONS + _VALUE_OPTIONS,
+    "Replace one table record. Not a release: a flag flip is one write. " + _PERMS,
+)
+_add(
+    "records merge", _records_put_merge("merge"), _RECORD_OPTIONS + _VALUE_OPTIONS,
+    "Upsert columns into one record (shallow merge; creates it if absent). " + _PERMS,
+)
+_add(
+    "records incr",
+    _records_incr,
+    _RECORD_OPTIONS
+    + [
+        click.Option(["--column"], required=True, help="A number column."),
+        click.Option(["--by"], type=float, default=1, show_default=True),
+        click.Option(["--ttl-seconds"], type=int),
+    ],
+    "Add to a number column, creating the record when absent. " + _PERMS,
+)
+_add("records delete", _records_delete, _RECORD_OPTIONS, "Delete one record. " + _PERMS)
+_add(
+    "records get",
+    _records_get,
+    [click.Option(["--table"], required=True), click.Option(["--key"], required=True)],
+    "Read one live record with its etag. Needs workflow_policy.get.",
+)
+_add(
+    "records list",
+    _records_list,
+    [
+        click.Option(["--table"], required=True),
+        click.Option(["--cursor"]),
+        click.Option(["--limit"], type=int, default=100),
+    ],
+    "Page the live records of one table. Needs workflow_policy.get.",
+)
+
+
+@group.command("rollback")
+@click.argument("name")
+@click.option("--to", "to", help="Exact release_sha256 from workflow history NAME.")
+@click.option("--back", type=click.IntRange(1, 100), help="Go back this many releases (1 = previous).")
+@_command
+def rollback(ctx, name, to, back):
+    """Roll a policy back to a retained release with one Hive write.
+
+    Writes the old release's package, profile and grants with today's live
+    controls (paused, limits, queue, source_orgs, monitor), conditional on
+    the live record. Nothing is uploaded or rebuilt. Prints the activation
+    status after. A release older than the policy's keep_releases is gone:
+    re-publish that commit instead. Needs workflow_policy.get and
+    workflow_policy.set.
+    """
+    if (to is None) == (back is None):
+        raise ValueError("give exactly one of --to or --back")
+    result = _get_workflows(ctx).rollback_policy(name, to=to, back=back)
+    return {
+        "workflow": name,
+        "release_sha256": result["release"]["release_sha256"],
+        "package_sha256": result["release"]["package_sha256"],
+        "write": result["write"],
+        "status": result["status"],
+    }
+
+
+@_parent("fleet").command("status")
+@click.option("--workflow", help="Only this workflow.")
+@click.option("--package", "package_sha256", help="Only policies on this package_sha256.")
+@click.option("--group", "group_id", help="Only the orgs of this group.")
+@click.option("--oid", "oids", multiple=True, help="Only these orgs (repeat, at most 256).")
+@click.option("--cursor")
+@click.option("--limit", type=click.IntRange(1, 256))
+@click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
+@_command
+def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, all_pages):
+    """Show which release each org runs, across every org you can read.
+
+    Filtering happens server side. An org whose site cannot answer is listed
+    as unknown with SITE_UNAVAILABLE. Needs workflow_policy.get in each org.
+    """
+    service = _get_workflows(ctx)
+    items = []
+    for _ in range(1000):
+        page = service.fleet_activations(
+            workflow=workflow,
+            package_sha256=package_sha256,
+            group_id=group_id,
+            oids=list(oids) or None,
+            cursor=cursor,
+            limit=limit,
+        )
+        items.extend(page["items"])
+        cursor = page.get("cursor")
+        if not all_pages or not cursor:
+            break
+    return {"items": items, **({"cursor": cursor} if cursor else {})}
+
+
+@group.command("graph")
+@click.option("--project", type=Path, default=".", show_default=True)
+@click.option("--package", help="Render this bundle instead of compiling the project.")
+@click.option("--wheels-dir", type=Path)
+@click.option("--format", "fmt", type=click.Choice(["mermaid", "json"]), default="mermaid", show_default=True)
+@_command
+def graph_command(ctx, project, package, wheels_dir, fmt):
+    """Render the compiled plan offline: Mermaid for PR review, or the canvas JSON model."""
+    from ..workflow import graph
+    from ..workflow.project import unpack
+
+    if package:
+        bundle = _doc(package)
+    else:
+        p = WorkflowProject(project, wheels_dir=wheels_dir)
+        result = p.build()
+        if not result["ok"]:
+            _explain_diagnostics(ctx, result, p.root)
+            return result
+        bundle = result["package"]
+    data, _, _ = unpack(bundle)
+    m = bundle["manifest"]
+    files = {s["path"]: data[s["blob"]["sha256"]] for s in m["source"] if s.get("path")}
+    model = graph.model(loads(data[m["plan"]["sha256"]]), loads(data[m["source_map"]["sha256"]]), files)
+    if fmt == "json":
+        return model
+    return _Raw(graph.mermaid(model))
+
+
+@_parent("skill").command("install")
+@click.option(
+    "--dir", "directory", type=Path, default=Path(".claude/skills"), show_default=True,
+    help="Skills directory; the skill goes in DIR/limacharlie-workflows.",
+)
+@click.option("--force", is_flag=True, help="Replace an existing copy.")
+@_command
+def skill_install(ctx, directory, force):
+    """Install the Claude skill for authoring, testing and shipping Workflows.
+
+    The skill is versioned with this SDK: reinstall after upgrading.
+    """
+    from ..workflow.skills import install as install_skill
+
+    return install_skill(directory, force=force)
+
+
+register_explain(
+    "workflow.test",
+    "Run from the project root. pytest tests use limacharlie.workflow.testing (project, Fakes); "
+    "the JSON suite cases run too. Pass pytest options after --, for example -- -k name --cov=.",
+)
+register_explain(
+    "workflow.rollback",
+    "Use workflow history NAME to see retained releases, then rollback NAME --back 1 or --to SHA.",
+)
+_parent("records").help = "Read and change workflow table records (live config and flags, counters)."
+_parent("fleet").help = "Activation status across orgs."
+_parent("skill").help = "AI agent skill for Workflows."
+_parent("queue").help = "Key queues and pending keys of keyed (batched) starts."
+_parent("health").help = "Workflow health numbers: backlog, lag, failures and refusals."

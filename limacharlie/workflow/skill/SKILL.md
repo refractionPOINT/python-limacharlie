@@ -1,0 +1,172 @@
+---
+name: limacharlie-workflows
+description: Write, test, publish and operate LimaCharlie Workflows (Python flows compiled to durable plans). Use when creating or changing a workflow project (workflow.toml, flow.py, activities), writing pytest tests for a flow, publishing a release, writing its workflow_policy, flipping table flags, rolling back, or debugging a compile error, a failed build or a run.
+---
+
+# LimaCharlie Workflows
+
+A workflow is a Python project. The orchestration function (`flow.py`) is not
+executed as Python: the compiler parses it and lowers it to a plan of named
+steps that the platform runs durably (timers, retries, approvals, exactly-once
+table writes). General Python logic goes in **activities**, which run in an
+isolated sandbox. This skill matches the SDK it ships with; reinstall it after
+upgrading (`limacharlie workflow skill install`).
+
+Read `reference.md` (next to this file) for every Flow primitive with its exact
+arguments, and `examples/` for a complete project with tests.
+
+## Project layout
+
+```
+my-flow/
+  workflow.toml        # name, entry, schemas, suite, capabilities, activities
+  flow.py              # the @workflow orchestration (compiled, never imported)
+  activities/score.py  # activity code: def activity(ctx, inputs) -> value
+  schemas/event.json   # closed JSON schemas for inputs, outputs, config
+  schemas/config.json
+  tests/workflow.json  # JSON suite (version 3): the regional build gate
+  tests/test_flow.py   # pytest tests: the dev loop
+  pyproject.toml, pylock.toml, workflow.lock   # pinned dependencies (commit them)
+```
+
+Start with `limacharlie workflow init NAME --template activity@1`, then
+`limacharlie workflow lock --project NAME`. After changing schemas or aliases run
+`limacharlie workflow stubs --project NAME --out NAME/workflow_types.pyi` for
+typed `Inputs`, `Config` and `ProjectFlow` hints.
+
+## The Python subset in a flow
+
+The compiler accepts only this, and refuses anything else with a located error:
+
+- Module level: imports and `async def` functions decorated with `@workflow`
+  taking exactly `(w, inputs)`. Other functions in the module are the bodies
+  of `w.map`, `w.spawn` and `w.group`.
+- Statements: `x = await w.<op>("step_id", ...)`, `await w.<op>(...)`,
+  `x = <expression>`, `if w.branch("step_id", <condition>): ... else: ...`
+  and `return <expression>`.
+- Expressions: literals, names, `a["key"]` / `a.key` with **literal** keys,
+  dicts with literal string keys, lists, one comparison (`==`, `!=`, `<`,
+  `<=`, `>`, `>=`), `not`, and `and` / `or` of two operands.
+- Every step ID is a literal string, unique in its scope. Aliases, operations
+  and table names are literals.
+- Three names are always in scope: the input parameter, `config` (the release's
+  frozen profile config) and `trigger` (`trigger["kind"]`, `trigger.get("key")`,
+  `trigger.get("source_oid")`, `trigger.get("rule")`).
+- No loops, no arithmetic, no function calls other than `w.<op>`, no
+  rebinding a name inside a branch that was bound before it, no `return` inside
+  a branch body (return after the `if`). Iterate with `w.map`; compute in an
+  activity.
+- Everything awaited except `w.value`, `w.intent` and `w.on_cancel`.
+
+## Flow primitives (summary; exact signatures in reference.md)
+
+| Need | Primitive |
+|---|---|
+| Name a value / branch | `w.value`, `w.branch` |
+| Run Python | `await w.activity("step", "alias", inputs, retry={...})` |
+| Read platform data | `await w.read("step", "alias", args={...})` |
+| Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(...)` when reviewed |
+| Wait | `await w.signal(...)`, `await w.sleep_until(...)` |
+| Fan out / sub-flows | `w.map`, `w.spawn` + `w.join`, `w.group`, `w.subflow` |
+| Batch events for one key | `await w.collect("step", max_items=..., timeout_s=...)` |
+| Live config and flags | `await w.flags("step", table="runtime_config")` |
+| Key-value data | `await w.table_get`, `w.table_read`, `w.table_write` |
+| Compensation | `w.on_cancel`, `await w.restore` |
+
+## The test loop
+
+pytest is the dev loop. JSON suites are the build gate. `run.to_case` moves a
+test from one to the other.
+
+```python
+from limacharlie.workflow.testing import Fakes, project
+
+wf = project(".")
+
+def test_low_priority_waits_then_scores():
+    fakes = Fakes()
+    fakes.events.at(60_000, {"detect_id": "d2", "priority": 1})
+    fakes.tables["runtime_config"]["flags"] = {"shadow": False}
+    run = wf.run("score", inputs={"detect_id": "d1", "priority": 1},
+                 trigger={"kind": "dr", "key": "ws1", "delay_seconds": 900}, fakes=fakes)
+    assert run.state == "completed", run
+    assert run.step("batch").output == [{"detect_id": "d2", "priority": 1}]
+    assert fakes.tables["entity_scores"]["ws1"]["score"] == 2
+```
+
+- `limacharlie workflow test` runs pytest in the project with the plugin and
+  every JSON suite case. Pass pytest options after `--`
+  (`limacharlie workflow test -- -k shadow --cov=activities`). `--case SUITE/CASE`
+  runs one suite case, `--no-suite` only pytest, `--junit FILE` a report.
+- The plan runs in the same simulator as the regional build, on a virtual
+  clock: delays, timers, `collect` waits and table TTLs are instant.
+- Activities run in your interpreter, so coverage, fixtures and
+  `monkeypatch` work. Fake one with `fakes.activities["alias"] = value_or_fn`.
+- Reads, effects and approvals never reach the network. An unfaked one fails
+  the test with its step ID (`UnfakedCall`). Fake reads by alias
+  (`fakes.reads["sensor"] = lambda args: {...}`), effects by operation
+  (`fakes.effects["cases.create@1"] = {...}`), approvals by step ID.
+  Raise `Fault("failed", "not_sent")` from a fake to test the failure branch.
+- Tables are in memory with the engine's TTL, preconditions, `merge`/`incr`
+  and `max_records`. Seed with `fakes.tables[alias][key] = value`, give
+  types with `fakes.tables.define(alias, {"columns": {...}, ...})`, and read
+  them back after the run.
+- A raising activity fails its step; `repr(run)` shows the traceback.
+- Promote a scenario into the build gate:
+  `write_case("tests/workflow.json", run, "suite/case-id")`.
+
+It needs the native tool and CPython 3.13 installed once with
+`limacharlie workflow tool install` (see the CLI docs for the trusted install).
+
+## Publish and activate
+
+1. `limacharlie workflow lock --project .` then `limacharlie workflow build --project . --locked --out pkg.json` (offline check).
+2. `limacharlie workflow publish --project . --idempotency-key KEY --wait 600`
+   uploads once; the region builds and runs the JSON suite. Note the
+   `package_sha256`.
+3. Write two Hive records (Infrastructure as Code: `sync push`, Terraform or
+   the API): `workflow/NAME` (package and profiles: `config`, `tables`,
+   `connections`, `targets`, `children`) and `workflow_policy/NAME` (package,
+   profile, grants and live controls). `limacharlie workflow render NAME ...`
+   writes both offline. **Writing an enabled policy activates the release.**
+4. Check: `limacharlie workflow status get NAME`. States: `ready`,
+   `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
+   (read `reason`).
+
+Policy grants a flow needs: `tables: {runtime_config: read, entity_scores: write}`,
+`dr_rules`, `allow_manual`, `operations`, `connections`. Live controls
+(`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
+`max_events_per_source_hour`, `queue`, `source_orgs`, `keep_releases`,
+`owner`, `monitor`) change without a new release.
+
+## Operate
+
+- Start: `limacharlie workflow run start NAME --input-file e.json --key HOST --delay 15m [--flush]`.
+  The receipt's `outcome` is `started`, `queued` (added to the run that owns
+  the key) or `pending` (waiting for capacity).
+- Backlog: `limacharlie workflow queue list NAME`, `limacharlie workflow health get NAME`.
+- Flags (not a release): `limacharlie workflow records merge --table runtime_config --key flags --set shadow=true`.
+  Keep the printed idempotency key and reuse it if the outcome was uncertain.
+- History and rollback: `limacharlie workflow history NAME`, then
+  `limacharlie workflow rollback NAME --back 1` (or `--to RELEASE_SHA`). One
+  Hive write: the old package, profile and grants with today's live controls.
+  It prints the activation status. A release older than `keep_releases` must be
+  re-published from its commit.
+- Fleet: `limacharlie workflow fleet status --workflow NAME --all` shows which
+  release each org runs.
+- Reviews: `limacharlie workflow review list` lists releases awaiting review.
+- Plan for PR review: `limacharlie workflow graph --format mermaid`.
+
+## Debugging
+
+- Compile errors print as `flow.py:12:9: error[await_required]: ...` with the
+  source line and a caret (human output; `--output json` keeps the span in
+  `diagnostics[].span`). The hint line says what to write instead. The
+  common ones are in `reference.md`.
+- A failed run: `limacharlie workflow run get --run-id ID`, `run jobs`,
+  `run graph` (per-step counts), `run io` (step values, only inside the
+  policy's inspect window), `run events`.
+- A failed build: `limacharlie workflow builds get --build-id ID` and
+  `builds report`; the diagnostic `step_id` names the phase.
+- Reproduce locally: write a pytest test with the same inputs and fakes, or
+  `limacharlie workflow replay --package pkg.json --evidence export.json`.

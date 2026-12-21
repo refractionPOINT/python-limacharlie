@@ -127,6 +127,11 @@ PROFILES = {
             "workflow table get", "workflow table list", "workflow table set", "workflow template list",
             "workflow test", "workflow tool install", "workflow tool verify", "workflow usage",
             "workflow validate", "workflow vendor", "workflow webhook send", "workflow webhook sign",
+            "workflow fleet status", "workflow graph", "workflow health get", "workflow health list",
+            "workflow history", "workflow package plan", "workflow queue list", "workflow records delete",
+            "workflow records get", "workflow records incr", "workflow records list", "workflow records merge",
+            "workflow records put", "workflow rollback", "workflow run graph", "workflow run io",
+            "workflow skill install",
         ],
     },
     "fleet_management": {

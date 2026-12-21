@@ -1,0 +1,23 @@
+format = 1
+name = "score-entity"
+entry = "flow:score"
+include = ["flow.py", "activities/*.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["dr", "manual"]
+
+[tables]
+runtime_config = "read"
+entity_scores = "write"
+
+[activities.score_entity]
+entry = "activities.score:activity"
+inputs = "schemas/score_in.json"
+outputs = "schemas/result.json"
+reads = []
+timeout_seconds = 30
+class = "small"

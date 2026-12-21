@@ -60,18 +60,60 @@ not establish trust.
 
 Use `--template-sha256` with a digest from `template list` to check the
 starter files before creation. The default project includes an async
-`@workflow` function, closed JSON schemas and a version 2 suite with both
+`@workflow` function, closed JSON schemas and a version 3 suite with both
 branch outcomes. The compiler parses source without importing it. Use
 literal step IDs and aliases and the named operations on `Flow`. Generate
 `ProjectFlow`, `Inputs`, `Config` and `Outputs` hints with `stubs` after
 editing schemas or aliases. The compiler checks the supported syntax.
 
 Use `init sample --template activity@1` to separate an ordinary Python
-decision helper from its activity entry point. For trusted code only, run
-`python3.13 -m pytest tests/test_classify.py` inside that example with
-pytest installed. This executes Python directly and only checks the helper.
-Package tests that require an unavailable isolated runtime report
-`isolated_runtime_unavailable`. Local test results never satisfy a hosted gate.
+decision helper from its activity entry point.
+
+### Test locally with pytest
+
+`limacharlie workflow test [--project .] [-- PYTEST_ARGS]` runs the project's
+pytest tests with the `limacharlie.workflow.testing` plugin, then every case
+of the project's JSON suite. The flow runs in the installed `workflow-tool`
+simulator, the one the regional build uses, on a virtual clock. Activities
+run in your interpreter, so coverage, fixtures and `monkeypatch` work. Reads,
+effects, approvals, signals, keyed events and tables come from in-memory
+fakes; an unfaked read or effect fails the test with its step ID. Nothing is
+uploaded and nothing reaches the network. Run it only on code you trust: it
+imports your activity modules.
+
+```python
+from limacharlie.workflow.testing import Fakes, project
+
+wf = project(".")
+
+def test_low_priority_waits_then_scores():
+    fakes = Fakes()
+    fakes.events.at(60_000, {"detect_id": "d2", "priority": 1})
+    fakes.tables["runtime_config"]["flags"] = {"shadow": False}
+    run = wf.run("score", inputs={"detect_id": "d1", "priority": 1},
+                 trigger={"kind": "dr", "key": "ws1", "delay_seconds": 900}, fakes=fakes)
+    assert run.state == "completed", run
+    assert run.step("batch").output == [{"detect_id": "d2", "priority": 1}]
+```
+
+- `--case SUITE/CASE` runs one JSON suite case, `--no-suite` only pytest,
+  `--junit FILE` writes a report. Options after `--` go to pytest. The
+  pytest report is printed on stderr; stdout carries the result.
+- `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
+  "suite/case")` turns a test into a version 3 suite case for the build gate.
+- The table fake applies the engine's TTL, preconditions, `merge`, `incr` and
+  `max_records` and passes the shared table vectors.
+- Activities run in your Python. A version different from the runtime's 3.13
+  is allowed for local tests. Local results never satisfy a hosted gate.
+
+Compile errors are shown as `flow.py:12:9: error[await_required]: ...`
+with the source line, a caret under the span and a hint, in human output.
+JSON output keeps the same diagnostics with byte spans.
+`limacharlie workflow graph [--project .] [--package FILE] --format mermaid|json`
+renders the compiled plan offline, for example into a pull request.
+`limacharlie workflow skill install [--dir .claude/skills]` installs an AI
+agent skill for writing, testing and shipping flows, versioned with this
+SDK.
 
 ### Project inputs and outputs
 
@@ -240,8 +282,9 @@ limacharlie workflow review approve --release-sha256 "$RELEASE" \
 
 Use `review deny` or `review revoke` with the same flags and a separate key
 for a different decision. Refresh the target on conflict. Approval needs
-no further Hive write. The broader `review list` inbox needs `workflow.get`
-and `workflow_policy.get`. Filter by workflow or review state.
+no further Hive write. `review list` (SDK `list_reviews`) is the queue of
+releases awaiting review; it needs `workflow.get` and `workflow_policy.get`.
+Filter by workflow or pass `--state` for another review state.
 
 ### Diagnostics and runs
 
@@ -253,10 +296,62 @@ use `package test` with the artifact digest, an idempotency key and optional
 non-secret `config` and child release IDs. Inspect the results with
 `builds report` and the frozen selection with `release details`.
 
-Start a ready workflow with `run start --workflow decision --inputs-file
-event.json --idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
-`run jobs` and `run events`. Run approvals and recovery are separate from
-release review.
+Start a ready workflow with `run start decision --input-file event.json
+--idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
+`run jobs`, `run events`, `run graph` (per-step counts) and `run io`
+(step values, only inside the policy's inspect window). Run approvals and
+recovery are separate from release review.
+
+### Keyed starts
+
+`run start NAME --key HOST --delay 15m [--flush]` (SDK `start_run(key=,
+delay_seconds=, start_at_ms=, flush=)`) batches starts per entity. The key
+space is (workflow, source org, key). An event for a key that a run owns is
+queued for it (`outcome: queued`); otherwise a run starts, held for the delay
+while events coalesce (`outcome: started`). When `max_active` is full the
+key waits for capacity (`outcome: pending`). `--flush` makes the start due
+now and wakes an owner. The flow drains the queue with `await
+w.collect(...)`. `queue list NAME` shows queue depths and pending keys and
+`health get NAME` the backlog, lag and refusals. The policy's `queue`,
+`max_events_per_hour` and `max_events_per_source_hour` bound it; a start over
+a limit is refused with a reason, never dropped silently.
+
+### Tables, flags and records
+
+A flow reads and writes table records with `w.table_get`, `w.table_read`,
+`w.table_write` and `w.flags`. A write commits with the step, exactly once.
+From the CLI, `records put|merge|incr|delete` change one record and `records
+get|list` read them, with `workflow_policy.get` and `workflow_policy.set`.
+A flag flip is a records write, not a release:
+
+```bash
+limacharlie workflow records merge --table runtime_config --key flags --set shadow=true
+```
+
+`--set COLUMN=VALUE` parses VALUE as JSON when it can (`true`, `5`), and as a
+string otherwise. `--if-etag` and `--if-absent` make the write conditional;
+a failed condition writes nothing and exits 4 with `conflicts`. Each change
+prints its idempotency key; reuse it if the outcome was uncertain. The SDK's
+`change_records(ops=[...], idempotency_key=...)` applies up to 32 ops on up
+to 4 tables atomically.
+
+### History, rollback and fleet
+
+`history NAME` lists the releases the policy retains (`keep_releases`,
+default 10), newest first. `rollback NAME --back 1` (or `--to
+RELEASE_SHA256`) writes the policy once: the chosen release's package,
+profile and grants with today's live controls (`paused`, limits, `queue`,
+`source_orgs`, `keep_releases`, `owner`, `monitor`), conditional on the live
+record. Nothing is uploaded. It prints the activation status after. A release
+older than `keep_releases` must be re-published from its commit. The SDK
+helpers are `release_history`, `rollback_policy` and
+`rollback_policy_document`.
+
+`fleet status [--workflow W] [--package SHA] [--group G] [--oid OID ...]
+[--all]` (SDK `fleet_activations`) lists which release each org runs, across
+the orgs you can read with `workflow_policy.get`. Filtering is server side. An
+org whose site cannot answer is listed as `unknown` with
+`SITE_UNAVAILABLE`.
 
 If a job shows a `sensor_quota` or `ticket_pair` hold in
 `held_reservation`, check the destination and record what you found.
@@ -293,7 +388,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   The `policy`, `connection`, `library` and `table` groups have `list`, `get`
   and `delete`. For the last three use `set NAME --file DATA --etag ETAG`.
   See [Hive permissions and opt-in sync](infrastructure.md). Shared table
-  rows use `records search` and `records change` with an empty etag for creation.
+  rows use `records search` and `records change` (an atomic batch of ops),
+  or the `records` verbs above.
 - Direct saves and offline rendering check candidate configuration for
   credentials. Hive validates synced records. Use numbers for settings such
   as `max_tokens` and `token_count` and booleans for `oauth_enabled`.
@@ -316,8 +412,12 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   require explicit `--consent`. A draft session is bound to a candidate,
   approved release and operator. Respect approved aliases and projections.
   Close the session with its current revision. Offline tests never open one.
-- `webhook sign NAME --secret-file KEY --delivery-id ID --file INPUT`
-  signs exact object bytes locally for the explicit OID. The key file must
+- `webhook sign NAME --secret-file KEY --delivery-id ID --file INPUT
+  [--key K] [--delay 15m] [--flush]` signs exact object bytes locally for
+  the explicit OID with signature v2. It covers
+  `v2.<ts>.<oid>.<workflow>.<id>.<key>.<delay>.<flush>.<body>`, so a signed
+  event cannot be moved to another key or delay. Send the key, delay and
+  flush in `X-Workflow-Key`, `X-Workflow-Delay` and `X-Workflow-Flush: 1`. The key file must
   contain the exact secret bytes. Do not append a newline. The CLI preserves
   every byte, including any trailing LF or CRLF. Protect the result
   and pass it to `webhook send --file FILE`. A callback requires an authorized
@@ -377,20 +477,25 @@ A page limit or repeated cursor raises an error.
 | `evidence read` | `read_export` | `ReadExportRequest` | 200 `ExportChunk` | `workflow.evidence.export`, `workflow.evidence.get` |
 | `evidence search` | `search_evidence` | `SearchEvidenceRequest` | 200 `CapturePage` | `workflow.evidence.get` |
 | `evidence status` | `get_export` | `GetExportRequest` | 200 `Export` | `workflow.evidence.export`, `workflow.evidence.get` |
+| `health get` | `get_health` | `GetHealthRequest` | 200 `Health` | `workflow.run.get` |
+| `health list` | `list_health` | `ListHealthRequest` | 200 `HealthPage` | `workflow.run.get` |
+| `history` | `list_release_history` | `ListReleaseHistoryRequest` | 200 `ReleaseHistoryPage` | `workflow_policy.get` |
 | `monitors` | `list_monitors` | `ListMonitorsRequest` | 200 `Monitors` | `workflow.run.get` |
 | `operations` | `operations` | `OperationsRequest` | 200 `Operations` | `workflow.run.get` |
 | `package blob` | `get_blob` | `GetBlobRequest` | 200 `PackageChunk` | `workflow.get` |
 | `package get` | `get_package` | `GetPackageRequest` | 200 `Artifact` | `workflow.get` |
+| `package plan` | `get_plan_view` | `GetPlanViewRequest` | 200 `PlanView` | `workflow.get` |
 | `package test` | `test_package` | `TestPackageRequest` | 202 `Build` | `workflow.get`, `workflow.set`, `workflow_policy.get` |
 | `package upload` | `create_upload` | `CreateUploadRequest` | 200 `Upload` | `workflow.set` |
 | `policy clear` | `clear_revocation` | `ClearRevocationRequest` | 200 `Fence` | `workflow.revoke` |
 | `policy revoke` | `revoke` | `RevokeRequest` | 200 `Fence` | `workflow.revoke` |
+| `queue list` | `list_queue` | `ListQueueRequest` | 200 `QueuePage` | `workflow.run.get` |
 | `reads close` | `close_read_session` | `CloseReadSessionRequest` | 200 `ReadSession` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
 | `reads get` | `get_read_session` | `GetReadSessionRequest` | 200 `ReadSession` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
 | `reads open` | `create_read_session` | `CreateReadSessionRequest` | 200 `ReadSession` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
 | `reads preview` | `preview_read` | `PreviewReadRequest` | 200 `Sample` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
 | `reads sample` | `draft_read` | `DraftReadRequest` | 200 `Sample` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
-| `records change` | `change_record` | `ChangeRecordRequest` | 200 `RecordChange` | `workflow_policy.get`, `workflow_policy.set` |
+| `records change` | `change_records` | `ChangeRecordsRequest` | 200 `RecordChanges` | `workflow_policy.get`, `workflow_policy.set` |
 | `records search` | `search_records` | `SearchRecordsRequest` | 200 `RecordPage` | `workflow_policy.get` |
 | `release current` | `get_current_release` | `GetCurrentReleaseRequest` | 200 `Release` | `workflow_policy.get` |
 | `release details` | `get_release_details` | `GetReleaseDetailsRequest` | 200 `ReleaseDetails` | `workflow.get`, `workflow_policy.get` |
@@ -404,7 +509,9 @@ A page limit or repeated cursor raises an error.
 | `run decide` | `decide` | `DecideRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.approve` |
 | `run events` | `list_events` | `ListEventsRequest` | 200 `EventPage` | `workflow.run.get` |
 | `run get` | `get_run` | `GetRunRequest` | 200 `Run` | `workflow.run.get` |
+| `run graph` | `get_run_graph` | `GetRunGraphRequest` | 200 `RunGraph` | `workflow.run.get` |
 | `run inspect` | `inspect_run` | `InspectRunRequest` | 200 `Inspection` | `workflow.run.get`, `workflow_policy.get`, `workflow.evidence.get` |
+| `run io` | `get_step_io` | `GetStepIoRequest` | 200 `StepIO` | `workflow.run.get`, `workflow.evidence.get` |
 | `run jobs` | `list_jobs` | `ListJobsRequest` | 200 `JobPage` | `workflow.run.get` |
 | `run list` | `list_runs` | `ListRunsRequest` | 200 `RunPage` | `workflow.run.get` |
 | `run obligations` | `list_obligations` | `ListObligationsRequest` | 200 `ObligationPage` | `workflow.run.get` |

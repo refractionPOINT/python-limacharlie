@@ -30,6 +30,11 @@ def pytest_addoption(parser):
         default=False,
         help="Also run every case of the project's JSON suite (the build gate) offline.",
     )
+    group.addoption(
+        "--workflow-case",
+        default=None,
+        help="Run only this SUITE/CASE of the JSON suite (implies --workflow-suite, deselects the rest).",
+    )
 
 
 def _project(config) -> Project:
@@ -106,12 +111,19 @@ def suite_refs(project: Project) -> list[str]:
 
 
 def pytest_collection_modifyitems(session, config, items):
-    if not config.getoption("--workflow-suite"):
+    only = config.getoption("--workflow-case")
+    if not config.getoption("--workflow-suite") and only is None:
         return
     project = _project(config)
     try:
         refs = suite_refs(project)
     except WorkflowTestError as exc:
         raise pytest.UsageError(str(exc)) from None
+    if only is not None:
+        if only not in refs:
+            raise pytest.UsageError(f"unknown suite case {only!r}; the suite has {', '.join(refs)}")
+        config.hook.pytest_deselected(items=list(items))
+        items.clear()
+        refs = [only]
     for ref in refs:
         items.append(SuiteCase.from_parent(session, name=f"suite[{ref}]", ref=ref))

@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+### Workflows wave 2 (experimental, breaking)
+
+- Keyed starts: `start_run(key=, delay_seconds=, start_at_ms=, flush=)` and
+  `workflow run start NAME --key K --delay 15m --flush`. The receipt's
+  `outcome` is `started`, `queued` or `pending`. Flows drain the key's queue
+  with `w.collect`. `workflow queue list NAME` shows the backlog.
+- Webhook signature v2. `webhook_headers(..., key=, delay_seconds=, flush=)`
+  and `workflow webhook sign --key --delay --flush` sign
+  `v2.<ts>.<oid>.<workflow>.<id>.<key>.<delay>.<flush>.<body>`. Version 1
+  signatures are no longer produced.
+- Tables: `change_records` (an atomic batch of `put`, `merge`, `incr` and
+  `delete` ops with `if_etag` or `if_absent`) replaces `change_record`, and
+  `workflow records change` takes the batch. New `workflow records
+  put|merge|incr|delete|get|list`. Flows gain `w.table_get`, `w.table_read`,
+  `w.table_write` and `w.flags`, and the reserved name `trigger`.
+- Activity retries can opt into re-running on exceptions:
+  `retry={"max_attempts": N, "backoff_s": B, "on": ["lost", "exception"]}`.
+- Rollback and fleet: `workflow history NAME`, `workflow rollback NAME
+  --back N | --to SHA` (one conditional policy write; prints the activation
+  status), `workflow fleet status`, and the SDK's `release_history`,
+  `rollback_policy`, `rollback_policy_document` and `fleet_activations`.
+  `Workflows.list_reviews` is the review queue.
+- Local dev loop: `workflow test` runs the project's pytest tests with the
+  new `limacharlie.workflow.testing` plugin (registered as a `pytest11` entry
+  point) and every JSON suite case. Activities run in-process; reads,
+  effects, tables, signals and keyed events are faked in memory. JSON suites
+  are now version 3; version 2 suites are refused. `workflow test
+  --package FILE` keeps testing a bundle's embedded suite.
+- `workflow graph --format mermaid|json` renders a compiled plan offline.
+  Compile errors print as `file:line:col: error[code]: message` with the
+  source line, a caret and a hint in human output.
+- `workflow skill install` installs a Claude skill for Workflows, versioned
+  with this SDK.
+- New hosted reads: `workflow health get|list`, `workflow package plan`,
+  `workflow run graph` and `workflow run io`.
+
+### New permissions: Workflows wave 2
+
+- `workflow queue list`, `workflow health get|list` and `workflow run graph`
+  need `workflow.run.get`.
+- `workflow run io` needs `workflow.run.get` and `workflow.evidence.get`.
+- `workflow package plan` needs `workflow.get`.
+- `workflow history`, `workflow fleet status` and `workflow records get|list`
+  need `workflow_policy.get` (fleet: in each org listed).
+- `workflow rollback` and `workflow records put|merge|incr|delete|change` need
+  `workflow_policy.get` and `workflow_policy.set`.
+
 ### Workflows deployment and permissions (experimental)
 
 - Publish a locked project with `workflow publish` or `Workflows.publish`.
