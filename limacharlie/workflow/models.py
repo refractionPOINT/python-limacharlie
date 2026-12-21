@@ -1742,6 +1742,8 @@ RunPage = TypedDict("RunPage", {
 
 RunUsageRequest = TypedDict("RunUsageRequest", {
     'by': NotRequired["Literal['source']"],
+    'cursor': NotRequired['str'],
+    'limit': NotRequired['int'],
     'period': 'str',
     'workflow': NotRequired['str'],
 })
@@ -2070,6 +2072,7 @@ Usage = TypedDict("Usage", {
     'ai_tokens': 'str',
     'cost_micros': 'str',
     'cpu_ms': 'str',
+    'cursor': NotRequired['str'],
     'egress_bytes': 'str',
     'memory_mib_ms': 'str',
     'provider_calls': 'str',

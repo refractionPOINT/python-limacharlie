@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import copy
 import importlib
+import json
 import os
 import random
+import stat
 import sys
 import traceback
 from contextlib import contextmanager
@@ -47,6 +49,19 @@ class UnfakedCall(WorkflowTestError):
         self.kind = kind
         self.name = name
         self.step_id = step_id
+
+
+def _sandbox_json(output: Any) -> Any:
+    """An activity's output as the sandbox sends it: a tuple is a list, an OrderedDict a dict"""
+    return json.loads(json.dumps(output, allow_nan=False))
+
+
+def _is_test_outcome(exc: BaseException) -> bool:
+    """Whether exc is pytest.fail(), skip(), xfail() or exit(), or a timeout: the test's own end"""
+    pytest = sys.modules.get("pytest")
+    return pytest is not None and isinstance(
+        exc, (pytest.fail.Exception, pytest.skip.Exception, pytest.exit.Exception)
+    )
 
 
 class ActivityContext:
@@ -236,6 +251,36 @@ def _pointer(value: Any, pointer: str) -> Any:
     return value
 
 
+def _mismatch(schema: dict[str, Any], value: Any, at: str = "") -> str | None:
+    """Say where a JSON value breaks a project schema, or None. The rules are the platform's."""
+    kind = schema["type"]
+    found = {dict: "object", list: "array", str: "string", bool: "boolean", type(None): "null"}.get(type(value), "number")
+    if kind == "integer" and found == "number" and value == int(value):
+        found = "integer"
+    if found != kind:
+        return f"{at or 'the value'} is not of type {kind}"
+    if "enum" in schema and not any(_key(x) == _key(value) for x in schema["enum"]):
+        return f"{at or 'the value'} is not one of the enum values"
+    if kind == "object":
+        for name in schema.get("required", []):
+            if name not in value:
+                return f"{at}/{name} is missing"
+        for name, item in value.items():
+            if name not in schema["properties"]:
+                return f"{at}/{name} is not a declared property"
+            if wrong := _mismatch(schema["properties"][name], item, f"{at}/{name}"):
+                return wrong
+    elif kind == "array":
+        if len(value) > schema.get("maxItems", len(value)):
+            return f"{at or 'the value'} has more than {schema['maxItems']} items"
+        for i, item in enumerate(value):
+            if wrong := _mismatch(schema["items"], item, f"{at}/{i}"):
+                return wrong
+    elif kind == "string" and len(value) > schema.get("maxLength", len(value)):
+        return f"{at or 'the value'} is longer than {schema['maxLength']} characters"
+    return None
+
+
 def _projected(value: Any, pointers: list[str]) -> dict[str, Any]:
     """Keep only a read's declared projection, which is all a flow or activity ever sees"""
     out: dict[str, Any] = {}
@@ -302,7 +347,16 @@ class _Session:
         found, value = self.fakes.answer(kind, name, argument)
         if not found:
             raise UnfakedCall(kind, name, message["at"]["step_id"])
-        canonical(value)
+        if kind == "activity":
+            try:
+                value = _sandbox_json(value)
+                canonical(value)
+            except (TypeError, ValueError) as exc:
+                raise WorkflowTestError(
+                    f"step {message['at']['step_id']!r}: fakes.activities[{name!r}] is not JSON: {exc}"
+                ) from None
+        else:
+            canonical(value)
         return value
 
     def _conforms(self, what: str, model: str, value: Any, step_id: str) -> None:
@@ -427,27 +481,56 @@ class _Session:
         if alias in self.fakes.activities:
             self.calls[-1]["faked"] = True
             try:
-                return {"result": self._fake("activity", alias, message["input"], message)}
+                value = self._fake("activity", alias, message["input"], message)
             except Fault as fault:
                 return self._failed(fault, "activity", message)
+            what = f"fakes.activities[{alias!r}]"
+            size = len(canonical(value))
+            if size > LIMITS["max_result_bytes"]:
+                raise WorkflowTestError(
+                    f"step {message['at']['step_id']!r}: {what} is {size} bytes, over the limit of "
+                    f"{LIMITS['max_result_bytes']}"
+                )
+            self._check_output(message, what, value)
+            return {"result": value}
         return self._call_activity(message)
+
+    def _check_output(self, message, what, value):
+        """Refuse a value the activity's own output schema refuses, naming the field"""
+        path = self.project.manifest["activities"][message["alias"]]["outputs"]
+        wrong = _mismatch(self.project.schema(path), loads(canonical(value)))
+        if wrong is not None:
+            raise WorkflowTestError(f"step {message['at']['step_id']!r}: {what} does not match {path}: {wrong}")
 
     def _call_activity(self, message):
         """Run the activity's own code in this process"""
         record = self.calls[-1]
         module_name, _, function = self.project.activity_entry(message["alias"]).partition(":")
+        # As the sandbox: whatever the code raises fails the attempt, even SystemExit.
+        code = "import_error"
         try:
             with self.project.importable():
                 fn = getattr(importlib.import_module(module_name), function)
+                code = "user_error"
                 output = fn(ActivityContext(self, message), copy.deepcopy(message["input"]))
-            canonical(output)
+            output = _sandbox_json(output)
+            size = len(canonical(output))
         except _Stop as stop:
             if stop.error is not None:
                 raise stop.error from None
             return {"fault": stop.fault}
-        except Exception:
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:
+            if _is_test_outcome(exc):
+                raise
             self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8)))
-            return {"fault": {"status": "failed", "code": "user_error"}}
+            return {"fault": {"status": "failed", "code": code}}
+        if size > LIMITS["max_result_bytes"]:
+            why = f"the output is {size} bytes, over the limit of {LIMITS['max_result_bytes']}"
+            self.failures.append((message["at"]["step_id"], why))
+            return {"fault": {"status": "failed", "code": "output_too_large"}}
+        self._check_output(message, f"the output of activity {message['alias']!r}", output)
         record["reads"] = [copy.deepcopy(r) for r in message.get("reads", {}).values()]
         # The step settles once its last read has arrived.
         return {"result": output, "offset_ms": max([self._offset(message), *(r["offset_ms"] for r in record["reads"])])}
@@ -467,6 +550,44 @@ def suite_of(suite_id: str, case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_MAX_DELAY_SECONDS = 604800
+
+
+def _start(trigger: dict[str, Any], now_ms: int) -> tuple[dict[str, Any], int]:
+    """Split a trigger into what the flow sees and how long the start is held, in ms"""
+    seen = {"kind": "manual", **{k: v for k, v in trigger.items() if k in ("kind", "source_oid", "key")}}
+    held = {k: v for k, v in trigger.items() if k in ("delay_seconds", "start_at_ms", "flush")}
+    unknown = sorted(set(trigger) - set(seen) - set(held))
+    if "rule" in unknown:
+        raise WorkflowTestError(
+            "trigger.rule cannot be simulated: neither a local run nor a suite case has it; leave it out"
+        )
+    if unknown:
+        raise WorkflowTestError(
+            f"unknown trigger fields {unknown}: use kind, source_oid, key, delay_seconds, start_at_ms or flush"
+        )
+    try:
+        validate("CaseTrigger", seen)
+    except ValueError as exc:
+        raise WorkflowTestError(f"invalid trigger: {exc}") from None
+    if type(held.get("flush", False)) is not bool:
+        raise WorkflowTestError("trigger.flush is true or false")
+    if len(held.keys() - {"flush"}) == 2:
+        raise WorkflowTestError("use delay_seconds or start_at_ms in a trigger, not both")
+    delay_ms = 0
+    if "delay_seconds" in held:
+        delay = held["delay_seconds"]
+        if type(delay) is not int or not 0 <= delay <= _MAX_DELAY_SECONDS:
+            raise WorkflowTestError(f"trigger.delay_seconds is a whole number from 0 to {_MAX_DELAY_SECONDS}")
+        delay_ms = delay * 1000
+    elif "start_at_ms" in held:
+        at = held["start_at_ms"]
+        if type(at) is not int or at < 1 or at - now_ms > _MAX_DELAY_SECONDS * 1000:
+            raise WorkflowTestError("trigger.start_at_ms is an epoch in ms, at most 7 days after fakes.clock_ms")
+        delay_ms = max(0, at - now_ms)
+    return seen, 0 if held.get("flush") else delay_ms
+
+
 class Project:
     """A workflow project compiled once by the installed ``workflow-tool``"""
 
@@ -482,6 +603,7 @@ class Project:
         self._wheels = wheels_dir
         self._tool = tool
         self._built: dict[str, Any] | None = None
+        self._schemas: dict[str, dict[str, Any]] = {}
         if package is not None:
             # A prebuilt Bundle (for example from `workflow build --out`).
             validate("Bundle", package)
@@ -522,6 +644,19 @@ class Project:
     @property
     def manifest(self) -> dict[str, Any]:
         return self.package["manifest"]
+
+    def schema(self, path: str) -> dict[str, Any]:
+        """One of the project's schema files, as packaged"""
+        if not self._schemas:
+            from ..project import unpack
+
+            data = unpack(self.package)[0]
+            self._schemas = {
+                f["path"]: loads(data[f["blob"]["sha256"]])
+                for f in self.manifest["source"]
+                if f.get("path", "").startswith("schemas/") and f["path"].endswith(".json")
+            }
+        return self._schemas[path]
 
     def activity_entry(self, alias: str) -> str:
         activities = self.manifest.get("activities", {})
@@ -616,9 +751,11 @@ class Project:
         Args:
             workflow: The entry function or project name (checked when given).
             inputs: The start's inputs.
-            trigger: ``{kind, source_oid?, key?, delay_seconds?}``. A keyed
-                start with a delay holds the run while ``fakes.events`` queue
-                up; a flush event before the delay ends starts it at once.
+            trigger: ``{kind, source_oid?, key?}``, which the flow sees, and
+                how the start is held: ``delay_seconds`` or ``start_at_ms``
+                (at most 7 days), or ``flush`` to start at once. Events in
+                ``fakes.events`` queue up while a keyed run is held; a flush
+                event starts it at once. ``rule`` cannot be simulated.
             config: Profile config for this run. Defaults to ``{}``.
             fakes: The outside world. Defaults to empty fakes.
             seed: Activity random seed.
@@ -636,10 +773,7 @@ class Project:
         entry = manifest.get("entry", "")
         if workflow is not None and workflow not in (manifest.get("name"), entry.partition(":")[2]):
             raise WorkflowTestError(f"this project's flow is {entry!r}, not {workflow!r}")
-        trigger = dict(trigger or {"kind": "manual"})
-        delay_ms = int(trigger.pop("delay_seconds", 0) or 0) * 1000
-        case_trigger = {k: v for k, v in trigger.items() if k in ("kind", "source_oid", "key")}
-        case_trigger.setdefault("kind", "manual")
+        case_trigger, delay_ms = _start(trigger or {}, fakes.clock_ms)
         start = fakes.clock_ms
         events = [dict(e) for e in fakes.events.items]
         if delay_ms:
@@ -702,7 +836,11 @@ def project(
 
 
 def write_case(suite_path: str | Path, run: Run, ref: str, *, name: str | None = None) -> dict[str, Any]:
-    """Insert or replace ``run.to_case(ref)`` in a v3 suite file and return the suite"""
+    """Insert or replace ``run.to_case(ref)`` in a v3 suite file and return the suite.
+
+    The file stays readable: it is written indented, with its keys in the order
+    they had, and keeps its permissions.
+    """
     from ..toolchain import write_file
 
     promoted = run.to_case(ref, name=name)
@@ -719,5 +857,6 @@ def write_case(suite_path: str | Path, run: Run, ref: str, *, name: str | None =
             {"id": promoted["suite_id"], "name": promoted["suite_id"], "cases": [promoted["case"]]}
         )
     validate("Suite", suite)
-    write_file(path, canonical(suite))
+    text = json.dumps(suite, indent=2, ensure_ascii=False) + "\n"
+    write_file(path, text.encode(), stat.S_IMODE(path.stat().st_mode))
     return suite

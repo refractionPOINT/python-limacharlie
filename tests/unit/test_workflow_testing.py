@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections import OrderedDict
 from pathlib import Path
 
 import pytest
@@ -165,6 +166,39 @@ def test_table_precondition_conflict_takes_the_other_branch(scoring):
     assert replayed(scoring, run)["passed"]
 
 
+@pytest.mark.parametrize("trigger, held_ms", [
+    ({"delay_seconds": 900}, 900_000),
+    ({"start_at_ms": 900_000}, 900_000),  # relative to fakes.clock_ms, see below
+    ({"start_at_ms": -900_000}, 0),
+    ({"delay_seconds": 900, "flush": True}, 0),
+    ({"start_at_ms": 900_000, "flush": True}, 0),
+    ({"flush": False, "delay_seconds": 0}, 0),
+])
+def test_a_start_is_held_as_the_service_holds_it(scoring, trigger, held_ms):
+    fakes = scoring_fakes()
+    trigger = {"kind": "dr", "key": "ws1", **trigger}
+    if "start_at_ms" in trigger:
+        trigger["start_at_ms"] += fakes.clock_ms
+    run = scoring.run(inputs=START, trigger=trigger, fakes=fakes)
+    assert run.step("flags").clock_ms == fakes.clock_ms + held_ms
+
+
+@pytest.mark.parametrize("trigger, why", [
+    ({"kind": "dr", "rule": "r"}, "trigger.rule cannot be simulated"),
+    ({"kind": "dr", "delay": 5}, r"unknown trigger fields \['delay'\]"),
+    ({"kind": "sideways"}, "invalid trigger"),
+    ({"kind": "dr", "delay_seconds": 604_801}, "from 0 to 604800"),
+    ({"kind": "dr", "delay_seconds": -1}, "from 0 to 604800"),
+    ({"kind": "dr", "delay_seconds": "90"}, "from 0 to 604800"),
+    ({"kind": "dr", "delay_seconds": 1, "start_at_ms": 1}, "not both"),
+    ({"kind": "dr", "start_at_ms": 1 << 52}, "at most 7 days"),
+    ({"kind": "dr", "flush": 1}, "true or false"),
+])
+def test_a_trigger_the_service_refuses_is_refused(scoring, trigger, why):
+    with pytest.raises(WorkflowTestError, match=why):
+        scoring.run(inputs=START, trigger=trigger, fakes=scoring_fakes())
+
+
 def test_undeclared_table_is_refused(scoring):
     fakes = scoring_fakes()
     fakes.tables["other"]["k"] = {"a": 1}
@@ -253,6 +287,75 @@ def test_ctx_read_rules(scoring, monkeypatch, read, why):
     scoring.run(inputs=START, fakes=scoring_fakes())
     monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", lambda ctx, inputs: read(ctx))
     with pytest.raises(WorkflowTestError, match=why):
+        scoring.run(inputs=START, fakes=scoring_fakes())
+
+
+def _exits(ctx, inputs):
+    raise SystemExit(3)
+
+
+@pytest.mark.parametrize("score, reason, attempts", [
+    (None, "import_error", 1),  # no such function in the module
+    (_exits, "user_error", 3),
+    (lambda ctx, inputs: {"mode": "x" * 131_072, "owner": "", "score": 1}, "output_too_large", 1),
+])
+def test_activity_failures_have_the_sandbox_code(scoring, monkeypatch, score, reason, attempts):
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    module = sys.modules["workflow_loop_scoring"]
+    if score is None:
+        monkeypatch.delattr(module, "score")
+    else:
+        monkeypatch.setattr(module, "score", score)
+    run = scoring.run(inputs=START, fakes=scoring_fakes())
+    assert (run.state, run.step("score").reason, run.step("score").attempts) == ("failed", reason, attempts)
+    assert run.failures
+
+
+def test_a_faked_activity_output_has_the_size_limit_of_a_real_one(scoring):
+    fakes = scoring_fakes()
+    fakes.activities["score"] = lambda inputs: {"mode": "x" * 131_072, "owner": "", "score": 1}
+    with pytest.raises(WorkflowTestError, match=r"step 'score': fakes.activities\['score'\] is 13\d+ bytes, over"):
+        scoring.run(inputs=START, fakes=fakes)
+
+
+def test_activity_output_is_read_as_the_sandbox_reads_it(scoring, monkeypatch):
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    output = OrderedDict(mode="m", owner="", score=1)
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", lambda ctx, inputs: output)
+    assert scoring.run(inputs=START, fakes=scoring_fakes()).output["mode"] == "m"
+    fakes = scoring_fakes()
+    fakes.activities["score"] = lambda inputs: output
+    assert scoring.run(inputs=START, fakes=fakes).output["mode"] == "m"
+    for bad in ({"score": float("nan")}, {"score": 2**60}, {"mode": "\ud800"}):
+        fakes.activities["score"] = lambda inputs: {**output, **bad}
+        with pytest.raises(WorkflowTestError, match=r"step 'score': fakes.activities\['score'\] is not JSON"):
+            scoring.run(inputs=START, fakes=fakes)
+
+
+@pytest.mark.parametrize("end", [pytest.fail, pytest.skip, pytest.xfail, pytest.exit])
+def test_an_activity_can_end_the_test(scoring, monkeypatch, end):
+    """pytest.fail() in a patched activity, or a test timeout, is not an activity failure."""
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", lambda ctx, inputs: end("from the test"))
+    with pytest.raises(BaseException, match="from the test") as caught:
+        scoring.run(inputs=START, fakes=scoring_fakes())
+    assert isinstance(caught.value, end.Exception)
+
+
+@pytest.mark.parametrize("output, why", [
+    ({"mode": "m", "owner": ""}, "/score is missing"),
+    ({"mode": "m", "owner": "", "score": 1.5}, "/score is not of type integer"),
+    ({"mode": "m", "owner": "", "score": 1, "extra": 1}, "/extra is not a declared property"),
+    (None, "the value is not of type object"),
+])
+def test_activity_output_must_match_its_schema(scoring, monkeypatch, output, why):
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    fakes = scoring_fakes()
+    fakes.activities["score"] = lambda inputs: output
+    with pytest.raises(WorkflowTestError, match=f"step 'score': fakes.activities.*schemas/result.json: {why}"):
+        scoring.run(inputs=START, fakes=fakes)
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", lambda ctx, inputs: output)
+    with pytest.raises(WorkflowTestError, match=f"output of activity 'score' does not match .*{why}"):
         scoring.run(inputs=START, fakes=scoring_fakes())
 
 
@@ -370,12 +473,16 @@ def test_to_case_promotes_the_run_into_a_v3_suite(scoring, tmp_path):
     assert kinds == [("read", "host"), ("read", "score"), ("event", None)]
     assert {"kind": "output", "equals": run.output} in case["expect"]["assertions"]
     suite = tmp_path / "tests.json"
-    suite.write_bytes(canonical({"format": "limacharlie.workflow-tests", "version": 3, "suites": [
+    suite.write_text(json.dumps({"version": 3, "format": "limacharlie.workflow-tests", "suites": [
         {"id": "regression", "name": "r", "cases": [dict(case, id="old")]}]}))
+    suite.chmod(0o640)
     write_case(suite, run, "regression/keyed-batch")
     write_case(suite, run, "regression/keyed-batch")
     doc = loads(suite.read_bytes())
     assert [c["id"] for c in doc["suites"][0]["cases"]] == ["old", "keyed-batch"]
+    # People review this file: it stays indented, in its own key order, with its own mode.
+    assert suite.read_text().startswith('{\n  "version": 3,\n  "format"')
+    assert suite.stat().st_mode & 0o777 == 0o640
     with pytest.raises(ValueError):
         run.to_case("no-slash")
 

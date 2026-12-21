@@ -149,6 +149,10 @@ c = await w.subflow("enrich", "enrichment", inputs=event, timeout_s=600)
 
 `mode` is `all`, `settled` or `quorum` (with `quorum=N`). Children of
 `subflow` are declared in `workflow.toml` `children` and pinned by release.
+`workflow test` does not run a flow with a `subflow` yet (`missing_evidence`):
+the regional build tests it when you publish. Publish the locked children
+first, and add `workflow.test-children.json` to the parent's project source,
+with a fixture config per child alias.
 
 ## Keyed starts and `collect`
 
@@ -188,7 +192,7 @@ the policy (`tables: {alias: read | write}`).
 
 ```python
 flags = await w.flags("flags", table="runtime_config")            # value or {}: use flags.get("shadow", False)
-rec = await w.table_get("prev", "entity_scores", trigger["key"])  # {table, key, value?, etag?}
+rec = await w.table_get("prev", "entity_scores", trigger["key"])  # {table, key, value, etag?}; value is {} when absent
 recs = await w.table_read("many", keys=[{"table": "t", "key": "a"}, {"table": "t", "key": "b"}])
 res = await w.table_write("save", ops=[
     {"table": "entity_scores", "key": trigger["key"], "op": "merge", "value": {"score": out["score"]}},
@@ -207,9 +211,15 @@ if w.branch("lost_race", not res["ok"]):
   step (`table_invalid`).
 - A write commits with the step itself, exactly once.
 - TTL: default 7 days; `ttl_from: write` restarts it on each write, `create`
-  keeps the first expiry; per-op `ttl_seconds` may shorten it. `ttl_seconds: 0`
+  keeps the first expiry; per-op `ttl_seconds` may shorten it. A TTL is at least 60 seconds. `ttl_seconds: 0`
   never expires and requires `max_records` ≤ 10,000; a write that would add a
   key to a full table returns `table_full`.
+- A key is 1 to 256 bytes of UTF-8 without control characters: a host name, a
+  URL or a file path is fine. A read takes up to 32 different keys over 4 tables.
+- A string value is any UTF-8 text, with line breaks and URLs. A `timestamp` is
+  RFC 3339 with a timezone.
+- A column name is `[a-z][a-z0-9_-]{0,63}`. A name that says it holds a secret
+  (`password`, `api_key`, `access_token`, `session_id`...) is refused.
 - Columns are optional per record; unknown columns are refused. Records are
   at most 8 KiB. Changing `columns` starts a fresh table.
 - Hot keys serialize: keep one key under about 10 writes per second, or shard
@@ -270,13 +280,19 @@ Read and effect fakes return the operation's full result, checked against its
 model, not the projection. Tables a test seeds must be declared under
 `[tables]`.
 
+`trigger` takes `kind`, `source_oid` and `key`, which the flow sees, and
+`delay_seconds` or `start_at_ms` (at most 7 days) or `flush`, which say how long
+the start is held. `rule` cannot be simulated. An activity's output, real or
+faked, must match its output schema and stay within 128 KiB.
+
 `run.to_case` records reads, effects, approvals, signals, events, table seeds
 and faults, and checks the case with the tool. It asserts the final state, the
 output and the intents. Add `{"kind": "table", "pointer":
 "/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
 cancels a run with activities runs only in the regional build.
 
-The pytest plugin adds `--workflow-project`, `--workflow-suite`,
+`limacharlie workflow test` loads the pytest plugin (in a plain pytest run:
+`-p limacharlie.workflow.testing.plugin`). It adds `--workflow-project`, `--workflow-suite`,
 `--workflow-case SUITE/CASE` and the fixtures `workflow_project` and
 `workflow_fakes`.
 
@@ -320,7 +336,7 @@ workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...
 workflow history NAME           workflow rollback NAME --back N | --to SHA
 workflow fleet status [--workflow W] [--package P] [--group G] [--oid O ...] [--all]
-workflow usage --period YYYY-MM [--workflow W] [--by source]
+workflow usage --period YYYY-MM [--workflow W] [--by source]    # --by source returns every source org
 workflow review list            workflow webhook sign NAME ... [--key K] [--delay S] [--flush]
 workflow skill install [--dir .claude/skills]
 ```

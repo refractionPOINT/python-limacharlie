@@ -1,4 +1,6 @@
-"""pytest plugin for Workflows projects (entry point ``limacharlie_workflow``).
+"""pytest plugin for Workflows projects, loaded by ``limacharlie workflow test``.
+
+To load it in a plain pytest run, pass ``-p limacharlie.workflow.testing.plugin``.
 
 - Fixtures ``workflow_project`` (the project under ``--workflow-project``,
   default the rootdir) and ``workflow_fakes`` (fresh :class:`Fakes`).

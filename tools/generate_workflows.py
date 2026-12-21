@@ -28,6 +28,12 @@ HINTS = {
     "files": "Ordered kind, digest and length declarations. Protect returned upload URLs.",
 }
 
+USAGE_HINTS = {
+    "by": "source also returns the runs and events of each source organization, one page at a time.",
+    "cursor": "Opaque next page token for the unchanged query. Needs by.",
+    "limit": "Sources per page, 1-100. Needs by. Omitted means 100.",
+}
+
 
 def typename(s, prefix="", nested=None, name=""):
     if "$ref" in s:
@@ -153,6 +159,8 @@ def methods():
                     hint = "Non-secret configuration to test for this release. Omitted means empty."
                 elif op == "test_package" and k == "children":
                     hint = "Declared child aliases mapped to exact release IDs. Omitted means empty."
+                elif op == "run_usage" and k in USAGE_HINTS:
+                    hint = USAGE_HINTS[k]
                 out.append(f"            {k}: " + hint)
         response = (
             "Accepted job or delivery, pending completion."

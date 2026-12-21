@@ -22,6 +22,7 @@ from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
 from ._workflow_wire import (
+    USAGE_SOURCES,
     _key_header,
     _keyed_inputs,
     _oid,
@@ -33,6 +34,7 @@ from ._workflow_wire import (
     _verify,
     _webhook_key,
 )
+from ..errors import AuthenticationError
 from .hive import _split_listing
 from .organization import Organization
 
@@ -44,8 +46,60 @@ _HIVES = {
     "workflow_table",
 }
 _CREATE_ONLY = "create-only: the record must not exist"
-# Seconds before each new try of a fleet page that repeated its cursor.
-_FLEET_RETRY_WAITS = (1, 2)
+# Seconds before each new try of an org whose site did not answer. The service
+# moves on after its third retry. When that page lists only the org, it looks
+# like another retry, and one more request, without a wait, tells them apart.
+_FLEET_RETRY_WAITS = (1, 2, 4, 0)
+
+
+class _FleetAuth:
+    """The client's user credentials with a token that names no organization.
+
+    The client's own token names one organization, which would narrow the fleet
+    to it. The gateway looks up every org of the user behind this one.
+    """
+
+    _on_refresh_auth = None
+
+    def __init__(self, client):
+        self._client = client
+        self._jwt = None
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+    def refresh_jwt(self):
+        self._jwt = self._client.mint_jwt(oid="-")
+
+
+class _GivenAuth(_FleetAuth):
+    """The JWT the caller gave the client, and never another one.
+
+    The client may also hold credentials from the environment, of someone else.
+    A token minted from them would list other orgs, or only one.
+    """
+
+    def __init__(self, client):
+        super().__init__(client)
+        self._jwt = client._given_jwt
+
+    def refresh_jwt(self):
+        raise AuthenticationError("The given JWT was refused.")
+
+
+def _fleet_retries(query, page):
+    """Return the org whose policies the page's cursor asks for again, or None.
+
+    Such a page holds only that org, as unknown. With a workflow filter an org
+    has one item, so a page never ends inside one. A page that lists one
+    unreachable org and moves on looks the same: following its cursor tells
+    them apart.
+    """
+    items = page["items"]
+    if query.get("workflow") is not None or query.get("cursor") is None or "cursor" not in page or len(items) != 1:
+        return None
+    item = items[0]
+    return item["oid"] if (item["state"], item.get("reason")) == ("unknown", "SITE_UNAVAILABLE") else None
 
 
 def _fleet_cursor(value):
@@ -465,6 +519,7 @@ class Workflows(Packages):
     def __init__(self, org: Organization):
         self._org = org
         self._oid = _oid(org.oid)
+        self._fleet_auth: _FleetAuth | None = None
 
     @property
     def oid(self) -> str:
@@ -474,6 +529,8 @@ class Workflows(Packages):
     def _invoke(self, operation: str, request: dict[str, Any], *, timeout: float = 40) -> Any:
         route = ROUTES[operation]
         _require(self._org.oid == self.oid, "organization changed")
+        if operation == "run_usage" and "by" in request:
+            request = {"limit": USAGE_SOURCES, **request}
         path, body, headers = _prepare(operation, self.oid, request)
         client = None if operation == "start_webhook_run" else self._org.client
         out = _request(
@@ -766,6 +823,46 @@ class Workflows(Packages):
             items.extend(page["items"])
         return items
 
+    def usage_by_source(
+        self, period: str, *, workflow: str | None = None, max_pages: int = 1000
+    ) -> dict[str, Any]:
+        """Return one month's usage with every source organization, with workflow_policy.get.
+
+        Follows the cursor to the last page. All pages come from the same
+        snapshot, so the totals and the sources always agree. Use
+        ``pages("run_usage", by="source", period=...)`` to handle the
+        sources one page at a time.
+
+        Args:
+            period: UTC calendar month, YYYY-MM.
+            workflow: Only this workflow. Default: the whole organization.
+            max_pages: Safety bound on pages of 100 sources.
+
+        Returns:
+            dict: Usage. ``sources`` has the runs and events of each source
+                organization, ordered by source_oid. There is no cursor.
+
+        Raises:
+            ValueError: Invalid period or workflow name.
+            WorkflowsError: Access refused, or an incomplete listing. A
+                partial list is never returned.
+        """
+        query = {"by": "source", "period": period}
+        if workflow is not None:
+            query["workflow"] = workflow
+        totals: dict[str, Any] | None = None
+        sources: list[dict[str, Any]] = []
+        for page in self.pages("run_usage", max_pages=max_pages, **query):
+            rows = page.get("sources", [])
+            month = {k: v for k, v in page.items() if k not in ("sources", "cursor")}
+            if totals is not None and month != totals:
+                raise WorkflowsError("invalid_response")
+            if sources and rows and rows[0]["source_oid"] <= sources[-1]["source_oid"]:
+                raise WorkflowsError("invalid_response")
+            totals = month
+            sources.extend(rows)
+        return {**(totals or {}), "sources": sources}
+
     def rollback_policy(
         self,
         workflow: str,
@@ -792,10 +889,15 @@ class Workflows(Packages):
 
         Returns:
             dict: ``{"release": entry, "write": receipt, "status": ActivationStatus}``.
+                When the write is done but the status cannot be read, status
+                is ``{"workflow", "state": "unknown", "reason": error code}``.
 
         Raises:
             ValueError: Neither or both of to/back, or no such retained release.
-            WorkflowsError: Write refused, conflict or uncertain outcome.
+            WorkflowsError: Write refused, conflict or uncertain outcome. Its
+                ``release_sha256`` is the release that was chosen: to try
+                again pass it as to. back counts from the live release, so
+                after a write that did land it would choose another one.
         """
         _require((to is None) != (back is None), "give exactly one of to or back")
         # Read the record first: the conditional write then also covers any
@@ -816,13 +918,20 @@ class Workflows(Packages):
         _require(not entry["live"], "that release is already live")
         system = current["sys_mtd"]
         policy = rollback_policy_document(entry["policy"], current["data"] or {})
-        write = self.save_policy(
-            workflow,
-            policy,
-            etag=system.get("etag", ""),
-            expected_version=system.get("write_version", ""),
-        )
-        status = self.get_activation_status(workflow=workflow)
+        try:
+            write = self.save_policy(
+                workflow,
+                policy,
+                etag=system.get("etag", ""),
+                expected_version=system.get("write_version", ""),
+            )
+        except WorkflowsError as exc:
+            exc.release_sha256 = entry["release_sha256"]
+            raise
+        try:
+            status = self.get_activation_status(workflow=workflow)
+        except WorkflowsError as exc:
+            status = {"workflow": workflow, "state": "unknown", "reason": exc.error_code}
         return {"release": entry, "write": write, "status": status}
 
     def list_reviews(
@@ -869,8 +978,14 @@ class Workflows(Packages):
         A page may end inside an org's policies, and may be empty while still
         carrying a cursor: only a page without one is the last. When the rest
         of such an org cannot be read now, the page holds only that org, as
-        unknown, and repeats the request's cursor: ask again later.
+        unknown, and its cursor asks for the rest of that org again.
         :meth:`fleet_pages` handles both.
+
+        With a user API key or an OAuth login this covers every org of the
+        user, not only the client's org. An organization API key or a JWT
+        covers the orgs it names. A ``jwt`` given to the client is never
+        replaced here: when it expires the call fails as ``unauthorized``,
+        unless the client has an ``on_refresh_auth`` that renews it.
 
         Args:
             workflow: Only this workflow name.
@@ -907,7 +1022,7 @@ class Workflows(Packages):
             _require(type(limit) is int and 1 <= limit <= 2048, "limit is 1-2048")
             body["limit"] = limit
         out = _request(
-            self._org.client,
+            self._fleet_client(),
             "fleet_activations",
             "POST",
             "workflows-fleet/activations",
@@ -942,23 +1057,46 @@ class Workflows(Packages):
             following = out.get("cursor") or None
             if following is not None:
                 _require(_fleet_cursor(following))
+                _require(following != cursor)
                 page["cursor"] = following
-                if following == cursor:
-                    _require([row["state"] for row in page["items"]] == ["unknown"])
         except ValueError:
             raise WorkflowsError("invalid_response") from None
         return page
 
+    def _fleet_client(self):
+        client = self._org.client
+        if client._given_jwt is not None:
+            # The caller chose this identity, and only the caller can renew it.
+            return client if client._on_refresh_auth is not None else _GivenAuth(client)
+        if client._oauth_creds is None and (client._uid is None or client._api_key is None):
+            return client
+        if self._fleet_auth is None:
+            self._fleet_auth = _FleetAuth(client)
+        return self._fleet_auth
+
     def fleet_pages(self, *, max_pages: int = 1000, **query: Any) -> Iterator[dict[str, Any]]:
         """Follow the fleet cursor to the last page, with workflow_policy.get in each org.
 
-        A page that repeats its cursor is asked for again after a short wait,
-        up to three times in all. If the org's site still does not answer,
-        that page is yielded and the walk stops with a retryable error: resume
-        later from its cursor.
+        When the site of an org that a page ended inside does not answer, the
+        rest of that org is asked for again, after waits of 1, 2 and 4 seconds.
+        If it answers, no page lists the org as unknown for this. If it does
+        not, the service moves on to the other orgs. The org is then asked for
+        once more from where it stopped, and a page lists it as unknown unless
+        that request shows that it answered. When max_pages ends the walk
+        before that, the last page lists the org as unknown. If the service
+        does not move on, a last page lists the org as unknown and the walk
+        stops with a retryable error: resume later from that page's cursor.
+        An org can be listed as unknown more than once.
+
+        Each unreachable org can cost a wait and extra requests. For a walk of
+        many orgs leave ``limit`` at its default: a small limit spreads the
+        unreachable orgs over many pages, which is slow and uses up the API's
+        request quota.
 
         Args:
-            max_pages: Safety limit before raising an incomplete result.
+            max_pages: The most pages to yield. When more remain, the walk
+                stops with ``page_limit_reached``, and the last page's cursor
+                resumes it.
             **query: The arguments of fleet_activations.
 
         Yields:
@@ -967,27 +1105,69 @@ class Workflows(Packages):
         Raises:
             ValueError: Invalid filter.
             WorkflowsError: ``unavailable`` when a site does not answer,
-                ``page_limit_reached``, a repeated cursor or a failed request.
+                ``page_limit_reached`` or a failed request.
         """
-        seen = set()
-        for _ in range(max_pages):
+        # An unknown org that was not yielded, and the cursor that asks for
+        # the rest of it from the start.
+        held: dict[str, Any] | None = None
+        resume = None
+        # The pages of the walk, without those that are asked for again.
+        pages = tries = 0
+        # A page of the walk takes a few requests at most. More means that the
+        # service never moves on.
+        for _ in range(10 * (max_pages + 1)):
+            if pages >= max_pages:
+                break
             cursor = query.get("cursor")
-            if cursor in seen:
-                raise WorkflowsError("repeated_cursor")
-            seen.add(cursor)
             page = self.fleet_activations(**query)
-            for wait in _FLEET_RETRY_WAITS:
-                if cursor is None or page.get("cursor") != cursor:
-                    break
-                time.sleep(wait)
-                page = self.fleet_activations(**query)
+            if held is not None and not page["items"] and "cursor" in page:
+                # The rest of the held org may still follow. The service counts
+                # its retries anew from here.
+                pages += 1
+                tries = 0
+                query["cursor"] = page["cursor"]
+                continue
+            if held is not None and (not page["items"] or page["items"][0]["oid"] != held["oid"]):
+                # The walk moved past the held org. Either it has nothing more,
+                # or it still did not answer: only asking again tells.
+                again = {**query, "cursor": resume}
+                answer = self.fleet_activations(**again)
+                oid = _fleet_retries(again, answer)
+                if oid is None:
+                    # The answer covers everything after the held org's cursor,
+                    # so it replaces the page. It may lead to a cursor used
+                    # before.
+                    page = answer
+                elif oid <= held["oid"]:
+                    # The org itself, or one before it when the cursor points
+                    # there: nothing says that the held org has answered.
+                    pages += 1
+                    yield {"items": [held], "cursor": cursor}
+                    if pages == max_pages:
+                        held = None
+                        break
+                held = None
+            if _fleet_retries(query, page) is not None:
+                if held is None:
+                    held, resume, tries = page["items"][0], cursor, 0
+                if tries == len(_FLEET_RETRY_WAITS):
+                    yield {"items": [held], "cursor": resume}
+                    raise WorkflowsError("unavailable", reason="SITE_UNAVAILABLE", retryable=True)
+                time.sleep(_FLEET_RETRY_WAITS[tries])
+                tries += 1
+                query["cursor"] = page["cursor"]
+                continue
+            held = None  # it answered, or this page says it did not
+            pages += 1
             yield page
-            following = page.get("cursor")
-            if following is None:
+            if "cursor" not in page:
                 return
-            if following == cursor:
-                raise WorkflowsError("unavailable", reason="SITE_UNAVAILABLE", retryable=True)
-            query["cursor"] = following
+            query["cursor"] = page["cursor"]
+        if held is not None:
+            # The budget ended before the org answered. The cursor is the
+            # position that the walk reached, so that resuming always makes
+            # progress.
+            yield {"items": [held], "cursor": query["cursor"]}
         raise WorkflowsError("page_limit_reached")
 
 

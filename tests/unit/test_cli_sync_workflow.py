@@ -221,9 +221,17 @@ def test_ordinary_push_options_and_server_validation(direct_sync, extra):
 
 def test_duplicate_workflow_yaml_refused(tmp_path, sync_transport):  # noqa: F811
     path = tmp_path / "push.yaml"
-    path.write_text("version: 3\nhives:\n  workflow: {}\n  workflow: {}\n")
+    for text, why in (
+        ("version: 3\nhives:\n  workflow: {}\n  workflow: {}\n", ":4:3: duplicate key 'workflow'"),
+        ("version: 3\nhives: [private-value\nx: y\n", ":3:2: not valid YAML"),
+    ):
+        path.write_text(text)
+        result = CliRunner().invoke(cli, ["sync", "push", "--config-file", str(path), "--hive-workflow"])
+        assert result.exit_code != 0
+        assert f"{path}{why}" in str(result.exception) and "private-value" not in str(result.exception)
+    path.write_bytes(b"version: \xff")
     result = CliRunner().invoke(cli, ["sync", "push", "--config-file", str(path), "--hive-workflow"])
-    assert result.exit_code != 0
+    assert result.exit_code != 0 and "is not UTF-8 text" in str(result.exception)
     sync_transport.assert_not_called()
 
 

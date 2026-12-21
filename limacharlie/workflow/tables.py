@@ -20,15 +20,53 @@ from typing import Any
 from .contract import canonical, sha256, validate
 
 DEFAULT_TTL_SECONDS = 604800
+MIN_TTL_SECONDS = 60
+MAX_KEY_BYTES = 256
+MAX_READ_KEYS = 32
 MAX_RECORD_BYTES = 8192
 MAX_TABLES_PER_BATCH = 4
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _REFERENCE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
-_SCALARS = ("string", "number", "boolean", "timestamp", "detection", "case", "run")
+_COLUMN = re.compile(r"[a-z][a-z0-9_-]{0,63}")
+# A column that says, as whole words, that it holds a secret. "author",
+# "headers" and "signature" are ordinary names.
+_SECRET = re.compile(
+    r"(?:^|[_-])(?:passwords?|passwd|secrets?|tokens?|cookies?|credentials?"
+    r"|api[_-]*keys?|private[_-]*keys?|session[_-]*ids?)(?:[_-]|$)"
+)
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# RFC 3339: a date, a time and a timezone. A fraction may have any length.
+_TIMESTAMP = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})"
+)
+
+
+_KEY_RULE = f"a record key is 1 to {MAX_KEY_BYTES} bytes of UTF-8 without control characters"
 
 
 class TableInvalid(ValueError):
     """A schema, type or bound error: the whole batch is refused and nothing is written"""
+
+
+def valid_key(key: Any) -> bool:
+    """Whether key can name a record: 1 to 256 bytes of UTF-8 without control characters.
+
+    Any other text is an ordinary key: a host name, a URL, a file path.
+    """
+    if not isinstance(key, str) or _CONTROL.search(key):
+        return False
+    try:
+        return 0 < len(key.encode()) <= MAX_KEY_BYTES
+    except UnicodeEncodeError:
+        return False
+
+
+def _check_columns(columns: Any) -> None:
+    for column in columns:
+        if not isinstance(column, str) or _COLUMN.fullmatch(column) is None:
+            raise TableInvalid("a column name is 1 to 64 of a-z, 0-9, _ and -, and starts with a letter")
+        if _SECRET.search(column):
+            raise TableInvalid(f"column {column!r} names a secret: a table must not hold one")
 
 
 def _number(x):
@@ -36,13 +74,15 @@ def _number(x):
 
 
 def _timestamp(x):
-    if not isinstance(x, str):
+    match = _TIMESTAMP.fullmatch(x) if isinstance(x, str) else None
+    if match is None:
         return False
+    seconds, zone = match.groups()
     try:
-        datetime.fromisoformat(x.replace("Z", "+00:00"))
+        datetime.fromisoformat(seconds + ("+00:00" if zone == "Z" else zone))
     except ValueError:
         return False
-    return "T" in x
+    return True
 
 
 _CHECKS = {
@@ -72,14 +112,23 @@ class Table:
         bounded = definition.get("max_records", 0)
         if (ttl == 0) != bool(bounded):
             raise TableInvalid("max_records is required exactly when ttl_seconds is 0")
+        if 0 < ttl < MIN_TTL_SECONDS:
+            raise TableInvalid(f"ttl_seconds is 0 or at least {MIN_TTL_SECONDS}")
+        _check_columns(definition["columns"])
         self.columns = dict(definition["columns"])
         self.ttl_seconds = ttl
         self.ttl_from = definition.get("ttl_from", "write")
         self.max_records = bounded
 
     def accepts(self, value: Any) -> bool:
+        """Whether value fits the table.
+
+        Raises:
+            TableInvalid: A column has a name that no table may have.
+        """
         if not isinstance(value, dict):
             return False
+        _check_columns(value)
         for column, x in value.items():
             if self.columns is None:
                 if not (isinstance(x, str) or _number(x) or type(x) is bool):
@@ -136,10 +185,12 @@ class TableStore:
     ) -> str:
         """Place a record directly, bypassing preconditions (test setup)"""
         table = self._table(alias)
+        if not valid_key(key):
+            raise TableInvalid(_KEY_RULE)
         if not table.accepts(value):
             raise TableInvalid(f"record does not match table {alias!r}")
         row: dict[str, Any] = {"value": copy.deepcopy(value), "etag": etag or self._etag(alias, key)}
-        if expires_at_ms is not None:
+        if expires_at_ms is not None and not table.max_records:
             row["expires_at_ms"] = expires_at_ms
         self.rows[alias][key] = row
         return row["etag"]
@@ -166,15 +217,26 @@ class TableStore:
         return out
 
     def read(self, keys: list[dict[str, str]], now_ms: int) -> list[dict[str, Any]]:
-        """Read records in key order; absent ones carry no value or etag"""
-        if not isinstance(keys, list) or not 0 < len(keys) <= 32:
-            raise TableInvalid("table_read takes 1 to 32 keys")
+        """Read records in key order; an absent one has an empty value and no etag"""
+        if not isinstance(keys, list) or not 0 < len(keys) <= MAX_READ_KEYS:
+            raise TableInvalid(f"table_read takes 1 to {MAX_READ_KEYS} keys")
+        seen = set()
+        for item in keys:
+            try:
+                validate("TableKey", item)
+            except ValueError as exc:
+                raise TableInvalid(str(exc)) from None
+            if not valid_key(item["key"]):
+                raise TableInvalid(_KEY_RULE)
+            seen.add((item["table"], item["key"]))
+        if len(seen) != len(keys):
+            raise TableInvalid("each table and key may appear once per read")
+        if len({alias for alias, _ in seen}) > MAX_TABLES_PER_BATCH:
+            raise TableInvalid(f"a read spans at most {MAX_TABLES_PER_BATCH} tables")
         out = []
         for item in keys:
-            if not isinstance(item, dict) or set(item) != {"table", "key"}:
-                raise TableInvalid("each key is {table, key}")
             row = self.get(item["table"], item["key"], now_ms)
-            record: dict[str, Any] = {"table": item["table"], "key": item["key"]}
+            record: dict[str, Any] = {"table": item["table"], "key": item["key"], "value": {}}
             if row is not None:
                 record["value"] = copy.deepcopy(row["value"])
                 record["etag"] = row["etag"]
@@ -200,6 +262,8 @@ class TableStore:
                 validate("RecordOp", op)
             except ValueError as exc:
                 raise TableInvalid(str(exc)) from None
+            if not valid_key(op["key"]):
+                raise TableInvalid(_KEY_RULE)
             pair = (op["table"], op["key"])
             if pair in seen:
                 raise TableInvalid("each table and key may appear once per batch")
@@ -211,14 +275,19 @@ class TableStore:
             table = self._table(op["table"])
             kind = op["op"]
             ttl = self._ttl(table)
-            if op.get("ttl_seconds") and (ttl == 0 or op["ttl_seconds"] > ttl):
-                raise TableInvalid("a per-op ttl_seconds may only shorten the table TTL")
+            if op.get("ttl_seconds") and not MIN_TTL_SECONDS <= op["ttl_seconds"] <= ttl:
+                raise TableInvalid(f"a per-op ttl_seconds is {MIN_TTL_SECONDS} up to the table's TTL")
             if op.get("if_absent") and "if_etag" in op:
                 raise TableInvalid("use if_etag or if_absent, not both")
             if kind in ("put", "merge"):
                 if "value" not in op or not table.accepts(op["value"]):
                     raise TableInvalid(f"value does not match table {op['table']!r}")
+                if {"column", "by"} & op.keys():
+                    raise TableInvalid(f"{kind} takes no column or by")
             elif kind == "incr":
+                if "value" in op:
+                    raise TableInvalid("incr takes no value")
+                _check_columns([op["column"]] if "column" in op else [])
                 if "column" not in op or "by" not in op or table.column_type(op["column"]) != "number":
                     raise TableInvalid("incr needs a number column and by")
             elif {"value", "column", "by", "ttl_seconds"} & op.keys():

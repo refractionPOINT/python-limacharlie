@@ -127,10 +127,10 @@ def test_webhook_send_puts_the_signed_key_bytes_on_the_wire():
 
     _, raw, headers = _prepare("start_webhook_run", vectors["oid"], {**case["request"], "signature": case["signature"]})
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = threading.Thread(target=server.handle_request)
+        thread = threading.Thread(target=server.handle_request, daemon=True)
         thread.start()
         http._http(f"http://127.0.0.1:{server.server_port}/", "POST", raw, headers, 1024, 10)
-        thread.join()
+        thread.join(30)
     assert seen["key"] == case["request"]["key"].encode()
     assert webhook_headers(b"s" * 32, OID, "score", "e", b"{}", key="\u65e5")["X-Workflow-Key"].encode("latin-1") == "\u65e5".encode()
 
@@ -277,10 +277,11 @@ def test_cli_records_verbs(cli_sdk, send):
     send.return_value = 200, canonical(
         {"ok": True, "conflicts": [], "results": [{"table": "runtime_config", "key": "flags", "action": "merge", "etag": ID}]}
     )
-    result = invoke("records", "merge", "--table", "runtime_config", "--key", "flags",
-                    "--set", "shadow=true", "--set", "label=blue", "--set", "limit=5")
+    merge = ["--output", "json", "workflow", "records", "merge", "--table", "runtime_config", "--key", "flags",
+             "--set", "shadow=true", "--set", "label=blue", "--set", "limit=5"]
+    result = CliRunner(mix_stderr=False).invoke(cli, merge)
     assert result.exit_code == 0, result.output
-    out = loads(result.output)
+    out = loads(result.stdout)
     sent = loads(send.call_args.args[2])
     assert out["idempotency_key"] == sent["idempotency_key"] and len(sent["idempotency_key"]) == 32
     assert sent["ops"] == [{"table": "runtime_config", "key": "flags", "op": "merge",
@@ -307,6 +308,14 @@ def test_cli_records_verbs(cli_sdk, send):
     assert result.exit_code == 4
     assert loads(send.call_args.args[2])["ops"] == [{"table": "t", "key": "k", "op": "delete", "if_etag": ID}]
     assert invoke("records", "put", "--table", "t", "--key", "k", "--set", "novalue").exit_code == 4
+
+
+def test_cli_records_shows_the_generated_key_when_the_outcome_is_unknown(cli_sdk, send):
+    send.side_effect = OSError("connection lost")
+    args = ["--output", "json", "workflow", "records", "delete", "--table", "t", "--key", "k"]
+    result = CliRunner(mix_stderr=False).invoke(cli, args)
+    assert result.exit_code != 0
+    assert f"Idempotency key: {loads(send.call_args.args[2])['idempotency_key']}" in result.stderr.splitlines()
 
 
 def test_cli_records_get(cli_sdk, send):
@@ -530,17 +539,97 @@ def test_hive_record_read_modify_write_sends_only_the_etag():
         assert set(params) == {"data", "usr_mtd", "etag"} and _only_preconditions(json.dumps(params))
 
 
-def test_cli_usage_by_source(cli_sdk, send):
+def _usage(first=1, count=0, cursor=None, runs="7"):
     usage = dict.fromkeys(
-        ("run_count", "provider_calls", "cpu_ms", "memory_mib_ms", "storage_bytes", "egress_bytes", "ai_tokens",
-         "cost_micros"), "0")
-    usage["sources"] = [{"source_oid": OTHER, "run_count": "1", "event_count": "2"}]
-    send.return_value = 200, canonical(usage)
-    result = invoke("usage", "--period", "2026-12", "--by", "source")
+        ("provider_calls", "cpu_ms", "memory_mib_ms", "storage_bytes", "egress_bytes", "ai_tokens", "cost_micros"), "0")
+    usage["run_count"] = runs
+    if count:
+        usage["sources"] = [
+            {"source_oid": f"00000000-0000-4000-8000-{n:012d}", "run_count": "1", "event_count": "2"}
+            for n in range(first, first + count)
+        ]
+    if cursor:
+        usage["cursor"] = cursor
+    return usage
+
+
+def _requests(send):
+    return [loads(call.args[2]) for call in send.call_args_list]
+
+
+def test_usage_by_source_follows_every_page(sdk, send):
+    pages = [_usage(1, 100, "c1"), _usage(101, 100, "c2"), _usage(201, 1)]
+    send.side_effect = [(200, canonical(page)) for page in pages]
+    usage = sdk.usage_by_source("2026-12", workflow="score")
+    assert usage["sources"] == [row for page in pages for row in page["sources"]]
+    # The totals are the month's, not summed over the pages.
+    assert usage["run_count"] == "7" and "cursor" not in usage
+    query = {"period": "2026-12", "by": "source", "workflow": "score", "limit": 100}
+    assert _requests(send) == [query, {**query, "cursor": "c1"}, {**query, "cursor": "c2"}]
+    send.side_effect = [(200, canonical(_usage()))]
+    assert sdk.usage_by_source("2026-12") == {**_usage(), "sources": []}
+
+
+@pytest.mark.parametrize("last", [
+    _usage(3, 1, runs="8"),  # other totals
+    _usage(2, 1),  # a source already read
+    _usage(3, 1, "c1"),  # the same cursor again
+    _usage(cursor="c2"),  # a cursor after no source
+])
+def test_usage_by_source_never_returns_a_partial_list(sdk, send, last):
+    send.side_effect = [(200, canonical(_usage(1, 2, "c1"))), (200, canonical(last))]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.usage_by_source("2026-12")
+
+
+def test_run_usage_checks_the_request_and_the_page(sdk, send):
+    for query in ({"cursor": "c1"}, {"limit": 5}, {"by": "source", "limit": 101}):
+        with pytest.raises(ValueError):
+            sdk.run_usage(period="2026-12", **query)
+    send.assert_not_called()
+    by_source = {"by": "source", "limit": 2}
+    unordered = _usage(1, 2)
+    unordered["sources"].reverse()
+    for query, page, ok in (
+        ({}, _usage(), True),
+        ({}, _usage(1, 1), False),
+        (by_source, _usage(1, 2, "c1"), True),
+        (by_source, _usage(), True),
+        (by_source, _usage(1, 3), False),
+        (by_source, unordered, False),
+        ({"by": "source"}, _usage(1, 100, "c1"), True),
+        ({"by": "source"}, _usage(1, 101), False),
+    ):
+        send.return_value = 200, canonical(page)
+        if ok:
+            assert sdk.run_usage(period="2026-12", **query) == page
+            # The transport is told to accept a page of that size.
+            assert send.call_args.args[4] >= len(canonical(page))
+        else:
+            with pytest.raises(WorkflowsError, match="invalid_response"):
+                sdk.run_usage(period="2026-12", **query)
+
+
+def test_cli_usage_by_source(cli_sdk, send):
+    query = {"period": "2026-12", "by": "source", "limit": 100}
+    args = ("usage", "--period", "2026-12", "--by", "source")
+    send.side_effect = [(200, canonical(_usage(1, 2, "c1"))), (200, canonical(_usage(3, 1)))]
+    result = invoke(*args)
     assert result.exit_code == 0, result.output
-    assert loads(result.output)["sources"] == usage["sources"]
-    assert loads(send.call_args.args[2]) == {"period": "2026-12", "by": "source"}
+    assert loads(result.output) == _usage(1, 3)
+    assert _requests(send) == [query, {**query, "cursor": "c1"}]
+    # With --limit or --cursor the caller pages.
+    send.reset_mock()
+    send.side_effect = [(200, canonical(_usage(1, 2, "c1")))]
+    result = invoke(*args, "--limit", "2")
+    assert loads(result.output) == _usage(1, 2, "c1")
+    assert _requests(send) == [{**query, "limit": 2}]
     assert invoke("usage", "--period", "2026-12", "--by", "workflow").exit_code == 2
+    calls = send.call_count
+    for option in (("--limit", "2"), ("--cursor", "c1")):
+        refused = invoke("usage", "--period", "2026-12", *option)
+        assert refused.exit_code == 4 and "--cursor and --limit need --by source" in refused.output
+    assert send.call_count == calls
 
 
 def test_rollback_back_needs_a_live_release(rollback_sdk, monkeypatch):
@@ -550,6 +639,60 @@ def test_rollback_back_needs_a_live_release(rollback_sdk, monkeypatch):
         sdk.rollback_policy("score", back=1)
     assert "save" not in calls
     assert sdk.rollback_policy("score", to=ID)["release"]["release_sha256"] == ID
+
+
+def test_rollback_policy_failures_name_the_release(rollback_sdk, monkeypatch):
+    sdk, _ = rollback_sdk
+    monkeypatch.setattr(sdk, "get_activation_status", Mock(side_effect=WorkflowsError("unavailable", 503)))
+    out = sdk.rollback_policy("score", back=1)
+    # The policy was written: a failed status read must not look like a failed rollback.
+    assert out["write"] == {"name": "score"}
+    assert out["status"] == {"workflow": "score", "state": "unknown", "reason": "unavailable"}
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    rollback = ["--output", "json", "workflow", "rollback", "score", "--back", "1"]
+    result = CliRunner(mix_stderr=False).invoke(cli, rollback)
+    assert result.exit_code == 0 and loads(result.stdout)["status"]["state"] == "unknown"
+    assert "The policy was written, but its status could not be read" in result.stderr
+
+    monkeypatch.setattr(sdk, "save_policy", Mock(side_effect=WorkflowsError("outcome_unknown", 502)))
+    with pytest.raises(WorkflowsError, match="outcome_unknown") as caught:
+        sdk.rollback_policy("score", back=1)
+    assert caught.value.release_sha256 == OLD
+    result = CliRunner(mix_stderr=False).invoke(cli, rollback)
+    assert result.exit_code != 0
+    error = json.loads(result.stderr)
+    assert error["release_sha256"] == OLD and f"--to {OLD}" in error["hint"]
+
+
+# The service's own bodies for a Hive write that did not happen or may have.
+@pytest.mark.parametrize("status, body, want", [
+    (422, {"error_code": "unprocessable", "reason_code": "PACKAGE_MISMATCH", "field": "package_sha256",
+           "retryable": False, "http_status": 422, "error": "PACKAGE_MISMATCH"},
+     ("unprocessable", "PACKAGE_MISMATCH", "package_sha256", False)),
+    (409, {"error_code": "conflict", "reason_code": "PACKAGE_PENDING", "field": "package_sha256", "retryable": True,
+           "http_status": 409, "error": "PACKAGE_PENDING"}, ("conflict", "PACKAGE_PENDING", "package_sha256", True)),
+    (503, {"error_code": "unavailable", "retryable": True, "http_status": 503, "error": "unavailable"},
+     ("unavailable", None, None, True)),
+    (502, {"error": "write outcome unknown", "error_code": "WRITE_OUTCOME_UNKNOWN", "retryable": False},
+     ("outcome_unknown", None, None, False)),
+    # A write without a version: any failure comes back as a 400.
+    (400, {"error": "deadline exceeded", "retry": True}, ("outcome_unknown", None, None, False)),
+    (400, {"error": "deadline exceeded", "retry": False}, ("outcome_unknown", None, None, False)),
+    (400, {"error": "lc_error_code:INVALID_RECORD - x", "retry": False}, ("invalid", None, None, False)),
+    (400, {"error": "invalid workflow record"}, ("invalid", None, None, False)),
+])
+def test_hive_write_errors_keep_the_reason(status, body, want):
+    e = http._error("hive", status, body, True)
+    assert (e.error_code, e.reason_code, e.field, bool(e.retryable)) == want
+
+
+def test_search_records_leaves_out_expired_rows(sdk, send):
+    def row(key, expires):
+        return {"key": key, "etag": ID, "value": {"n": 1}, "expires_at_ms": expires}
+
+    live = row("live", 1 << 52)
+    send.return_value = 200, canonical({"table": "t", "items": [row("gone", 1), live], "cursor": "next"})
+    assert sdk.search_records(table="t") == {"table": "t", "items": [live], "cursor": "next"}
 
 
 def test_release_history_describes_its_own_release(sdk, send):
@@ -627,8 +770,8 @@ READY = {"oid": OID, "workflow": "score", "state": "ready", "package_sha256": ID
     ({"oids": [OTHER]}, {"items": [READY]}, False),
     # A group adds its members to the explicit orgs.
     ({"oids": [OTHER], "group_id": OTHER}, {"items": [READY]}, True),
-    # Only the unknown org to retry may repeat the request's cursor.
-    ({"cursor": "c1"}, {"items": [UNKNOWN], "cursor": "c1"}, True),
+    # A cursor always moves.
+    ({"cursor": "c1"}, {"items": [UNKNOWN], "cursor": "c1"}, False),
     ({"cursor": "c1"}, {"items": [], "cursor": "c1"}, False),
     ({"cursor": "c1"}, {"items": [READY], "cursor": "c1"}, False),
 ])
@@ -641,9 +784,13 @@ def test_fleet_page_is_bound_to_its_request(sdk, send, query, page, valid):
         sdk.fleet_activations(**query)
 
 
-FIRST_PAGE = {"items": [READY], "cursor": "c1"}
-REPEAT_PAGE = {"items": [UNKNOWN], "cursor": "c1"}
-LAST_PAGE = {"items": [dict(READY, workflow="triage")]}
+def _fleet_page(cursor, *rows):
+    """A fleet page of (org number, workflow) rows; without a workflow the org did not answer"""
+    items = []
+    for n, name in rows:
+        oid = f"00000000-0000-4000-8000-{n:012d}"
+        items.append(dict(READY, oid=oid, workflow=name) if name else dict(UNKNOWN, oid=oid))
+    return {"items": items, "cursor": cursor} if cursor else {"items": items}
 
 
 @pytest.fixture
@@ -653,28 +800,215 @@ def no_wait(monkeypatch):
     return waits
 
 
-def test_fleet_pages_retries_a_repeated_cursor(sdk, send, no_wait):
-    send.side_effect = [(200, canonical(p)) for p in (FIRST_PAGE, REPEAT_PAGE, REPEAT_PAGE, LAST_PAGE)]
-    # Tries of one page do not use up the page budget.
-    assert list(sdk.fleet_pages(max_pages=2)) == [FIRST_PAGE, LAST_PAGE]
-    assert [loads(c.args[2]) for c in send.call_args_list] == [{}] + [{"cursor": "c1"}] * 3
-    assert len(no_wait) == 2
+FIRST_PAGE = _fleet_page("c0", (1, "a"))
+STAYS_DOWN = [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page("c2", (1, None)), _fleet_page("c3", (1, None)),
+              _fleet_page("c4", (1, None)), _fleet_page("c5", (1, None))]
 
 
-def test_fleet_pages_reports_a_site_that_stays_down(sdk, send, no_wait):
-    send.side_effect = [(200, canonical(p)) for p in (FIRST_PAGE, REPEAT_PAGE, REPEAT_PAGE, REPEAT_PAGE)]
-    pages = sdk.fleet_pages()
-    assert [next(pages), next(pages)] == [FIRST_PAGE, REPEAT_PAGE]
-    with pytest.raises(WorkflowsError, match="unavailable") as caught:
-        next(pages)
-    assert caught.value.retryable and caught.value.reason_code == "SITE_UNAVAILABLE"
+@pytest.mark.parametrize("replies, asked, yielded, max_pages, fails", [
+    # The org answers at the third try. Tries do not use up the page budget.
+    ([*STAYS_DOWN[:3], _fleet_page(None, (1, "b"))], ["c0", "c1", "c2"], [FIRST_PAGE, _fleet_page(None, (1, "b"))], 2, None),
+    # It never answers: the last page's cursor asks for the rest of the org again.
+    (STAYS_DOWN, ["c0", "c1", "c2", "c3", "c4"], [FIRST_PAGE, _fleet_page("c0", (1, None))], 9, "unavailable"),
+    # The service gives up on the org in a page that lists only it.
+    ([*STAYS_DOWN[:5], _fleet_page(None, (2, "a")), _fleet_page("d1", (1, None))], ["c0", "c1", "c2", "c3", "c4", "c0"],
+     [FIRST_PAGE, _fleet_page("c4", (1, None)), _fleet_page(None, (2, "a"))], 3, None),
+    # The service lists the org as unknown and moves on in one page.
+    ([*STAYS_DOWN[:2], _fleet_page("c2", (1, None), (2, "a")), _fleet_page(None, (3, "a"))], ["c0", "c1", "c2"],
+     [FIRST_PAGE, _fleet_page("c2", (1, None), (2, "a")), _fleet_page(None, (3, "a"))], 3, None),
+    # An empty page: the rest of the org may still follow.
+    ([*STAYS_DOWN[:2], _fleet_page("c2"), _fleet_page(None, (1, "b"))], ["c0", "c1", "c2"],
+     [FIRST_PAGE, _fleet_page(None, (1, "b"))], 3, None),
+    # An empty page is an answer: the service then retries three times again.
+    ([*STAYS_DOWN[:3], _fleet_page("c3"), _fleet_page("c4", (1, None)), _fleet_page("c5", (1, None)),
+      _fleet_page("c6", (1, None)), _fleet_page("c7", (1, None), (2, "a")), _fleet_page(None, (3, "a"))],
+     ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7"],
+     [FIRST_PAGE, _fleet_page("c7", (1, None), (2, "a")), _fleet_page(None, (3, "a"))], 9, None),
+    # Another org follows. Asked again, the first one still does not answer.
+    ([*STAYS_DOWN[:2], _fleet_page(None, (3, "a")), _fleet_page("d1", (1, None))], ["c0", "c1", "c0"],
+     [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page(None, (3, "a"))], 3, None),
+    # Nothing follows: the same question.
+    ([*STAYS_DOWN[:2], _fleet_page(None), _fleet_page("d1", (1, None))], ["c0", "c1", "c0"],
+     [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page(None)], 3, None),
+    # Asked again, it answers that it had nothing more.
+    ([*STAYS_DOWN[:2], _fleet_page(None, (3, "a")), _fleet_page(None, (3, "a"))], ["c0", "c1", "c0"],
+     [FIRST_PAGE, _fleet_page(None, (3, "a"))], 2, None),
+    # Asked again, it has more, and the walk goes on from there.
+    ([*STAYS_DOWN[:2], _fleet_page(None, (3, "a")), _fleet_page("c1", (1, "b")), _fleet_page(None, (3, "a"))],
+     ["c0", "c1", "c0", "c1"], [FIRST_PAGE, _fleet_page("c1", (1, "b")), _fleet_page(None, (3, "a"))], 3, None),
+    # Two orgs do not answer.
+    ([*STAYS_DOWN[:2], _fleet_page("c2", (3, None)), _fleet_page("d1", (1, None)), _fleet_page("c3", (3, None)),
+      _fleet_page("c4", (3, None)), _fleet_page("c5", (3, None)), _fleet_page("c6", (3, None))],
+     ["c0", "c1", "c0", "c2", "c3", "c4", "c5"],
+     [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page("c1", (3, None))], 9, "unavailable"),
+    # The first was complete, and only the second does not answer at once.
+    ([*STAYS_DOWN[:2], _fleet_page("c2", (3, None)), _fleet_page("d1", (3, None)), _fleet_page(None, (3, "a"))],
+     ["c0", "c1", "c0", "c2"], [FIRST_PAGE, _fleet_page(None, (3, "a"))], 2, None),
+    # The first page ended inside org 1, which had nothing more. Asked again
+    # from there, org 1 is the one that does not answer: org 2 stays unknown.
+    ([FIRST_PAGE, _fleet_page("c1", (2, None)), _fleet_page(None, (3, "a")), _fleet_page("d1", (1, None))],
+     ["c0", "c1", "c0"], [FIRST_PAGE, _fleet_page("c1", (2, None)), _fleet_page(None, (3, "a"))], 3, None),
+    # The answer leads through the cursors that the walk already used.
+    ([FIRST_PAGE, _fleet_page("c1", (2, None)), _fleet_page("c2"), _fleet_page(None, (3, "a")),
+      _fleet_page("c1", (2, "a")), _fleet_page("c2"), _fleet_page(None, (3, "a"))],
+     ["c0", "c1", "c2", "c0", "c1", "c2"],
+     [FIRST_PAGE, _fleet_page("c1", (2, "a")), _fleet_page("c2"), _fleet_page(None, (3, "a"))], 9, None),
+    # Never more pages than asked for, and the last one's cursor resumes the walk.
+    ([*STAYS_DOWN[:2], _fleet_page(None, (3, "a")), _fleet_page("d1", (1, None))], ["c0", "c1", "c0"],
+     [FIRST_PAGE, _fleet_page("c1", (1, None))], 2, "page_limit_reached"),
+    ([*STAYS_DOWN[:2], _fleet_page("c2")], ["c0", "c1"], [FIRST_PAGE, _fleet_page("c2", (1, None))], 2, "page_limit_reached"),
+])
+def test_fleet_pages_asks_again(sdk, send, no_wait, replies, asked, yielded, max_pages, fails):
+    send.side_effect = [(200, canonical(p)) for p in replies]
+    got = []
+    if fails:
+        with pytest.raises(WorkflowsError, match=fails) as caught:
+            got.extend(iter_into(got, sdk.fleet_pages(max_pages=max_pages)))
+        if fails == "unavailable":
+            assert caught.value.retryable and caught.value.reason_code == "SITE_UNAVAILABLE"
+    else:
+        got = list(sdk.fleet_pages(max_pages=max_pages))
+    assert got == yielded
+    assert _requests(send) == [{}] + [{"cursor": c} for c in asked]
+
+
+def iter_into(seen, pages):
+    """Keep what a generator yielded before it raised"""
+    for page in pages:
+        seen.append(page)
+    return []
+
+
+@pytest.mark.parametrize("budget", range(1, 9))
+def test_resuming_a_stopped_fleet_walk_makes_progress(sdk, monkeypatch, no_wait, budget):
+    """Also when an org never answers and as many empty pages follow it as the budget allows."""
+    def answer(cursor, **query):  # org 1 is unreachable, org 6 is the only one with a policy
+        n = int(cursor[1:])
+        return _fleet_page(None, (6, "a")) if n == 6 else _fleet_page(f"p{n + 1}", *([(1, None)] if n == 1 else []))
+
+    monkeypatch.setattr(sdk, "fleet_activations", answer)
+    items, cursor = [], "p1"
+    for _ in range(10):
+        try:
+            for page in sdk.fleet_pages(cursor=cursor, max_pages=budget):
+                items += page["items"]
+                cursor = page.get("cursor")
+            break
+        except WorkflowsError as exc:
+            assert exc.error_code == "page_limit_reached"
+    else:
+        pytest.fail("the walk never ends")
+    assert items == _fleet_page(None, (1, None), (6, "a"))["items"]
+
+
+def test_fleet_pages_bounds_the_requests(sdk, send, no_wait):
+    """A service that never moves on does not hold the caller for ever."""
+    send.side_effect = lambda *a, **k: (200, canonical(_fleet_page(f"e{send.call_count}", (send.call_count, None))))
+    got = []
+    with pytest.raises(WorkflowsError, match="page_limit_reached"):
+        got.extend(iter_into(got, sdk.fleet_pages(cursor="c0", max_pages=2)))
+    # The last page's cursor resumes the walk.
+    assert len(got) == 1 and got[0]["cursor"].startswith("e")
+    assert send.call_count <= 60
+
+
+@pytest.mark.parametrize("key, ok", [
+    ("a\u0085\u202eb", True), ("invoice\u202egnp.exe", True), ("\u0645\u06cc\u200c\u062e", True), ("k" * 256, True),
+    ("k" * 257, False), ("a\nb", False), ("a\x7fb", False),
+])
+def test_run_keys_and_record_keys_follow_one_rule(sdk, send, key, ok):
+    receipt = {"run_id": ID, "state": "accepted", "revision": "1", "release_sha256": ID, "artifact_sha256": ID, "key": key}
+    for use, answer in (
+        (lambda: sdk.search_records(table="scores", key=key), (200, {"table": "scores", "items": []})),
+        (lambda: sdk.start_run(workflow="triage", inputs={}, key=key, idempotency_key="k1"), (202, receipt)),
+    ):
+        send.reset_mock()
+        send.return_value = answer[0], canonical(answer[1])
+        if ok:
+            use()
+            assert loads(send.call_args.args[2])["key"] == key
+        else:
+            with pytest.raises(ValueError, match="key"):
+                use()
+            send.assert_not_called()
+
+
+def test_fleet_pages_waits_between_tries(sdk, send, no_wait):
+    send.side_effect = [(200, canonical(p)) for p in STAYS_DOWN]
+    with pytest.raises(WorkflowsError):
+        list(sdk.fleet_pages())
+    assert no_wait == [1, 2, 4, 0]
+
+
+def test_fleet_token_spans_the_users_orgs(send, monkeypatch):
+    """A user's token for one org would narrow the fleet to that org."""
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    send.return_value = 200, canonical({"items": []})
+    for credentials, scope in (({"uid": "user", "api_key": "key"}, "-"), ({"api_key": "key"}, None)):
+        client = Client(oid=OID, **credentials)
+        minted = []
+        monkeypatch.setattr(client, "mint_jwt", lambda **kw: minted.append(kw.get("oid")) or "fleet-token")
+        monkeypatch.setattr(client, "refresh_jwt", lambda *a, **kw: setattr(client, "_jwt", "org-token"))
+        service = Workflows(Organization(client))
+        for _ in range(2):
+            service.fleet_activations()
+        fleet = send.call_args.args[3]["Authorization"]
+        service.list_reviews()
+        assert send.call_args.args[3]["Authorization"] == "Bearer org-token"
+        if scope:
+            assert minted == [scope] and fleet == "Bearer fleet-token"
+        else:
+            assert minted == [] and fleet == "Bearer org-token"
+
+
+def test_fleet_keeps_a_given_token(send, monkeypatch):
+    """A caller's JWT is the identity, whatever credentials the environment holds."""
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    monkeypatch.setenv("LC_API_KEY", "ambient")
+    monkeypatch.setenv("LC_UID", "ambient")
+    send.return_value = 200, canonical({"items": []})
+    client = Client(oid=OID, jwt="given-token")
+    assert client._api_key == "ambient" and client._uid == "ambient"
+    monkeypatch.setattr(client, "mint_jwt", Mock(side_effect=AssertionError("minted a token")))
+    monkeypatch.setattr(client, "refresh_jwt", lambda: setattr(client, "_jwt", "ambient-token"))
+    service = Workflows(Organization(client))
+    service.fleet_activations()
+    assert send.call_args.args[3]["Authorization"] == "Bearer given-token"
+    # Refused, or replaced by another call: never the ambient identity.
+    client.refresh_jwt()
+    send.reset_mock()
+    send.return_value = 401, b"{}"
+    for _ in range(2):
+        with pytest.raises(WorkflowsError, match="unauthorized"):
+            service.fleet_activations()
+    assert [c.args[3]["Authorization"] for c in send.call_args_list] == ["Bearer given-token"] * 2
+    # The caller's own renewal is used.
+    client = Client(oid=OID, jwt="given-token", on_refresh_auth=lambda c: setattr(c, "_jwt", "renewed-token"))
+    send.reset_mock()
+    send.side_effect = [(401, b"{}"), (200, canonical({"items": []}))]
+    Workflows(Organization(client)).fleet_activations()
+    assert [c.args[3]["Authorization"] for c in send.call_args_list] == ["Bearer given-token", "Bearer renewed-token"]
 
 
 def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):
-    send.side_effect = [(200, canonical(p)) for p in (FIRST_PAGE, REPEAT_PAGE, REPEAT_PAGE, REPEAT_PAGE)]
+    send.side_effect = [(200, canonical(p)) for p in STAYS_DOWN]
     result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "fleet", "status", "--all"])
     assert result.exit_code == 4
-    assert loads(result.stdout) == {"ok": False, "items": [READY, UNKNOWN], "cursor": "c1"}
+    assert loads(result.stdout) == {
+        "ok": False, "error_code": "unavailable", "items": [*FIRST_PAGE["items"], *STAYS_DOWN[1]["items"]],
+        "cursor": "c0",
+    }
+    # Any later failure keeps what was read; one on the first page has nothing to keep.
+    status = ["--output", "json", "workflow", "fleet", "status", "--all"]
+    quota = 429, canonical({"error": "quota exceeded"})
+    send.side_effect = [(200, canonical(FIRST_PAGE)), quota]
+    result = CliRunner(mix_stderr=False).invoke(cli, status)
+    assert result.exit_code == 4 and "budget_exceeded" in result.stderr
+    assert loads(result.stdout) == {
+        "ok": False, "error_code": "budget_exceeded", "items": FIRST_PAGE["items"], "cursor": "c0"}
+    send.side_effect = [quota]
+    result = CliRunner(mix_stderr=False).invoke(cli, status)
+    assert result.exit_code != 0 and not result.stdout
 
 
 def test_cli_fleet_status_all_pages(cli_sdk, send):
@@ -810,6 +1144,12 @@ def test_cli_test_runs_project_pytest(tmp_path, monkeypatch):
     )
     assert result.exit_code == 4
     assert loads(result.output)["pytest_exit_code"] == 1
+    # A test path after -- runs only that path.
+    (tmp_path / "tests" / "test_other.py").write_text("def test_other():\n    pass\n")
+    result = CliRunner(mix_stderr=False).invoke(
+        cli, ["--output", "json", "workflow", "test", "--project", str(tmp_path), "--no-suite", "--", "tests/test_other.py"]
+    )
+    assert result.exit_code == 0, (result.output, result.stderr)
     missing = CliRunner(mix_stderr=False).invoke(
         cli, ["--output", "json", "workflow", "test", "--project", str(tmp_path / "none")]
     )

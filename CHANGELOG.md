@@ -26,10 +26,9 @@
   `rollback_policy`, `rollback_policy_document` and `fleet_activations`.
   `Workflows.list_reviews` is the review queue.
 - Local dev loop: `workflow test` runs the project's pytest tests with the
-  new `limacharlie.workflow.testing` plugin (registered as a `pytest11` entry
-  point) and every JSON suite case. Activities run in-process; reads,
-  effects, tables, signals and keyed events are faked in memory. JSON suites
-  are now version 3; version 2 suites are refused. `workflow test
+  new `limacharlie.workflow.testing` plugin and every JSON suite case.
+  Activities run in-process; reads, effects, tables, signals and keyed events
+  are faked in memory. JSON suites are now version 3; version 2 suites are refused. `workflow test
   --package FILE` keeps testing a bundle's embedded suite.
 - `workflow graph --format mermaid|json` renders a compiled plan offline.
   Compile errors print as `file:line:col: error[code]: message` with the
@@ -40,10 +39,36 @@
   checked against the operation's result model and projected as in
   production, `Fault` accepts only what the step can report, and
   `fakes.table_faults` maps a step ID to a `Fault`.
-- `workflow usage --by source` replaces `--by-file`.
+- `workflow usage --by source` replaces `--by-file`. It reads every page and
+  returns all the source organizations; `--limit` and `--cursor` read one page.
+  In the SDK, `usage_by_source` reads every page and `run_usage` takes `cursor`
+  and `limit` (100 when it is not set).
 - `workflow fleet status --all` and the SDK's `fleet_pages` ask again when a
-  site does not answer, then return what they have with the cursor to resume
-  from.
+  site does not answer, then list the org as `unknown` and go on. If a later
+  page fails, `--all` prints what it has with the cursor to resume from and
+  exits 4. With a user API key or a login they cover every org of the user; a
+  client given a `jwt` uses only that one, and the call fails as `unauthorized`
+  when it expires, unless the client has an `on_refresh_auth`.
+- `workflow test` applies the rules of the regional build and the service: the
+  trigger fields, the table rules (keys, columns, TTL, timestamps, 32 ops over
+  4 tables), activity input and output models, and the result size. A table
+  read of a missing record returns `value: {}`, as in production. A record key
+  follows the rule of a run key (any text without control characters, up to 256 bytes), a string value is any text, and a column whose name says
+  that it holds a secret (`password`, `api_key`, `session_id`...) is refused.
+- `workflow replay` accepts the evidence exports of the service; it used to
+  refuse them. For an incomplete export it names the steps whose value is left
+  out (the first 20), with the reason. When a run used activities, which the local tool cannot
+  run, the result lists those steps and points to `workflow run replay`.
+- The SDK accepts an approval or a run inspection of up to 512 KiB (was 128 KiB). Their text
+  may contain `[redacted]`, escapes, and a marker where a long value was cut.
+- `workflow rollback` reports a policy that was written although its status
+  could not be read, and names the chosen release when the write fails.
+  `workflow records` prints the idempotency key before it sends the change.
+- A refused write of a Workflows Hive record keeps the service's reason and
+  field. An unclassified HTTP 400 to a write without a version is now
+  `outcome_unknown`, because the record may have been stored.
+- A YAML error in a sync config file names the file, line and column, and a
+  duplicate key is refused by name. No value of the file is printed.
 - Request values are bounded as the service bounds them: signal and callback
   values 64 KiB, keyed start inputs 16 KiB. A webhook key that starts or ends
   with a space or tab is refused.

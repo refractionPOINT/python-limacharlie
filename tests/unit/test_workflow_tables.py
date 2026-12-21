@@ -13,7 +13,7 @@ VECTORS = json.loads((Path(tables.__file__).parent / "table_vectors.json").read_
 
 def test_vector_file_is_the_pinned_contract_copy():
     raw = (Path(tables.__file__).parent / "table_vectors.json").read_bytes()
-    assert sha256(raw) == "8c4861d65c242be86448c5cc2b22c83eadae002d5aa068485df342af901e631a"
+    assert sha256(raw) == "6ed2454a0ec995b7eece598f22e45a543ed11c3840e0fbaabf1ade89d850e7d9"
     assert VECTORS["format"] == "limacharlie.workflow-table-vectors" and VECTORS["version"] == 1
 
 
@@ -64,12 +64,110 @@ def test_table_vectors(case):
     assert store.live(case["final"]["at_ms"]) == case["final"]["records"]
 
 
-def test_read_reports_absent_records_without_value():
+@pytest.mark.parametrize("name, ok", [
+    *((name, True) for name in VECTORS["columns"]["accept"]), *((name, False) for name in VECTORS["columns"]["refuse"]),
+])
+def test_column_names(name, ok):
+    """One rule for declared columns, for a table without them, and for incr."""
+    def use(columns, op):
+        store = tables.TableStore({"t": columns and {"columns": columns}})
+        return store.apply([{"table": "t", "key": "k", **op}], 0)["ok"]
+
+    put, incr = {"op": "put", "value": {name: 1}}, {"op": "incr", "column": name, "by": 1}
+    for columns, op in (({name: "number"}, put), (None, put), (None, incr)):
+        if ok:
+            assert use(columns, op)
+        else:
+            with pytest.raises(ValueError):
+                use(columns, op)
+
+
+@pytest.mark.parametrize("name", ["api__key", "private--key", "session_-id"])
+def test_a_secret_column_name_may_have_several_separators(name):
+    with pytest.raises(tables.TableInvalid, match="names a secret"):
+        tables.Table({"columns": {name: "string"}})
+
+
+def test_read_reports_absent_records_with_an_empty_value():
     store = tables.TableStore({"flags": {"columns": {"shadow": "boolean"}, "ttl_seconds": 0, "max_records": 4}})
     store.apply([{"table": "flags", "key": "f", "op": "put", "value": {"shadow": True}}], 0)
     got = store.read([{"table": "flags", "key": "f"}, {"table": "flags", "key": "g"}], 10**15)
     assert got[0]["value"] == {"shadow": True} and "expires_at_ms" not in got[0]
-    assert got[1] == {"table": "flags", "key": "g"}
+    assert got[1] == {"table": "flags", "key": "g", "value": {}}
+
+
+KEYS = [
+    ("https://host.example/a?b=c", True),
+    ("C:\\Users\\x", True),
+    ("\u00e9" * 128, True),
+    ("\u00e9" * 129, False),
+    ("", False),
+    ("a\nb", False),
+    ("a\x7f", False),
+    ("\ud800", False),
+    (7, False),
+]
+
+
+@pytest.mark.parametrize("key, ok", KEYS)
+def test_one_key_rule_for_reads_writes_and_seeds(key, ok):
+    assert tables.valid_key(key) is ok
+    for use in (
+        lambda store: store.read([{"table": "t", "key": key}], 0),
+        lambda store: store.apply([{"table": "t", "key": key, "op": "put", "value": {"n": 1}}], 0),
+        lambda store: store.seed("t", key, {"n": 1}),
+    ):
+        store = tables.TableStore({"t": {"columns": {"n": "number"}}})
+        if ok:
+            use(store)
+        else:
+            with pytest.raises(tables.TableInvalid):
+                use(store)
+
+
+def test_read_bounds():
+    store = tables.TableStore({f"t{i}": {"columns": {"n": "number"}} for i in range(5)})
+    keys = [{"table": f"t{i % 4}", "key": str(i)} for i in range(32)]
+    assert len(store.read(keys, 0)) == 32
+    for bad in ([], [*keys, {"table": "t0", "key": "more"}], [keys[0], keys[0]],
+                [{"table": f"t{i}", "key": "k"} for i in range(5)], [{"table": "t0"}]):
+        with pytest.raises(tables.TableInvalid):
+            store.read(bad, 0)
+
+
+def test_ttl_bounds():
+    for ttl, ok in ((60, True), (59, False), (1, False)):
+        if ok:
+            assert tables.Table({"columns": {"n": "number"}, "ttl_seconds": ttl}).ttl_seconds == ttl
+        else:
+            with pytest.raises(tables.TableInvalid):
+                tables.Table({"columns": {"n": "number"}, "ttl_seconds": ttl})
+    store = tables.TableStore({"t": {"columns": {"n": "number"}, "ttl_seconds": 3600}})
+    for ttl, ok in ((60, True), (3600, True), (59, False), (3601, False)):
+        op = {"table": "t", "key": "k", "op": "put", "value": {"n": 1}, "ttl_seconds": ttl}
+        if ok:
+            assert store.apply([op], 0)["ok"]
+            assert store.live(0)["t"]["k"]["expires_at_ms"] == ttl * 1000
+        else:
+            with pytest.raises(tables.TableInvalid):
+                store.apply([op], 0)
+
+
+def test_ops_take_only_their_own_fields():
+    store = tables.TableStore({"t": {"columns": {"n": "number"}}})
+    for extra in (
+        {"op": "put", "value": {"n": 1}, "column": "n"},
+        {"op": "merge", "value": {"n": 1}, "by": 1},
+        {"op": "incr", "column": "n", "by": 1, "value": {"n": 1}},
+    ):
+        with pytest.raises(tables.TableInvalid):
+            store.apply([{"table": "t", "key": "k", **extra}], 0)
+
+
+def test_a_seed_of_a_bounded_table_never_expires():
+    store = tables.TableStore({"t": {"columns": {"n": "number"}, "ttl_seconds": 0, "max_records": 2}})
+    store.seed("t", "k", {"n": 1}, expires_at_ms=1)
+    assert store.live(10**15)["t"]["k"]["value"] == {"n": 1}
 
 
 def test_explicit_zeros_are_kept():
@@ -91,12 +189,18 @@ def test_incr_refuses_a_value_that_is_not_a_number(held):
     with pytest.raises(tables.TableInvalid):
         store.apply([{"table": "loose", "key": "k", "op": "incr", "column": "n", "by": 1}], 0)
     assert store.live(0)["loose"]["k"]["value"] == {"n": held}
+    # Without a definition, columns still need a column's name.
+    with pytest.raises(tables.TableInvalid):
+        store.apply([{"table": "loose", "key": "k", "op": "put", "value": {"Not A Column": 1}}], 0)
 
 
 def test_types_beyond_the_vectors():
     t = tables.Table({"columns": {"at": "timestamp", "run": "run", "det": "detection"}})
     assert t.accepts({"at": "2026-12-20T10:00:00Z", "run": "a" * 64, "det": "abc-1"})
-    assert not t.accepts({"at": "yesterday"})
+    for at in ("2026-12-20T10:00:00.123456789Z", "2026-12-20T10:00:00+01:30"):
+        assert t.accepts({"at": at})
+    for at in ("yesterday", "2026-12-20", "2026-12-20T10:00:00", "2026-12-20 10:00:00Z", "2026-13-20T10:00:00Z"):
+        assert not t.accepts({"at": at})
     assert not t.accepts({"run": "x"})
     assert not t.accepts({"det": "a b"})
     with pytest.raises(tables.TableInvalid):

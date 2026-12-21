@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 
 from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, sha256, validate
+from ..workflow.tables import valid_key
 from ._workflow_http import _object_path
 
 _ECHOES = frozenset(
@@ -31,6 +32,9 @@ MAX_VALUE_BYTES = 64 << 10
 MAX_KEYED_INPUT_BYTES = LIMITS["queue_message_bytes"]
 # A run graph page holds up to one plan's nodes; every other page 100 rows.
 _PAGE_ROWS = {"RunGraph": 512}
+# The sources of one usage page when the caller sets no limit. The service
+# bounds the size of one response, which a page of a few hundred exceeds.
+USAGE_SOURCES = 100
 
 
 def _require(condition, message="inconsistent workflow response"):
@@ -73,6 +77,11 @@ def _text(value, size=512):
         and all(unicodedata.category(c) not in ("Cc", "Cf") for c in value),
         "invalid workflow identifier",
     )
+
+
+def _key(value):
+    """Run keys and record keys follow one rule"""
+    _require(valid_key(value), "a key is 1 to 256 bytes of UTF-8 without control characters")
 
 
 def _segment(value):
@@ -145,7 +154,7 @@ def _record_ops(ops):
     seen = set()
     tables = set()
     for op in ops:
-        _text(op["key"])
+        _key(op["key"])
         kind = op["op"]
         pair = (op["table"], op["key"])
         _require(pair not in seen, "each table and key may appear once per batch")
@@ -173,7 +182,7 @@ def _record_ops(ops):
 
 def _webhook_key(key):
     """Check a key sent in a header, where padding is trimmed on the way."""
-    _text(key, 256)
+    _key(key)
     _require(key.strip(" \t") == key, "a webhook key has no leading or trailing space or tab")
 
 
@@ -192,7 +201,7 @@ def _keyed_start(request):
         "use delay_seconds or start_at_ms, not both",
     )
     if "key" in request:
-        _text(request["key"], 256)
+        _key(request["key"])
         if "body" in request:
             _webhook_key(request["key"])
             _keyed_inputs(loads(request["body"].encode()))
@@ -252,11 +261,13 @@ def _prepare(op, oid, request):
         if name in request:
             _require(len(canonical(request[name])) <= most, f"workflow {name} too large")
     if op == "search_records" and "key" in request:
-        _text(request["key"])
+        _key(request["key"])
     if op == "change_records":
         _record_ops(request["ops"])
     if op in ("start_run", "start_webhook_run"):
         _keyed_start(request)
+    if op == "run_usage" and "by" not in request:
+        _require(not {"cursor", "limit"} & request.keys(), "cursor and limit need by: source")
     if op == "revoke":
         if request["selector"] == "org":
             _require(request["value"] == oid, "wrong organization")
@@ -296,7 +307,7 @@ def _prepare(op, oid, request):
 
 
 def _response_limit(model):
-    if model in ("AuthoringCatalog", "BuildReport", "ReleaseDetails"):
+    if model in ("AuthoringCatalog", "BuildReport", "ReleaseDetails", "Inspection", "ApprovalDetail"):
         return 512 << 10
     if model == "Upload":
         return 8 << 20
@@ -304,7 +315,7 @@ def _response_limit(model):
         return 4 << 20
     if model in ("PackageChunk", "ExportChunk"):
         return 384 << 10
-    if model in ("Inspection", "ApprovalDetail", "Sample"):
+    if model == "Sample":
         return 128 << 10
     if model in (
         "Receipt",
@@ -312,7 +323,6 @@ def _response_limit(model):
         "Budget",
         "Fence",
         "Probe",
-        "Usage",
         "Export",
         "Capture",
         "ScheduleStatus",
@@ -366,6 +376,11 @@ def _authoring(out):
 def _verify(op, oid, req, out):
     model = ROUTES[op]["response"]
     validate(model, out)
+    if op == "search_records":
+        # A record may expire between the read and this check: it is gone, the
+        # rest of the page is not.
+        now = time.time() * 1000
+        out["items"] = [r for r in out["items"] if r.get("expires_at_ms", now + 1) > now]
     rows = out.get("items", [])
     if "items" in out:
         most = _PAGE_ROWS.get(model, 100)
@@ -427,6 +442,12 @@ def _verify(op, oid, req, out):
             )
         _require(len({row["run_id"] for row in rows}) == len(rows))
         _require(all(out["from_ms"] <= row["created_ms"] < out["until_ms"] for row in rows))
+    elif model == "Usage":
+        # Only a split by source has sources and a cursor. They are ordered.
+        sources = [row["source_oid"] for row in out.get("sources", [])]
+        _require("by" in req or not sources and "cursor" not in out)
+        _require(len(sources) <= req.get("limit", 0) and bool(sources) >= ("cursor" in out))
+        _require(all(a < b for a, b in zip(sources, sources[1:])))
     elif model == "AuthoringCatalog":
         _authoring(out)
     elif model == "BuildReport":
@@ -524,7 +545,7 @@ def _verify(op, oid, req, out):
         _require(out["state"] == ("open" if op == "create_read_session" else "closed"))
     elif model in {"Inspection", "ApprovalDetail", "Sample"}:
         _scalars(out["fields"])
-    if op not in {"close_read_session", "delete_evidence"}:
+    if op not in {"close_read_session", "delete_evidence", "search_records"}:
         for row in [out, *rows]:
             if "expires_at_ms" in row:
                 _require(row["expires_at_ms"] > time.time() * 1000, "expired workflow response")

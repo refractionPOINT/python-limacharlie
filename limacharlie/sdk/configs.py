@@ -27,9 +27,27 @@ class _ConfigLoader(yaml.SafeLoader):
                 name = self.construct_object(key)
                 if isinstance(name, str):
                     if name in keys:
-                        raise yaml.YAMLError("Duplicate mapping key in sync configuration.")
+                        raise yaml.constructor.ConstructorError(
+                            problem=f"duplicate key {name[:128]!r}", problem_mark=key.start_mark
+                        )
                     keys.add(name)
         return super().construct_mapping(node, deep)
+
+
+def _load_yaml(path: str) -> Any:
+    """Parse one config file. A refusal says where the problem is, and never repeats a value."""
+    try:
+        with open(path, "rb") as f:
+            return yaml.load(f.read().decode(), Loader=_ConfigLoader)
+    except UnicodeError:
+        raise ValidationError(f"Invalid sync configuration: {path} is not UTF-8 text") from None
+    except (yaml.YAMLError, ValueError) as exc:
+        mark = getattr(exc, "problem_mark", None)
+        where = f"{path}:{mark.line + 1}:{mark.column + 1}" if mark is not None else path
+        problem = getattr(exc, "problem", None) or ""
+        if not problem.startswith("duplicate key "):
+            problem = "not valid YAML"
+        raise ValidationError(f"Invalid sync configuration: {where}: {problem}") from None
 
 
 class SyncError(str):
@@ -589,11 +607,7 @@ class Configs:
             tuple: (results, errors) — same as push().
         """
         file_path = os.path.abspath(file_path)
-        try:
-            config, _ = self._load_effective_config(file_path)
-        except (yaml.YAMLError, UnicodeError):
-            from ..errors import ValidationError
-            raise ValidationError("Invalid sync configuration or ambiguous YAML keys") from None
+        config, _ = self._load_effective_config(file_path)
         return self.push(config=config, **kwargs)
 
     def _load_effective_config(self, config_file: str) -> tuple[dict[str, Any], list[str]]:
@@ -607,9 +621,7 @@ class Configs:
                 absolute paths, in processing order, without duplicates.
         """
         config_file = os.path.abspath(config_file)
-        with open(config_file, "rb") as f:
-            text = f.read().decode()
-            config = _unalias(yaml.load(text, Loader=_ConfigLoader))
+        config = _unalias(_load_yaml(config_file))
         if config is None:
             config = {}
         if "version" not in config:

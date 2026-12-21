@@ -163,8 +163,9 @@ class Tables:
     def define(self, alias: str, definition: dict[str, Any]) -> TableView:
         """Declare an alias with its ``workflow_table`` definition (columns, ttl_seconds, ...).
 
-        An alias used without a definition accepts any scalar column and has
-        the default 7-day TTL. Define it to get the engine's type checks.
+        An alias used without a definition accepts any column name the
+        platform allows with a scalar value, and has the default 7-day TTL.
+        Define it to get the column and type checks of the real table.
         """
         self._fakes.store.define(alias, definition)
         return TableView(self._fakes, alias)

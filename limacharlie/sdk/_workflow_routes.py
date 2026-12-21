@@ -1519,13 +1519,17 @@ class WorkflowRoutes:
     def run_usage(self,
         *,
         by: Literal['source'] | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
         period: str,
         workflow: str | None = None,
     ) -> m.Usage:
         """Run usage with workflow_policy.get.
 
         Args:
-            by: By.
+            by: source also returns the runs and events of each source organization, one page at a time.
+            cursor: Opaque next page token for the unchanged query. Needs by.
+            limit: Sources per page, 1-100. Needs by. Omitted means 100.
             period: Calendar month in YYYY-MM form using the service accounting clock.
             workflow: Workflow.
 
@@ -1538,6 +1542,8 @@ class WorkflowRoutes:
         """
         return self._invoke("run_usage", {
             **({"by": by} if by is not None else {}),
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
             "period": period,
             **({"workflow": workflow} if workflow is not None else {}),
         })

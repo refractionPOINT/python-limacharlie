@@ -6419,6 +6419,12 @@
         "by": {
           "const": "source"
         },
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        },
         "period": {
           "$ref": "#/$defs/s"
         },
@@ -7597,6 +7603,9 @@
         "cpu_ms": {
           "$ref": "#/$defs/dec"
         },
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
         "egress_bytes": {
           "$ref": "#/$defs/dec"
         },
@@ -8072,11 +8081,11 @@
       "type": "string"
     },
     "record_key": {
-      "maxLength": 512,
+      "maxLength": 256,
       "minLength": 1,
       "pattern": "^[^\\x00-\\x1f\\x7f]+$",
       "type": "string",
-      "x-maxBytes": 512
+      "x-maxBytes": 256
     },
     "retry_backoff": {
       "maximum": 60,
