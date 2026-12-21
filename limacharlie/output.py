@@ -206,7 +206,8 @@ _YamlDumper.add_representer(str, _represent_str)
 
 def format_yaml(data: Any) -> str:
     """Format data as YAML."""
-    return yaml.dump(data, Dumper=_YamlDumper, default_flow_style=False, allow_unicode=True).rstrip()
+    # Only the newline: PyYAML writes a string that ends in a no-break space without quotes.
+    return yaml.dump(data, Dumper=_YamlDumper, default_flow_style=False, allow_unicode=True).rstrip("\n")
 
 
 def format_toon(data: Any) -> str:

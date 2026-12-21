@@ -11,6 +11,7 @@
   before.
 - `--output yaml` escapes U+0085, the only one that it printed raw. A text that
   holds it now also parses back to the same text.
+- `--output yaml` keeps a no-break space at the very end of the output.
 
 ### Workflows: the toolchain installs itself
 

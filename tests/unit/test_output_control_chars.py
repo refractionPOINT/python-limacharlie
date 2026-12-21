@@ -160,3 +160,8 @@ def test_ordinary_text_is_untouched():
         assert subject in format_table([{"subject": subject, "score": 71}])
     finally:
         set_wide_mode(False)
+
+
+@pytest.mark.parametrize("text", ["a\u00a0", "a\u2003", "a\n", "a ", ""])
+def test_yaml_keeps_the_end_of_the_last_value(text):
+    assert yaml.safe_load(format_yaml({"k": text})) == {"k": text}
