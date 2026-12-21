@@ -158,6 +158,8 @@ def test_a_step_that_did_not_run(scoring):
         with pytest.raises(KeyError, match="the flow has no step 'fresh' at"):
             ask("fresh", path=[{"scope": "each", "key": "a"}])
     assert run.ran("fresh", path=[])
+    with pytest.raises(ValueError, match="path is a list such as"):
+        run.ran("fresh", path=[{"key": "a"}])
     fakes = scoring_fakes()
     fakes.activities["score"] = raising("failed", "user_error")
     run = scoring.run(inputs=START, fakes=fakes)
@@ -979,8 +981,7 @@ async def change(w, event):
         """The read, the effect and its assertion that the reference writes by hand fit a flow."""
         native_install(tmp_path, monkeypatch)
         block = json.loads(next(b for b in skill_blocks("json", "A case can also be written by hand") if "sensor.get" in b))
-        case = {"inputs": {"sid": "s1"}, "observations": block["observations"],
-                "expect": {"state": "completed", "assertions": block["assertions"]}}
+        case = {"inputs": {"sid": "s1"}, **block}
         toml = LC.format('"adapter.disable@1", "sensor.get@1"') + SENSOR
         wf = skill_project(tmp_path, CHANGE, "", closed(sid=TEXT), closed(hostname=TEXT), {}, toml=toml,
                            head='effects = ["adapter.disable@1"]\n', case=case)
@@ -991,11 +992,21 @@ async def change(w, event):
 
     IN_FLIGHT = """async def act(w, item):
     if w.branch("gated", item["gated"]):
+        if w.branch("slow", item["slow"]):
+            await w.sleep_until("pause", 1767225660000, timeout_s=600)
         i = w.intent("plan", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="a1")
         await w.approval("ask", i, timeout_s=60)
     else:
         j = w.intent("plan2", "adapter.disable@1", connection="lc", target="a2", args={"name": "a2"}, operation_key="a2")
+        if w.branch("also", item["slow"]):
+            await w.sleep_until("past", 1, timeout_s=10)
         await w.effect("send", j, timeout_s=10)
+        await w.group("rest", fn=nap, inputs=item, timeout_s=600)
+    return None
+
+
+async def nap(w, item):
+    await w.sleep_until("nap", 4102444800000, timeout_s=300)
     return None
 
 
@@ -1017,7 +1028,7 @@ async def outer(w, event):
         """A denied item ends the run before the effect of its sibling settles: the effect was sent."""
         native_install(tmp_path, monkeypatch)
         flag = {"type": "boolean"}
-        items = {"type": "array", "items": closed(id=TEXT, gated=flag)}
+        items = {"type": "array", "items": closed(id=TEXT, gated=flag, slow=flag)}
         wf = skill_project(
             tmp_path, IN_FLIGHT, "", closed(early=flag, items=items), closed(ok=flag), {},
             toml=LC.format('"adapter.disable@1"'), head='effects = ["adapter.disable@1"]\napprovals = ["ask"]\n',
@@ -1026,7 +1037,12 @@ async def outer(w, event):
         fakes = Fakes()
         fakes.approvals["ask"] = False
         fakes.effects["adapter.disable@1"] = lambda intent: {**RECEIPT, "name": intent["target"]}
-        run = wf.run(inputs={"early": False, "items": [{"id": "a", "gated": True}, {"id": "b", "gated": False}]}, fakes=fakes)
+
+        def denied(slow):
+            both = [{"id": "a", "gated": True, "slow": slow}, {"id": "b", "gated": False, "slow": slow}]
+            return wf.run(inputs={"early": False, "items": both}, fakes=fakes)
+
+        run = denied(slow=False)
         assert run.state == "blocked" and len(run.effects) == 1, run
         group = [{"scope": "both_child", "key": ""}]
         assert run.ran("send") and run.ran("each") and run.ran("both")
@@ -1038,3 +1054,7 @@ async def outer(w, event):
             run.step("send")
         with pytest.raises(KeyError, match="no step 'each' at"):
             run.ran("each", path=[{"scope": "both", "key": ""}])
+        # Denied a minute later: the effect has ended, and the group after it sleeps.
+        run = denied(slow=True)
+        assert run.state == "blocked" and run.step("send").state == "completed", run
+        assert run.ran("rest") and not run.ran("nap")

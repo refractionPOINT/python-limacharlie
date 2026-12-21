@@ -91,10 +91,15 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   ```
 - The entry is `def activity(ctx, inputs)`. `ctx.read(alias, args, key=...)`
   reads a declared projection; `ctx.log(level, message, fields)` logs.
-  `ctx.clock` is the time in epoch ms: use it instead of `time` and
-  `datetime.now`, so that a replay gives the same output. Don't use `random`,
-  and don't use `ctx.random` to sample or to make IDs: it gives the same numbers
-  in every run and for every item. Derive the choice from an input:
+  `ctx.clock` is an epoch in ms: use it instead of `time` and `datetime.now`, so
+  that a replay gives the same output. It is the time when the function's last
+  read, effect, signal, sleep or other wait ended (activities don't move it). In
+  the body of a map, spawn or group it is the start of the run until the body
+  has its own first wait, but tests give the current time there. After a long
+  wait, take the time in an activity right after it and put it in the items.
+- Don't use `random`, and don't use `ctx.random` to sample or to make IDs: it
+  gives the same numbers in every run and for every item. Derive the choice from
+  an input:
   `int(hashlib.sha256(inputs["host"].encode()).hexdigest(), 16) % 100 < 10`.
 - `timeout_s` of a call is at most the `timeout_seconds` declared here, which is
   at most 120: to give a step longer, raise both. The `inputs` schema is an
@@ -145,6 +150,10 @@ answer = await w.signal("wait_human", "answer", timeout_s=86400)   # run signal 
 await w.sleep_until("later", event["due_ms"], timeout_s=604800)
 ```
 
+A run ends after 24 hours, whatever the `timeout_s` of its steps. In the policy,
+`limits: {run_seconds: 604800}` allows more, up to 30 days. Tests always have the
+24 hours.
+
 ## Fan-out and children
 
 ```python
@@ -188,7 +197,9 @@ def activity(ctx, inputs):
   the items with those fields in an activity.
 - `mode="all"`: a failed item fails the run. `"settled"` allows failed items and
   `"quorum"` with `quorum=N` needs N good ones. A failed item is then
-  `{"state": "failed", "value": null}`. A denied one ends the run in every mode.
+  `{"state": "failed", "value": null}`, or `"timed_out"`: compare the state with
+  `"completed"`. A denied item, or an effect whose outcome is unknown, ends the
+  run in every mode.
 - A schema has no "object or null", so an activity can take a list with a failed
   item only when every `value` is null. For work that may fail (a failed read,
   effect or timeout cannot be caught), let the body save its result and return
@@ -369,7 +380,7 @@ and compare with `""`.
 | `run.detail` | Which value was missing or did not fit its schema, when that ended the run |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
-| `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did: `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
+| `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
 | `run.step("check", path=[{"scope": "each", "key": "ws1"}])` | The step of one `w.map` item, also with `run.ran`. In a `w.spawn` the key is `""`, in a `w.group` the scope is `"inline_child"` and the key `""`. A misspelled item key gives `False`. Without `path`, the last one that ran |
 | `run.to_case(ref)`, `write_case(path, run, ref)` | Promote to the JSON suite |
 
@@ -420,8 +431,9 @@ children. This one fits `examples/keyed-scoring`:
 
 `output` with `at` checks a step's output, `step_state` and `reason` how it
 ended. `attempts` counts the one attempt that `at` names: 0 says that it did not
-run, and 1 with `"attempt": 2` that there was a retry. A misspelled `step_id`
-also gives 0, so copy the ID and check the `branch` too.
+run (or had not ended when the run did), and 1 with `"attempt": 2` that there
+was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
+`branch` too.
 
 `observations` are in the order of `offset_ms`. This flow has the read step
 `host` of a `sensor.get@1` alias, then `disable`, the `w.effect` of a
@@ -434,9 +446,9 @@ also gives 0, so copy the ID and check the `branch` too.
    {"kind": "effect", "at": {"step_id": "disable", "path": [], "attempt": 1}, "offset_ms": 0, "op": "adapter.disable@1",
     "request": {"operation": "adapter.disable@1", "connection": "lc", "target": "a1", "args": {"name": "a1"}, "operation_key": "d1"},
     "result": {"status": "ok", "value": {"name": "a1", "enabled": false, "changed": true}}}],
- "assertions": [
+ "expect": {"state": "completed", "assertions": [
    {"kind": "intent", "at": {"step_id": "disable", "path": [], "attempt": 1},
-    "equals": {"operation": "adapter.disable@1", "connection": "lc", "target": "a1", "args": {"name": "a1"}, "operation_key": "d1"}}]}
+    "equals": {"operation": "adapter.disable@1", "connection": "lc", "target": "a1", "args": {"name": "a1"}, "operation_key": "d1"}}]}}
 ```
 
 - `op` is the operation, not the alias. `request` is the exact `args` of the
@@ -449,7 +461,8 @@ also gives 0, so copy the ID and check the `branch` too.
   of the signal, no `request`.
 - A failure: `"result": {"status": "failed", "code": "unknown"}`, without `value`
   (the `Fault` table has the codes). For an activity that raises: `kind` `fault`,
-  `op` `python`, no `request`, code `user_error`.
+  `op` `python`, no `request`, code `user_error`. The same with the code
+  `infrastructure` is a failed `ctx.read`, instead of its `read`.
 - A step in a map has its item in `path`: `[{"scope": "each", "key": "ws1"}]`.
 
 `limacharlie workflow test` loads the pytest plugin (in a plain pytest run:
