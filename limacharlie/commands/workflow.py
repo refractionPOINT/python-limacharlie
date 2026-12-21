@@ -508,7 +508,14 @@ _COMMANDS = {
     "get_build_report": "builds report",
     "get_release_details": "release details",
     "catalog": "catalog",
-    "change_record": "records change",
+    "change_records": "records change",
+    "list_queue": "queue list",
+    "get_health": "health get",
+    "list_health": "health list",
+    "list_release_history": "history",
+    "get_plan_view": "package plan",
+    "get_run_graph": "run graph",
+    "get_step_io": "run io",
     "search_records": "records search",
     "check_connection": "connection check",
     "preview_read": "reads preview",
@@ -564,6 +571,44 @@ _COMMANDS = {
 }
 
 
+# Generated commands that also take the workflow name as a positional NAME.
+_POSITIONAL_WORKFLOW = {
+    "start_run",
+    "list_queue",
+    "get_health",
+    "list_release_history",
+    "get_activation_status",
+    "get_current_release",
+}
+_FIELD_HELP = {
+    "key": "Batch key: events with the same key and source org go to the run that owns it, or start one.",
+    "start_at_ms": "Hold a new keyed run until this epoch ms (at most 7 days ahead). Not with --delay.",
+}
+_FLAG_HELP = {
+    "flush": "Start now, and wake the run that owns this key if it is waiting.",
+    "release": "Release ownership of the key after this step.",
+    "dry_run": "Run every check without changing anything.",
+}
+
+
+def parse_duration(text) -> int:
+    """Parse ``90``, ``90s``, ``15m``, ``1h30m`` or ``2d`` into whole seconds (0-604800)"""
+    import re
+
+    text = str(text).strip()
+    if re.fullmatch(r"[0-9]{1,7}", text):
+        seconds = int(text)
+    else:
+        parts = re.fullmatch(r"(?:([0-9]+)d)?(?:([0-9]+)h)?(?:([0-9]+)m)?(?:([0-9]+)s)?", text)
+        if not text or parts is None:
+            raise ValueError("invalid duration, use 90, 90s, 15m or 1h30m")
+        d, h, m, sec = (int(x or 0) for x in parts.groups())
+        seconds = ((d * 24 + h) * 60 + m) * 60 + sec
+    if not 0 <= seconds <= 604800:
+        raise ValueError("delay must be between 0 and 7 days")
+    return seconds
+
+
 def _remote(op, path):
     route = ROUTES[op]
     schema = DEFS[route["request"]]
@@ -572,18 +617,27 @@ def _remote(op, path):
     private_slots = op == "create_upload"
     waitable = op in {"test_package", "compile_project", "get_build"}
     decision = path.split()[-1] if op == "add_review" else None
+    positional = op in _POSITIONAL_WORKFLOW
+    if positional:
+        params.append(click.Argument(["name"], required=False))
     for key, field in schema["properties"].items():
         if decision and key == "decision":
             continue
         if "$ref" in field:
             field = DEFS[field["$ref"].split("/")[-1]]
-        hint = "Required." if key in schema["required"] else "Optional."
+        hint = ("Required. " if key in schema["required"] else "Optional. ") + _FIELD_HELP.get(key, "")
+        hint = hint.strip()
         option = "--" + key.replace("_", "-")
-        if field.get("type") == "boolean":
+        if key == "delay_seconds":
             params.append(
                 click.Option(
-                    [option], is_flag=True, default=None, help="Explicitly consent to live access."
+                    ["--delay", "delay_seconds"],
+                    help="Hold a new keyed run this long while events coalesce: 90, 90s, 15m, 1h30m (max 168h).",
                 )
+            )
+        elif field.get("type") == "boolean":
+            params.append(
+                click.Option([option], is_flag=True, default=None, help=_FLAG_HELP.get(key, hint))
             )
         elif field.get("type") == "integer":
             params.append(click.Option([option], type=int, help=hint))
@@ -592,7 +646,10 @@ def _remote(op, path):
             params.append(click.Option([option], type=kind, help=hint))
         else:
             json_fields.add(key)
-            params.append(click.Option([option + "-file", key], help=hint + " JSON file."))
+            names = [option + "-file", key]
+            if key == "inputs":
+                names.insert(1, "--input-file")
+            params.append(click.Option(names, help=hint + " JSON file."))
     if waitable:
         params.append(
             click.Option(["--wait"], type=click.IntRange(1, 3600), help="Maximum wait in seconds.")
@@ -601,10 +658,16 @@ def _remote(op, path):
         click.Option(["--out"], required=private_slots, help="Write a private JSON response file.")
     )
 
-    def remote(ctx, file, out, wait=None, **values):
+    def remote(ctx, file, out, wait=None, name=None, **values):
         data = _doc(file) if file else {}
         if not isinstance(data, dict):
             raise ValueError("expected a request object")
+        if name is not None:
+            if values.get("workflow") not in (None, name):
+                raise ValueError("workflow given twice")
+            values["workflow"] = name
+        if values.get("delay_seconds") is not None:
+            values["delay_seconds"] = parse_duration(values["delay_seconds"])
         if decision:
             if data.get("decision", decision) != decision:
                 raise ValueError("decision conflicts with review command")

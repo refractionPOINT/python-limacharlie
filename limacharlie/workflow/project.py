@@ -45,7 +45,7 @@ def _starter(pins):
         )
     suite = {
         "format": "limacharlie.workflow-tests",
-        "version": 2,
+        "version": 3,
         "suites": [{"id": "decision", "name": "Branch coverage", "cases": cases}],
     }
     return {

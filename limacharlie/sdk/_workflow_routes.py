@@ -143,39 +143,27 @@ class WorkflowRoutes:
         return self._invoke("catalog", {
         })
 
-    def change_record(self,
+    def change_records(self,
         *,
-        action: Literal['put', 'delete'],
-        etag: str,
         idempotency_key: str,
-        key: str,
-        table: str,
-        value: dict[str, Any] | None = None,
-    ) -> m.RecordChange:
-        """Change record with workflow_policy.get, workflow_policy.set.
+        ops: list[m.RecordOp],
+    ) -> m.RecordChanges:
+        """Change records with workflow_policy.get, workflow_policy.set.
 
         Args:
-            action: Action.
-            etag: Current record hash, or an empty string for create only.
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
-            key: Key.
-            table: Table.
-            value: Value.
+            ops: Ops.
 
         Returns:
-            RecordChange: Validated response.
+            RecordChanges: Validated response.
 
         Raises:
             ValueError: The request violates the pinned schema.
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
-        return self._invoke("change_record", {
-            "action": action,
-            "etag": etag,
+        return self._invoke("change_records", {
             "idempotency_key": idempotency_key,
-            "key": key,
-            "table": table,
-            **({"value": value} if value is not None else {}),
+            "ops": ops,
         })
 
     def check_connection(self,
@@ -716,6 +704,26 @@ class WorkflowRoutes:
             "export_id": export_id,
         })
 
+    def get_health(self,
+        *,
+        workflow: str,
+    ) -> m.Health:
+        """Get health with workflow.run.get.
+
+        Args:
+            workflow: Workflow.
+
+        Returns:
+            Health: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_health", {
+            "workflow": workflow,
+        })
+
     def get_package(self,
         *,
         artifact_sha256: str,
@@ -733,6 +741,26 @@ class WorkflowRoutes:
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
         return self._invoke("get_package", {
+            "artifact_sha256": artifact_sha256,
+        })
+
+    def get_plan_view(self,
+        *,
+        artifact_sha256: str,
+    ) -> m.PlanView:
+        """Get plan view with workflow.get.
+
+        Args:
+            artifact_sha256: Artifact sha256.
+
+        Returns:
+            PlanView: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_plan_view", {
             "artifact_sha256": artifact_sha256,
         })
 
@@ -897,6 +925,35 @@ class WorkflowRoutes:
             **({"workflow": workflow} if workflow is not None else {}),
         })
 
+    def get_run_graph(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        run_id: str,
+        scope: list[str] | None = None,
+    ) -> m.RunGraph:
+        """Get run graph with workflow.run.get.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            run_id: Run id.
+            scope: Scope.
+
+        Returns:
+            RunGraph: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_run_graph", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+            "run_id": run_id,
+            **({"scope": scope} if scope is not None else {}),
+        })
+
     def get_schedule(self,
         *,
         workflow: str,
@@ -915,6 +972,29 @@ class WorkflowRoutes:
         """
         return self._invoke("get_schedule", {
             "workflow": workflow,
+        })
+
+    def get_step_io(self,
+        *,
+        job_id: str,
+        run_id: str,
+    ) -> m.StepIO:
+        """Get step io with workflow.run.get, workflow.evidence.get.
+
+        Args:
+            job_id: Job id.
+            run_id: Run id.
+
+        Returns:
+            StepIO: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_step_io", {
+            "job_id": job_id,
+            "run_id": run_id,
         })
 
     def inspect_run(self,
@@ -998,6 +1078,29 @@ class WorkflowRoutes:
             "run_id": run_id,
         })
 
+    def list_health(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> m.HealthPage:
+        """List health with workflow.run.get.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+
+        Returns:
+            HealthPage: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("list_health", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+        })
+
     def list_jobs(self,
         *,
         cursor: str | None = None,
@@ -1076,6 +1179,58 @@ class WorkflowRoutes:
             **({"run_id": run_id} if run_id is not None else {}),
         })
 
+    def list_queue(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        workflow: str,
+    ) -> m.QueuePage:
+        """List queue with workflow.run.get.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            workflow: Workflow.
+
+        Returns:
+            QueuePage: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("list_queue", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+            "workflow": workflow,
+        })
+
+    def list_release_history(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        workflow: str,
+    ) -> m.ReleaseHistoryPage:
+        """List release history with workflow_policy.get.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            workflow: Workflow.
+
+        Returns:
+            ReleaseHistoryPage: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("list_release_history", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+            "workflow": workflow,
+        })
+
     def list_releases(self,
         *,
         cursor: str | None = None,
@@ -1110,6 +1265,7 @@ class WorkflowRoutes:
         cursor: str | None = None,
         limit: int | None = None,
         release_sha256: str | None = None,
+        source_oid: str | None = None,
         state: str | None = None,
         workflow: str | None = None,
     ) -> m.RunPage:
@@ -1119,6 +1275,7 @@ class WorkflowRoutes:
             cursor: Opaque next page token for the unchanged query.
             limit: Page size up to 100, or a decimal string for a monthly budget.
             release_sha256: Release sha256.
+            source_oid: Source oid.
             state: State.
             workflow: Workflow.
 
@@ -1133,6 +1290,7 @@ class WorkflowRoutes:
             **({"cursor": cursor} if cursor is not None else {}),
             **({"limit": limit} if limit is not None else {}),
             **({"release_sha256": release_sha256} if release_sha256 is not None else {}),
+            **({"source_oid": source_oid} if source_oid is not None else {}),
             **({"state": state} if state is not None else {}),
             **({"workflow": workflow} if workflow is not None else {}),
         })
@@ -1360,12 +1518,14 @@ class WorkflowRoutes:
 
     def run_usage(self,
         *,
+        by: Literal['source'] | None = None,
         period: str,
         workflow: str | None = None,
     ) -> m.Usage:
         """Run usage with workflow_policy.get.
 
         Args:
+            by: By.
             period: Calendar month in YYYY-MM form using the service accounting clock.
             workflow: Workflow.
 
@@ -1377,6 +1537,7 @@ class WorkflowRoutes:
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
         return self._invoke("run_usage", {
+            **({"by": by} if by is not None else {}),
             "period": period,
             **({"workflow": workflow} if workflow is not None else {}),
         })
@@ -1511,15 +1672,23 @@ class WorkflowRoutes:
 
     def start_run(self,
         *,
+        delay_seconds: int | None = None,
+        flush: bool | None = None,
         idempotency_key: str,
         inputs: dict[str, Any],
+        key: str | None = None,
+        start_at_ms: int | None = None,
         workflow: str,
     ) -> m.Receipt:
         """Start run with workflow.exec.
 
         Args:
+            delay_seconds: Delay seconds.
+            flush: Flush.
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
             inputs: Inputs.
+            key: Key.
+            start_at_ms: Start at ms.
             workflow: Workflow.
 
         Returns:
@@ -1530,15 +1699,22 @@ class WorkflowRoutes:
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
         return self._invoke("start_run", {
+            **({"delay_seconds": delay_seconds} if delay_seconds is not None else {}),
+            **({"flush": flush} if flush is not None else {}),
             "idempotency_key": idempotency_key,
             "inputs": inputs,
+            **({"key": key} if key is not None else {}),
+            **({"start_at_ms": start_at_ms} if start_at_ms is not None else {}),
             "workflow": workflow,
         })
 
     def start_webhook_run(self,
         *,
         body: str,
+        delay_seconds: int | None = None,
+        flush: bool | None = None,
         id: str,
+        key: str | None = None,
         signature: str,
         timestamp: str,
         workflow: str,
@@ -1547,7 +1723,10 @@ class WorkflowRoutes:
 
         Args:
             body: Exact signed UTF-8 object text including newlines.
+            delay_seconds: Delay seconds.
+            flush: Flush.
             id: Id.
+            key: Key.
             signature: Signature.
             timestamp: Timestamp.
             workflow: Workflow.
@@ -1561,7 +1740,10 @@ class WorkflowRoutes:
         """
         return self._invoke("start_webhook_run", {
             "body": body,
+            **({"delay_seconds": delay_seconds} if delay_seconds is not None else {}),
+            **({"flush": flush} if flush is not None else {}),
             "id": id,
+            **({"key": key} if key is not None else {}),
             "signature": signature,
             "timestamp": timestamp,
             "workflow": workflow,

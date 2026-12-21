@@ -22,6 +22,10 @@ _ECHOES = frozenset(
 )
 
 
+# contract MaxRecordTables: one atomic batch spans at most this many tables.
+MAX_RECORD_TABLES = 4
+
+
 def _require(condition, message="inconsistent workflow response"):
     if not condition:
         raise ValueError(message)
@@ -101,7 +105,8 @@ def _policy(policy):
 
 
 def _scalars(fields, table=False):
-    _require((1 <= len(fields) <= 32) if table else len(fields) <= 64)
+    # A table record may omit any column, so an empty record is valid.
+    _require(len(fields) <= (32 if table else 64))
     for k, v in fields.items():
         _text(k, 1024)
         if table:
@@ -110,6 +115,50 @@ def _scalars(fields, table=False):
             type(v) in (str, int, float, bool) or (v is None and not table),
             "invalid scalar projection",
         )
+
+
+def _record_ops(ops):
+    """Check an atomic RecordOp batch beyond its schema.
+
+    The engine refuses the same shapes; checking here keeps a malformed batch
+    from ever being sent with an idempotency key the caller might reuse.
+    """
+    seen = set()
+    tables = set()
+    for op in ops:
+        _text(op["key"])
+        kind = op["op"]
+        pair = (op["table"], op["key"])
+        _require(pair not in seen, "each table and key may appear once per batch")
+        seen.add(pair)
+        tables.add(op["table"])
+        _require(not (op.get("if_absent") and "if_etag" in op), "use if_etag or if_absent, not both")
+        if kind in ("put", "merge"):
+            _require(
+                "value" in op and "column" not in op and "by" not in op,
+                f"{kind} needs a value and no column or by",
+            )
+            _scalars(op["value"], table=True)
+        elif kind == "incr":
+            _require(
+                "column" in op and "by" in op and "value" not in op,
+                "incr needs a column and by and no value",
+            )
+        else:
+            _require(
+                not {"value", "column", "by", "ttl_seconds"} & op.keys(),
+                "delete takes no value, column, by or ttl_seconds",
+            )
+    _require(len(tables) <= MAX_RECORD_TABLES, "a batch spans at most 4 tables")
+
+
+def _keyed_start(request):
+    _require(
+        not ("delay_seconds" in request and "start_at_ms" in request),
+        "use delay_seconds or start_at_ms, not both",
+    )
+    if "key" in request:
+        _text(request["key"], 256)
 
 
 def _inventory(files):
@@ -165,18 +214,12 @@ def _prepare(op, oid, request):
             _require(
                 len(canonical(request[name])) <= LIMITS["input_bytes"], "workflow input too large"
             )
-    if op in ("change_record", "search_records") and "key" in request:
+    if op == "search_records" and "key" in request:
         _text(request["key"])
-    if op == "change_record":
-        if request["etag"]:
-            validate("hash", request["etag"])
-        if request["action"] == "delete":
-            _require(
-                request["etag"] and "value" not in request,
-                "delete needs a current etag and no value",
-            )
-        else:
-            _scalars(request.get("value", {}), table=True)
+    if op == "change_records":
+        _record_ops(request["ops"])
+    if op in ("start_run", "start_webhook_run"):
+        _keyed_start(request)
     if op == "revoke":
         if request["selector"] == "org":
             _require(request["value"] == oid, "wrong organization")
@@ -198,16 +241,19 @@ def _prepare(op, oid, request):
             and re.fullmatch("0|[1-9][0-9]{0,11}", body["timestamp"]),
             "invalid webhook",
         )
-        return (
-            path,
-            raw,
-            {
-                "Content-Type": "application/json",
-                "X-Workflow-Id": body["id"],
-                "X-Workflow-Signature": body["signature"],
-                "X-Workflow-Timestamp": body["timestamp"],
-            },
-        )
+        headers = {
+            "Content-Type": "application/json",
+            "X-Workflow-Id": body["id"],
+            "X-Workflow-Signature": body["signature"],
+            "X-Workflow-Timestamp": body["timestamp"],
+        }
+        if "key" in body:
+            headers["X-Workflow-Key"] = body["key"]
+        if body.get("delay_seconds"):
+            headers["X-Workflow-Delay"] = str(body["delay_seconds"])
+        if body.get("flush"):
+            headers["X-Workflow-Flush"] = "1"
+        return path, raw, headers
     _require(len(canonical(request)) <= 1 << 20, "workflow request too large")
     return path, canonical(body), None
 
@@ -312,6 +358,21 @@ def _verify(op, oid, req, out):
             _require(row["review"] == req.get("state", "awaiting_review"))
         if op == "search_records" and row is not out:
             _scalars(row["value"], True)
+    if op == "change_records":
+        if out["ok"]:
+            _require(
+                not out["conflicts"]
+                and [(r["table"], r["key"]) for r in out["results"]]
+                == [(o["table"], o["key"]) for o in req["ops"]]
+            )
+            for result, o in zip(out["results"], req["ops"]):
+                _require(result["action"] in (o["op"], "noop") and (result["action"] == "noop") <= (o["op"] == "delete"))
+        else:
+            _require(not out["results"] and out["conflicts"])
+            pairs = {(o["table"], o["key"]) for o in req["ops"]}
+            _require(all((c["table"], c["key"]) in pairs for c in out["conflicts"]))
+    if op in ("start_run", "start_webhook_run") and "key" in out:
+        _require(out["key"] == req.get("key"))
     if model == "RunHealthPage":
         snapshot_ms = _snapshot_ms(out["snapshot_at"])
         _require(

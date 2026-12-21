@@ -34,9 +34,9 @@ from .contract import CATALOG, canonical, loads, sha256, validate
 COMPILER = {
     "version": "1.0.0",
     "blob": {
-        "sha256": "ae5eee89acee8296e4f64f3b5c21eced516156ca4683939939edc7368da4adfe",
+        "sha256": "7039b312067ae56268369f3a8038aa1bdfe883be5d6de1ef9d5957f6d751ee7f",
         "media_type": "text/x-python",
-        "size": 13869,
+        "size": 14367,
     },
 }
 MAX_REQUEST = 48 << 20
@@ -276,6 +276,70 @@ def _load_receipt(raw: bytes) -> dict:
     return receipt
 
 
+# Callback protocol: one JSON object per line in each direction.
+#   -> line 1: the ToolRequest (simulate or test).
+#   <- {"call": KIND, "id": N, ...}       the simulator needs an answer
+#   -> {"id": N, "result": Result, ...}   or {"id": N, "error": {...}}
+#   <- {"done": ToolResponse}             last line
+CALLBACK_ARG = "--callback"
+MAX_LINE = 8 << 20
+
+
+def _session(executable, python, request, handler, timeout):
+    # Private cwd, no inherited environment, killed as a group whatever happens.
+    with tempfile.TemporaryDirectory(dir=_HOME) as work:
+        deadline = time.monotonic() + timeout
+        with subprocess.Popen(
+            [str(executable), CALLBACK_ARG],
+            cwd=work,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            env={"WORKFLOW_COMPILER_PYTHON": str(python), "LC_ALL": "C", "TZ": "UTC"},
+        ) as proc:
+            assert proc.stdin is not None and proc.stdout is not None
+            try:
+                proc.stdin.write(canonical(request) + b"\n")
+                proc.stdin.flush()
+                buffer = bytearray()
+                with selectors.DefaultSelector() as selector:
+                    selector.register(proc.stdout, selectors.EVENT_READ)
+                    while True:
+                        while b"\n" not in buffer:
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0 or not selector.select(remaining):
+                                raise ValueError("workflow-tool timed out")
+                            chunk = os.read(proc.stdout.fileno(), 65536)
+                            if not chunk:
+                                raise ValueError("workflow-tool ended without a result")
+                            buffer.extend(chunk)
+                            if len(buffer) > MAX_LINE:
+                                raise ValueError("workflow-tool line exceeds limit")
+                        line, _, rest = bytes(buffer).partition(b"\n")
+                        buffer = bytearray(rest)
+                        message = loads(line)
+                        if not isinstance(message, dict):
+                            raise ValueError("invalid workflow-tool message")
+                        if "done" in message:
+                            if set(message) != {"done"}:
+                                raise ValueError("invalid workflow-tool message")
+                            return message["done"]
+                        if not isinstance(message.get("call"), str) or type(message.get("id")) is not int:
+                            raise ValueError("invalid workflow-tool callback")
+                        reply = handler(message)
+                        reply = {"id": message["id"], **reply}
+                        proc.stdin.write(canonical(reply) + b"\n")
+                        proc.stdin.flush()
+            except BrokenPipeError:
+                raise ValueError("workflow-tool ended without a result") from None
+            finally:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
 class Toolchain:
     """Use only the explicitly installed and verified offline compiler"""
 
@@ -374,6 +438,27 @@ class Toolchain:
             },
             "trust": _TRUST,
         }
+
+    def session(self, command: str, handler, *, timeout: float = 300, **fields: Any) -> dict:
+        """Simulate with live callbacks answered by ``handler`` (the local test loop).
+
+        The tool runs the plan in the same deterministic simulator as the
+        regional build. Each activity, read, effect, approval, signal and table
+        operation is sent to ``handler(message) -> reply`` instead of being
+        matched against recorded observations. Nothing leaves this machine.
+        """
+        if command not in {"simulate", "test"}:
+            raise ValueError("callbacks are only available to simulate and test")
+        request = {"command": command, "version": 1, **fields}
+        validate("ToolRequest", request)
+        if len(canonical(request)) > MAX_REQUEST or not 0 < timeout <= 3600:
+            raise ValueError("workflow-tool input or timeout out of bounds")
+        receipt = self._receipt()
+        result = _session(self._binary, receipt["python"], request, handler, timeout)
+        validate("ToolResponse", result)
+        if not result["ok"] and not result["diagnostics"]:
+            raise ValueError("inconsistent workflow-tool verdict")
+        return result
 
     def run(self, command: str, *, timeout: float = 60, **fields: Any) -> dict:
         """Invoke one command, preserving refusal diagnostics and case reports"""

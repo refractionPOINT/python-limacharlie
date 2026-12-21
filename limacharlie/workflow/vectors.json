@@ -51,9 +51,9 @@
       "sha256": "f2c026d343ea6f4cf31752a1c57b23ff9ead4e31aff9a450741f7ec1f1371edc"
     },
     {
-      "input": "{\"format\":\"limacharlie.workflow-tests\",\"suites\":[{\"cases\":[{\"baseline\":{\"state\":\"completed\",\"steps\":[{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"state\":\"completed\"}]},\"clock_ms\":10,\"config\":{},\"expect\":{\"assertions\":[{\"equals\":true,\"kind\":\"output\"},{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"equals\":\"completed\",\"kind\":\"step_state\"}],\"state\":\"completed\"},\"id\":\"yes\",\"inputs\":{\"choice\":true},\"name\":\"Accepted\",\"observations\":[],\"seed\":1}],\"id\":\"decisions\",\"name\":\"Decisions\"}],\"version\":2}",
-      "canonical": "{\"format\":\"limacharlie.workflow-tests\",\"suites\":[{\"cases\":[{\"baseline\":{\"state\":\"completed\",\"steps\":[{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"state\":\"completed\"}]},\"clock_ms\":10,\"config\":{},\"expect\":{\"assertions\":[{\"equals\":true,\"kind\":\"output\"},{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"equals\":\"completed\",\"kind\":\"step_state\"}],\"state\":\"completed\"},\"id\":\"yes\",\"inputs\":{\"choice\":true},\"name\":\"Accepted\",\"observations\":[],\"seed\":1}],\"id\":\"decisions\",\"name\":\"Decisions\"}],\"version\":2}",
-      "sha256": "69550c3ed530938cb3c986bdc5513a1dbac514559e5ec6a325f422e4014cfdd2"
+      "input": "{\"format\":\"limacharlie.workflow-tests\",\"suites\":[{\"cases\":[{\"baseline\":{\"state\":\"completed\",\"steps\":[{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"state\":\"completed\"}]},\"clock_ms\":10,\"config\":{},\"expect\":{\"assertions\":[{\"equals\":true,\"kind\":\"output\"},{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"equals\":\"completed\",\"kind\":\"step_state\"}],\"state\":\"completed\"},\"id\":\"yes\",\"inputs\":{\"choice\":true},\"name\":\"Accepted\",\"observations\":[],\"seed\":1}],\"id\":\"decisions\",\"name\":\"Decisions\"}],\"version\":3}",
+      "canonical": "{\"format\":\"limacharlie.workflow-tests\",\"suites\":[{\"cases\":[{\"baseline\":{\"state\":\"completed\",\"steps\":[{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"state\":\"completed\"}]},\"clock_ms\":10,\"config\":{},\"expect\":{\"assertions\":[{\"equals\":true,\"kind\":\"output\"},{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"equals\":\"completed\",\"kind\":\"step_state\"}],\"state\":\"completed\"},\"id\":\"yes\",\"inputs\":{\"choice\":true},\"name\":\"Accepted\",\"observations\":[],\"seed\":1}],\"id\":\"decisions\",\"name\":\"Decisions\"}],\"version\":3}",
+      "sha256": "e65fbc660d3bdb9280bb5f14e99781d24bf514668bce7e1e264c470669c8b3d7"
     },
     {
       "input": "[\"lc.release.v1\",\"tenant\",\"sample\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"]",
@@ -95,7 +95,7 @@
   },
   "suite": {
     "format": "limacharlie.workflow-tests",
-    "version": 2,
+    "version": 3,
     "suites": [
       {
         "id": "decisions",
@@ -596,8 +596,22 @@
         "max_active": 3,
         "owner": "team",
         "monitor": {
-          "failures": true
-        }
+          "failures": true,
+          "backlog_runs": 5,
+          "lag_seconds": 60
+        },
+        "max_starts_per_hour": 500000,
+        "max_events_per_hour": 5000000,
+        "max_events_per_source_hour": 1000,
+        "keep_releases": 20,
+        "queue": {
+          "max_per_key": 10,
+          "max_total": 1000,
+          "ttl_seconds": 300
+        },
+        "source_orgs": [
+          "00000000-0000-4000-8000-000000000002"
+        ]
       },
       "intent_sha256": "28cec63edfc9d6ae9b16a892d41a233341b7074e681b859f0bebae19d640fe49"
     },
@@ -626,10 +640,25 @@
           "small"
         ],
         "limits": {
-          "run_seconds": 0
+          "run_seconds": 60,
+          "max_parallel_jobs": 1
         }
       },
-      "intent_sha256": "28cec63edfc9d6ae9b16a892d41a233341b7074e681b859f0bebae19d640fe49"
+      "intent_sha256": "98ffe771af7ad63c1db81f686a35b835116e51102aea43b7c915d36baf4e5f36"
+    },
+    {
+      "policy": {
+        "version": 3,
+        "package_sha256": "68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969",
+        "profile": "standard",
+        "profile_sha256": "be8300af44dbab2d00683c6e11dc4db9d6264eaf0effd60d7d1987907177a8ae",
+        "allow_manual": true,
+        "activity_classes": [
+          "small"
+        ],
+        "inspect_step_values": true
+      },
+      "intent_sha256": "ef0bb851238a3fdb999f0a10d37146401c3477eaa49a1e24f9a2b35052b89e28"
     }
   ]
 }

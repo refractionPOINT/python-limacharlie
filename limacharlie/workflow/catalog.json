@@ -29,11 +29,13 @@
     "cases_per_suite": 50,
     "child_levels": 4,
     "chunk_bytes": 262144,
+    "collect_bytes": 524288,
+    "collect_items": 256,
     "expanded_bytes": 402653184,
     "expansion_ratio": 100,
-    "input_bytes": 65536,
+    "input_bytes": 524288,
     "installed_files": 32768,
-    "live_bytes": 524288,
+    "live_bytes": 2097152,
     "logical_operations": 4096,
     "map_items": 256,
     "max_result_bytes": 131072,
@@ -41,6 +43,7 @@
     "parallel_jobs": 16,
     "path_bytes": 256,
     "plan_bytes": 2097152,
+    "queue_message_bytes": 16384,
     "read_keys": 8,
     "reads_in_flight": 2,
     "result_bytes": 65536,
@@ -51,6 +54,8 @@
     "static_operations": 512,
     "suite_bytes": 8388608,
     "suites": 20,
+    "table_ops": 32,
+    "table_read_keys": 32,
     "wheel_bytes": 134217728,
     "wheels": 128
   },
@@ -70,6 +75,17 @@
         "condition"
       ],
       "timeout": false
+    },
+    "collect": {
+      "optional": [
+        "max_bytes",
+        "until_ms"
+      ],
+      "required": [
+        "max_items",
+        "release"
+      ],
+      "timeout": true
     },
     "effect": {
       "optional": [
@@ -174,6 +190,20 @@
       "required": [
         "child",
         "inputs"
+      ],
+      "timeout": true
+    },
+    "table_read": {
+      "optional": [],
+      "required": [
+        "keys"
+      ],
+      "timeout": true
+    },
+    "table_write": {
+      "optional": [],
+      "required": [
+        "ops"
       ],
       "timeout": true
     },
