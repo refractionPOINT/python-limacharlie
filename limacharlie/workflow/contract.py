@@ -109,6 +109,92 @@ def validate(name: str, value: Any, at: str = "") -> None:
         raise ValueError(explain(DEFS, name, value, _accepts, at) or f"invalid {name}") from None
 
 
+# An unknown field in one of these refuses the reply: what a reviewer grants
+# with a release is never shown with something missing, and the digest of a
+# manifest covers all of it.
+_NEVER_PROJECTED = frozenset({"Policy", "Capabilities", "BindingDetail", "Manifest"})
+
+
+def project(name: str, value: Any) -> tuple[Any, list[str]]:
+    """Check a reply, leaving out the object fields that this contract does not know
+
+    A released SDK then keeps working with a service that has more optional
+    fields. Everything else is checked as validate does. Returns the reply and
+    the sorted paths of the fields left out: "*" stands for a map key or an
+    index, and a path never holds a value. The given value is not changed.
+
+    Only for replies: a request, a record or a file with an unknown field must
+    fail, or its author would believe that the field took effect.
+    """
+    try:
+        validate(name, value)
+        return value, []
+    except ValueError:
+        dropped: set[str] = set()
+        try:
+            known = _prune({"$ref": "#/$defs/" + name}, value, "", dropped)
+        except (KeyError, ValueError):
+            dropped.clear()
+        if not dropped:
+            raise
+    validate(name, known)
+    return known, sorted(dropped)
+
+
+def _prune(s, value, path, dropped):
+    # Only removes. The caller checks what is left. Raises ValueError when the
+    # value cannot match whatever is removed.
+    if "$ref" in s:
+        name = s["$ref"].split("/")[-1]
+        if name in _NEVER_PROJECTED:
+            _shape(DEFS[name], value, path)
+            return value
+        return _prune(DEFS[name], value, path, dropped)
+    if "oneOf" in s:
+        return _prune_one_of(s["oneOf"], value, path, dropped)
+    if isinstance(value, dict):
+        props, extra = s.get("properties", {}), s.get("additionalProperties", {})
+        for key in s.get("required", ()):
+            # These tell alternatives apart without a walk through them.
+            if key not in value or props[key].get("const", value[key]) != value[key]:
+                raise ValueError(f"invalid {path}/{key}")
+        out = {}
+        for key, child in value.items():
+            if key in props:
+                out[key] = _prune(props[key], child, f"{path}/{key}", dropped)
+            elif extra is False:
+                dropped.add(f"{path}/{key if re.fullmatch('[A-Za-z0-9_.-]{1,64}', key) else '?'}")
+            else:
+                out[key] = _prune(extra, child, path + "/*", dropped)
+        return out
+    if isinstance(value, list) and "items" in s:
+        return [_prune(s["items"], item, path + "/*", dropped) for item in value]
+    return value
+
+
+def _prune_one_of(variants, value, path, dropped):
+    # As sent, or else pruned for it: exactly one alternative must match.
+    # With two, nothing says which one the sender meant.
+    strict = sum(_accepts(variant, value) for variant in variants)
+    if strict:
+        if strict > 1:
+            raise ValueError(f"ambiguous {path}")
+        return value
+    found = []
+    for variant in variants:
+        mine: set[str] = set()
+        try:
+            known = _prune(variant, value, path, mine)
+            _shape(variant, known, path)
+        except ValueError:
+            continue
+        found.append((known, mine))
+    if len(found) != 1:
+        raise ValueError(f"invalid {path}")
+    dropped |= found[0][1]
+    return found[0][0]
+
+
 def _accepts(schema, value):
     try:
         _shape(schema, value, "")

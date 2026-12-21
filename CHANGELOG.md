@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Workflows: later services keep working, and lists say why
+
+- An answer with a field that this version does not know is read without that
+  field. Earlier versions refuse the whole answer with `invalid_response`, so
+  upgrade: the fields below are the first that they refuse. Everything else is
+  checked as before (required fields, types, limits, repeated keys). A release
+  whose policy or bindings have an unknown field is still refused, because a
+  person approves them. Requests, stored records and project files stay strict.
+- `fleet status` (SDK `fleet_activations`) has `profile`, `profile_sha256`,
+  `policy_sha256` and `blocking_child`. `policy_sha256` is equal for two orgs
+  whose policies grant the same. It is for comparison only: a difference never
+  means that a write is needed.
+- `run approval` has `failed_inputs`: the steps that ended without a value, and
+  whether the action uses them. `inputs_checked` says that the service looked.
+- `run jobs` has `failure` (one sentence, the file and line, the number of
+  items) and `blocking_child`.
+- `run get` and `run list` have `started_ms`, `ended_ms`, `failed_step` and
+  `attempts`. For a caller with `workflow.approve`, `run list` also has
+  `pending_approvals`.
+- `review list` has `grant_changes`: how many grants a release adds and removes
+  against the release used last.
+- `health list` has `alert_details` and, for a caller with
+  `workflow_policy.get`, `monitor_configured`. A starter of `authoring catalog`
+  has its `purpose` and `prerequisites`.
+- All of these are optional and need no new permission. An absent one is not
+  known or not visible to the caller; it never means zero or no.
+
 ### JSON and YAML output escape every terminal control character
 
 - `--output json`, `--output jsonl` and `search run --expand` print the

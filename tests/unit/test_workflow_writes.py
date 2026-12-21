@@ -47,7 +47,7 @@ def test_missing_or_inconsistent_precondition_never_sends(sdk, send, etag, versi
 
 
 @pytest.mark.parametrize(
-    "change", ["missing", "unchanged", "tenant", "hive", "name", "guid", "extra"]
+    "change", ["missing", "unchanged", "tenant", "hive", "name", "guid"]
 )
 def test_invalid_commit_receipt_stays_unknown(sdk, send, change):
     receipt = deepcopy(_receipt())
@@ -59,14 +59,22 @@ def test_invalid_commit_receipt_stays_unknown(sdk, send, change):
         receipt["record_id"]["hive"]["partition"] = "other-tenant"
     elif change == "hive":
         receipt["record_id"]["hive"]["name"] = "workflow_policy"
-    elif change in {"name", "guid"}:
-        receipt["record_id"][change] = "" if change == "guid" else "other-record"
     else:
-        receipt["extra"] = True
+        receipt["record_id"][change] = "" if change == "guid" else "other-record"
     send.return_value = 200, canonical(receipt)
     with pytest.raises(WorkflowsError, match="outcome_unknown"):
         sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag="same", expected_version="old")
     assert send.call_count == 1
+
+
+def test_commit_receipt_of_a_later_service(sdk, send):
+    receipt = deepcopy(_receipt())
+    for part in (receipt, receipt["record_id"], receipt["record_id"]["hive"]):
+        part["new_field"] = {"x": 1}
+    send.return_value = 200, canonical(receipt)
+    assert (
+        sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag="same", expected_version="old") == _receipt()
+    )
 
 
 @pytest.mark.parametrize(

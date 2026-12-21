@@ -102,7 +102,7 @@ def test_inconsistent_starter_is_rejected(sdk, send, change):
     value = catalog()
     files = value["starters"][0]["files"]
     if change == "pin":
-        value["compiler"]["sha256"] = "f" * 64
+        value["compiler"]["blob"]["sha256"] = "f" * 64
     elif change == "lock":
         files["pylock.toml"] = base64.b64encode(b"changed lock").decode()
     elif change == "size":
