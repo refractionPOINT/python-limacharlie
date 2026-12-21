@@ -44,7 +44,8 @@
 - `run.ran("step_id")` in the testing package is true when the step ran, so a
   test can check that a branch was not taken. `run.step` still raises
   `KeyError` for a step that did not run, and says so when the flow has no step
-  of that ID.
+  of that ID. A step that had started when the run ended counts as run, so an
+  effect that was sent is not missed.
 - The skill describes what `w.map` returns and its limits, how to write a suite
   case by hand, and other things that AI-written projects got wrong.
 

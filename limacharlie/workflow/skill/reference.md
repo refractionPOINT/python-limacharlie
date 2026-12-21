@@ -91,9 +91,11 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   ```
 - The entry is `def activity(ctx, inputs)`. `ctx.read(alias, args, key=...)`
   reads a declared projection; `ctx.log(level, message, fields)` logs.
-  `ctx.clock` is the time in epoch ms and `ctx.random` a seeded
-  `random.Random`: use them instead of `time`, `datetime.now` and `random`, so
-  that a replay gives the same output.
+  `ctx.clock` is the time in epoch ms: use it instead of `time` and
+  `datetime.now`, so that a replay gives the same output. Don't use `random`,
+  and don't use `ctx.random` to sample or to make IDs: it gives the same numbers
+  in every run and for every item. Derive the choice from an input:
+  `int(hashlib.sha256(inputs["host"].encode()).hexdigest(), 16) % 100 < 10`.
 - `timeout_s` of a call is at most the `timeout_seconds` declared here, which is
   at most 120: to give a step longer, raise both. The `inputs` schema is an
   object; `outputs` can have any type.
@@ -176,18 +178,49 @@ def activity(ctx, inputs):
       "properties": {"host": {"type": "string"}, "score": {"type": "integer"}}}}}}}}
 ```
 
-- `items` is a list of at most 256; an empty one gives `[]`. `key_pointer` names
-  a text field of 1 to 128 bytes that differs in every item, or is `""` when the
-  items are texts. Two items with the same key fail the step: remove duplicates
-  in an activity first. `concurrency` is 1 to 16.
+- `items` is a list of at most 256; an empty one gives `[]`, but fails with
+  `"quorum"`. `key_pointer` names a text field of 1 to 128 bytes that differs in
+  every item, or is `""` when the items are texts. Two items with the same key
+  fail the run before the map starts (`run.detail` names the item): remove
+  duplicates in an activity first. `concurrency` is 1 to 16. It, `mode`,
+  `quorum` and `key_pointer` are literals.
 - The body sees only its item, `config` and `trigger`. When it needs more, build
   the items with those fields in an activity.
 - `mode="all"`: a failed item fails the run. `"settled"` allows failed items and
   `"quorum"` with `quorum=N` needs N good ones. A failed item is then
   `{"state": "failed", "value": null}`. A denied one ends the run in every mode.
-- `null` does not fit the schema of `value`, so no activity can take a list with
-  a failed item. For work that can fail, catch the exception in the activity of
-  the body, return a field such as `"ok": false`, and use `mode="all"`.
+- A schema has no "object or null", so an activity can take a list with a failed
+  item only when every `value` is null. For work that may fail (a failed read,
+  effect or timeout cannot be caught), let the body save its result and return
+  None. Then read the results back with a second map, which gets a value for every
+  item:
+
+```python
+async def look_up(w, item):
+    host = await w.read("host", "sensor", args={"sid": item["sid"]}, timeout_s=10)
+    await w.table_write("save", ops=[{"table": "hosts", "key": item["sid"], "op": "put",
+                                      "value": {"hostname": host["hostname"]}}])
+    return None
+
+async def load(w, item):
+    rec = await w.table_get("rec", "hosts", item["sid"])            # value is {} when look_up failed
+    return {"sid": item["sid"], "hostname": rec["value"].get("hostname", "")}
+
+@workflow
+async def inventory(w, event):
+    tried = await w.map("try", fn=look_up, items=event["sensors"], key_pointer="/sid",
+                        concurrency=8, mode="settled", timeout_s=600)
+    found = await w.map("load", fn=load, items=event["sensors"], key_pointer="/sid",
+                        concurrency=8, mode="all", timeout_s=600)
+    out = await w.activity("report", "report", {"tried": tried, "found": found})
+    return out
+```
+
+  `tried` has the `state` of every item, and the schema of its `value` is
+  `{"type": "null"}`. A record of an earlier run is still there until its TTL:
+  trust `found` only where `tried` is `completed`. When only the activity's own
+  code can fail, catch the exception there, return a field such as `"ok": false`
+  and use `mode="all"`.
 
 The others return the plain value, without `state`:
 
@@ -335,9 +368,9 @@ and compare with `""`.
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
 | `run.detail` | Which value was missing or did not fit its schema, when that ended the run |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
-| `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run |
-| `run.ran(id)` | Whether a step ran, also when it failed: `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
-| `run.step("check", path=[{"scope": "each", "key": "ws1"}])` | The step of one `w.map` item, also with `run.ran`. Without `path`, the last one that ran |
+| `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
+| `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did: `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
+| `run.step("check", path=[{"scope": "each", "key": "ws1"}])` | The step of one `w.map` item, also with `run.ran`. In a `w.spawn` the key is `""`, in a `w.group` the scope is `"inline_child"` and the key `""`. A misspelled item key gives `False`. Without `path`, the last one that ran |
 | `run.to_case(ref)`, `write_case(path, run, ref)` | Promote to the JSON suite |
 
 What each step can report (the first code is the default):
@@ -386,8 +419,38 @@ children. This one fits `examples/keyed-scoring`:
 ```
 
 `output` with `at` checks a step's output, `step_state` and `reason` how it
-ended. `attempts` 0 says that a step did not run. Every effect needs an `intent`
-assertion.
+ended. `attempts` counts the one attempt that `at` names: 0 says that it did not
+run, and 1 with `"attempt": 2` that there was a retry. A misspelled `step_id`
+also gives 0, so copy the ID and check the `branch` too.
+
+`observations` are in the order of `offset_ms`. This flow has the read step
+`host` of a `sensor.get@1` alias, then `disable`, the `w.effect` of a
+`w.intent("change", "adapter.disable@1", ...)`:
+
+```json
+{"observations": [
+   {"kind": "read", "at": {"step_id": "host", "path": [], "attempt": 1}, "offset_ms": 0, "op": "sensor.get@1",
+    "request": {"sid": "s1"}, "result": {"status": "ok", "value": {"sid": "s1", "hostname": "ws1"}}},
+   {"kind": "effect", "at": {"step_id": "disable", "path": [], "attempt": 1}, "offset_ms": 0, "op": "adapter.disable@1",
+    "request": {"operation": "adapter.disable@1", "connection": "lc", "target": "a1", "args": {"name": "a1"}, "operation_key": "d1"},
+    "result": {"status": "ok", "value": {"name": "a1", "enabled": false, "changed": true}}}],
+ "assertions": [
+   {"kind": "intent", "at": {"step_id": "disable", "path": [], "attempt": 1},
+    "equals": {"operation": "adapter.disable@1", "connection": "lc", "target": "a1", "args": {"name": "a1"}, "operation_key": "d1"}}]}
+```
+
+- `op` is the operation, not the alias. `request` is the exact `args` of the
+  read, or the whole intent. `value` is the full result, not the projection.
+- Every effect needs that `intent` assertion: `at` is the `w.effect` step, not
+  the `w.intent`, and `equals` is the whole request.
+- `ctx.read`: a `read` at the activity's step, with its `"key"`.
+- Approval: `kind` `approval` at its step, `op` and `request` as the effect,
+  `value` true or false. Signal: `kind` `signal`, `op` and `"key"` both the name
+  of the signal, no `request`.
+- A failure: `"result": {"status": "failed", "code": "unknown"}`, without `value`
+  (the `Fault` table has the codes). For an activity that raises: `kind` `fault`,
+  `op` `python`, no `request`, code `user_error`.
+- A step in a map has its item in `path`: `[{"scope": "each", "key": "ws1"}]`.
 
 `limacharlie workflow test` loads the pytest plugin (in a plain pytest run:
 `-p limacharlie.workflow.testing.plugin`). It adds `--workflow-project`, `--workflow-suite`,

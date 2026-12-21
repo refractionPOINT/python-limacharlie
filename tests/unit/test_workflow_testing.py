@@ -878,42 +878,50 @@ if NATIVE:
         case = json.loads(skill_blocks("json", "A case can also be written by hand")[0])
         assert CaseSession(example, "scoring/kept", case=case).run()["passed"]
 
+    def closed(**fields):
+        return {"type": "object", "required": list(fields), "properties": fields, "additionalProperties": False}
+
+    TEXT = {"type": "string"}
+    HOST = closed(host=TEXT)
+    LC = '[connections.lc]\nadapter = "lc@1"\noperations = [{}]\n'
+    SENSOR = '[reads.sensor]\noperation = "sensor.get@1"\nbinding = "lc"\nprojection = ["/hostname"]\nmax_calls = 1\n'
+
+    def skill_project(tmp_path, flow, code, inputs, outputs, activities, toml="", head="", case=None):
+        """The example of the skill with another flow, for the blocks of the reference."""
+        root = Path(skills.install(tmp_path)["path"]) / "examples/keyed-scoring"
+        case = case or {"inputs": {"hosts": []}, "observations": [], "expect": {"state": "completed", "assertions": []}}
+        text = (root / "workflow.toml").read_text().partition("[tables]")[0]
+        entry = re.findall(r"@workflow\nasync def (\w+)", flow)[0]
+        text = text.replace('"flow:score"', f'"flow:{entry}"') + head + toml
+        files = {"schemas/event.json": inputs, "schemas/result.json": outputs,
+                 "tests/workflow.json": suite_of("s", {"id": "c", "name": "c", "config": {}, "clock_ms": 1, "seed": 1, **case})}
+        for alias, (function, takes, gives) in activities.items():
+            files[f"schemas/{alias}_in.json"], files[f"schemas/{alias}_out.json"] = takes, gives
+            text += (f'[activities.{alias}]\nentry = "activities.score:{function}"\ninputs = "schemas/{alias}_in.json"\n'
+                     f'outputs = "schemas/{alias}_out.json"\nreads = []\ntimeout_seconds = 30\nclass = "small"\n\n')
+        for name, value in files.items():
+            (root / name).write_bytes(canonical(value))
+        (root / "flow.py").write_text("from limacharlie.workflow import workflow\n\n\n" + flow)
+        (root / "activities/score.py").write_text(code)
+        (root / "workflow.toml").write_text(text)
+        sys.modules.pop("activities.score", None)
+        WorkflowProject(root).lock()
+        return project(root)
+
     def test_native_skill_fan_out(tmp_path, monkeypatch):
         """The map of the reference compiles, and its activity and schema take what the map returns."""
         native_install(tmp_path, monkeypatch)
-        root = Path(skills.install(tmp_path)["path"]) / "examples/keyed-scoring"
         flow, activity = skill_blocks("python", "## Fan-out and children")[:2]
-        results = skill_blocks("json", "## Fan-out and children")[0]
-        item = json.loads(results)["properties"]["results"]["items"]["properties"]["value"]
-
-        def closed(**fields):
-            return json.dumps({"type": "object", "required": list(fields), "properties": fields,
-                               "additionalProperties": False})
-
-        host = closed(host={"type": "string"})
-        for name, text in {
-            "flow.py": "from limacharlie.workflow import workflow\n\n\n" + flow,
-            "activities/score.py": activity + "\n\ndef check(ctx, inputs):\n"
-            "    return {'host': inputs['host'], 'score': len(inputs['host'])}\n",
-            "schemas/event.json": closed(hosts={"type": "array", "items": json.loads(host)}),
-            "schemas/score_in.json": results,
-            "schemas/host.json": host,
-            "schemas/checked.json": json.dumps(item),
-            "schemas/result.json": closed(score={"type": "integer"}),
-            "tests/workflow.json": canonical(suite_of("s", {
-                "id": "c", "name": "c", "inputs": {"hosts": []}, "config": {}, "clock_ms": 1, "seed": 1,
-                "observations": [], "expect": {"state": "completed", "assertions": []},
-            })).decode(),
-        }.items():
-            (root / name).write_text(text)
-        toml = (root / "workflow.toml").read_text().partition("[tables]")[0].replace('"flow:score"', '"flow:triage"')
-        for alias, entry, inputs, outputs in (("check_host", "check", "host", "checked"),
-                                              ("sum_scores", "activity", "score_in", "result")):
-            toml += (f'[activities.{alias}]\nentry = "activities.score:{entry}"\ninputs = "schemas/{inputs}.json"\n'
-                     f'outputs = "schemas/{outputs}.json"\nreads = []\ntimeout_seconds = 30\nclass = "small"\n\n')
-        (root / "workflow.toml").write_text(toml)
-        sys.modules.pop("activities.score", None)
-        run = project(root).run(inputs={"hosts": [{"host": "ws1"}, {"host": "srv12"}]})
+        results = json.loads(skill_blocks("json", "## Fan-out and children")[0])
+        checked = results["properties"]["results"]["items"]["properties"]["value"]
+        score = closed(score={"type": "integer"})
+        wf = skill_project(
+            tmp_path, flow,
+            activity + "\n\ndef check(ctx, inputs):\n    return {'host': inputs['host'], 'score': len(inputs['host'])}\n",
+            closed(hosts={"type": "array", "items": HOST}), score,
+            {"check_host": ("check", HOST, checked), "sum_scores": ("activity", results, score)},
+        )
+        run = wf.run(inputs={"hosts": [{"host": "ws1"}, {"host": "srv12"}]})
         assert run.state == "completed", run
         assert run.step("each").output == [
             {"state": "completed", "value": {"host": h, "score": len(h)}} for h in ("ws1", "srv12")
@@ -922,3 +930,111 @@ if NATIVE:
         path = [{"scope": "each", "key": "ws1"}]
         assert run.step("check", path=path).output["score"] == 3 and run.step("check").output["score"] == 5
         assert run.ran("check", path=path) and not run.ran("check", path=[{"scope": "each", "key": "ws2"}])
+        twice = wf.run(inputs={"hosts": [{"host": "ws1"}, {"host": "ws1"}]})
+        assert twice.state == "failed" and "of item 1 is the key of an earlier item" in twice.detail and not twice.ran("each")
+
+    @pytest.mark.parametrize("fault", [("failed", "unknown"), ("timed_out",)])
+    def test_native_skill_fan_out_that_tolerates_failures(tmp_path, monkeypatch, fault):
+        """The two maps of the reference take a sensor that cannot be read, as its schema says."""
+        native_install(tmp_path, monkeypatch)
+        flow = next(b for b in skill_blocks("python", "## Fan-out and children") if "look_up" in b)
+        schema = re.search(r'the schema of its `value` is\s+`(.*?)`', skills.skill_files()["reference.md"].decode())[1]
+
+        def listed(value):
+            return {"type": "array", "items": closed(state=TEXT, value=value)}
+
+        found = closed(sid=TEXT, hostname=TEXT)
+        report = closed(names={"type": "array", "items": TEXT})
+        wf = skill_project(
+            tmp_path, flow,
+            "def report(ctx, inputs):\n    pairs = zip(inputs['tried'], inputs['found'])\n"
+            "    return {'names': [f['value']['hostname'] if t['state'] == 'completed' else '?' for t, f in pairs]}\n",
+            closed(sensors={"type": "array", "items": closed(sid=TEXT)}), report,
+            {"report": ("report", closed(tried=listed(json.loads(schema)), found=listed(found)), report)},
+            head='[tables]\nhosts = "write"\n', toml=LC.format('"sensor.get@1"') + SENSOR,
+            case={"inputs": {"sensors": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
+        )
+        fakes = Fakes()
+        fakes.tables.define("hosts", {"columns": {"hostname": "string"}, "ttl_seconds": 3600})
+
+        def sensor(args):
+            if args["sid"] == "s2":
+                raise Fault(*fault)
+            return {"sid": args["sid"], "hostname": "ws1"}
+
+        fakes.reads["sensor"] = sensor
+        run = wf.run(inputs={"sensors": [{"sid": "s1"}, {"sid": "s2"}]}, fakes=fakes)
+        assert run.state == "completed" and run.output == {"names": ["ws1", "?"]}, run
+        assert [i["value"] for i in run.step("try").output] == [None, None]
+
+    CHANGE = """@workflow
+async def change(w, event):
+    host = await w.read("host", "sensor", args={"sid": event["sid"]}, timeout_s=10)
+    i = w.intent("change", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="d1")
+    await w.effect("disable", i, timeout_s=10)
+    return host
+"""
+
+    def test_native_skill_observations(tmp_path, monkeypatch):
+        """The read, the effect and its assertion that the reference writes by hand fit a flow."""
+        native_install(tmp_path, monkeypatch)
+        block = json.loads(next(b for b in skill_blocks("json", "A case can also be written by hand") if "sensor.get" in b))
+        case = {"inputs": {"sid": "s1"}, "observations": block["observations"],
+                "expect": {"state": "completed", "assertions": block["assertions"]}}
+        toml = LC.format('"adapter.disable@1", "sensor.get@1"') + SENSOR
+        wf = skill_project(tmp_path, CHANGE, "", closed(sid=TEXT), closed(hostname=TEXT), {}, toml=toml,
+                           head='effects = ["adapter.disable@1"]\n', case=case)
+        wf.build()
+        case = {"id": "c", "name": "c", "config": {}, "clock_ms": 1, "seed": 1, **case}
+        report = CaseSession(wf, "s/c", case=case).run()
+        assert report["passed"], report
+
+    IN_FLIGHT = """async def act(w, item):
+    if w.branch("gated", item["gated"]):
+        i = w.intent("plan", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="a1")
+        await w.approval("ask", i, timeout_s=60)
+    else:
+        j = w.intent("plan2", "adapter.disable@1", connection="lc", target="a2", args={"name": "a2"}, operation_key="a2")
+        await w.effect("send", j, timeout_s=10)
+    return None
+
+
+async def inner(w, item):
+    await w.map("each", fn=act, items=item["items"], key_pointer="/id", concurrency=2, mode="all", timeout_s=600)
+    return None
+
+
+@workflow
+async def outer(w, event):
+    if w.branch("early", event["early"]):
+        await w.sleep_until("never", 1, timeout_s=10)
+    await w.group("both", fn=inner, inputs=event, timeout_s=600)
+    await w.sleep_until("after", 1, timeout_s=10)
+    return {"ok": True}
+"""
+
+    def test_native_a_step_in_flight_when_the_run_ends_ran(tmp_path, monkeypatch):
+        """A denied item ends the run before the effect of its sibling settles: the effect was sent."""
+        native_install(tmp_path, monkeypatch)
+        flag = {"type": "boolean"}
+        items = {"type": "array", "items": closed(id=TEXT, gated=flag)}
+        wf = skill_project(
+            tmp_path, IN_FLIGHT, "", closed(early=flag, items=items), closed(ok=flag), {},
+            toml=LC.format('"adapter.disable@1"'), head='effects = ["adapter.disable@1"]\napprovals = ["ask"]\n',
+            case={"inputs": {"early": False, "items": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
+        )
+        fakes = Fakes()
+        fakes.approvals["ask"] = False
+        fakes.effects["adapter.disable@1"] = lambda intent: {**RECEIPT, "name": intent["target"]}
+        run = wf.run(inputs={"early": False, "items": [{"id": "a", "gated": True}, {"id": "b", "gated": False}]}, fakes=fakes)
+        assert run.state == "blocked" and len(run.effects) == 1, run
+        group = [{"scope": "both_child", "key": ""}]
+        assert run.ran("send") and run.ran("each") and run.ran("both")
+        assert run.ran("each", path=group) and run.ran("both", path=[])
+        assert run.ran("send", path=[*group, {"scope": "each", "key": "b"}])
+        assert not run.ran("send", path=[*group, {"scope": "each", "key": "a"}])
+        assert not run.ran("after") and not run.ran("never")
+        with pytest.raises(KeyError, match="'send' started, but the run ended before it did"):
+            run.step("send")
+        with pytest.raises(KeyError, match="no step 'each' at"):
+            run.ran("each", path=[{"scope": "both", "key": ""}])

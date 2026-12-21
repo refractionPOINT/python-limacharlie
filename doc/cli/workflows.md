@@ -172,8 +172,9 @@ def test_low_priority_waits_then_scores():
   uploaded package again later.
 - `run.step(id)` returns a step that ran, and raises `KeyError` for one that did
   not. `run.ran(id)` says whether it ran, for example a step of a branch that was
-  not taken. Both refuse an ID that the flow does not have, so a misspelled
-  one never passes.
+  not taken. A step that had started when the run ended, such as an effect that
+  was sent, counts as run. Both refuse a step ID that the flow does not have, so
+  a misspelled one never passes. They don't check the item keys of `path`.
 - `trigger` of a test or a suite case takes `rule`, the D&R rule of a start of
   kind `dr`.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,

@@ -45,7 +45,7 @@ The compiler accepts only this, and refuses anything else with a located error:
   start with a docstring.
 - Statements: `x = await w.<op>("step_id", ...)`, `await w.<op>(...)`,
   `x = <expression>`, `if w.branch("step_id", <condition>): ... else: ...`
-  (also `elif w.branch(...)`) and `return <expression>`.
+  (also `elif w.branch(...)`) and `return <expression>` (not `return await`).
 - Expressions: literals, names, `a["key"]` / `a.key` with **literal** keys
   (a list index is text too: `rows["0"]`),
   `a.get("key", <literal default>)`, dicts with literal string keys, lists,
