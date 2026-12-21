@@ -824,8 +824,9 @@ class Client:
             raw_response: Return the response body as decoded text instead of
                 parsed JSON (for non-JSON endpoints like CSV exports). Error
                 (non-2xx) bodies are still parsed as JSON when possible.
-            response_headers: When given, filled with the headers of an error
-                (non-2xx) response, so the caller can read e.g. ``Retry-After``.
+            response_headers: When given, filled with the response's headers,
+                names lowercased, for success and error responses alike, so
+                the caller can read e.g. ``Retry-After``.
             redact_body: Keep the request body out of the debug output (a
                 body that carries a one-time secret).
 
@@ -905,6 +906,9 @@ class Client:
             except ValueError:
                 resp = {}
             finally:
+                if response_headers is not None:
+                    for h_name, h_val in resp_headers:
+                        response_headers[h_name.lower()] = h_val
                 # Check rate limit headers
                 quota_limit = None
                 quota_period = None
@@ -945,7 +949,7 @@ class Client:
                 max_retries: int = 3, timeout: int | None = None, extra_headers: dict[str, str] | None = None,
                 raw_response: bool = False, retry_quota_errors: bool | None = None,
                 retry_service_unavailable: bool = False, retry_gateway_timeout: bool = True,
-                redact_body: bool = False) -> Any:
+                redact_body: bool = False, response_headers: dict[str, str] | None = None) -> Any:
         """Make an API request with retry logic and JWT management.
 
         Args:
@@ -974,6 +978,9 @@ class Client:
             redact_body: Keep the request body out of the debug output
                 (``--debug``, ``--debug-curl``): for a body that carries a
                 one-time secret.
+            response_headers: When given, filled with the headers of the
+                successful response, names lowercased (e.g. ``retry-after``).
+                Left empty when the request raises.
 
         Returns:
             dict: Parsed JSON response (or str when raw_response is set).
@@ -1008,17 +1015,19 @@ class Client:
         while retries < max_retries:
             retries += 1
 
-            error_headers: dict[str, str] = {}
+            attempt_headers: dict[str, str] = {}
             code, data = self._rest_call(
                 url, verb, params=params, alt_root=alt_root,
                 query_params=query_params, raw_body=raw_body,
                 content_type=content_type, is_no_auth=is_no_auth,
                 timeout=timeout, extra_headers=extra_headers,
-                raw_response=raw_response, response_headers=error_headers,
+                raw_response=raw_response, response_headers=attempt_headers,
                 redact_body=redact_body,
             )
 
             if code == HTTP_OK:
+                if response_headers is not None:
+                    response_headers.update(attempt_headers)
                 return data
 
             if code == HTTP_UNAUTHORIZED:
@@ -1060,7 +1069,7 @@ class Client:
                     continue
                 rate_err = RateLimitError(
                     f"Rate limit exceeded: {data}",
-                    retry_after=parse_retry_after(error_headers.get("retry-after")),
+                    retry_after=parse_retry_after(attempt_headers.get("retry-after")),
                     code=code,
                 )
                 rate_err.response_body = data

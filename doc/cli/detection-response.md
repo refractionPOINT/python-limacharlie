@@ -57,6 +57,24 @@ of the window: zero matches does not show the rule is clean. `dr replay` and
 `replay run` print a warning to stderr in that case. Re-run with a narrower scope
 or a shorter window.
 
+When `stats.stop_reason` is `cooldown`, the replay was not started. An identical
+rule over an overlapping time range recently stopped on its time limit, so this
+one would end the same way. The answer is HTTP 200 with no results, an `error`
+with the server's advice, and a `Retry-After` header. The SDK's `Replay.run`
+adds that header to the returned dict as `retry_after` (seconds, or `null` when
+absent or unreadable). `dr replay` and `replay run` print an error and exit with
+status 5, the same status as a rate limit, without re-sending. Wait for
+`retry_after`, or send the replay for fewer sensors or a time range that does not
+overlap. With `--wait`, the CLI sleeps for `retry_after` (up to an hour) and sends
+the replay once more; it never re-sends more than once.
+
+```bash
+limacharlie dr replay --name my-rule --start 1704067200 --end 1704153600 --wait
+```
+
+A replay is sent once. A gateway timeout or a dropped connection is reported as
+an error and not re-sent, because the scan it started may still be running.
+
 ## detection
 
 ```bash
