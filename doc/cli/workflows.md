@@ -638,6 +638,21 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   include a comparison with the same state. States `failed` and `timed_out`
   describe execution failures and have no comparison. The CLI exits 4 for
   incomplete, nondeterministic, failed or timed-out results.
+  `replays list [--run-id ID] [--workflow NAME]` returns your own replays,
+  newest first, until they expire (24 hours at most).
+- `policy preview-revocation --selector SELECTOR --value VALUE` shows what a
+  revocation would stop before you send it, and changes nothing: the releases it
+  covers, also through a pinned child (`via_child`), and their unfinished runs.
+  The selector is `org`, `workflow`, `artifact` or `bindings`. Pass its
+  `generation` as `--expected-generation` to `policy revoke`. The totals are for
+  the whole scope on every page. With `incomplete` they are lower bounds.
+- `--selector connection --value GUID` shows what uses a `workflow_connection`
+  record. To stop it, disable the record: every later use is refused, also in
+  runs that have started.
+- `policy revocations` lists the revocations in force, the latest change first,
+  with who revoked, when and why. `policy clear` takes the `revocation_id` and
+  the `generation`. A release needs its review or its activation again after its
+  revocation is cleared.
 - `budget get --period YYYY-MM [--workflow NAME]` reads an accounting month
   in UTC. Omit the workflow for the organization cap. Revision `"0"` and
   limit `"0"` mean unconfigured and still report actual use. Zero at any
@@ -696,6 +711,8 @@ whole month's totals, so never add the totals of two pages together.
 | `package test` | `test_package` | `TestPackageRequest` | 202 `Build` | `workflow.get`, `workflow.set`, `workflow_policy.get` |
 | `package upload` | `create_upload` | `CreateUploadRequest` | 200 `Upload` | `workflow.set` |
 | `policy clear` | `clear_revocation` | `ClearRevocationRequest` | 200 `Fence` | `workflow.revoke` |
+| `policy preview-revocation` | `preview_revocation` | `PreviewRevocationRequest` | 200 `RevocationPreview` | `workflow.revoke` |
+| `policy revocations` | `list_revocations` | `ListRevocationsRequest` | 200 `RevocationPage` | `workflow.revoke` |
 | `policy revoke` | `revoke` | `RevokeRequest` | 200 `Fence` | `workflow.revoke` |
 | `queue list` | `list_queue` | `ListQueueRequest` | 200 `QueuePage` | `workflow.run.get` |
 | `reads close` | `close_read_session` | `CloseReadSessionRequest` | 200 `ReadSession` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
@@ -709,6 +726,7 @@ whole month's totals, so never add the totals of two pages together.
 | `release details` | `get_release_details` | `GetReleaseDetailsRequest` | 200 `ReleaseDetails` | `workflow.get`, `workflow_policy.get` |
 | `release get` | `get_release` | `GetReleaseRequest` | 200 `Release` | `workflow_policy.get` |
 | `replays get` | `get_replay` | `GetReplayRequest` | 200 `Replay` | `workflow.get`, `workflow.evidence.get` |
+| `replays list` | `list_replays` | `ListReplaysRequest` | 200 `ReplayPage` | `workflow.get`, `workflow.evidence.get` |
 | `review approve` | `add_review` | `AddReviewRequest` | 200 `ReviewTarget` | `workflow.approve` |
 | `review list` | `list_releases` | `ListReleasesRequest` | 200 `ReleasePage` | `workflow.get`, `workflow_policy.get` |
 | `review target` | `get_review_target` | `GetReviewTargetRequest` | 200 `ReviewTarget` | `workflow.approve` |

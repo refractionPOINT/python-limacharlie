@@ -723,6 +723,8 @@ _COMMANDS = {
     "list_releases": "review list",
     "revoke": "policy revoke",
     "clear_revocation": "policy clear",
+    "preview_revocation": "policy preview-revocation",
+    "list_revocations": "policy revocations",
     "start_run": "run start",
     "get_run": "run get",
     "list_runs": "run list",
@@ -747,6 +749,7 @@ _COMMANDS = {
     "get_run_budget": "budget get",
     "create_replay": "run replay",
     "get_replay": "replays get",
+    "list_replays": "replays list",
     "search_evidence": "evidence search",
     "get_evidence": "evidence get",
     "export_evidence": "evidence export",
@@ -775,6 +778,10 @@ _JOB_HELP = {
     "state": "Only jobs in this state, looked for in the whole run. What went wrong is in failed, blocked, "
     "timed_out and needs_resolution, one at a time. If none has a job, look in subflow (its child run "
     "may need resolution) and cancelled.",
+}
+_PREVIEW_HELP = {
+    "selector": "Required. What the revocation would name; connection shows what disabling that record stops.",
+    "value": "Required. The organization ID, workflow name, SHA-256, or the GUID of the workflow_connection record.",
 }
 _USAGE_HELP = {
     "cursor": "Read one page from this cursor. Needs --by source.",
@@ -885,6 +892,8 @@ def _remote(op, path):
         hint = ("Required. " if key in schema["required"] else "Optional. ") + _FIELD_HELP.get(key, "")
         if op == "run_usage":
             hint = _USAGE_HELP.get(key, hint)
+        elif op == "preview_revocation":
+            hint = _PREVIEW_HELP.get(key, hint)
         elif op == "list_jobs":
             hint = _JOB_HELP.get(key, hint)
         hint = hint.strip()
@@ -958,7 +967,9 @@ def _remote(op, path):
             except WorkflowsError as exc:
                 exc.hint = _REFUSED_HELP.get((op, exc.error_code))
                 raise
-            if op in {"list_jobs", "list_events", "get_run_graph"}:
+            if op in {
+                "list_jobs", "list_events", "get_run_graph", "preview_revocation", "list_revocations", "list_replays"
+            }:
                 result = _Page(result)
                 if result.get("cursor"):
                     # The step someone looks for may be on a later page.
@@ -1015,6 +1026,14 @@ for _operation, _path in [
             "Needs workflow.get, workflow.evidence.get and workflow.evidence.replay. Supply --run-id and a "
             f"stable --idempotency-key. {_RECORDED} Without a recording the answer is not_found. "
             "While the state is evaluating, use replays get."
+        )
+    elif _operation == "preview_revocation":
+        _explain = (
+            "Needs workflow.revoke. Changes nothing. Shows the releases that a revocation of --selector and "
+            "--value covers, also through a pinned child (via_child), and their unfinished runs. Pass "
+            "generation as --expected-generation to policy revoke, or with revocation_id to policy clear. "
+            "With incomplete the totals are lower bounds. To stop a connection, disable its record: "
+            "--selector connection shows what that stops."
         )
     register_explain("workflow." + _path.replace(" ", "."), _explain)
 

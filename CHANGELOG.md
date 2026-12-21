@@ -39,6 +39,22 @@
 - When a later page fails, `run jobs --all` and `fleet status --all` name the
   `--cursor` to resume from on stderr too.
 
+### Workflows: see what a revocation stops, and list revocations and replays
+
+- `workflow policy preview-revocation` (SDK `preview_revocation`) shows which
+  releases and unfinished runs a revocation would stop, also through a pinned
+  child workflow, and the `generation` to send with it. It changes nothing. With
+  `--selector connection` it shows what uses a `workflow_connection` record.
+- `workflow policy revocations` (SDK `list_revocations`) lists the revocations in
+  force with who revoked, when and why. Both need `workflow.revoke`, as
+  `policy revoke` does.
+- `workflow replays list` (SDK `list_replays`) lists your own replays, newest
+  first. It needs `workflow.get` and `workflow.evidence.get`, as `replays get`
+  does.
+- `health get` and `health list` accept `counted_since_ms`: the start of the time
+  that the numbers of the last hour cover, now the previous full clock hour and
+  the current one.
+
 ### Workflows: a lost answer no longer ends a wait
 
 - `workflow publish`, and `--wait` of `builds get`, `builds compile` and

@@ -602,6 +602,29 @@
     "response": "ReleasePage",
     "success_status": 200
   },
+  "list_replays": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/replays/search",
+    "permission": [
+      "workflow.get",
+      "workflow.evidence.get"
+    ],
+    "request": "ListReplaysRequest",
+    "response": "ReplayPage",
+    "success_status": 200
+  },
+  "list_revocations": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/revocations/search",
+    "permission": [
+      "workflow.revoke"
+    ],
+    "request": "ListRevocationsRequest",
+    "response": "RevocationPage",
+    "success_status": 200
+  },
   "list_runs": {
     "method": "POST",
     "mutation": false,
@@ -647,6 +670,17 @@
     ],
     "request": "PreviewReadRequest",
     "response": "Sample",
+    "success_status": 200
+  },
+  "preview_revocation": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/revocations/preview",
+    "permission": [
+      "workflow.revoke"
+    ],
+    "request": "PreviewRevocationRequest",
+    "response": "RevocationPreview",
     "success_status": 200
   },
   "read_export": {

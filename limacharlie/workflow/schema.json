@@ -2473,6 +2473,9 @@
           },
           "type": "array"
         },
+        "counted_since_ms": {
+          "$ref": "#/$defs/u"
+        },
         "events_last_hour": {
           "$ref": "#/$defs/dec"
         },
@@ -3084,6 +3087,49 @@
         },
         "workflow": {
           "$ref": "#/$defs/id"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ListReplaysRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        },
+        "run_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ListRevocationsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        },
+        "selector": {
+          "enum": [
+            "org",
+            "workflow",
+            "artifact",
+            "bindings"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/s"
         }
       },
       "required": [],
@@ -5209,6 +5255,34 @@
       ],
       "type": "object"
     },
+    "PreviewRevocationRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        },
+        "selector": {
+          "enum": [
+            "org",
+            "workflow",
+            "artifact",
+            "bindings",
+            "connection"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "selector",
+        "value"
+      ],
+      "type": "object"
+    },
     "Probe": {
       "additionalProperties": false,
       "properties": {
@@ -6210,6 +6284,61 @@
       ],
       "type": "object"
     },
+    "ReplayPage": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ReplaySummary"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "ReplaySummary": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "created_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "expires_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "replay_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "run_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "state": {
+          "$ref": "#/$defs/s"
+        },
+        "workflow": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "replay_id",
+        "run_id",
+        "workflow",
+        "state",
+        "created_ms",
+        "expires_at_ms"
+      ],
+      "type": "object"
+    },
     "Report": {
       "additionalProperties": false,
       "properties": {
@@ -6351,6 +6480,149 @@
         "author",
         "review",
         "can_review"
+      ],
+      "type": "object"
+    },
+    "Revocation": {
+      "additionalProperties": false,
+      "properties": {
+        "actor": {
+          "$ref": "#/$defs/s"
+        },
+        "changed_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "generation": {
+          "$ref": "#/$defs/dec"
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
+        },
+        "revocation_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "selector": {
+          "enum": [
+            "org",
+            "workflow",
+            "artifact",
+            "bindings"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "revocation_id",
+        "selector",
+        "value",
+        "generation",
+        "actor",
+        "reason",
+        "changed_ms"
+      ],
+      "type": "object"
+    },
+    "RevocationMatch": {
+      "additionalProperties": false,
+      "properties": {
+        "active_runs": {
+          "$ref": "#/$defs/u"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "via_child": {
+          "$ref": "#/$defs/s"
+        },
+        "workflow": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "workflow",
+        "release_sha256",
+        "active_runs"
+      ],
+      "type": "object"
+    },
+    "RevocationPage": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Revocation"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "RevocationPreview": {
+      "additionalProperties": false,
+      "properties": {
+        "active_runs": {
+          "$ref": "#/$defs/u"
+        },
+        "affected_releases": {
+          "$ref": "#/$defs/u"
+        },
+        "affected_workflows": {
+          "$ref": "#/$defs/u"
+        },
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
+        "denied": {
+          "$ref": "#/$defs/b"
+        },
+        "generation": {
+          "$ref": "#/$defs/dec"
+        },
+        "incomplete": {
+          "$ref": "#/$defs/b"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RevocationMatch"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "type": "array"
+        },
+        "revocation_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "selector": {
+          "enum": [
+            "org",
+            "workflow",
+            "artifact",
+            "bindings",
+            "connection"
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "selector",
+        "value",
+        "denied",
+        "affected_workflows",
+        "affected_releases",
+        "active_runs",
+        "items"
       ],
       "type": "object"
     },
