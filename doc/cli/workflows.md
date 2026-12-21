@@ -384,8 +384,8 @@ without one is the last. `--all` follows them. If the site of an org that a
 page ended inside does not answer, `--all` asks again after 1, 2 and 4 seconds,
 then lists the org as `unknown` and goes on with the others; the exit status is
 still 0. If a later page fails, for example over the request quota, it prints
-the items it has with `"ok": false`, the `error_code` and the `cursor` to resume
-from, and exits 4. The SDK's `fleet_pages` walks the same way and yields each
+the items it has with `"ok": false`, the `error_code`, `reason_code` and
+`retryable` of the failure and the `cursor` to resume from, and exits 4. The SDK's `fleet_pages` walks the same way and yields each
 page. With a user API key or a login, both cover every org of the user, not only
 the selected one.
 An org API key covers its own org.

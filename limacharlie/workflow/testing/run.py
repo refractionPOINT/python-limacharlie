@@ -351,7 +351,7 @@ class _Session:
             try:
                 value = _sandbox_json(value)
                 canonical(value)
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, RecursionError) as exc:
                 raise WorkflowTestError(
                     f"step {message['at']['step_id']!r}: fakes.activities[{name!r}] is not JSON: {exc}"
                 ) from None

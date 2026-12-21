@@ -1035,8 +1035,8 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
     A result with a cursor is not complete: pass it back with --cursor, or
     use --all. If a site stops answering in the middle of an org, --all asks
     again for some seconds, then lists the org as unknown and goes on. If a
-    later page fails, it prints what it read with the error code and the cursor
-    to resume from, and exits 4. With a user API key or a login, every org of
+    later page fails, it prints what it read with the error and the cursor to
+    resume from, and exits 4. With a user API key or a login, every org of
     the user is covered, whatever the global `limacharlie --oid` is. The --oid of this
     command lists only the orgs named.
     """
@@ -1062,7 +1062,10 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
             raise
         why = exc.reason_code or exc.error_code
         click.echo(f"The list is incomplete ({why}): resume with --cursor.", err=True)
-        return {"ok": False, "error_code": exc.error_code, "items": items, "cursor": cursor}
+        error = {"error_code": exc.error_code, "reason_code": exc.reason_code, "retryable": exc.retryable}
+        if exc.retry_after_ms is not None:
+            error["retry_after_ms"] = exc.retry_after_ms
+        return {"ok": False, **error, "items": items, "cursor": cursor}
     return {"items": items, **({"cursor": cursor} if cursor else {})}
 
 

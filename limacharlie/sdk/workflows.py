@@ -1082,8 +1082,9 @@ class Workflows(Packages):
         If it answers, no page lists the org as unknown for this. If it does
         not, the service moves on to the other orgs. The org is then asked for
         once more from where it stopped, and a page lists it as unknown unless
-        that request shows that it answered. When max_pages ends the walk
-        before that, the last page lists the org as unknown. If the service
+        that request shows that it answered. When max_pages or a failed request
+        ends the walk before that, the last page lists the org as unknown, and
+        its cursor resumes the walk from there. If the service
         does not move on, a last page lists the org as unknown and the walk
         stops with a retryable error: resume later from that page's cursor.
         An org can be listed as unknown more than once.
@@ -1119,7 +1120,12 @@ class Workflows(Packages):
             if pages >= max_pages:
                 break
             cursor = query.get("cursor")
-            page = self.fleet_activations(**query)
+            try:
+                page = self.fleet_activations(**query)
+            except WorkflowsError:
+                if held is not None:
+                    yield {"items": [held], "cursor": cursor}
+                raise
             if held is not None and not page["items"] and "cursor" in page:
                 # The rest of the held org may still follow. The service counts
                 # its retries anew from here.
@@ -1131,7 +1137,11 @@ class Workflows(Packages):
                 # The walk moved past the held org. Either it has nothing more,
                 # or it still did not answer: only asking again tells.
                 again = {**query, "cursor": resume}
-                answer = self.fleet_activations(**again)
+                try:
+                    answer = self.fleet_activations(**again)
+                except WorkflowsError:
+                    yield {"items": [held], "cursor": cursor}
+                    raise
                 oid = _fleet_retries(again, answer)
                 if oid is None:
                     # The answer covers everything after the held org's cursor,
