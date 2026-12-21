@@ -186,15 +186,17 @@ class Run:
 
         A step of a branch that was not taken did not run. One that had started
         when the run ended did: its effect may have been sent. Only a sleep,
-        ``collect`` or ``join`` that was still waiting is not seen. ``path`` is
-        as in :meth:`step`.
+        ``collect`` or ``join`` that was still waiting is not seen, nor a map
+        whose items all wait in one. ``path`` is as in :meth:`step`.
 
         Raises:
             KeyError: The flow has no such step there, so a misspelled ID does
                 not pass. The item keys of ``path`` are not checked.
             ValueError: ``path`` is not a list of ``{"scope", "key"}``.
         """
-        if path is not None and not all(isinstance(p, dict) and p.keys() == {"scope", "key"} for p in path):
+        if path is not None and not (
+            isinstance(path, list) and all(isinstance(p, dict) and p.keys() == {"scope", "key"} for p in path)
+        ):
             raise ValueError('path is a list such as [{"scope": "map step ID", "key": "item key"}]')
         nodes = self._project.steps.get(step_id)
         if nodes is None:
@@ -204,7 +206,8 @@ class Run:
             if not nodes:
                 raise KeyError(f"the flow has no step {step_id!r} at {path}")
         # What a step runs has it in its path. A w.group is a spawn and its join.
-        scopes = {step_id, *(f"{step_id}_child" for n in nodes if n["use"] == "join")}
+        child = f"{step_id}_child"
+        scopes = {step_id, *(child for n in nodes if n["use"] == "join" and n["with"]["group"].get("ref") == child)}
         started = [s["at"] for s in self.steps] + [c["at"] for c in self.calls if "at" in c]
         return any(
             any(self._is_at(at, scope, path) for scope in scopes)

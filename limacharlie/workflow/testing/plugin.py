@@ -314,7 +314,15 @@ class CaseSession(_Session):
         if fault is not None and not reads:
             return self._reply(fault)
         reply = self._call_activity(message)
-        if fault is None or "fault" in reply:
+        if "fault" in reply:
+            # The build takes a failure only from the case, never from the code.
+            print(self.failures[-1][1])
+            raise WorkflowTestError(
+                f"suite case {self.ref}: step {at['step_id']!r}: the activity failed (attempt {at['attempt']}). When the "
+                'case is about that, add {"kind": "fault", "op": "python", "result": {"status": "failed", "code": '
+                f'"{reply["fault"]["code"]}"' "}} at this step and attempt, and remove its read observations"
+            )
+        if fault is None:
             return reply
         # The attempt was lost after its reads: they were made, its output was not kept.
         return {**self._reply(fault), "offset_ms": max(reply["offset_ms"], fault["offset_ms"])}

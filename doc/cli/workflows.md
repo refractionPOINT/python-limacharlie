@@ -173,8 +173,13 @@ def test_low_priority_waits_then_scores():
 - `run.step(id)` returns a step that ran, and raises `KeyError` for one that did
   not. `run.ran(id)` says whether it ran, for example a step of a branch that was
   not taken. A step that had started when the run ended, such as an effect that
-  was sent, counts as run. Both refuse a step ID that the flow does not have, so
-  a misspelled one never passes. They don't check the item keys of `path`.
+  was sent, counts as run. The exceptions are an unfinished sleep, `collect` or
+  `join`, and a map whose items all wait in one. Both refuse a step ID that the
+  flow does not have, so a misspelled one never passes. They don't check the item
+  keys of `path`.
+- A suite case whose activity fails needs a `fault` observation for that attempt,
+  without its `read` observations. `workflow test` refuses a case without it, as
+  the regional build does.
 - `trigger` of a test or a suite case takes `rule`, the D&R rule of a start of
   kind `dr`.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,

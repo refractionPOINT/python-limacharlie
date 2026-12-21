@@ -158,8 +158,9 @@ def test_a_step_that_did_not_run(scoring):
         with pytest.raises(KeyError, match="the flow has no step 'fresh' at"):
             ask("fresh", path=[{"scope": "each", "key": "a"}])
     assert run.ran("fresh", path=[])
-    with pytest.raises(ValueError, match="path is a list such as"):
-        run.ran("fresh", path=[{"key": "a"}])
+    for path in ([{"key": "a"}], ({"scope": "each", "key": "a"},), (), {}, ""):
+        with pytest.raises(ValueError, match="path is a list such as"):
+            run.ran("fresh", path=path)
     fakes = scoring_fakes()
     fakes.activities["score"] = raising("failed", "user_error")
     run = scoring.run(inputs=START, fakes=fakes)
@@ -694,6 +695,28 @@ def test_suite_case_reports_what_does_not_hold(scoring):
         report(observations=[o for o in case["observations"] if o.get("op") != "sensor.get@1"])
 
 
+def test_a_suite_case_whose_activity_fails_needs_its_fault(scoring, monkeypatch, capsys):
+    """The regional build takes the failure from the case and refuses code that raises."""
+    case = CaseSession(scoring, "loop/batch").case
+    expect = {"state": "failed", "assertions": []}
+    reads = case["observations"]
+    fault = {"kind": "fault", "at": {"step_id": "score", "path": [], "attempt": 1}, "offset_ms": 0, "op": "python",
+             "result": {"status": "failed", "code": "user_error"}}
+
+    def explode(ctx, inputs):
+        ctx.read("owner", {"type": "hostname", "value": "ws1.s1"}, key="owner")
+        raise RuntimeError("boom")
+
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", explode)
+    for observations in (reads, [*reads, fault]):
+        with pytest.raises(WorkflowTestError, match=r"step 'score': the activity failed \(attempt 1\).*\"user_error\""):
+            CaseSession(scoring, "loop/batch", case={**case, "observations": observations, "expect": expect}).run()
+        assert "RuntimeError: boom" in capsys.readouterr().out
+
+
 def test_tool_crash_and_garbage_are_errors(standin, monkeypatch):
     wf = project(PROJECTS / "scoring", package=package("scoring"))
     real = toolchain._session
@@ -1010,6 +1033,10 @@ async def nap(w, item):
     return None
 
 
+async def idle(w, item):
+    return None
+
+
 async def inner(w, item):
     await w.map("each", fn=act, items=item["items"], key_pointer="/id", concurrency=2, mode="all", timeout_s=600)
     return None
@@ -1017,10 +1044,12 @@ async def inner(w, item):
 
 @workflow
 async def outer(w, event):
-    if w.branch("early", event["early"]):
+    if w.branch("early_child", event["early"]):
         await w.sleep_until("never", 1, timeout_s=10)
     await w.group("both", fn=inner, inputs=event, timeout_s=600)
     await w.sleep_until("after", 1, timeout_s=10)
+    h = await w.spawn("bg", fn=idle, inputs=event, timeout_s=60)
+    await w.join("early", h, timeout_s=60)
     return {"ok": True}
 """
 
@@ -1050,6 +1079,8 @@ async def outer(w, event):
         assert run.ran("send", path=[*group, {"scope": "each", "key": "b"}])
         assert not run.ran("send", path=[*group, {"scope": "each", "key": "a"}])
         assert not run.ran("after") and not run.ran("never")
+        # This join is no group, although a step has the name of its body.
+        assert run.ran("early_child") and not run.ran("early")
         with pytest.raises(KeyError, match="'send' started, but the run ended before it did"):
             run.step("send")
         with pytest.raises(KeyError, match="no step 'each' at"):

@@ -46,6 +46,8 @@
   `KeyError` for a step that did not run, and says so when the flow has no step
   of that ID. A step that had started when the run ended counts as run, so an
   effect that was sent is not missed.
+- `workflow test` refuses a suite case whose activity fails without a `fault`
+  observation. Such a case passed locally and then failed in the build.
 - The skill describes what `w.map` returns and its limits, how to write a suite
   case by hand, and other things that AI-written projects got wrong.
 

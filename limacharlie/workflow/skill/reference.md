@@ -380,8 +380,8 @@ and compare with `""`.
 | `run.detail` | Which value was missing or did not fit its schema, when that ended the run |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
-| `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
-| `run.step("check", path=[{"scope": "each", "key": "ws1"}])` | The step of one `w.map` item, also with `run.ran`. In a `w.spawn` the key is `""`, in a `w.group` the scope is `"inline_child"` and the key `""`. A misspelled item key gives `False`. Without `path`, the last one that ran |
+| `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
+| `run.step("check", path=[{"scope": "each", "key": "ws1"}])` | The step of one `w.map` item, also with `run.ran`. In a `w.spawn` the key is `""`, in a `w.group` the scope is `"<step ID>_child"` and the key `""`. A misspelled item key gives `False`. Without `path`, the last one that ran |
 | `run.to_case(ref)`, `write_case(path, run, ref)` | Promote to the JSON suite |
 
 What each step can report (the first code is the default):
@@ -460,9 +460,11 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
   `value` true or false. Signal: `kind` `signal`, `op` and `"key"` both the name
   of the signal, no `request`.
 - A failure: `"result": {"status": "failed", "code": "unknown"}`, without `value`
-  (the `Fault` table has the codes). For an activity that raises: `kind` `fault`,
-  `op` `python`, no `request`, code `user_error`. The same with the code
-  `infrastructure` is a failed `ctx.read`, instead of its `read`.
+  (the `Fault` table has the codes).
+- An activity attempt that raises needs its `fault`: `kind` `fault`, `op`
+  `python`, no `request`, code `user_error`. A failed `ctx.read` is the same with
+  the code `infrastructure`, and a denied one with `user_error`. Such an attempt
+  has no `read` at all, also not of the reads that worked.
 - A step in a map has its item in `path`: `[{"scope": "each", "key": "ws1"}]`.
 
 `limacharlie workflow test` loads the pytest plugin (in a plain pytest run:
