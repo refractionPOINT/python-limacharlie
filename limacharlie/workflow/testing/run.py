@@ -644,6 +644,7 @@ class Project:
         self._tool = tool
         self._built: dict[str, Any] | None = None
         self._schemas: dict[str, dict[str, Any]] = {}
+        self._blobs: dict[str, bytes] | None = None
         if package is not None:
             # A prebuilt Bundle (for example from `workflow build --out`).
             validate("Bundle", package)
@@ -686,16 +687,14 @@ class Project:
         return self.package["manifest"]
 
     def schema(self, path: str) -> dict[str, Any]:
-        """One of the project's schema files, as packaged"""
-        if not self._schemas:
+        """A schema of the project, as packaged, from any path that workflow.toml names"""
+        if path not in self._schemas:
             from ..project import unpack
 
-            data = unpack(self.package)[0]
-            self._schemas = {
-                f["path"]: loads(data[f["blob"]["sha256"]])
-                for f in self.manifest["source"]
-                if f.get("path", "").startswith("schemas/") and f["path"].endswith(".json")
-            }
+            if self._blobs is None:
+                self._blobs = unpack(self.package)[0]
+            blob = next(f["blob"] for f in self.manifest["source"] if f["path"] == path)
+            self._schemas[path] = loads(self._blobs[blob["sha256"]])
         return self._schemas[path]
 
     def activity_entry(self, alias: str) -> str:
