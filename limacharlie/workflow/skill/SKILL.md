@@ -128,8 +128,8 @@ def test_low_priority_waits_then_scores():
   `Fault("failed", "not_sent")` or `Fault("denied")`. A failed step ends the
   run: check `run.state` and `run.step(id).reason`. A step that reads a
   missing value fails without running. When that ends the run, `run.detail`
-  names the value; it is empty when an error edge or a map that tolerates
-  failures lets the run go on.
+  names the value. It is empty when the run does not end as `failed`, for
+  example because an error edge or a map that tolerates failures let it go on.
 - Tables are in memory with the engine's TTL, preconditions, `merge`/`incr`
   and `max_records`. Seed with `fakes.tables[alias][key] = value`, give
   types with `fakes.tables.define(alias, {"columns": {...}, ...})`, and read

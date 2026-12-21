@@ -1,0 +1,1 @@
+{"format":"limacharlie.workflow-tests","suites":[{"cases":[{"clock_ms":1767225600000,"config":{},"expect":{"assertions":[{"equals":7,"kind":"output","pointer":"/site"}],"state":"completed"},"id":"runs","inputs":{"name":"a1"},"name":"runs","observations":[],"seed":1,"trigger":{"kind":"manual"}}],"id":"loop","name":"Loop"}],"version":3}

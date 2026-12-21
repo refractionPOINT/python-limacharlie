@@ -696,6 +696,9 @@ _REFUSED = {"error_code": "invalid", "field": "dr_rules[1]", "retryable": False,
     # The record store has rules of its own and answers with its error code.
     ("hive", {"error": "lc_error_code:INVALID - workflow_policy/score: http_hosts[0] must not be an IP address",
               "retry": False}, "workflow_policy/score: http_hosts[0] must not be an IP address"),
+    # An expiry in the past has only a code there, inside another one.
+    *[("hive", {"error": code, "retry": retry}, http._EXPIRY_SENTENCE) for retry in (False, True)
+      for code in ("lc_error_code:INVALID - lc_error_code:INVALID_EXPIRY_TIME", "lc_error_code:INVALID_EXPIRY_TIME")],
     ("hive", dict(_REFUSED, error="a\x1b[31m\nb"), "a [31m b"),
     ("hive", dict(_REFUSED, error="x" * 5000), "x" * 1024 + "..."),
     ("hive", {"error": "lc_error_code:INVALID - workflow_policy/score: identity must be hive://secret/<name>",

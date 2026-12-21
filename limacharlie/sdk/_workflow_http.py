@@ -21,7 +21,10 @@ _DETAIL = "application/json; errors=detailed"
 _REASON = re.compile(r"[A-Za-z][A-Za-z_]{0,63}")
 _MISSING = re.compile(r"unauthorized: missing permission ([a-z][a-z0-9_.]{0,63})")
 # A refused record: the record store's codes for "this record is not valid".
-_INVALID = re.compile(r"lc_error_code:(?:INVALID|INVALID_RECORD|INVALID_EXPIRY_TIME)\b[ :-]*")
+_INVALID = re.compile(r"lc_error_code:(?:INVALID|INVALID_RECORD)\b[ :-]*")
+# It wraps the code of an expiry in the past in the code INVALID, without a sentence.
+_PAST_EXPIRY = re.compile(r"lc_error_code:(?:INVALID - lc_error_code:)?INVALID_EXPIRY_TIME\b")
+_EXPIRY_SENTENCE = "the expiry of the record is in the past: it must be a later time, in milliseconds since 1970, or 0 for no expiry"
 # An earlier record store named the kind of record twice, and showed values.
 _OLD_VERDICT = re.compile(r": workflow(?:_[a-z]+)?: ")
 _HINTS = {
@@ -133,13 +136,15 @@ def _error(op, status, data, mutation):
                 return WorkflowsError("not_found", 404)
             if code == "lc_error_code:UNAUTHORIZED":
                 return WorkflowsError("denied", 403)
+            if _PAST_EXPIRY.match(error):
+                # Never retryable: an expiry in the past stays in the past.
+                return WorkflowsError("invalid", status, message=_EXPIRY_SENTENCE)
             invalid = _INVALID.match(error)
             if invalid is not None:
                 return WorkflowsError(
                     "invalid",
                     status,
-                    # An expiry in the past stays in the past.
-                    retryable=data.get("retry") is True and "INVALID_EXPIRY_TIME" not in invalid[0],
+                    retryable=data.get("retry") is True,
                     message=_verdict(error[invalid.end() :]),
                 )
             if mutation and "retry" in data and not code.startswith("lc_error_code:"):

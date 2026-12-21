@@ -1,0 +1,27 @@
+format = 1
+name = "layout"
+entry = "flow:locate"
+include = ["*.py", "steps/*.py", "*.json", "models/**/*.json"]
+inputs = "event.json"
+outputs = "models/out/site.json"
+config = "config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["manual"]
+
+[activities.owner]
+entry = "steps.workflow_loop_layout:owner"
+inputs = "event.json"
+outputs = "owner.json"
+class = "small"
+timeout_seconds = 30
+reads = []
+
+[activities.site]
+entry = "steps.workflow_loop_layout:site"
+inputs = "owner.json"
+outputs = "models/out/site.json"
+class = "small"
+timeout_seconds = 30
+reads = []

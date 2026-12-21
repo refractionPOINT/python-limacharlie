@@ -1,6 +1,6 @@
 """The local test loop: pytest plugin, fakes and the stdio callback protocol.
 
-The flows are the projects in fixtures/workflows (scoring, respond and enrich),
+The flows are the projects in fixtures/workflows (scoring, respond, enrich and layout),
 compiled by the real compiler. CI has no native tool, so the tool side is
 workflow_standin.py, which speaks the same protocol. With LC_TEST_WORKFLOW_TOOL
 set, every scenario also runs through the real tool.
@@ -511,6 +511,28 @@ def test_a_missing_required_field_is_named(enrich, monkeypatch):
     monkeypatch.setattr(plugin, "suite_case", lambda project, ref: report)
     with pytest.raises(WorkflowTestError, match="loop/faked failed: .*\nStep `label`: `/owner` of `lookup` is missing."):
         SuiteCase.runtest(SimpleNamespace(config=None, ref="loop/faked"))
+
+
+@pytest.fixture
+def layout(tool):
+    sys.modules.pop("steps.workflow_loop_layout", None)
+    yield project(PROJECTS / "layout", package=package("layout"))
+    sys.modules.pop("steps.workflow_loop_layout", None)
+
+
+def test_schemas_may_be_anywhere_in_the_project(layout):
+    """The compiler takes a schema from any path that include matches: so does a local run."""
+    outputs = {alias: a["outputs"] for alias, a in layout.manifest["activities"].items()}
+    assert outputs == {"owner": "owner.json", "site": "models/out/site.json"}
+    run = layout.run(inputs={"name": "a1"})
+    assert run.state == "completed" and run.output == {"site": 7}, run
+    assert CaseSession(layout, "loop/runs").run()["passed"]
+    # The schema found there is really applied.
+    for alias, path in outputs.items():
+        fakes = Fakes()
+        fakes.activities[alias] = {"other": 1}
+        with pytest.raises(WorkflowTestError, match=f"does not match {path}: "):
+            layout.run(inputs={"name": "a1"}, fakes=fakes)
 
 
 def test_an_unfaked_child_names_its_fake(enrich):

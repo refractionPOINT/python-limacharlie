@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"site":{"type":"number"}},"required":["site"],"type":"object"}

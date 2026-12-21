@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Workflows: local tests with schemas outside `schemas/`
+
+- `workflow test` and the pytest plugin take an activity's schemas from any
+  path of the project, as the compiler does. A schema outside `schemas/` used to
+  end the test with a `KeyError`.
+- A record that is refused because its expiry is in the past says so. The
+  message was the bare code `INVALID_EXPIRY_TIME`.
+
 ### Workflows: every refusal says why
 
 - A refused start, signal, decision, review, revocation, run control or read

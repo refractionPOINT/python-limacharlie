@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"owner":{"type":"string"}},"required":["owner"],"type":"object"}
