@@ -2,12 +2,15 @@
 
 ## Unreleased
 
-### JSON output escapes every terminal control character
+### JSON and YAML output escape every terminal control character
 
-- `--output json` and `--output jsonl` print the characters U+007F to U+009F as
-  `\u` escapes. Some terminals act on them, so text that somebody else wrote,
-  such as an email subject, could change what the screen shows. The output parses
-  to the same data as before.
+- `--output json`, `--output jsonl` and `search run --expand` print the
+  characters U+007F to U+009F as `\u` escapes. Some terminals act on them, so
+  text that somebody else wrote, such as an email subject or a command line,
+  could change what the screen shows. The output parses to the same data as
+  before.
+- `--output yaml` escapes U+0085, the only one that it printed raw. A text that
+  holds it now also parses back to the same text.
 
 ### Workflows: the toolchain installs itself
 

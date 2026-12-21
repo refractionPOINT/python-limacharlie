@@ -12,6 +12,7 @@ escape too, and that JSON still parses back to the same data.
 import json
 
 import pytest
+import yaml
 
 from limacharlie import json_compat
 from limacharlie.output import (
@@ -20,6 +21,7 @@ from limacharlie.output import (
     format_json,
     format_jsonl,
     format_table,
+    format_yaml,
     set_wide_mode,
 )
 
@@ -104,7 +106,7 @@ def test_csv_of_a_bare_string_is_escaped():
 
 
 def test_c1_survives_json_encoding_so_dict_cells_need_escaping_too():
-    """orjson and the stdlib both emit C1 verbatim; JSON only escapes C0.
+    """orjson emits C1 verbatim; it only escapes C0.
 
     A dict or list cell goes through the JSON encoder, so without a second pass it would be
     the documented bypass of the C1 escaping this module adds.
@@ -117,6 +119,16 @@ def test_c1_survives_json_encoding_so_dict_cells_need_escaping_too():
     finally:
         set_wide_mode(False)
     assert C1_CSI not in format_csv([{"payload": {"x": "p" + C1_CSI + "2Jq"}}])
+
+
+def test_yaml_escapes_every_control_character_and_keeps_the_data():
+    """PyYAML alone prints U+0085 raw, and then reads something else back."""
+    raw = "".join(map(chr, [*range(0x20), *range(0x7F, 0xA0)]))
+    data = [{c + "k": "a" + c + "b"} for c in raw] + [{"k" + raw: ["v" + raw, "é世 plain", "12", ""]}]
+    out = format_yaml(data)
+    assert not set(raw) - {"\n"} & set(out)
+    assert yaml.safe_load(out) == data
+    assert "- é世 plain\n" in out
 
 
 def test_json_output_parses_back_to_the_same_data():
