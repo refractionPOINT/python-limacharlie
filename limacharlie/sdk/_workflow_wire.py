@@ -425,7 +425,7 @@ def _verify(op, oid, req, out):
         if "cursor" in row:
             _text(row["cursor"], 4096)
             _require(row["cursor"] != req.get("cursor"))
-        if op == "list_runs" and "state" in req and row is not out:
+        if op in ("list_runs", "list_jobs") and "state" in req and row is not out:
             _require(row["state"] == req["state"])
         if op == "list_releases" and row is not out:
             _require(row["review"] == req.get("state", "awaiting_review"))

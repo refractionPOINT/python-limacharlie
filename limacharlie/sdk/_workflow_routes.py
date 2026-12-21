@@ -1106,6 +1106,7 @@ class WorkflowRoutes:
         cursor: str | None = None,
         limit: int | None = None,
         run_id: str,
+        state: Literal['ready', 'delayed', 'executing', 'runner', 'approval', 'callback', 'collect', 'signal', 'timer', 'joining', 'subflow', 'restore_wait', 'needs_resolution', 'completed', 'failed', 'blocked', 'timed_out', 'cancelled'] | None = None,
     ) -> m.JobPage:
         """List jobs with workflow.run.get.
 
@@ -1113,6 +1114,7 @@ class WorkflowRoutes:
             cursor: Opaque next page token for the unchanged query.
             limit: Page size up to 100, or a decimal string for a monthly budget.
             run_id: Run id.
+            state: Only jobs in this state, looked for in the whole run. A page can then be short or empty and still have a cursor: continue while there is one.
 
         Returns:
             JobPage: Validated response.
@@ -1125,6 +1127,7 @@ class WorkflowRoutes:
             **({"cursor": cursor} if cursor is not None else {}),
             **({"limit": limit} if limit is not None else {}),
             "run_id": run_id,
+            **({"state": state} if state is not None else {}),
         })
 
     def list_monitors(self,

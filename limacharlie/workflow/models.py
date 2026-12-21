@@ -646,6 +646,7 @@ GetUploadTargetsRequest = TypedDict("GetUploadTargetsRequest", {
 GraphNode = TypedDict("GraphNode", {
     'attempts': 'int',
     'branches': NotRequired['dict[str, int]'],
+    'child_run_ids': NotRequired['list[str]'],
     'first_start_ms': NotRequired['int'],
     'job_ids': 'list[str]',
     'last_end_ms': NotRequired['int'],
@@ -740,6 +741,7 @@ Issue = TypedDict("Issue", {
 Job = TypedDict("Job", {
     'approval_id': NotRequired['str'],
     'at': 'Occurrence',
+    'child_run_id': NotRequired['str'],
     'detail': NotRequired['str'],
     'due_ms': NotRequired['int'],
     'effect_id': NotRequired['str'],
@@ -802,6 +804,7 @@ ListJobsRequest = TypedDict("ListJobsRequest", {
     'cursor': NotRequired['str'],
     'limit': NotRequired['int'],
     'run_id': 'str',
+    'state': NotRequired["Literal['ready', 'delayed', 'executing', 'runner', 'approval', 'callback', 'collect', 'signal', 'timer', 'joining', 'subflow', 'restore_wait', 'needs_resolution', 'completed', 'failed', 'blocked', 'timed_out', 'cancelled']"],
 })
 
 ListMonitorsRequest = TypedDict("ListMonitorsRequest", {

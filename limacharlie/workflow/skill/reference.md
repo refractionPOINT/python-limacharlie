@@ -365,7 +365,8 @@ cancels a run with activities runs only in the regional build.
 workflow init | lock | validate | build | stubs | test | graph | publish | render
 workflow status get NAME | status list
 workflow run start NAME --input-file F [--key K] [--delay 15m] [--flush]
-workflow run get|jobs|events|graph|io|signal|cancel ...
+workflow run get|events|graph|io|signal|cancel ...
+workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
 workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...
 workflow history NAME           workflow rollback NAME --back N | --to SHA
