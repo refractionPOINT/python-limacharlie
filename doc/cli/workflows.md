@@ -99,12 +99,24 @@ def test_low_priority_waits_then_scores():
 - `--case SUITE/CASE` runs one JSON suite case, `--no-suite` only pytest,
   `--junit FILE` writes a report. Options after `--` go to pytest, and a test
   path there runs only that path. The pytest report is printed on stderr; stdout carries the result.
-- A flow that calls a child workflow (`w.subflow`) does not run offline yet:
-  its cases stop with `missing_evidence`. Test the child in its own project.
-  The regional build tests the parent when you run `workflow publish`: publish
-  the locked children first, and add `workflow.test-children.json` to the
-  parent's project source (see "Publish once and apply"). `workflow package test` can run the
-  suite of an uploaded package again later.
+- A child workflow (`w.subflow`) never runs locally. In pytest, answer the
+  call with `fakes.children["alias"] = output`, a callable, or a raised
+  `Fault("failed")` to test what the parent does when the child fails. In a
+  JSON suite case, answer it with an observation of kind `subflow`. A fake in a
+  case also wins in the regional build, which checks the call's inputs and the
+  fake output against the schemas of the pinned child.
+- A suite case that calls a child without a fake is reported as `not decided
+  locally`: neither passed nor failed. The command then exits 4 and its JSON result
+  has `"not_decided_locally": true` when nothing else failed (pytest itself
+  exits 10). A JUnit report has no such state: it shows the case as a failure
+  that says so. The regional build runs the real child for that case. Keep at
+  least one such case: only it proves that parent and child fit together.
+- A parent always needs its locked children published first, and
+  `workflow.test-children.json` in its project source, even when every case
+  fakes them (see "Publish once and apply"). `workflow package test` can run the suite of an
+  uploaded package again later.
+- `trigger` of a test or a suite case takes `rule`, the D&R rule of a start of
+  kind `dr`.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
   "suite/case")` turns a test into a version 3 suite case for the build gate,
   and checks it with the tool. A run that replaced an activity's code with a

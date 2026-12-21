@@ -225,6 +225,41 @@ def test_explicit_consent_and_observation_echo(sdk, send):
             sdk.preview_read(**req, consent=True)
 
 
+@pytest.mark.parametrize("name", ["inspection", "approval", "sample"])
+def test_a_reply_that_shows_values_may_be_a_whole_step_input(sdk, gateway, name):
+    _, replies, _ = gateway
+    call, reply = {
+        "inspection": (
+            lambda: sdk.inspect_run(run_id=ID),
+            {"workflow": "demo", "run_id": ID, "artifact_sha256": ARTIFACT, "expires_at_ms": FUTURE},
+        ),
+        "approval": (
+            lambda: sdk.get_approval(run_id=ID, approval_id=ID),
+            {
+                "approval_id": ID, "intent_sha256": ID, "operation": "cases.create@1", "binding": "cases", "target_ref": ID,
+                "arguments_sha256": ID, "quorum": 1, "votes": 0, "expires_at_ms": FUTURE,
+            },
+        ),
+        "sample": (
+            lambda: sdk.preview_read(
+                workflow="demo", release_sha256=ID, at=AT, inputs={}, idempotency_key="k", consent=True
+            ),
+            {
+                "workflow": "demo", "release_sha256": ID, "artifact_sha256": ARTIFACT, "at": AT,
+                "operation": "sensor.get@1", "observed_at_ms": 3,
+            },
+        ),
+    }[name]
+    bound = (1 << 20) + (4 << 10)
+    reply["fields"] = {"hostname": ""}
+    reply["fields"]["hostname"] = "x" * (bound - len(canonical(reply)))
+    replies.append((200, reply))
+    assert call() == reply
+    replies.append((200, {**reply, "fields": {"hostname": reply["fields"]["hostname"] + "x"}}))
+    with pytest.raises(WorkflowsError, match="outcome_unknown" if name == "sample" else "unavailable"):
+        call()
+
+
 def test_inspection_denial_and_expiry(sdk, send):
     for reason in ["inspection_disabled", "inspection_expired", "authorization_revoked", "private"]:
         send.return_value = 403, canonical({"error": "forbidden", "reason_code": reason})

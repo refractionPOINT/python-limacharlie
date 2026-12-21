@@ -41,7 +41,8 @@ The compiler accepts only this, and refuses anything else with a located error:
 - Module level: imports and `async def` functions taking exactly `(w, inputs)`.
   The entry is decorated with `@workflow`. The others are the bodies of
   `w.map`, `w.spawn` and `w.group`, with or without the decorator. Nothing
-  else, not even a docstring: use `#` comments.
+  else: no constants, classes or helpers. The module and each function may
+  start with a docstring.
 - Statements: `x = await w.<op>("step_id", ...)`, `await w.<op>(...)`,
   `x = <expression>`, `if w.branch("step_id", <condition>): ... else: ...`
   and `return <expression>`.
@@ -119,6 +120,10 @@ def test_low_priority_waits_then_scores():
   effect fake returns the operation's **full** result and must match its
   request (`limacharlie workflow schema SensorOutput` prints a shape); the
   flow sees only the declared `projection`.
+- A child workflow (`w.subflow`) never runs locally. Fake it by alias:
+  `fakes.children["enrich"] = {...}`. A JSON suite case that calls a child
+  without a `subflow` observation is reported as `not decided locally`, and
+  the command does not succeed: the regional build runs the real child.
 - Raise `Fault(status, code)` from a fake to fail that step, for example
   `Fault("failed", "not_sent")` or `Fault("denied")`. A failed step ends the
   run: check `run.state` and `run.step(id).reason`.

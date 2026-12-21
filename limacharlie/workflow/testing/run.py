@@ -30,6 +30,10 @@ LOCAL_SUITE = "local"
 LOCAL_CASE = "run"
 # The states of a report whose run stopped before its end.
 UNSETTLED = ("", "incomplete")
+# The state of a report that reached a child workflow nothing answers for.
+NOT_DECIDED = "not_decided"
+# Where Fakes keeps each kind that is not simply its plural.
+_REGISTRIES = {"activity": "activities", "child": "children"}
 _SEED = 1
 # The project root each project module was imported from.
 _IMPORTED: dict[str, str] = {}
@@ -39,16 +43,29 @@ class WorkflowTestError(AssertionError):
     """The local run could not complete as a test (compile error, tool failure)"""
 
 
+class NotDecidedLocally(WorkflowTestError):
+    """A suite case calls a child workflow, which only the regional build runs.
+
+    Neither a pass nor a failure: the case says nothing until the build, or
+    until it fakes the child call with a ``subflow`` observation.
+    """
+
+
 class UnfakedCall(WorkflowTestError):
-    """A read, effect or approval had no fake. Local runs never reach the network."""
+    """A read, effect, approval or child had no fake. Local runs never reach the network."""
 
     def __init__(self, kind: str, name: str, step_id: str):
         super().__init__(
-            f"step {step_id!r}: {kind} {name!r} has no fake; set fakes.{kind}s[{name!r}]"
+            f"step {step_id!r}: {kind} {name!r} has no fake; set fakes.{_registry(kind)}[{name!r}]"
         )
         self.kind = kind
         self.name = name
         self.step_id = step_id
+
+
+def _registry(kind: str) -> str:
+    """The attribute of Fakes that holds this kind"""
+    return _REGISTRIES.get(kind, kind + "s")
 
 
 def _sandbox_json(output: Any) -> Any:
@@ -163,6 +180,10 @@ class Run:
         Raises:
             ValueError: Bad ``ref``, an activity was replaced by a fake, or a
                 fake's answer is one the platform could not give.
+
+        A faked child stays faked in the case: the regional build checks its
+        output against the pinned child but does not run it. Keep a case
+        without the fake, which runs the real child there.
         """
         suite_id, sep, case_id = ref.partition("/")
         if not sep:
@@ -220,6 +241,8 @@ class Run:
         if kind in ("table_read", "table_write"):
             # The seeds replay an ordinary table step; only a failure is recorded.
             return [] if fault is None else [{**o, "kind": "table_fault", "op": kind, "result": fault}]
+        if kind == "subflow":
+            return [{**o, "kind": kind, "op": call["name"], "request": call["input"], "result": result}]
         if kind == "signal":
             return [{**o, "kind": kind, "op": call["name"], "key": call["name"], "result": result}]
         return [{**o, "kind": kind, "op": call["op"], "request": call["request"], "result": result}]
@@ -347,12 +370,15 @@ class _Session:
         found, value = self.fakes.answer(kind, name, argument)
         if not found:
             raise UnfakedCall(kind, name, message["at"]["step_id"])
+        return self._wire(_registry(kind), name, value, message, sandbox=kind == "activity")
+
+    def _wire(self, registry, name, value, message, *, sandbox=False):
+        """A fake's own copy of its value; refuses one that is not JSON, naming the fake"""
         try:
-            if kind == "activity":
+            if sandbox:
                 value = _sandbox_json(value)
             canonical(value)
         except (TypeError, ValueError, RecursionError) as exc:
-            registry = "activities" if kind == "activity" else kind + "s"
             raise WorkflowTestError(
                 f"step {message['at']['step_id']!r}: fakes.{registry}[{name!r}] is not JSON: {exc}"
             ) from None
@@ -404,7 +430,21 @@ class _Session:
         if taken is None:
             return self._failed(Fault("timed_out"), "signal", message)
         offset, value = taken
+        value = self._wire("signals", message["name"], value, message)
         return {"result": value, **({} if offset is None else {"offset_ms": offset})}
+
+    def _subflow(self, message):
+        try:
+            value = self._fake("child", message["name"], message["input"], message)
+        except Fault as fault:
+            return self._failed(fault, "child", message)
+        size = len(canonical(value))
+        if size > LIMITS["result_bytes"]:
+            raise WorkflowTestError(
+                f"step {message['at']['step_id']!r}: fakes.children[{message['name']!r}] is {size} bytes, over the "
+                f"limit of {LIMITS['result_bytes']}"
+            )
+        return {"result": value}
 
     def _table(self, message, run):
         fault = self.fakes.table_faults.get(message["at"]["step_id"])
@@ -537,7 +577,7 @@ class _Session:
 
 # 30 days, the longest offset the simulator takes: past any step's deadline.
 _LAST_OFFSET_MS = 2592000000
-_KINDS = {"events", "activity", "read", "effect", "approval", "signal", "table_read", "table_write"}
+_KINDS = {"events", "activity", "read", "effect", "approval", "signal", "subflow", "table_read", "table_write"}
 
 
 def suite_of(suite_id: str, case: dict[str, Any]) -> dict[str, Any]:
@@ -554,17 +594,15 @@ _MAX_DELAY_SECONDS = 604800
 
 def _start(trigger: dict[str, Any], now_ms: int) -> tuple[dict[str, Any], int]:
     """Split a trigger into what the flow sees and how long the start is held, in ms"""
-    seen = {"kind": "manual", **{k: v for k, v in trigger.items() if k in ("kind", "source_oid", "key")}}
+    seen = {"kind": "manual", **{k: v for k, v in trigger.items() if k in ("kind", "source_oid", "key", "rule")}}
     held = {k: v for k, v in trigger.items() if k in ("delay_seconds", "start_at_ms", "flush")}
     unknown = sorted(set(trigger) - set(seen) - set(held))
-    if "rule" in unknown:
-        raise WorkflowTestError(
-            "trigger.rule cannot be simulated: neither a local run nor a suite case has it; leave it out"
-        )
     if unknown:
         raise WorkflowTestError(
-            f"unknown trigger fields {unknown}: use kind, source_oid, key, delay_seconds, start_at_ms or flush"
+            f"unknown trigger fields {unknown}: use kind, source_oid, key, rule, delay_seconds, start_at_ms or flush"
         )
+    if "rule" in seen and seen["kind"] != "dr":
+        raise WorkflowTestError('trigger.rule is the D&R rule of a start of kind "dr"')
     try:
         validate("CaseTrigger", seen)
     except ValueError as exc:
@@ -713,6 +751,8 @@ class Project:
         if session.unfaked is not None:
             raise session.unfaked
         reports = response.get("reports") or []
+        if len(reports) == 1 and reports[0]["state"] == NOT_DECIDED:
+            raise NotDecidedLocally(render_diagnostics(response["diagnostics"], self.root))
         if len(reports) != 1 or reports[0]["state"] in UNSETTLED:
             raise WorkflowTestError(
                 f"case {case} did not run to its end:\n" + render_diagnostics(response["diagnostics"], self.root)
@@ -750,11 +790,11 @@ class Project:
         Args:
             workflow: The entry function or project name (checked when given).
             inputs: The start's inputs.
-            trigger: ``{kind, source_oid?, key?}``, which the flow sees, and
+            trigger: ``{kind, source_oid?, key?, rule?}``, which the flow sees, and
                 how the start is held: ``delay_seconds`` or ``start_at_ms``
                 (at most 7 days), or ``flush`` to start at once. Events in
                 ``fakes.events`` queue up while a keyed run is held; a flush
-                event starts it at once. ``rule`` cannot be simulated.
+                event starts it at once. ``rule`` is for kind ``dr`` only.
             config: Profile config for this run. Defaults to ``{}``.
             fakes: The outside world. Defaults to empty fakes.
             seed: Activity random seed.
@@ -764,7 +804,7 @@ class Project:
             Run: State, output, steps, intents and every callback.
 
         Raises:
-            UnfakedCall: A read, effect or approval had no fake.
+            UnfakedCall: A read, effect, approval or child had no fake.
             WorkflowTestError: The project does not compile or the tool failed.
         """
         fakes = fakes or Fakes()

@@ -18,6 +18,7 @@ regional build uses, on a virtual clock. Activities run in this process.
 from .fakes import DEFAULT_CLOCK_MS, Events, Fakes, Fault, Signals, TableView
 from .run import (
     ActivityContext,
+    NotDecidedLocally,
     Project,
     Run,
     Step,
@@ -33,6 +34,7 @@ __all__ = [
     "Events",
     "Fakes",
     "Fault",
+    "NotDecidedLocally",
     "Project",
     "Run",
     "Signals",

@@ -1,0 +1,22 @@
+format = 1
+name = "enrich"
+entry = "flow:enrich"
+include = ["*.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["dr", "manual"]
+
+[children]
+host-owner = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[activities.label]
+entry = "workflow_loop_enrich:label"
+inputs = "schemas/owner.json"
+outputs = "schemas/owner.json"
+class = "small"
+timeout_seconds = 30
+reads = []

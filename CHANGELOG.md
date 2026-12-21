@@ -56,12 +56,22 @@
   read of a missing record returns `value: {}`, as in production. A record key
   follows the rule of a run key (any text without control characters, up to 256 bytes), a string value is any text, and a column whose name says
   that it holds a secret (`password`, `api_key`, `session_id`...) is refused.
+- `workflow test` can fake a child workflow (`w.subflow`): set
+  `fakes.children[alias]`, or give a suite case an observation of kind
+  `subflow`. A suite case that calls a child without a fake is reported as "not
+  decided locally" instead of failing with `missing_evidence`. The command
+  still exits 4.
+- A test's `trigger` and a suite case take `rule` for a start of kind `dr`.
+- A flow module and its functions may start with a docstring. Refusals of the
+  compiler and of the package and suite checks name the place and say what to
+  write instead. The compiler pin moves: run `workflow lock` again with the
+  matching `workflow-tool`.
 - `workflow replay` accepts the evidence exports of the service; it used to
   refuse them. For an incomplete export it names the steps whose value is left
   out (the first 20), with the reason. When a run used activities, which the local tool cannot
   run, the result lists those steps and points to `workflow run replay`.
-- The SDK accepts an approval or a run inspection of up to 512 KiB (was 128 KiB). Their text
-  may contain `[redacted]`, escapes, and a marker where a long value was cut.
+- The SDK accepts an approval, a run inspection or a read sample of up to 1 MiB, plus
+  4 KiB for its envelope (was 128 KiB). The text of the first two may contain `[redacted]`, escapes, and a marker where a long value was cut.
 - `workflow rollback` reports a policy that was written although its status
   could not be read, and names the chosen release when the write fails.
   `workflow records` prints the idempotency key before it sends the change.
