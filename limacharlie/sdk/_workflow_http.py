@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from .. import client as api
 from ..errors import ApiError, AuthenticationError, is_refusal, one_sentence, past_expiry
-from ..workflow.contract import loads, validate
+from ..workflow.contract import loads, project
 
 
 # A refusal is an error of the contract. The service may know more reasons than
@@ -111,7 +111,7 @@ def _contract_error(data):
     reason = data.pop("reason_code", None)
     if reason is not None and not (isinstance(reason, str) and _REASON.fullmatch(reason)):
         raise ValueError("invalid reason_code")
-    validate("Error", data)
+    data, _ = project("Error", data)
     return data, reason, message
 
 

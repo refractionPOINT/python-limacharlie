@@ -16,9 +16,9 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "358b6ab4eee1502e078239c37e462f208447ebc27bfb70c4fc3ffb0cc3e74fbd",
+        "schema": "42f07eb3852843dc67f5faf9cce8d3678d20486fd39980d447aaaf5b6865d62b",
         "routes": "ad634e7a3b03a6c62e92d19dae68ff75414c3ab68b1f411bb95267142f2e92e7",
-        "vectors": "109c178bfed70bbfb7d417d8357424b223ed00abc10de3913eccc9c3ff99f5f4",
+        "vectors": "1be0c9bd71b440ac64261aab7e70e98bbe015573f80a401febec55ecc934db1d",
         "catalog": "9c8d10ebc64a17a8414bcf36498412d6143e2f9d6331b76e35f7ff9399ff080c",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
@@ -33,6 +33,31 @@ def test_contract_provenance():
         assert set(inspect.signature(method).parameters) - {"self"} == set(
             c.DEFS[route["request"]]["properties"]
         )
+
+
+@pytest.mark.parametrize("case", VECTORS["reply"], ids=lambda case: case["name"])
+def test_replies_of_a_later_service(case):
+    model, text = case["model"], case["text"]
+    if "projected" not in case:
+        with pytest.raises(ValueError):
+            c.project(model, c.loads(text))
+        return
+    sent = c.loads(text)
+    known, dropped = c.project(model, sent)
+    assert known == case["projected"] and dropped == case["dropped"]
+    assert sent == c.loads(text), "the reply was changed in place"
+    c.validate(model, known)
+    if dropped:
+        with pytest.raises(ValueError):
+            c.validate(model, sent)
+
+
+def test_nested_alternatives_are_projected():
+    value = {"literal": 1, "note": 1}
+    for _ in range(25):
+        value = {"op": "not", "args": [value], "note": 1}
+    known, dropped = c.project("Value", value)
+    assert "note" not in c.canonical(known).decode() and len(dropped) == 26
 
 
 def test_vectors():

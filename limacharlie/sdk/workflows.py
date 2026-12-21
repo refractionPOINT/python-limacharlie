@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote_plus, urlencode
 
-from ..workflow.contract import DEFS, ROUTES, canonical, loads, validate
+from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, validate
 from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
@@ -103,6 +103,10 @@ def _fleet_retries(query, page):
     return item["oid"] if (item["state"], item.get("reason")) == ("unknown", "SITE_UNAVAILABLE") else None
 
 
+# What an org whose region did not answer never has.
+_FLEET_KNOWN = frozenset({"package_sha256", "release_sha256", "profile", "profile_sha256", "policy_sha256", "blocking_child"})
+
+
 def _fleet_cursor(value):
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,4096}", value) is not None
 
@@ -130,17 +134,25 @@ def _version_precondition(etag, version, *, create=True):
         _require(bool(version), "update requires the observed write version")
 
 
+def _known(value, *keys):
+    """The named fields, all required. A later service may send more"""
+    _require(isinstance(value, dict) and all(key in value for key in keys))
+    return {key: value[key] for key in keys}
+
+
 def _write_receipt(receipt, hive, oid, name, previous):
+    """Check the receipt of a versioned write and return its known fields"""
     def opaque(value):
         return isinstance(value, str) and 0 < len(value.encode()) <= 128 and value.strip() == value
 
-    _require(set(receipt) == {"record_id", "etag", "write_version"})
+    receipt = _known(receipt, "record_id", "etag", "write_version")
     _require(opaque(receipt["etag"]) and receipt["etag"] != _CREATE_ONLY)
     _require(opaque(receipt["write_version"]) and receipt["write_version"] != previous)
-    identity = receipt["record_id"]
-    _require(isinstance(identity, dict) and set(identity) == {"hive", "name", "guid"})
+    identity = receipt["record_id"] = _known(receipt["record_id"], "hive", "name", "guid")
+    identity["hive"] = _known(identity["hive"], "name", "partition")
     _require(identity["name"] == name and opaque(identity["guid"]))
     _require(identity["hive"] == {"name": hive, "partition": oid})
+    return receipt
 
 
 _RESERVED = set(DEFS["Policy"]["properties"]) - {"version", "webhook_secret"} | {
@@ -547,6 +559,8 @@ class Workflows(Packages):
             limit=_response_limit(route["response"]),
         )
         try:
+            # A later service may send fields that this version does not know.
+            out, _ = project(route["response"], out)
             _verify(operation, self.oid, request, out)
         except ValueError:
             raise WorkflowsError(
@@ -683,7 +697,7 @@ class Workflows(Packages):
         )
         if versioned:
             try:
-                _write_receipt(receipt, hive, self.oid, name, expected_version)
+                receipt = _write_receipt(receipt, hive, self.oid, name, expected_version)
             except ValueError:
                 raise WorkflowsError("outcome_unknown") from None
         return receipt
@@ -1028,10 +1042,10 @@ class Workflows(Packages):
             limit=8 << 20,
         )
         try:
-            _require(isinstance(out, dict) and out.keys() <= {"items", "cursor"})
-            _require(isinstance(out.get("items"), list))
+            _require(isinstance(out, dict) and isinstance(out.get("items"), list))
             requested = set(oids) if oids is not None and group_id is None else None
             previous = ("", "")
+            items = []
             for row in out["items"]:
                 _require(isinstance(row, dict) and isinstance(row.get("name", ""), str))
                 item = {k: v for k, v in row.items() if k != "name"}
@@ -1040,9 +1054,10 @@ class Workflows(Packages):
                     # The org's status is unknown: it names a workflow only
                     # when the request did, and never a package or release.
                     _require(row.get("workflow") == workflow)
-                    _require(not {"package_sha256", "release_sha256"} & row.keys())
+                    _require(not _FLEET_KNOWN & row.keys())
                     item.setdefault("workflow", "unknown")
-                validate("FleetActivation", item)
+                item, _ = project("FleetActivation", item)
+                items.append({k: v for k, v in row.items() if k in item or k == "name"})
                 _oid(row["oid"])
                 position = (row["oid"], row.get("workflow", ""))
                 _require(previous < position)
@@ -1050,7 +1065,7 @@ class Workflows(Packages):
                 _require(workflow is None or row["workflow"] == workflow)
                 _require(package_sha256 is None or unknown or row.get("package_sha256") == package_sha256)
                 _require(requested is None or row["oid"] in requested)
-            page = {"items": out["items"]}
+            page = {"items": items}
             following = out.get("cursor") or None
             if following is not None:
                 _require(_fleet_cursor(following))

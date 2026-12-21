@@ -64,7 +64,9 @@ ApprovalDetail = TypedDict("ApprovalDetail", {
     'arguments_sha256': 'str',
     'binding': 'str',
     'expires_at_ms': 'int',
+    'failed_inputs': NotRequired['list[FailedInput]'],
     'fields': 'dict[str, Any]',
+    'inputs_checked': NotRequired['bool'],
     'intent_sha256': 'str',
     'operation': 'str',
     'quorum': 'int',
@@ -116,6 +118,14 @@ Blob = TypedDict("Blob", {
     'media_type': 'str',
     'sha256': 'str',
     'size': 'int',
+})
+
+BlockingChild = TypedDict("BlockingChild", {
+    'failed_step': NotRequired['str'],
+    'reason': NotRequired['str'],
+    'run_id': 'str',
+    'state': 'str',
+    'workflow': 'str',
 })
 
 Budget = TypedDict("Budget", {
@@ -504,6 +514,14 @@ ExportEvidenceRequest = TypedDict("ExportEvidenceRequest", {
     'idempotency_key': 'str',
 })
 
+FailedInput = TypedDict("FailedInput", {
+    'count': 'int',
+    'feeds_action': 'bool',
+    'fields': NotRequired['list[str]'],
+    'items': NotRequired['int'],
+    'step_id': 'str',
+})
+
 Fence = TypedDict("Fence", {
     'denied': 'bool',
     'generation': 'str',
@@ -517,8 +535,12 @@ File = TypedDict("File", {
 
 FleetActivation = TypedDict("FleetActivation", {
     'author': NotRequired['str'],
+    'blocking_child': NotRequired['str'],
     'oid': 'str',
     'package_sha256': NotRequired['str'],
+    'policy_sha256': NotRequired['str'],
+    'profile': NotRequired['str'],
+    'profile_sha256': NotRequired['str'],
     'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED']"],
     'release_sha256': NotRequired['str'],
     'revision': NotRequired['str'],
@@ -643,6 +665,13 @@ GetUploadTargetsRequest = TypedDict("GetUploadTargetsRequest", {
     'upload_id': 'str',
 })
 
+GrantChanges = TypedDict("GrantChanges", {
+    'added': 'int',
+    'other': 'int',
+    'release_sha256': 'str',
+    'removed': 'int',
+})
+
 GraphNode = TypedDict("GraphNode", {
     'attempts': 'int',
     'branches': NotRequired['dict[str, int]'],
@@ -662,11 +691,13 @@ GraphNode = TypedDict("GraphNode", {
 
 Health = TypedDict("Health", {
     'active': 'str',
+    'alert_details': NotRequired['list[HealthAlert]'],
     'alerts': "list[Literal['backlog', 'lag', 'queue_full', 'max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']]",
     'counted_since_ms': NotRequired['int'],
     'events_last_hour': 'str',
     'failures_last_hour': 'str',
     'lag_ms': 'int',
+    'monitor_configured': NotRequired['bool'],
     'oldest_pending_ms': NotRequired['int'],
     'pending_keys': 'str',
     'queued_events': 'str',
@@ -676,6 +707,13 @@ Health = TypedDict("Health", {
     'thresholds': 'HealthThresholds',
     'waiting': 'str',
     'workflow': 'str',
+})
+
+HealthAlert = TypedDict("HealthAlert", {
+    'kind': "Literal['backlog', 'lag', 'queue_full', 'max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget']",
+    'since_ms': NotRequired['int'],
+    'threshold': NotRequired['int'],
+    'value': NotRequired['int'],
 })
 
 HealthEvent = TypedDict("HealthEvent", {
@@ -742,10 +780,12 @@ Issue = TypedDict("Issue", {
 Job = TypedDict("Job", {
     'approval_id': NotRequired['str'],
     'at': 'Occurrence',
+    'blocking_child': NotRequired['BlockingChild'],
     'child_run_id': NotRequired['str'],
     'detail': NotRequired['str'],
     'due_ms': NotRequired['int'],
     'effect_id': NotRequired['str'],
+    'failure': NotRequired['JobFailure'],
     'held_reservation': NotRequired["Literal['sensor_quota', 'ticket_pair']"],
     'intent_sha256': NotRequired['str'],
     'job_id': 'str',
@@ -754,6 +794,13 @@ Job = TypedDict("Job", {
     'revision': 'str',
     'state': 'str',
     'timing': NotRequired['JobTiming'],
+})
+
+JobFailure = TypedDict("JobFailure", {
+    'activity': NotRequired['SourceLine'],
+    'observed_items': NotRequired['int'],
+    'step': NotRequired['SourceLine'],
+    'summary': 'str',
 })
 
 JobPage = TypedDict("JobPage", {
@@ -1334,6 +1381,13 @@ PathItem = TypedDict("PathItem", {
     'scope': 'str',
 })
 
+PendingApproval = TypedDict("PendingApproval", {
+    'approval_id': 'str',
+    'expires_at_ms': 'int',
+    'operation': 'str',
+    'target_label': NotRequired['str'],
+})
+
 Plan = TypedDict("Plan", {
     'entry': 'str',
     'nodes': 'list[Node]',
@@ -1688,6 +1742,7 @@ ReleaseSummary = TypedDict("ReleaseSummary", {
     'blockers': 'list[str]',
     'can_review': 'bool',
     'frozen_ms': 'int',
+    'grant_changes': NotRequired['GrantChanges'],
     'intent_sha256': 'str',
     'package_sha256': 'str',
     'profile': 'str',
@@ -1813,16 +1868,21 @@ Route = TypedDict("Route", {
 
 Run = TypedDict("Run", {
     'artifact_sha256': 'str',
+    'attempts': NotRequired['int'],
     'bindings_sha256': 'str',
     'created_ms': 'int',
     'deadline_ms': 'int',
+    'ended_ms': NotRequired['int'],
+    'failed_step': NotRequired['str'],
     'key': NotRequired['str'],
     'not_before_ms': NotRequired['int'],
+    'pending_approvals': NotRequired['list[PendingApproval]'],
     'reason': NotRequired['str'],
     'release_sha256': 'str',
     'revision': 'str',
     'run_id': 'str',
     'source_oid': NotRequired['str'],
+    'started_ms': NotRequired['int'],
     'state': 'str',
     'trigger': "Literal['manual', 'dr', 'webhook', 'schedule', 'key', 'subflow']",
     'workflow': 'str',
@@ -1963,6 +2023,11 @@ SourceEntry = TypedDict("SourceEntry", {
     'size': 'int',
 })
 
+SourceLine = TypedDict("SourceLine", {
+    'line': 'int',
+    'path': 'str',
+})
+
 SourceMap = TypedDict("SourceMap", {
     'nodes': 'list[Location]',
     'plan_sha256': 'str',
@@ -2016,6 +2081,8 @@ StartWebhookRunRequest = TypedDict("StartWebhookRunRequest", {
 Starter = TypedDict("Starter", {
     'files': 'dict[str, str]',
     'name': 'str',
+    'prerequisites': NotRequired['list[str]'],
+    'purpose': NotRequired['str'],
 })
 
 Step = TypedDict("Step", {

@@ -444,7 +444,9 @@ Start a ready workflow with `run start decision --input-file event.json
 (step values, only inside the policy's inspect window). When a run failed
 because a value is missing or does not fit its schema, the `detail` of the step
 that failed names that value, in `run events` and `run jobs` (add `--output
-json` or `-W`: a table cuts it). Run approvals and recovery are separate from
+json` or `-W`: a table cuts it). A job that failed has a `failure`: one
+sentence, the file and line of the step and of its activity, and for a map with
+too many items how many there were. Run approvals and recovery are separate from
 release review.
 
 ### Find the step that failed
@@ -472,6 +474,15 @@ full `job_id`: a table cuts it, so add `-W` or `--output json`. `run graph` give
 `child_run_ids` per step: first the children behind a failed step, then those
 still going.
 Reading a child run needs the same `workflow.run.get`.
+
+A job that waits for a child run, or ended with it, says in `blocking_child`
+which state that run is in, why, and which of its steps failed. `run list` and
+`run get` have the `failed_step` of a run with its `attempts`, and when it
+started and ended. In `run list`, a caller with `workflow.approve` also sees
+the `pending_approvals` of each run. `run approval` lists in `failed_inputs`
+the steps that ended without a value, and whether the action is computed from
+them, so that a reviewer knows what is missing. `inputs_checked` says that the
+service looked. All these fields are absent when they are not known.
 
 In these tables `--fields` and `--sort-by` take the names of the columns
 (`step`, `state`, `reason`, `job_id`, ...). `--filter` and the other output
@@ -538,7 +549,11 @@ helpers are `release_history`, `rollback_policy` and
 [--all]` (SDK `fleet_activations`) lists which release each org runs, across
 the orgs you can read with `workflow_policy.get`. Filtering is server side. An
 org whose site cannot answer is listed as `unknown` with
-`SITE_UNAVAILABLE`. A page can be empty and still have a `cursor`: only a page
+`SITE_UNAVAILABLE`. A row also has the `profile`, its `profile_sha256`, and
+`policy_sha256`, which is equal for two orgs whose policies grant the same; use
+it only to compare, not to decide that an org needs a write. When a child
+workflow is what keeps this one `blocked` or `revoked`, `blocking_child` names
+it: look at that workflow next. A page can be empty and still have a `cursor`: only a page
 without one is the last. `--all` follows them. If the site of an org that a
 page ended inside does not answer, `--all` asks again after 1, 2 and 4 seconds,
 then lists the org as `unknown` and goes on with the others; the exit status is
