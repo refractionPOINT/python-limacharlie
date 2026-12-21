@@ -34,6 +34,16 @@ USAGE_HINTS = {
     "limit": "Sources per page, 1-100. Needs by. Omitted means 100.",
 }
 
+PREVIEW_HINTS = {
+    "selector": "What the revocation would name. connection gives the impact of disabling a record alone.",
+    "value": "The organization ID, workflow name, digest, or GUID of the workflow_connection record.",
+}
+
+REVOCATION_HINTS = {
+    "selector": "Only revocations of this kind of scope.",
+    "value": "Only the revocation of this scope. Needs selector.",
+}
+
 JOB_HINTS = {
     "state": "Only jobs in this state, looked for in the whole run. A page can then be short or empty and "
     "still have a cursor: continue while there is one.",
@@ -121,6 +131,29 @@ def methods():
                     "        revision prevents starts. Both organization and workflow caps apply.",
                 ]
             )
+        if op == "preview_revocation":
+            out.extend(
+                [
+                    "",
+                    "        The generation is the expected_generation of the next revoke or",
+                    "        clear_revocation. A connection has none: no revocation names it. The",
+                    "        totals are current on every page. With incomplete they are lower bounds.",
+                ]
+            )
+        if op in {"list_revocations", "list_replays"}:
+            out.extend(
+                [
+                    "",
+                    "        "
+                    + (
+                        "The revocations in force, the latest change first."
+                        if op == "list_revocations"
+                        else "The replays that this identity created and can still read, newest first."
+                    ),
+                    "        A page can be short or empty and still have a cursor: continue while",
+                    "        there is one.",
+                ]
+            )
         if op in {"get_review_target", "add_review"}:
             out.extend([
                 "",
@@ -166,6 +199,10 @@ def methods():
                     hint = "Declared child aliases mapped to exact release IDs. Omitted means empty."
                 elif op == "run_usage" and k in USAGE_HINTS:
                     hint = USAGE_HINTS[k]
+                elif op == "preview_revocation" and k in PREVIEW_HINTS:
+                    hint = PREVIEW_HINTS[k]
+                elif op == "list_revocations" and k in REVOCATION_HINTS:
+                    hint = REVOCATION_HINTS[k]
                 elif op == "list_jobs" and k in JOB_HINTS:
                     hint = JOB_HINTS[k]
                 out.append(f"            {k}: " + hint)

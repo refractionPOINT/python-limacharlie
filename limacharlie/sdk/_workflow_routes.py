@@ -1263,6 +1263,72 @@ class WorkflowRoutes:
             **({"workflow": workflow} if workflow is not None else {}),
         })
 
+    def list_replays(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        run_id: str | None = None,
+        workflow: str | None = None,
+    ) -> m.ReplayPage:
+        """List replays with workflow.get, workflow.evidence.get.
+
+        The replays that this identity created and can still read, newest first.
+        A page can be short or empty and still have a cursor: continue while
+        there is one.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            run_id: Run id.
+            workflow: Workflow.
+
+        Returns:
+            ReplayPage: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("list_replays", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+            **({"run_id": run_id} if run_id is not None else {}),
+            **({"workflow": workflow} if workflow is not None else {}),
+        })
+
+    def list_revocations(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        selector: Literal['org', 'workflow', 'artifact', 'bindings'] | None = None,
+        value: str | None = None,
+    ) -> m.RevocationPage:
+        """List revocations with workflow.revoke.
+
+        The revocations in force, the latest change first.
+        A page can be short or empty and still have a cursor: continue while
+        there is one.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            selector: Only revocations of this kind of scope.
+            value: Only the revocation of this scope. Needs selector.
+
+        Returns:
+            RevocationPage: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("list_revocations", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+            **({"selector": selector} if selector is not None else {}),
+            **({"value": value} if value is not None else {}),
+        })
+
     def list_runs(self,
         *,
         cursor: str | None = None,
@@ -1389,6 +1455,39 @@ class WorkflowRoutes:
             "inputs": inputs,
             "release_sha256": release_sha256,
             "workflow": workflow,
+        })
+
+    def preview_revocation(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        selector: Literal['org', 'workflow', 'artifact', 'bindings', 'connection'],
+        value: str,
+    ) -> m.RevocationPreview:
+        """Preview revocation with workflow.revoke.
+
+        The generation is the expected_generation of the next revoke or
+        clear_revocation. A connection has none: no revocation names it. The
+        totals are current on every page. With incomplete they are lower bounds.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            selector: What the revocation would name. connection gives the impact of disabling a record alone.
+            value: The organization ID, workflow name, digest, or GUID of the workflow_connection record.
+
+        Returns:
+            RevocationPreview: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("preview_revocation", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+            "selector": selector,
+            "value": value,
         })
 
     def read_export(self,

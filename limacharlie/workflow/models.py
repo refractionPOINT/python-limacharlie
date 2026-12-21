@@ -663,6 +663,7 @@ GraphNode = TypedDict("GraphNode", {
 Health = TypedDict("Health", {
     'active': 'str',
     'alerts': "list[Literal['backlog', 'lag', 'queue_full', 'max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']]",
+    'counted_since_ms': NotRequired['int'],
     'events_last_hour': 'str',
     'failures_last_hour': 'str',
     'lag_ms': 'int',
@@ -836,6 +837,20 @@ ListReleasesRequest = TypedDict("ListReleasesRequest", {
     'limit': NotRequired['int'],
     'state': NotRequired["Literal['awaiting_review', 'approved', 'denied', 'revoked']"],
     'workflow': NotRequired['str'],
+})
+
+ListReplaysRequest = TypedDict("ListReplaysRequest", {
+    'cursor': NotRequired['str'],
+    'limit': NotRequired['int'],
+    'run_id': NotRequired['str'],
+    'workflow': NotRequired['str'],
+})
+
+ListRevocationsRequest = TypedDict("ListRevocationsRequest", {
+    'cursor': NotRequired['str'],
+    'limit': NotRequired['int'],
+    'selector': NotRequired["Literal['org', 'workflow', 'artifact', 'bindings']"],
+    'value': NotRequired['str'],
 })
 
 ListRunsRequest = TypedDict("ListRunsRequest", {
@@ -1420,6 +1435,13 @@ PreviewReadRequest = TypedDict("PreviewReadRequest", {
     'workflow': 'str',
 })
 
+PreviewRevocationRequest = TypedDict("PreviewRevocationRequest", {
+    'cursor': NotRequired['str'],
+    'limit': NotRequired['int'],
+    'selector': "Literal['org', 'workflow', 'artifact', 'bindings', 'connection']",
+    'value': 'str',
+})
+
 Probe = TypedDict("Probe", {
     'connection': 'str',
     'release_sha256': 'str',
@@ -1684,6 +1706,21 @@ Replay = TypedDict("Replay", {
     'state': 'str',
 })
 
+ReplayPage = TypedDict("ReplayPage", {
+    'cursor': NotRequired['str'],
+    'items': 'list[ReplaySummary]',
+})
+
+ReplaySummary = TypedDict("ReplaySummary", {
+    'candidate_sha256': NotRequired['str'],
+    'created_ms': 'int',
+    'expires_at_ms': 'int',
+    'replay_id': 'str',
+    'run_id': 'str',
+    'state': 'str',
+    'workflow': 'str',
+})
+
 Report = TypedDict("Report", {
     'case_id': 'str',
     'clock_ms': 'int',
@@ -1718,6 +1755,42 @@ ReviewTarget = TypedDict("ReviewTarget", {
     'reviewer': NotRequired['str'],
     'revision': 'str',
     'workflow': 'str',
+})
+
+Revocation = TypedDict("Revocation", {
+    'actor': 'str',
+    'changed_ms': 'int',
+    'generation': 'str',
+    'reason': 'str',
+    'revocation_id': 'str',
+    'selector': "Literal['org', 'workflow', 'artifact', 'bindings']",
+    'value': 'str',
+})
+
+RevocationMatch = TypedDict("RevocationMatch", {
+    'active_runs': 'int',
+    'release_sha256': 'str',
+    'via_child': NotRequired['str'],
+    'workflow': 'str',
+})
+
+RevocationPage = TypedDict("RevocationPage", {
+    'cursor': NotRequired['str'],
+    'items': 'list[Revocation]',
+})
+
+RevocationPreview = TypedDict("RevocationPreview", {
+    'active_runs': 'int',
+    'affected_releases': 'int',
+    'affected_workflows': 'int',
+    'cursor': NotRequired['str'],
+    'denied': 'bool',
+    'generation': NotRequired['str'],
+    'incomplete': NotRequired['bool'],
+    'items': 'list[RevocationMatch]',
+    'revocation_id': NotRequired['str'],
+    'selector': "Literal['org', 'workflow', 'artifact', 'bindings', 'connection']",
+    'value': 'str',
 })
 
 RevokeRequest = TypedDict("RevokeRequest", {

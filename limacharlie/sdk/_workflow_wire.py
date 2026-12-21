@@ -226,6 +226,10 @@ def _keyed_start(request):
             _keyed_inputs(request["inputs"])
 
 
+# The service's bound on the reason of revoke and clear_revocation.
+REVOCATION_REASON_BYTES = 256
+
+
 def _inventory(files):
     sizes: dict[str, int] = {}
     totals: Counter[str] = Counter()
@@ -265,7 +269,7 @@ def _prepare(op, oid, request):
         "state",
     ):
         if name in request:
-            _text(request[name], 4096 if name == "cursor" else 512)
+            _text(request[name], {"cursor": 4096, "reason": REVOCATION_REASON_BYTES}.get(name, 512))
     if "workflow" in request:
         validate("id", request["workflow"])
     if "period" in request:
@@ -394,8 +398,8 @@ def _authoring(out):
 def _verify(op, oid, req, out):
     model = ROUTES[op]["response"]
     validate(model, out)
-    if op == "search_records":
-        # A record may expire between the read and this check: it is gone, the
+    if op in ("search_records", "list_replays"):
+        # A row may expire between the read and this check: it is gone, the
         # rest of the page is not.
         now = time.time() * 1000
         out["items"] = [r for r in out["items"] if r.get("expires_at_ms", now + 1) > now]
@@ -418,10 +422,16 @@ def _verify(op, oid, req, out):
             if field in row:
                 validate("hash", row[field])
         for field in ("state", "reason", "disposition"):
-            if field in row:
+            if field not in row:
+                continue
+            if field == "reason" and op == "list_revocations":
+                # What a person wrote with the revocation, not a code.
+                _require(0 < len(row[field].encode()) <= REVOCATION_REASON_BYTES)
+            else:
                 _require(re.fullmatch("[a-zA-Z][a-zA-Z0-9_.:-]{0,127}", row[field]))
-        if "workflow" in row:
-            validate("id", row["workflow"])
+        for field in ("workflow", "via_child"):
+            if field in row:
+                validate("id", row[field])
         if "cursor" in row:
             _text(row["cursor"], 4096)
             _require(row["cursor"] != req.get("cursor"))
@@ -446,6 +456,13 @@ def _verify(op, oid, req, out):
             _require(all((c["table"], c["key"]) in pairs for c in out["conflicts"]))
     if op in ("start_run", "start_webhook_run") and "key" in out:
         _require(out["key"] == req.get("key"))
+    if op == "preview_revocation":
+        # Only a revocation has a generation, and a connection cannot have one.
+        _require((out["selector"], out["value"]) == (req["selector"], req["value"]))
+        _require(("generation" in out) == (req["selector"] != "connection"))
+    if op == "list_revocations":
+        for row in rows:
+            _require(all(row[k] == req[k] for k in ("selector", "value") if k in req))
     if model == "RunHealthPage":
         snapshot_ms = _snapshot_ms(out["snapshot_at"])
         _require(
@@ -563,7 +580,7 @@ def _verify(op, oid, req, out):
         _require(out["state"] == ("open" if op == "create_read_session" else "closed"))
     elif model in {"Inspection", "ApprovalDetail", "Sample"}:
         _scalars(out["fields"])
-    if op not in {"close_read_session", "delete_evidence", "search_records"}:
+    if op not in {"close_read_session", "delete_evidence", "search_records", "list_replays"}:
         for row in [out, *rows]:
             if "expires_at_ms" in row:
                 _require(row["expires_at_ms"] > time.time() * 1000, "expired workflow response")

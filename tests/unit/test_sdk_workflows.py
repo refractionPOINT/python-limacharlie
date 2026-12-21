@@ -1314,6 +1314,131 @@ def test_cli_follow_pending_replay(sdk, send, monkeypatch):
         assert loads(result.output) == replay
 
 
+GUID = "33333333-3333-3333-3333-333333333333"
+
+
+def _preview(**over):
+    out = {
+        "selector": "workflow", "value": "triage", "generation": "0", "denied": False,
+        "affected_workflows": 1, "affected_releases": 1, "active_runs": 2,
+        "items": [{"workflow": "parent", "release_sha256": ID, "via_child": "triage", "active_runs": 2}],
+    }
+    out.update(over)
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def _revocation(**over):
+    return {
+        "revocation_id": ID, "selector": "workflow", "value": "triage", "generation": "3",
+        "actor": "user:u", "reason": "Token leaked, rotating", "changed_ms": 1, **over,
+    }
+
+
+def test_preview_revocation(sdk, send):
+    send.return_value = 200, canonical(_preview())
+    assert sdk.preview_revocation(selector="workflow", value="triage") == _preview()
+    impact = _preview(selector="connection", value=GUID, generation=None, items=[], cursor="next")
+    send.return_value = 200, canonical(impact)
+    assert sdk.preview_revocation(selector="connection", value=GUID) == impact
+    for bad in (
+        _preview(value="other"),
+        _preview(selector="org"),
+        _preview(generation=None),
+        _preview(items=_preview()["items"] * 2),
+        _preview(items=[{**_preview()["items"][0], "via_child": "a b"}]),
+    ):
+        send.return_value = 200, canonical(bad)
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            sdk.preview_revocation(selector="workflow", value="triage", limit=1)
+    send.return_value = 200, canonical({**impact, "generation": "1"})
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.preview_revocation(selector="connection", value=GUID)
+
+
+@pytest.mark.parametrize(
+    "reason", ["Token leaked, rotating", "Jeton divulgué…", "on hold 👩‍💻", "one\ntwo", "é" * 128]
+)
+def test_the_reason_of_a_revocation_is_text(sdk, send, reason):
+    page = {"items": [_revocation(reason=reason)]}
+    send.return_value = 200, canonical(page)
+    assert sdk.list_revocations() == page
+
+
+@pytest.mark.parametrize(
+    "op, query", [("revoke", {"selector": "workflow", "value": "triage"}), ("clear_revocation", {"revocation_id": ID})]
+)
+def test_a_reason_that_the_service_refuses_is_not_sent(sdk, send, op, query):
+    query = {**query, "expected_generation": "0", "idempotency_key": "one"}
+    fence = {"revocation_id": ID, "generation": "1", "denied": op == "revoke"}
+    send.return_value = 200, canonical(fence)
+    assert getattr(sdk, op)(reason="é" * 128, **query) == fence
+    send.reset_mock()
+    with pytest.raises(ValueError):
+        getattr(sdk, op)(reason="é" * 129, **query)
+    send.assert_not_called()
+
+
+def test_list_revocations_and_replays_check_their_filters(sdk, send):
+    replay = {
+        "replay_id": ID, "run_id": ID, "workflow": "triage", "state": "matched", "created_ms": 1, "expires_at_ms": 9007199254740991
+    }
+    for op, query, good, bad in (
+        ("list_revocations", {"selector": "workflow", "value": "triage"}, _revocation(), _revocation(value="other")),
+        ("list_revocations", {"selector": "workflow"}, _revocation(), _revocation(selector="artifact", value=ID)),
+        ("list_revocations", {}, _revocation(), _revocation(reason="")),
+        ("list_revocations", {}, _revocation(), _revocation(reason="é" * 129)),
+        ("list_replays", {"workflow": "triage"}, replay, {**replay, "workflow": "other"}),
+        ("list_replays", {"run_id": ID}, replay, {**replay, "run_id": "b" * 64}),
+        ("list_replays", {}, replay, {**replay, "state": "not a code"}),
+    ):
+        # A short page and an empty one are not the end while there is a cursor.
+        pages = [{"items": [good], "cursor": "a"}, {"items": [], "cursor": "b"}, {"items": [good]}]
+        send.side_effect = [(200, canonical(p)) for p in pages]
+        assert list(sdk.pages(op, limit=2, **query)) == pages
+        send.side_effect = [(200, canonical({"items": [bad]}))]
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            getattr(sdk, op)(**query)
+
+
+def test_a_replay_that_expired_leaves_the_page(sdk, send):
+    rows = [
+        {"replay_id": c * 64, "run_id": ID, "workflow": "triage", "state": "matched", "created_ms": 1, "expires_at_ms": at}
+        for c, at in (("a", 9007199254740991), ("b", 2))
+    ]
+    send.return_value = 200, canonical({"items": rows, "cursor": "next"})
+    assert sdk.list_replays() == {"items": rows[:1], "cursor": "next"}
+
+
+def test_cli_revocations_and_replays(sdk, send, monkeypatch):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    for args, body in (
+        (["policy", "preview-revocation", "--selector", "workflow", "--value", "triage"], _preview(cursor="next")),
+        (["policy", "revocations", "--selector", "workflow"], {"items": [_revocation()], "cursor": "next"}),
+        (["replays", "list", "--workflow", "triage"], {"items": [], "cursor": "next"}),
+    ):
+        send.return_value = 200, canonical(body)
+        result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", *args])
+        assert result.exit_code == 0 and loads(result.stdout) == body
+        assert "--cursor=next" in result.stderr
+
+
+def test_the_reason_of_a_revocation_cannot_drive_the_terminal(sdk, send, monkeypatch):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    send.return_value = 200, canonical({"items": [_revocation(reason="a\x1b[2Jb\r\nc\x9bd")]})
+    # format_json leaves C1 characters raw for every command, a known gap (see _safe_json).
+    for output, unsafe in (
+        (["--output", "table"], "\x1b\r\x9b"),
+        (["--output", "table", "--wide"], "\x1b\r\x9b"),
+        (["--output", "yaml"], "\x1b\r\x9b"),
+        (["--output", "json"], "\x1b\r"),
+    ):
+        result = CliRunner(mix_stderr=False).invoke(cli, [*output, "workflow", "policy", "revocations"])
+        assert result.exit_code == 0 and result.stdout
+        assert not set(unsafe) & set(result.stdout)
+        if output != ["--output", "table"]:  # The short table only counts the items.
+            assert "[2Jb" in result.stdout
+
+
 def test_current_release_discovery(sdk, send, monkeypatch):
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
     frozen = _release()
@@ -1388,3 +1513,13 @@ def test_review_inbox(sdk, send, monkeypatch):
         with pytest.raises(ValueError):
             sdk.list_releases(**bad)
     assert send.call_count == 6
+
+
+def test_health_says_since_when_it_counts(sdk, send):
+    health = {
+        "workflow": "triage", "active": "0", "waiting": "0", "pending_keys": "0", "queued_events": "0", "lag_ms": 0,
+        "counted_since_ms": 1797872400000, "starts_last_hour": "1", "events_last_hour": "1", "failures_last_hour": "0",
+        "refusals_last_hour": {}, "thresholds": {}, "state": "ok", "alerts": [],
+    }
+    send.return_value = 200, canonical(health)
+    assert sdk.get_health(workflow="triage") == health
