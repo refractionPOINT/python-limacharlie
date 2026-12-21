@@ -125,9 +125,10 @@ def group():
 
 register_explain(
     "workflow",
-    """Use tool install with the distributor's binary and manifest, the
-manifest SHA-256 from a trusted source and the absolute path of a local CPython
-3.13, then init, lock, validate, build and test without an account. Use schema NAME for exact request
+    """Start with init, then lock, validate, build and test, without an account. The
+compiler needs a CPython 3.13 on this machine. The first command that needs the
+toolchain downloads and verifies it. Without internet access use tool install
+with its files. Use schema NAME for exact request
 shapes. Use render offline for two v3 records, publish for regional verification,
 then sync push --hive-workflow --hive-workflow-policy. Writing the enabled policy
 activates it. Inspect status get or status list. If require_review is true, another
@@ -174,27 +175,39 @@ def _write(path, data):
 
 
 @_parent("tool").command("install")
-@click.option("--binary", type=Path, required=True, help="Distributor workflow-tool executable.")
-@click.option("--manifest", type=Path, required=True, help="Distributor platform manifest.")
+@click.option("--binary", type=Path, help="Install this workflow-tool executable instead of downloading.")
+@click.option("--manifest", type=Path, help="Platform manifest of --binary.")
 @click.option(
     "--sha256",
-    required=True,
     help="SHA-256 of the manifest from a source you trust independently of the files.",
 )
 @click.option(
     "--python",
     type=Path,
-    required=True,
-    help="Absolute path of a trusted local CPython 3.13 for the compiler.",
+    help="Absolute path of a trusted local CPython 3.13 for the compiler. Required with --binary. "
+    "Otherwise the first safe one is used: this Python, then PATH.",
 )
 @_command
 def install(ctx, binary, manifest, sha256, python):
-    """Install a distributor workflow-tool with a local compiler Python.
+    """Install the toolchain that compiles and tests workflows.
 
-    The manifest digest pins the executable, platform, compiler, catalog and
-    runtime pins. The interpreter is your local choice, resolved and pinned
-    in a private receipt. Never downloads or searches PATH.
+    You seldom need this: the first command that needs the toolchain installs
+    it. Run it to prepare an image or to choose the Python. Without options it
+    downloads the toolchain of this version of limacharlie, whose SHA-256 is in
+    the package, and verifies it before anything runs.
+
+    For a machine without internet access, give --binary, --manifest, --sha256
+    and --python. That never downloads or searches PATH. The digest pins the
+    executable, platform, compiler, catalog and runtime pins. The interpreter
+    is pinned in a private receipt.
+
+    LC_NO_TOOLCHAIN_DOWNLOAD=1 turns every download off.
     """
+    given = [binary, manifest, sha256]
+    if not any(given):
+        return Toolchain.install_release(python)
+    if not all([*given, python]):
+        raise ValueError("installing from files needs --binary, --manifest, --sha256 and --python together")
     return Toolchain.install(binary, manifest, sha256, python)
 
 
@@ -202,7 +215,7 @@ def install(ctx, binary, manifest, sha256, python):
 @_command
 def verify(ctx):
     """Recheck the distributor pins, the local compiler Python and the catalog."""
-    return Toolchain().verify()
+    return Toolchain(download=False).verify()
 
 
 @group.command("schema")
@@ -345,6 +358,9 @@ def _run_pytest(project, case, junit, no_suite, extra):
     root = Path(project).resolve()
     if not (root / "workflow.toml").is_file():
         raise ValueError("no workflow.toml in the project directory")
+    if not no_suite:
+        # Install it here if needed: pytest would hide the line that says so.
+        Toolchain()
     # The project is the working directory, not an argument: a test path after
     # -- then selects only that path.
     args = [sys.executable, "-m", "pytest", "-p", "limacharlie.workflow.testing.plugin"]

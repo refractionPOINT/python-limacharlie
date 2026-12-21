@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import re
+import shlex
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -233,9 +235,13 @@ def unpack(bundle: dict) -> tuple[dict[str, bytes], dict, bytes]:
         or not isinstance(suite_path, str)
         or suite_path in refs
         or not suite_path.endswith(".json")
-        or lock["compiler"] != COMPILER
     ):
-        raise ValueError("invalid project or compiler pin")
+        raise ValueError("invalid project")
+    if lock["compiler"] != COMPILER:
+        raise ValueError(
+            "the package was built with another version of the toolchain than the one of this limacharlie: "
+            "in its project, run limacharlie workflow lock and limacharlie workflow build again"
+        )
     check_path(suite_path)
     if lock_bytes(doc, {**files, "pylock.toml": pylock}, lock) != canonical(lock):
         raise ValueError("inconsistent project and lock")
@@ -289,7 +295,10 @@ def junit(report: dict) -> bytes:
 
 
 class WorkflowProject:
-    """Build and test a project with no account, download, import or live fallback"""
+    """Build and test a project with no account, import or live fallback
+
+    The toolchain is installed on first use: see ``Toolchain``.
+    """
 
     def __init__(self, directory: str | Path = ".", *, wheels_dir: str | Path | None = None):
         self.root = Path(directory)
@@ -319,10 +328,19 @@ class WorkflowProject:
         doc, files = collect(self.root, locked=locked)
         lock = lock_bytes(doc, files, self.tool.pins)
         if locked and files["workflow.lock"] != lock:
-            raise ValueError("workflow.lock does not match the project and installed pins")
+            raise ValueError(self._stale_lock(files["workflow.lock"], loads(lock)))
         dependencies = wheels(files["pylock.toml"], files["pyproject.toml"], doc["target"], self.wheels)
         files["workflow.lock"] = lock
         return doc, files, dependencies
+
+    def _stale_lock(self, raw: bytes, lock: dict) -> str:
+        """Say why the lock does not match, and the command that makes it match"""
+        why = "workflow.lock does not match the project and installed pins"
+        with contextlib.suppress(ValueError, TypeError, KeyError):
+            old = loads(raw)
+            if any(canonical(old[k]) != canonical(lock[k]) for k in ("compiler", "catalog", "runtime")):
+                why = "the project was locked with another version of the toolchain than the one of this limacharlie"
+        return f"{why}: run limacharlie workflow lock --project {shlex.quote(str(self.root))}"
 
     def lock(self) -> dict:
         """Freeze the explicit toolchain and verify the existing offline Python resolution"""

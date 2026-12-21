@@ -378,6 +378,21 @@ def one_sentence(text: Any) -> str | None:
     return text or None
 
 
+# The record store wraps this code in the code INVALID, without a sentence.
+_PAST_EXPIRY = re.compile(r"lc_error_code:(?:INVALID - lc_error_code:)?INVALID_EXPIRY_TIME\b")
+
+
+def past_expiry(body: Any) -> str | None:
+    """The sentence for a record refused because its expiry is in the past"""
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, str) or not _PAST_EXPIRY.match(error):
+        return None
+    return (
+        "the expiry of the record is in the past: it must be a later time, "
+        "in milliseconds since 1970, or 0 for no expiry"
+    )
+
+
 def _refusal_text(status_code: int, body: Any) -> str | None:
     """The sentence of an answer that refuses one record, with its codes.
 
@@ -414,7 +429,7 @@ def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieErr
     Returns:
         A LimaCharlieError subclass instance.
     """
-    refusal = _refusal_text(status_code, body)
+    refusal = _refusal_text(status_code, body) or (past_expiry(body) if status_code == 400 else None)
     body_str = refusal or (str(body) if body else "No response body")
 
     err: LimaCharlieError

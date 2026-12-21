@@ -142,8 +142,9 @@ def test_low_priority_waits_then_scores():
   your real activity code, so a run that used `fakes.activities` is refused
   unless the fake only raised a `Fault`.
 
-It needs the native tool and CPython 3.13 installed once with
-`limacharlie workflow tool install` (see the CLI docs for the trusted install).
+It needs CPython 3.13 on the machine. The first command that needs the
+toolchain downloads and verifies it. When that is not possible, the message
+gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 
 ## Publish and activate
 

@@ -825,7 +825,7 @@ def test_skill_example_is_locked_to_this_sdk():
 
 if NATIVE:
 
-    @pytest.mark.parametrize("name", ["respond", "scoring", "enrich"])
+    @pytest.mark.parametrize("name", ["respond", "scoring", "enrich", "layout"])
     def test_native_loop_packages_are_current(tmp_path, monkeypatch, name):
         native_install(tmp_path, monkeypatch)
         built = WorkflowProject(PROJECTS / name).build()

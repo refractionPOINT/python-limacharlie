@@ -461,24 +461,79 @@ def test_publish_real_put_transport(directory, monkeypatch, sdk):
         assert path.endswith(slot["sha256"] + "?sig=private") and raw == data[slot["sha256"]]
 
 
+STORAGE = "https://storage.googleapis.com"
+
+
+@pytest.fixture
+def upload_env(monkeypatch):
+    for name in ("LOCAL_UPLOAD_ORIGIN", "UPLOAD_ORIGIN", "UPLOAD_BUCKET"):
+        monkeypatch.delenv("WORKFLOWS_" + name, raising=False)
+    return lambda **values: [monkeypatch.setenv("WORKFLOWS_" + k, v) for k, v in values.items()]
+
+
+def test_publish_needs_no_upload_settings(directory, sdk, send, upload_env):
+    """The signed URLs of the API are enough, and the token never goes to the storage host"""
+    _, data, _, upload = _upload(STORAGE + "/some-bucket", directory)
+    receipt = {
+        "state": "queued", "build_id": "build-1", "revision": "1", "package_sha256": package_sha256(directory),
+    }
+    send.side_effect = [(200, canonical(upload)), *[(200, b"")] * len(data), (202, canonical(receipt))]
+    assert sdk.publish(directory, wait=0, idempotency_key="publish")["state"] == "queued"
+    puts = send.call_args_list[1:-1]
+    assert [c.args[0] for c in puts] == [s["url"] for s in upload["slots"]]
+    for call in puts:
+        assert call.args[1] == "PUT" and set(call.args[3]) == {"Content-Length", "x-goog-if-generation-match"}
+
+
+def test_upload_settings_only_narrow(upload_env):
+    url = STORAGE + "/some-bucket/quarantine/1/file?X-Goog-Signature=private"
+    assert http._object_path(url) == "/some-bucket/quarantine/1/file"
+    upload_env(UPLOAD_ORIGIN="", UPLOAD_BUCKET="")
+    assert http._object_path(url)
+    upload_env(UPLOAD_ORIGIN=STORAGE, UPLOAD_BUCKET="some-bucket")
+    assert http._object_path(url)
+    for settings in (
+        {"UPLOAD_BUCKET": "some"},
+        {"UPLOAD_BUCKET": "other-bucket"},
+        {"UPLOAD_BUCKET": "some-bucket", "UPLOAD_ORIGIN": "https://store.invalid"},
+    ):
+        upload_env(**settings)
+        with pytest.raises(ValueError, match="untrusted"):
+            http._object_path(url)
+    # Another host is never accepted, whatever the settings say.
+    with pytest.raises(ValueError, match="untrusted"):
+        http._object_path("https://store.invalid/some-bucket/file")
+
+
 @pytest.mark.parametrize(
     "url",
     [
         "https://bad.invalid/bucket/file",
-        "https://store.invalid/bucket2/file",
-        "https://store.invalid/bucket/../file",
-        "https://store.invalid/bucket/%2e%2e/file",
-        "http://store.invalid/bucket/file",
-        "https://user@store.invalid/bucket/file",
-        "https://store.invalid/bucket/file#",
-        "http://127.0.0.1:9876/file",
+        "https://storage.googleapis.com.bad.invalid/bucket/file",
+        "https://bucket.storage.googleapis.com/file/x",
+        "https://storage.googleapis.com@bad.invalid/bucket/file",
+        "https://bad.invalid\\@storage.googleapis.com/bucket/file",
+        "https://user@storage.googleapis.com/bucket/file",
+        "https://storage.googleapis.com:444/bucket/file",
+        "https://storage.googleapis.com./bucket/file",
+        "https://STORAGE.googleapis.com/bucket/file",
+        "http://storage.googleapis.com/bucket/file",
+        "//storage.googleapis.com/bucket/file",
+        "https://storage.googleapis.com/bucket",
+        "https://storage.googleapis.com/bucket/",
+        "https://storage.googleapis.com//bucket/file",
+        "https://storage.googleapis.com/-bucket/file",
+        "https://storage.googleapis.com/Bucket/file",
+        "https://storage.googleapis.com/bucket/../file",
+        "https://storage.googleapis.com/bucket/%2e%2e/file",
+        "https://storage.googleapis.com/bucket/file#",
+        "https://storage.googleapis.com/bucket/file\r\nX-Injected: 1",
+        "http://127.0.0.1:9876/bucket/file",
+        "http://169.254.169.254/bucket/file",
     ],
 )
-def test_bad_late_slot_prevents_any_put(directory, monkeypatch, sdk, send, url):
-    monkeypatch.delenv("WORKFLOWS_LOCAL_UPLOAD_ORIGIN", raising=False)
-    monkeypatch.setenv("WORKFLOWS_UPLOAD_ORIGIN", "https://store.invalid")
-    monkeypatch.setenv("WORKFLOWS_UPLOAD_BUCKET", "bucket")
-    _, _, _, upload = _upload("https://store.invalid", directory)
+def test_bad_late_slot_prevents_any_put(directory, upload_env, sdk, send, url):
+    _, _, _, upload = _upload(STORAGE + "/bucket", directory)
     upload["slots"][-1]["url"] = url
     send.return_value = 200, canonical(upload)
     with pytest.raises(WorkflowsError) as e:

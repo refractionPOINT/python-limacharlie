@@ -318,7 +318,11 @@ def lock_bytes(doc, files, pins):
         or doc.get("runtime") != pins["runtime"]["id"]
         or pins["runtime"]["abi"] != "cp313"
     ):
-        raise ValueError("runtime or target differs from the installed toolchain")
+        want = f"runtime = {canonical(pins['runtime']['id']).decode()} and target = {canonical(pins['target']).decode()}"
+        raise ValueError(
+            f"workflow.toml is for another version of the toolchain: set {want} in it, "
+            "then run limacharlie workflow lock"
+        )
     connections = doc.get("connections", {})
     if not isinstance(connections, dict):
         raise ValueError("invalid connections")

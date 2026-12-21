@@ -1724,6 +1724,13 @@
         "field": {
           "$ref": "#/$defs/path"
         },
+        "message": {
+          "maxLength": 512,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+          "type": "string",
+          "x-maxBytes": 512
+        },
         "reason_code": {
           "$ref": "#/$defs/reason"
         },
@@ -5599,6 +5606,22 @@
       ],
       "type": "object"
     },
+    "RecordAction": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/s"
+        },
+        "location": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "label",
+        "location"
+      ],
+      "type": "object"
+    },
     "RecordChanges": {
       "additionalProperties": false,
       "properties": {
@@ -5652,6 +5675,34 @@
         "key",
         "reason"
       ],
+      "type": "object"
+    },
+    "RecordMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "comment": {
+          "$ref": "#/$defs/s"
+        },
+        "enabled": {
+          "$ref": "#/$defs/b"
+        },
+        "expiry": {
+          "$ref": "#/$defs/u"
+        },
+        "tags": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "array"
+        },
+        "ui_actions": {
+          "items": {
+            "$ref": "#/$defs/RecordAction"
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "RecordOp": {
@@ -7171,6 +7222,26 @@
       ],
       "type": "object"
     },
+    "SuiteReference": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "suite_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "version": {
+          "$ref": "#/$defs/two"
+        }
+      },
+      "required": [
+        "version",
+        "artifact_sha256",
+        "suite_sha256"
+      ],
+      "type": "object"
+    },
     "TableKey": {
       "additionalProperties": false,
       "properties": {
@@ -7778,6 +7849,63 @@
         }
       ]
     },
+    "WorkflowConnection": {
+      "additionalProperties": false,
+      "properties": {
+        "header": {
+          "$ref": "#/$defs/s"
+        },
+        "host": {
+          "$ref": "#/$defs/s"
+        },
+        "kind": {
+          "enum": [
+            "bearer",
+            "basic",
+            "api_key",
+            "oauth2"
+          ]
+        },
+        "secret": {
+          "$ref": "#/$defs/s"
+        },
+        "test_secret": {
+          "$ref": "#/$defs/s"
+        },
+        "token_url": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "host",
+        "secret",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "WorkflowLibrary": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/s"
+        },
+        "kind": {
+          "enum": [
+            "tests",
+            "canvas",
+            "template"
+          ]
+        },
+        "workflow": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "kind",
+        "content"
+      ],
+      "type": "object"
+    },
     "WorkflowRecord": {
       "additionalProperties": false,
       "properties": {
@@ -8163,7 +8291,21 @@
         "RULE_NOT_ALLOWED",
         "ORG_NOT_IN_REGION",
         "CANDIDATE_RECREATED",
-        "SITE_UNAVAILABLE"
+        "SITE_UNAVAILABLE",
+        "REQUEST_INVALID",
+        "INPUT_INVALID",
+        "KEY_REUSED",
+        "REVISION_CHANGED",
+        "STATE_CHANGED",
+        "NOT_FOUND",
+        "NOT_ALLOWED",
+        "NOT_ACTIVE",
+        "POLICY_CHANGED",
+        "TRIGGER_NOT_ALLOWED",
+        "DECIDER_NOT_ALLOWED",
+        "LIMIT_REACHED",
+        "CAPACITY_BUSY",
+        "REGION_PAUSED"
       ],
       "type": "string"
     },
