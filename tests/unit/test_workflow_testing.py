@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections import OrderedDict
 from pathlib import Path
 
 import pytest
@@ -308,6 +309,30 @@ def test_activity_failures_have_the_sandbox_code(scoring, monkeypatch, score, re
     run = scoring.run(inputs=START, fakes=scoring_fakes())
     assert (run.state, run.step("score").reason, run.step("score").attempts) == ("failed", reason, attempts)
     assert run.failures
+
+
+def test_a_faked_activity_output_has_the_size_limit_of_a_real_one(scoring):
+    fakes = scoring_fakes()
+    fakes.activities["score"] = lambda inputs: {"mode": "x" * 131_072, "owner": "", "score": 1}
+    with pytest.raises(WorkflowTestError, match=r"step 'score': fakes.activities\['score'\] is 13\d+ bytes, over"):
+        scoring.run(inputs=START, fakes=fakes)
+
+
+def test_activity_output_is_read_as_the_sandbox_reads_it(scoring, monkeypatch):
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    output = OrderedDict(mode="m", owner="", score=1)
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", lambda ctx, inputs: output)
+    assert scoring.run(inputs=START, fakes=scoring_fakes()).output["mode"] == "m"
+
+
+@pytest.mark.parametrize("end", [pytest.fail, pytest.skip, pytest.xfail, pytest.exit])
+def test_an_activity_can_end_the_test(scoring, monkeypatch, end):
+    """pytest.fail() in a patched activity, or a test timeout, is not an activity failure."""
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", lambda ctx, inputs: end("from the test"))
+    with pytest.raises(BaseException, match="from the test") as caught:
+        scoring.run(inputs=START, fakes=scoring_fakes())
+    assert isinstance(caught.value, end.Exception)
 
 
 @pytest.mark.parametrize("output, why", [

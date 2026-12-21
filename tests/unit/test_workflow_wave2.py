@@ -558,17 +558,14 @@ def _requests(send):
 
 
 def test_usage_by_source_follows_every_page(sdk, send):
-    # The first page is a full one, far past 16 KiB.
-    pages = [_usage(1, 5000, "c1"), _usage(5001, 5000, "c2"), _usage(10001, 1)]
+    pages = [_usage(1, 100, "c1"), _usage(101, 100, "c2"), _usage(201, 1)]
     send.side_effect = [(200, canonical(page)) for page in pages]
     usage = sdk.usage_by_source("2026-12", workflow="score")
     assert usage["sources"] == [row for page in pages for row in page["sources"]]
     # The totals are the month's, not summed over the pages.
     assert usage["run_count"] == "7" and "cursor" not in usage
-    query = {"period": "2026-12", "by": "source", "workflow": "score"}
+    query = {"period": "2026-12", "by": "source", "workflow": "score", "limit": 100}
     assert _requests(send) == [query, {**query, "cursor": "c1"}, {**query, "cursor": "c2"}]
-    # The transport is told to accept a page of that size.
-    assert send.call_args_list[0].args[4] >= len(canonical(pages[0]))
     send.side_effect = [(200, canonical(_usage()))]
     assert sdk.usage_by_source("2026-12") == {**_usage(), "sources": []}
 
@@ -606,13 +603,15 @@ def test_run_usage_checks_the_request_and_the_page(sdk, send):
         send.return_value = 200, canonical(page)
         if ok:
             assert sdk.run_usage(period="2026-12", **query) == page
+            # The transport is told to accept a page of that size.
+            assert send.call_args.args[4] >= len(canonical(page))
         else:
             with pytest.raises(WorkflowsError, match="invalid_response"):
                 sdk.run_usage(period="2026-12", **query)
 
 
 def test_cli_usage_by_source(cli_sdk, send):
-    query = {"period": "2026-12", "by": "source"}
+    query = {"period": "2026-12", "by": "source", "limit": 100}
     args = ("usage", "--period", "2026-12", "--by", "source")
     send.side_effect = [(200, canonical(_usage(1, 2, "c1"))), (200, canonical(_usage(3, 1)))]
     result = invoke(*args)
@@ -835,6 +834,15 @@ STAYS_DOWN = [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page("c2", (1, No
     # The first was complete, and only the second does not answer at once.
     ([*STAYS_DOWN[:2], _fleet_page("c2", (3, None)), _fleet_page("d1", (3, None)), _fleet_page(None, (3, "a"))],
      ["c0", "c1", "c0", "c2"], [FIRST_PAGE, _fleet_page(None, (3, "a"))], 2, None),
+    # The first page ended inside org 1, which had nothing more. Asked again
+    # from there, org 1 is the one that does not answer: org 2 stays unknown.
+    ([FIRST_PAGE, _fleet_page("c1", (2, None)), _fleet_page(None, (3, "a")), _fleet_page("d1", (1, None))],
+     ["c0", "c1", "c0"], [FIRST_PAGE, _fleet_page("c1", (2, None)), _fleet_page(None, (3, "a"))], 3, None),
+    # The answer leads through the cursors that the walk already used.
+    ([FIRST_PAGE, _fleet_page("c1", (2, None)), _fleet_page("c2"), _fleet_page(None, (3, "a")),
+      _fleet_page("c1", (2, "a")), _fleet_page("c2"), _fleet_page(None, (3, "a"))],
+     ["c0", "c1", "c2", "c0", "c1", "c2"],
+     [FIRST_PAGE, _fleet_page("c1", (2, "a")), _fleet_page("c2"), _fleet_page(None, (3, "a"))], 9, None),
     # Never more pages than asked for, and the last one's cursor resumes the walk.
     ([*STAYS_DOWN[:2], _fleet_page(None, (3, "a")), _fleet_page("d1", (1, None))], ["c0", "c1", "c0"],
      [FIRST_PAGE, _fleet_page("c1", (1, None))], 2, "page_limit_reached"),
@@ -887,6 +895,19 @@ def test_fleet_token_spans_the_users_orgs(send, monkeypatch):
             assert minted == [scope] and fleet == "Bearer fleet-token"
         else:
             assert minted == [] and fleet == "Bearer org-token"
+
+
+def test_fleet_keeps_a_given_token(send, monkeypatch):
+    """A caller's JWT is the identity, whatever credentials the environment holds."""
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    monkeypatch.setenv("LC_API_KEY", "ambient")
+    monkeypatch.setenv("LC_UID", "ambient")
+    send.return_value = 200, canonical({"items": []})
+    client = Client(oid=OID, jwt="given-token")
+    assert client._api_key == "ambient" and client._uid == "ambient"
+    monkeypatch.setattr(client, "mint_jwt", Mock(side_effect=AssertionError("minted a token")))
+    Workflows(Organization(client)).fleet_activations()
+    assert send.call_args.args[3]["Authorization"] == "Bearer given-token"
 
 
 def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):

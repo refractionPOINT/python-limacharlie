@@ -476,8 +476,56 @@ def test_junit_and_partial_report(project, monkeypatch):
         project.test(BUNDLE)
     assert project.test(BUNDLE, case="decision/then") == fake
     assert ET.fromstring(junit({"ok": False})).get("errors") == "1"
-    with pytest.raises(ValueError, match="incomplete"):
-        project.replay(BUNDLE, {"evidence": {}, "incomplete": True, "activity_logs": {}})
+
+
+DECISION = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["suite"]["sha256"]]))["suites"][0]["cases"][0]
+# What the service exports: keys may be null, and later versions add more.
+EXPORT = {
+    "evidence": {"version": 1, "artifact_sha256": ARTIFACT, "case": DECISION, "trace_sha256": "0" * 64},
+    "activity_logs": None,
+    "activity_outputs": None,
+    "omitted": [],
+    "added_later": {"x": 1},
+    "incomplete": False,
+}
+STEP = {"step_id": "score", "path": [{"scope": "each", "key": "a" * 64}], "attempt": 2}
+
+
+def test_replay_reads_the_services_export(project, monkeypatch):
+    answer = {"version": 1, "ok": True, "diagnostics": [], "comparison": {"state": "matched"}}
+    sent = []
+    monkeypatch.setattr(project.tool, "run", lambda command, **fields: sent.append(fields) or dict(answer))
+    assert project.replay(BUNDLE, EXPORT) == answer
+    logs = {"b" * 64: {"Frames": [{"Level": "info", "Message": "m", "Fields": {}}], "Truncated": False}}
+    with_activity = {
+        **EXPORT, "activity_logs": logs, "activity_outputs": [{"at": STEP, "value": {"score": 1}}],
+    }
+    assert project.replay(BUNDLE, with_activity) == answer
+    # The recorded output is no input of the replay, which runs the code again.
+    assert sent == [{"package": BUNDLE, "evidence": EXPORT["evidence"]}] * 2
+    # The local tool has no runtime for activities: say so, and name the steps.
+    answer.update(ok=False, diagnostics=[{"code": "isolated_runtime_unavailable", "severity": "error", "message": "m"}])
+    got = project.replay(BUNDLE, with_activity)
+    assert not got["ok"] and got["recorded_activities"] == ["each/score attempt 2"]
+    assert [d["code"] for d in got["diagnostics"]] == ["isolated_runtime_unavailable", "activity_replay_unavailable"]
+    assert "run replay" in got["diagnostics"][1]["hint"]
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"incomplete": True}, "^incomplete evidence export$"),
+    ({"incomplete": None}, "^incomplete evidence export$"),
+    ({"incomplete": True, "omitted": [
+        {"at": STEP, "kind": "read", "reason": "too_large", "bytes": 70000}, {"kind": "input", "reason": "unavailable"}]},
+     r"no value for each/score attempt 2 read \(too_large, 70000 bytes\), input \(unavailable\)$"),
+    ({"omitted": [{"kind": "output", "reason": "too_many"}] * 25}, r"output \(too_many\), and 5 more$"),
+    ({"omitted": [{"kind": "not\na kind", "reason": "x"}]}, "invalid evidence export: omitted"),
+    ({"omitted": {"a": 1}}, "invalid evidence export: omitted"),
+    ({"activity_outputs": {"a": 1}}, "invalid evidence export: activity_outputs"),
+])
+def test_replay_refuses_an_incomplete_export(project, monkeypatch, change, why):
+    monkeypatch.setattr(project.tool, "run", lambda *a, **k: pytest.fail("replayed"))
+    with pytest.raises(ValueError, match=why):
+        project.replay(BUNDLE, {**EXPORT, **change})
 
 
 @pytest.mark.skipif(
@@ -493,6 +541,21 @@ def test_native_workflow_tool(tmp_path, monkeypatch):
     assert p.digest(BUNDLE) == ARTIFACT
     assert p.test(BUNDLE, junit_path=tmp_path / "suite.xml")["ok"]
     assert p.simulate(BUNDLE, case="decision/else")["ok"]
+
+    def digest(value):
+        return sha256(canonical(value))
+
+    # A real recording of the first case, in the form of the service's export.
+    recorded = p.test(BUNDLE)["reports"][0]
+    marks = [
+        digest(["lc.mark.v1", s["at"], s["state"], s.get("branch", ""), s.get("output"), s.get("intent")])
+        for s in recorded["steps"]
+    ]
+    trace = digest(["lc.trace.v2", recorded["state"], sorted(marks), recorded["output"]])
+    exported = {**EXPORT, "evidence": {**EXPORT["evidence"], "trace_sha256": trace}}
+    replayed = p.replay(BUNDLE, exported, candidate=BUNDLE)
+    assert replayed["ok"] and replayed["comparison"]["state"] == "matched"
+    assert p.replay(BUNDLE, EXPORT)["comparison"]["state"] == "nondeterministic"
     suite = loads((p.root / "tests/workflow.json").read_bytes())
     suite["suites"][0]["cases"][0]["expect"]["assertions"][0]["equals"] = "else"
     report = p.simulate(BUNDLE, suite=suite)
@@ -515,6 +578,10 @@ def test_native_workflow_tool(tmp_path, monkeypatch):
     report = activity.test(result["package"])
     assert not report["ok"]
     assert report["diagnostics"][0]["code"] == "isolated_runtime_unavailable"
+    evidence = {**EXPORT["evidence"], "artifact_sha256": digest(result["package"]["manifest"])}
+    outputs = [{"at": {"step_id": "respond", "path": [], "attempt": 1}, "value": {"flag": True}}]
+    report = activity.replay(result["package"], {**EXPORT, "evidence": evidence, "activity_outputs": outputs})
+    assert not report["ok"] and report["recorded_activities"] == ["respond"]
 
 
 def test_read_hints_follow_broker_projections(project):

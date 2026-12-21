@@ -51,6 +51,14 @@ class UnfakedCall(WorkflowTestError):
         self.step_id = step_id
 
 
+def _is_test_outcome(exc: BaseException) -> bool:
+    """Whether exc is pytest.fail(), skip(), xfail() or exit(), or a timeout: the test's own end"""
+    pytest = sys.modules.get("pytest")
+    return pytest is not None and isinstance(
+        exc, (pytest.fail.Exception, pytest.skip.Exception, pytest.exit.Exception)
+    )
+
+
 class ActivityContext:
     """The broker context passed to an activity running in-process"""
 
@@ -462,7 +470,14 @@ class _Session:
                 value = self._fake("activity", alias, message["input"], message)
             except Fault as fault:
                 return self._failed(fault, "activity", message)
-            self._check_output(message, f"fakes.activities[{alias!r}]", value)
+            what = f"fakes.activities[{alias!r}]"
+            size = len(canonical(value))
+            if size > LIMITS["max_result_bytes"]:
+                raise WorkflowTestError(
+                    f"step {message['at']['step_id']!r}: {what} is {size} bytes, over the limit of "
+                    f"{LIMITS['max_result_bytes']}"
+                )
+            self._check_output(message, what, value)
             return {"result": value}
         return self._call_activity(message)
 
@@ -484,6 +499,8 @@ class _Session:
                 fn = getattr(importlib.import_module(module_name), function)
                 code = "user_error"
                 output = fn(ActivityContext(self, message), copy.deepcopy(message["input"]))
+            # As the sandbox sends it: a tuple is a list, an OrderedDict a dict.
+            output = json.loads(json.dumps(output, allow_nan=False))
             size = len(canonical(output))
         except _Stop as stop:
             if stop.error is not None:
@@ -491,7 +508,9 @@ class _Session:
             return {"fault": stop.fault}
         except KeyboardInterrupt:
             raise
-        except BaseException:
+        except BaseException as exc:
+            if _is_test_outcome(exc):
+                raise
             self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8)))
             return {"fault": {"status": "failed", "code": code}}
         if size > LIMITS["max_result_bytes"]:

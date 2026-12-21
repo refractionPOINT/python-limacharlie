@@ -305,7 +305,7 @@ def _prepare(op, oid, request):
 
 
 def _response_limit(model):
-    if model in ("AuthoringCatalog", "BuildReport", "ReleaseDetails"):
+    if model in ("AuthoringCatalog", "BuildReport", "ReleaseDetails", "Inspection", "ApprovalDetail"):
         return 512 << 10
     if model == "Upload":
         return 8 << 20
@@ -313,7 +313,7 @@ def _response_limit(model):
         return 4 << 20
     if model in ("PackageChunk", "ExportChunk"):
         return 384 << 10
-    if model in ("Inspection", "ApprovalDetail", "Sample"):
+    if model == "Sample":
         return 128 << 10
     if model in (
         "Receipt",

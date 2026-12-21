@@ -28,6 +28,12 @@ MAX_TABLES_PER_BATCH = 4
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _REFERENCE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _COLUMN = re.compile(r"[a-z][a-z0-9_-]{0,63}")
+# A column that says, as whole words, that it holds a secret. "author",
+# "headers" and "signature" are ordinary names.
+_SECRET = re.compile(
+    r"(?:^|[_-])(?:passwords?|passwd|secrets?|tokens?|cookies?|credentials?"
+    r"|api[_-]?keys?|private[_-]?keys?|session[_-]?ids?)(?:[_-]|$)"
+)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # RFC 3339: a date, a time and a timezone. A fraction may have any length.
 _TIMESTAMP = re.compile(
@@ -53,6 +59,14 @@ def valid_key(key: Any) -> bool:
         return 0 < len(key.encode()) <= MAX_KEY_BYTES
     except UnicodeEncodeError:
         return False
+
+
+def _check_columns(columns: Any) -> None:
+    for column in columns:
+        if not isinstance(column, str) or _COLUMN.fullmatch(column) is None:
+            raise TableInvalid("a column name is 1 to 64 of a-z, 0-9, _ and -, and starts with a letter")
+        if _SECRET.search(column):
+            raise TableInvalid(f"column {column!r} names a secret: a table must not hold one")
 
 
 def _number(x):
@@ -100,18 +114,23 @@ class Table:
             raise TableInvalid("max_records is required exactly when ttl_seconds is 0")
         if 0 < ttl < MIN_TTL_SECONDS:
             raise TableInvalid(f"ttl_seconds is 0 or at least {MIN_TTL_SECONDS}")
+        _check_columns(definition["columns"])
         self.columns = dict(definition["columns"])
         self.ttl_seconds = ttl
         self.ttl_from = definition.get("ttl_from", "write")
         self.max_records = bounded
 
     def accepts(self, value: Any) -> bool:
+        """Whether value fits the table.
+
+        Raises:
+            TableInvalid: A column has a name that no table may have.
+        """
         if not isinstance(value, dict):
             return False
+        _check_columns(value)
         for column, x in value.items():
             if self.columns is None:
-                if not isinstance(column, str) or _COLUMN.fullmatch(column) is None:
-                    return False
                 if not (isinstance(x, str) or _number(x) or type(x) is bool):
                     return False
             elif column not in self.columns or not _CHECKS[self.columns[column]](x):
@@ -268,6 +287,7 @@ class TableStore:
             elif kind == "incr":
                 if "value" in op:
                     raise TableInvalid("incr takes no value")
+                _check_columns([op["column"]] if "column" in op else [])
                 if "column" not in op or "by" not in op or table.column_type(op["column"]) != "number":
                     raise TableInvalid("incr needs a number column and by")
             elif {"value", "column", "by", "ttl_seconds"} & op.keys():

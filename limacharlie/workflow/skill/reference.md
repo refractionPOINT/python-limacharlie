@@ -216,6 +216,10 @@ if w.branch("lost_race", not res["ok"]):
   key to a full table returns `table_full`.
 - A key is 1 to 256 bytes of UTF-8 without control characters: a host name, a
   URL or a file path is fine. A read takes up to 32 different keys over 4 tables.
+- A string value is any UTF-8 text, with line breaks and URLs. A `timestamp` is
+  RFC 3339 with a timezone.
+- A column name is `[a-z][a-z0-9_-]{0,63}`. A name that says it holds a secret
+  (`password`, `api_key`, `access_token`, `session_id`...) is refused.
 - Columns are optional per record; unknown columns are refused. Records are
   at most 8 KiB. Changing `columns` starts a fresh table.
 - Hot keys serialize: keep one key under about 10 writes per second, or shard

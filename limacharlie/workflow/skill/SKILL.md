@@ -193,4 +193,5 @@ Policy grants a flow needs: `tables: {runtime_config: read, entity_scores: write
 - A failed build: `limacharlie workflow builds get --build-id ID` and
   `builds report`; the diagnostic `step_id` names the phase.
 - Reproduce locally: write a pytest test with the same inputs and fakes, or
-  `limacharlie workflow replay --package pkg.json --evidence export.json`.
+  `limacharlie workflow replay --package pkg.json --evidence export.json`. A
+  run with activities replays only in its region: `limacharlie workflow run replay`.

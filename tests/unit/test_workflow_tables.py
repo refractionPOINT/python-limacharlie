@@ -13,7 +13,7 @@ VECTORS = json.loads((Path(tables.__file__).parent / "table_vectors.json").read_
 
 def test_vector_file_is_the_pinned_contract_copy():
     raw = (Path(tables.__file__).parent / "table_vectors.json").read_bytes()
-    assert sha256(raw) == "8c4861d65c242be86448c5cc2b22c83eadae002d5aa068485df342af901e631a"
+    assert sha256(raw) == "6ed2454a0ec995b7eece598f22e45a543ed11c3840e0fbaabf1ade89d850e7d9"
     assert VECTORS["format"] == "limacharlie.workflow-table-vectors" and VECTORS["version"] == 1
 
 
@@ -62,6 +62,24 @@ def test_table_vectors(case):
         if not got["ok"]:
             assert store.live(step["now_ms"]) == before
     assert store.live(case["final"]["at_ms"]) == case["final"]["records"]
+
+
+@pytest.mark.parametrize("name, ok", [
+    *((name, True) for name in VECTORS["columns"]["accept"]), *((name, False) for name in VECTORS["columns"]["refuse"]),
+])
+def test_column_names(name, ok):
+    """One rule for declared columns, for a table without them, and for incr."""
+    def use(columns, op):
+        store = tables.TableStore({"t": columns and {"columns": columns}})
+        return store.apply([{"table": "t", "key": "k", **op}], 0)["ok"]
+
+    put, incr = {"op": "put", "value": {name: 1}}, {"op": "incr", "column": name, "by": 1}
+    for columns, op in (({name: "number"}, put), (None, put), (None, incr)):
+        if ok:
+            assert use(columns, op)
+        else:
+            with pytest.raises(ValueError):
+                use(columns, op)
 
 
 def test_read_reports_absent_records_with_an_empty_value():

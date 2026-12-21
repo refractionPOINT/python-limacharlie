@@ -8081,11 +8081,11 @@
       "type": "string"
     },
     "record_key": {
-      "maxLength": 512,
+      "maxLength": 256,
       "minLength": 1,
       "pattern": "^[^\\x00-\\x1f\\x7f]+$",
       "type": "string",
-      "x-maxBytes": 512
+      "x-maxBytes": 256
     },
     "retry_backoff": {
       "maximum": 60,

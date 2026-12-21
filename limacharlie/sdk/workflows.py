@@ -815,7 +815,7 @@ class Workflows(Packages):
         Args:
             period: UTC calendar month, YYYY-MM.
             workflow: Only this workflow. Default: the whole organization.
-            max_pages: Safety bound on pages of up to 5,000 sources.
+            max_pages: Safety bound on pages of 100 sources.
 
         Returns:
             dict: Usage. ``sources`` has the runs and events of each source
@@ -826,7 +826,8 @@ class Workflows(Packages):
             WorkflowsError: Access refused, or an incomplete listing. A
                 partial list is never returned.
         """
-        query = {"by": "source", "period": period}
+        # Small pages: the service bounds the size of one response.
+        query: dict[str, Any] = {"by": "source", "period": period, "limit": 100}
         if workflow is not None:
             query["workflow"] = workflow
         totals: dict[str, Any] | None = None
@@ -1042,6 +1043,10 @@ class Workflows(Packages):
 
     def _fleet_client(self):
         client = self._org.client
+        if client._jwt_given:
+            # The caller chose this identity. The client may also hold ambient
+            # credentials, of someone else.
+            return client
         if client._oauth_creds is None and (client._uid is None or client._api_key is None):
             return client
         if self._fleet_auth is None:
@@ -1058,7 +1063,12 @@ class Workflows(Packages):
         walk stops with a retryable error: resume later from that page's
         cursor. When the service moves on to other orgs before that, the org is
         asked for once more from where it stopped, and a page lists it as
-        unknown only if it still does not answer.
+        unknown unless that request shows that it answered.
+
+        Each unreachable org can cost a wait and extra requests. For a walk of
+        many orgs leave ``limit`` at its default: a small limit spreads the
+        unreachable orgs over many pages, which is slow and uses up the API's
+        request quota.
 
         Args:
             max_pages: The most pages to yield. When more remain, the walk
@@ -1072,9 +1082,8 @@ class Workflows(Packages):
         Raises:
             ValueError: Invalid filter.
             WorkflowsError: ``unavailable`` when a site does not answer,
-                ``page_limit_reached``, a repeated cursor or a failed request.
+                ``page_limit_reached`` or a failed request.
         """
-        seen = set()
         # An unknown org that was not yielded, and the cursor that asks for
         # the rest of it from the start.
         held: dict[str, Any] | None = None
@@ -1083,9 +1092,6 @@ class Workflows(Packages):
         pages = tries = 0
         while pages < max_pages:
             cursor = query.get("cursor")
-            if cursor in seen:
-                raise WorkflowsError("repeated_cursor")
-            seen.add(cursor)
             page = self.fleet_activations(**query)
             if held is not None and not page["items"] and "cursor" in page:
                 # The rest of the held org may still follow.
@@ -1098,17 +1104,18 @@ class Workflows(Packages):
                 again = {**query, "cursor": resume}
                 answer = self.fleet_activations(**again)
                 oid = _fleet_retries(again, answer)
-                if oid == held["oid"]:
+                if oid is None:
+                    # The answer covers everything after the held org's cursor,
+                    # so it replaces the page. It may lead to a cursor used
+                    # before.
+                    page = answer
+                elif oid <= held["oid"]:
+                    # The org itself, or one before it when the cursor points
+                    # there: nothing says that the held org has answered.
                     pages += 1
                     yield {"items": [held], "cursor": cursor}
                     if pages == max_pages:
                         break
-                elif oid is None:
-                    # The answer covers everything after the held org's cursor,
-                    # so it replaces the page. It may lead to a cursor seen
-                    # before.
-                    page = answer
-                    seen.discard(page.get("cursor"))
                 held = None
             if _fleet_retries(query, page) is not None:
                 if held is None:

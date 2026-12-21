@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,43 @@ from typing import Any
 from .contract import LIMITS, binary, canonical, loads, sha256, validate
 from .files import check_path, collect, lock_bytes, toml, wheels
 from .toolchain import COMPILER, Toolchain, catalog_blob, write_file
+
+
+def _step_name(at: Any) -> str:
+    """Name a recorded step without its item keys, which are digests"""
+    validate("Occurrence", at)
+    scope = "".join(item["scope"] + "/" for item in at["path"])
+    return f"{scope}{at['step_id']}" + (f" attempt {at['attempt']}" if at["attempt"] > 1 else "")
+
+
+def _omitted(items: Any) -> str:
+    """Describe the values that an evidence export leaves out"""
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValueError("invalid evidence export: omitted")
+    names = []
+    for item in items:
+        kind, reason, size = item.get("kind"), item.get("reason"), item.get("bytes")
+        if not all(isinstance(x, str) and re.fullmatch("[a-z_]{1,64}", x) for x in (kind, reason)):
+            raise ValueError("invalid evidence export: omitted")
+        where = f"{_step_name(item['at'])} {kind}" if item.get("at") is not None else kind
+        names.append(f"{where} ({reason}{f', {size} bytes' if type(size) is int else ''})")
+    more = [f"and {len(names) - 20} more"] if len(names) > 20 else []
+    return ", ".join(names[:20] + more)
+
+
+def _exported(export: dict) -> tuple[Any, list[str]]:
+    """Open an evidence export: its evidence, and the steps with a recorded activity output.
+
+    The export may have keys that this version does not know.
+    """
+    omitted = _omitted(export.get("omitted") or [])
+    if export.get("incomplete") is not False or omitted:
+        detail = f": it has no value for {omitted}" if omitted else ""
+        raise ValueError(f"incomplete evidence export{detail}")
+    outputs = export.get("activity_outputs") or []
+    if not isinstance(outputs, list) or not all(isinstance(item, dict) for item in outputs):
+        raise ValueError("invalid evidence export: activity_outputs")
+    return export["evidence"], [_step_name(item.get("at")) for item in outputs]
 
 
 def _starter(pins):
@@ -384,15 +422,24 @@ class WorkflowProject:
         return report
 
     def replay(self, package: dict, evidence: dict, *, candidate: dict | None = None) -> dict:
-        """Compare exported evidence against the baseline and an optional candidate"""
+        """Compare exported evidence against the baseline and an optional candidate.
+
+        Takes the export as downloaded, or only its ``evidence``. A replay runs
+        the code again: a recorded activity output is never used in place of
+        the activity. The local tool cannot run activities, so when the replay
+        of such a run fails, ``recorded_activities`` in the result names the
+        steps whose output the export holds, and a diagnostic points to the
+        hosted replay (``limacharlie workflow run replay``).
+
+        Raises:
+            ValueError: The export is invalid, does not match the package, or
+                is incomplete. The message names each step whose value the
+                export leaves out, and why.
+        """
         unpack(package)
+        activities: list[str] = []
         if isinstance(evidence, dict) and "evidence" in evidence:
-            if (
-                set(evidence) != {"evidence", "activity_logs", "incomplete"}
-                or evidence["incomplete"] is not False
-            ):
-                raise ValueError("incomplete or invalid evidence export")
-            evidence = evidence["evidence"]
+            evidence, activities = _exported(evidence)
         validate("Evidence", evidence)
         if evidence["artifact_sha256"] != sha256(canonical(package["manifest"])):
             raise ValueError("evidence does not match baseline artifact")
@@ -403,6 +450,17 @@ class WorkflowProject:
         result = self.tool.run("replay", package=package, evidence=evidence, **fields)
         if result["ok"] and result.get("comparison", {}).get("state") not in {"matched", "different"}:
             result["ok"] = False
+        if not result["ok"] and activities:
+            result["recorded_activities"] = activities
+            result["diagnostics"] = [
+                *result["diagnostics"],
+                {
+                    "code": "activity_replay_unavailable",
+                    "severity": "error",
+                    "message": "This run used activities, which the local replay cannot run.",
+                    "hint": "Replay it in its region: limacharlie workflow run replay --run-id ID --idempotency-key KEY",
+                },
+            ]
         return result
 
     def stubs(self, out: Path, *, locked=True) -> None:

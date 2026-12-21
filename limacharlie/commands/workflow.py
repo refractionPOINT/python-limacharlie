@@ -1036,7 +1036,8 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
     use --all. If a site stops answering in the middle of an org, --all asks
     up to three times, then prints what it read with the cursor to resume
     from, and exits 4. With a user API key or a login, every org of the user
-    is covered, whatever --oid is.
+    is covered, whatever the global `limacharlie --oid` is. The --oid of this
+    command lists only the orgs named.
     """
     service = _get_workflows(ctx)
     query = dict(

@@ -160,7 +160,11 @@ SDK.
   Refusals and unsuccessful reports return a nonzero exit status.
 - `replay --package demo.json --evidence export.json [--candidate next.json]`
   compares a baseline and optional candidate offline. It refuses mismatched
-  artifacts and incomplete exports.
+  artifacts and incomplete exports, and names each step whose value the export
+  leaves out, with the reason. A replay runs the code again and never answers
+  from a recorded activity output. The local tool cannot run activities: for
+  such a run the result lists the steps in `recorded_activities`; use
+  `run replay` instead.
 
 ```python
 from limacharlie.workflow import WorkflowProject
