@@ -12,27 +12,57 @@ from ..tables import TableStore
 # 2026-01-01T00:00:00Z: a fixed default so runs are reproducible.
 DEFAULT_CLOCK_MS = 1767225600000
 
-_READ_FAILURES = {"not_sent", "conflict", "unknown"}
+_ADAPTER_FAULTS = {
+    "failed": ("unknown", "not_sent", "conflict"),
+    "denied": ("denied", "authorization_revoked"),
+    "timed_out": ("deadline",),
+}
+# What each step can report when it fails. The first code is the default.
+_FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "read": _ADAPTER_FAULTS,
+    "effect": {**_ADAPTER_FAULTS, "unknown": ("outcome_unknown",)},
+    "approval": {"denied": _ADAPTER_FAULTS["denied"], "timed_out": ("deadline",)},
+    "signal": {"timed_out": ("deadline",)},
+    "activity": {
+        "failed": (
+            "user_error", "infrastructure", "lease_expired", "oom", "timeout", "import_error", "output_too_large",
+        )
+    },
+    "table": {"failed": ("table_invalid", "reference_invalid"), "denied": ("authorization_revoked",)},
+}
 
 
 class Fault(Exception):
-    """Raise from a read or effect fake to return a failed result to the flow.
+    """Raise from a read, effect, approval or activity fake to fail the step as the platform would.
 
-    ``status`` is one of ``failed`` (code ``not_sent``, ``conflict`` or
-    ``unknown``), ``timed_out``, ``denied`` or, for effects only, ``unknown``
-    (an ambiguous outcome).
+    ``status`` and the ``code`` each step can report (the first is the default):
+
+    - read: ``failed`` (``unknown``, ``not_sent``, ``conflict``), ``denied``
+      (``denied``, ``authorization_revoked``), ``timed_out``
+    - effect: as a read, plus ``unknown``, an ambiguous outcome that needs
+      resolution
+    - approval: ``denied``, ``timed_out``
+    - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
+      retries, ``infrastructure`` and ``lease_expired``, retried as lost,
+      ``oom``, ``timeout``, ``import_error``, ``output_too_large``)
+    - table step (``fakes.table_faults``): ``failed`` (``table_invalid``,
+      ``reference_invalid``), ``denied``
     """
 
-    def __init__(self, status: str = "failed", code: str = "unknown"):
-        super().__init__(f"{status}:{code}")
+    def __init__(self, status: str = "failed", code: str | None = None):
+        super().__init__(status if code is None else f"{status}:{code}")
         self.status = status
         self.code = code
 
-    def result(self) -> dict[str, Any]:
-        out = {"status": self.status}
-        if self.code:
-            out["code"] = self.code
-        return out
+    def result(self, kind: str) -> dict[str, Any]:
+        """The fault as a ``kind`` step reports it; refuses one that step cannot have"""
+        codes = _FAULTS[kind].get(self.status, ())
+        code = self.code or (codes[0] if codes else None)
+        if code not in codes:
+            allowed = "; ".join(f"{s} ({', '.join(c)})" for s, c in _FAULTS[kind].items())
+            article = "an" if kind[0] in "ae" else "a"
+            raise ValueError(f"{self} is not a fault of {article} {kind} step; use {allowed}")
+        return {"status": self.status, "code": code}
 
 
 class Events:
@@ -152,16 +182,18 @@ class Tables:
 class Fakes:
     """Everything a local run needs from the outside world, faked in-process.
 
-    - ``reads[alias]``: a value, or ``callable(args) -> value``. Raise
-      :class:`Fault` for a failed read.
-    - ``effects[operation]``: a value, or ``callable(intent) -> value``.
+    - ``reads[alias]``: the operation's full result (its catalog ``outputs``
+      model), or ``callable(args) -> result``. The flow and the activity see
+      only the declared projection of it. Raise :class:`Fault` to fail it.
+    - ``effects[operation]``: the operation's receipt (its ``outputs``
+      model), or ``callable(intent) -> receipt``.
     - ``approvals[step_id]``: ``True``/``"approve"``, ``False``/``"deny"`` or
       ``callable(intent) -> bool``.
     - ``activities[alias]``: optional override of a real activity, a value or
       ``callable(inputs) -> value``. Unset activities run your real code.
     - ``signals``, ``events``: see :class:`Signals` and :class:`Events`.
     - ``tables[alias][key] = value``: seed records; read them after the run.
-    - ``table_faults``: step IDs whose table operations fail as unavailable.
+    - ``table_faults[step_id] = Fault(...)``: fail that table step.
 
     A read, effect or approval with no fake fails the test with the step ID.
     """
@@ -177,7 +209,7 @@ class Fakes:
         self.activities: dict[str, Any] = {}
         self.signals = Signals()
         self.events = Events()
-        self.table_faults: set[str] = set()
+        self.table_faults: dict[str, Fault] = {}
         self.store = TableStore(tables or {})
         self.tables = Tables(self)
 

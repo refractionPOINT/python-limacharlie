@@ -22,6 +22,7 @@ from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
 from ._workflow_wire import (
+    _keyed_inputs,
     _oid,
     _prepare,
     _policy,
@@ -29,6 +30,7 @@ from ._workflow_wire import (
     _response_limit,
     _text,
     _verify,
+    _webhook_key,
 )
 from .hive import _split_listing
 from .organization import Organization
@@ -41,6 +43,12 @@ _HIVES = {
     "workflow_table",
 }
 _CREATE_ONLY = "create-only: the record must not exist"
+# Seconds before each new try of a fleet page that repeated its cursor.
+_FLEET_RETRY_WAITS = (1, 2)
+
+
+def _fleet_cursor(value):
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,4096}", value) is not None
 
 
 def _hive_record(raw):
@@ -398,7 +406,9 @@ def webhook_headers(
         workflow: Workflow slug.
         delivery_id: Stable unique delivery ID.
         body: UTF-8 JSON object bytes.
-        key: Optional batching key (1-256 bytes, no control characters).
+        key: Optional batching key (1-256 bytes, no control characters, no
+            leading or trailing space or tab). A keyed body is at most 16 KiB
+            of canonical JSON.
         delay_seconds: Optional delay before a new keyed run starts, 0-604800.
         flush: Start the keyed run now, waking an owner that waits.
         timestamp: Unix seconds, defaulting to now.
@@ -413,6 +423,8 @@ def webhook_headers(
     validate("id", workflow)
     if key is not None:
         validate("runkey", key)
+        _webhook_key(key)
+        _keyed_inputs(loads(body))
     if delay_seconds is not None:
         validate("delay", delay_seconds)
     ts = int(time.time()) if timestamp is None else timestamp
@@ -771,6 +783,7 @@ class Workflows(Packages):
             workflow: Policy name.
             to: Exact release_sha256 from release_history.
             back: Go back this many releases from the live one (1 = previous).
+                Without a live release there is nothing to count from: use to.
 
         Returns:
             dict: ``{"release": entry, "write": receipt, "status": ActivationStatus}``.
@@ -780,6 +793,9 @@ class Workflows(Packages):
             WorkflowsError: Write refused, conflict or uncertain outcome.
         """
         _require((to is None) != (back is None), "give exactly one of to or back")
+        # Read the record first: the conditional write then also covers any
+        # change made while the history is read.
+        current = self.get_record("workflow_policy", workflow)
         history = self.release_history(workflow)
         if to is not None:
             validate("hash", to)
@@ -789,11 +805,10 @@ class Workflows(Packages):
         else:
             _require(type(back) is int and back >= 1, "back must be at least 1")
             live = next((i for i, e in enumerate(history) if e["live"]), -1)
-            index = live + back if live >= 0 else back - 1
-            _require(index < len(history), "not that many retained releases")
-            entry = history[index]
+            _require(live >= 0, "no release is live; name the one to select with its release_sha256")
+            _require(live + back < len(history), "not that many retained releases")
+            entry = history[live + back]
         _require(not entry["live"], "that release is already live")
-        current = self.get_record("workflow_policy", workflow)
         system = current["sys_mtd"]
         policy = rollback_policy_document(entry["policy"], current["data"] or {})
         write = self.save_policy(
@@ -840,22 +855,29 @@ class Workflows(Packages):
     ) -> dict[str, Any]:
         """List activation status across every org the caller can read, with workflow_policy.get in each.
 
-        The gateway resolves the org set (explicit oids, a group, or every
-        org the caller holds workflow_policy.get in), filters by workflow and
-        package server side and pages by org ID. An org whose site cannot
-        answer comes back as state unknown with reason SITE_UNAVAILABLE,
-        never silently omitted.
+        The service resolves the org set (explicit oids, a group's members,
+        or every org the caller holds workflow_policy.get in) and filters by
+        workflow and package. Items are sorted by org, then workflow. An org
+        whose site cannot answer comes back as state unknown with reason
+        SITE_UNAVAILABLE, never silently omitted.
+
+        A page may end inside an org's policies, and may be empty while still
+        carrying a cursor: only a page without one is the last. When the rest
+        of such an org cannot be read now, the page holds only that org, as
+        unknown, and repeats the request's cursor: ask again later.
+        :meth:`fleet_pages` handles both.
 
         Args:
             workflow: Only this workflow name.
             package_sha256: Only policies on this package.
-            group_id: Resolve orgs from this group.
-            oids: Explicit org IDs (at most 256).
-            cursor: Previous page token (the last org ID).
-            limit: Page size up to 256.
+            group_id: Add the members of this org group.
+            oids: Explicit org IDs (at most 10000).
+            cursor: Previous page's opaque cursor, sent with the same filters.
+            limit: Orgs per page, up to 2048.
 
         Returns:
             dict: ``{"items": [FleetActivation + optional name], "cursor"?}``.
+                An unknown item has no workflow unless one was requested.
 
         Raises:
             ValueError: Invalid filter.
@@ -869,16 +891,15 @@ class Workflows(Packages):
             validate("hash", package_sha256)
             body["package_sha256"] = package_sha256
         if group_id is not None:
-            _text(group_id, 128)
-            body["group_id"] = group_id
+            body["group_id"] = _oid(group_id)
         if oids is not None:
-            _require(0 < len(oids) <= 256 and len(set(oids)) == len(oids), "1-256 unique oids")
+            _require(0 < len(oids) <= 10000 and len(set(oids)) == len(oids), "1-10000 unique oids")
             body["oids"] = [_oid(o) for o in oids]
         if cursor is not None:
-            _text(cursor, 4096)
+            _require(_fleet_cursor(cursor), "invalid fleet cursor")
             body["cursor"] = cursor
         if limit is not None:
-            _require(type(limit) is int and 1 <= limit <= 256, "limit is 1-256")
+            _require(type(limit) is int and 1 <= limit <= 2048, "limit is 1-2048")
             body["limit"] = limit
         out = _request(
             self._org.client,
@@ -890,35 +911,82 @@ class Workflows(Packages):
             limit=8 << 20,
         )
         try:
-            _require(isinstance(out, dict) and isinstance(out.get("items"), list))
-            names = {}
-            items = []
+            _require(isinstance(out, dict) and out.keys() <= {"items", "cursor"})
+            _require(isinstance(out.get("items"), list))
+            requested = set(oids) if oids is not None and group_id is None else None
+            previous = ("", "")
             for row in out["items"]:
-                _require(isinstance(row, dict))
-                row = dict(row)
-                name = row.pop("name", None)
-                _require(name is None or isinstance(name, str))
-                if name is not None:
-                    names[row.get("oid")] = name
-                items.append(row)
-            page = {"items": items, **({"cursor": out["cursor"]} if out.get("cursor") else {})}
-            validate("FleetActivationPage", page)
-            for row in items:
-                if workflow is not None:
-                    _require(row["workflow"] == workflow)
-                if package_sha256 is not None and row["state"] != "unknown":
-                    _require(row.get("package_sha256") == package_sha256)
-                if oids is not None:
-                    _require(row["oid"] in oids)
-                if row["oid"] in names:
-                    row["name"] = names[row["oid"]]
-            _require(page.get("cursor") != cursor or cursor is None)
+                _require(isinstance(row, dict) and isinstance(row.get("name", ""), str))
+                item = {k: v for k, v in row.items() if k != "name"}
+                unknown = row.get("state") == "unknown"
+                if unknown:
+                    # The org's status is unknown: it names a workflow only
+                    # when the request did, and never a package or release.
+                    _require(row.get("workflow") == workflow)
+                    _require(not {"package_sha256", "release_sha256"} & row.keys())
+                    item.setdefault("workflow", "unknown")
+                validate("FleetActivation", item)
+                _oid(row["oid"])
+                position = (row["oid"], row.get("workflow", ""))
+                _require(previous < position)
+                previous = position
+                _require(workflow is None or row["workflow"] == workflow)
+                _require(package_sha256 is None or unknown or row.get("package_sha256") == package_sha256)
+                _require(requested is None or row["oid"] in requested)
+            page = {"items": out["items"]}
+            following = out.get("cursor") or None
+            if following is not None:
+                _require(_fleet_cursor(following))
+                page["cursor"] = following
+                if following == cursor:
+                    _require([row["state"] for row in page["items"]] == ["unknown"])
         except ValueError:
             raise WorkflowsError("invalid_response") from None
         return page
 
+    def fleet_pages(self, *, max_pages: int = 1000, **query: Any) -> Iterator[dict[str, Any]]:
+        """Follow the fleet cursor to the last page, with workflow_policy.get in each org.
 
-# contract/digests.go LiveControls: the policy fields that never change a release.
+        A page that repeats its cursor is asked for again after a short wait,
+        up to three times in all. If the org's site still does not answer,
+        that page is yielded and the walk stops with a retryable error: resume
+        later from its cursor.
+
+        Args:
+            max_pages: Safety limit before raising an incomplete result.
+            **query: The arguments of fleet_activations.
+
+        Yields:
+            dict: One page of fleet_activations.
+
+        Raises:
+            ValueError: Invalid filter.
+            WorkflowsError: ``unavailable`` when a site does not answer,
+                ``page_limit_reached``, a repeated cursor or a failed request.
+        """
+        seen = set()
+        for _ in range(max_pages):
+            cursor = query.get("cursor")
+            if cursor in seen:
+                raise WorkflowsError("repeated_cursor")
+            seen.add(cursor)
+            page = self.fleet_activations(**query)
+            for wait in _FLEET_RETRY_WAITS:
+                if cursor is None or page.get("cursor") != cursor:
+                    break
+                time.sleep(wait)
+                page = self.fleet_activations(**query)
+            yield page
+            following = page.get("cursor")
+            if following is None:
+                return
+            if following == cursor:
+                raise WorkflowsError("unavailable", reason="SITE_UNAVAILABLE", retryable=True)
+            query["cursor"] = following
+        raise WorkflowsError("page_limit_reached")
+
+
+# The policy fields that never change a release.
 LIVE_CONTROLS = (
     "paused",
     "max_active",

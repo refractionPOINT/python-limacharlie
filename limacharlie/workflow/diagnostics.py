@@ -14,32 +14,14 @@ from typing import Any, Mapping
 
 from .contract import sha256
 
-# Specific guidance per compiler code, shown when the diagnostic has no hint.
+# Advice for the diagnostics that carry no hint of their own. The compiler
+# writes its own hint for everything it refuses to lower.
 HINTS = {
-    "await_required": "Flow operations are async: write `x = await w.collect(...)`.",
-    "unsupported_syntax": "Use named Flow operations. Move general Python logic to an activity.",
-    "invalid_retry": 'Use retry={"max_attempts": N, "backoff_s": B, "on": ["lost", "exception"]}; reads take no "on".',
-    "invalid_step": "Every Flow call needs a unique literal step ID as its first argument.",
-    "duplicate_step": "Step IDs must be unique across the whole flow.",
-    "invalid_project": "Check workflow.toml: only the documented keys are allowed.",
+    "syntax_error": "This is not valid Python; fix the marked line.",
+    "invalid_suite": "Check the suite against `limacharlie workflow schema Suite`: every step a case reaches needs its "
+    "observation, in time order, and every observation is used.",
     "suite_version": 'Suites are format "limacharlie.workflow-tests" version 3.',
     "isolated_runtime_unavailable": "Run activities with `limacharlie workflow test` (pytest) or the regional build.",
-    "literal_required": "Step IDs, aliases, operations, table names and subscript keys must be literal strings.",
-    "flow_rebinding": "Do not assign to the Flow parameter.",
-    "branch_rebinding_unsupported": "Bind a new name inside a branch; a name bound before the `if` cannot be reassigned in it.",
-    "branch_return_unsupported": "Return after the `if`, not inside a branch body.",
-    "return_after_branch_required": "At least one branch must fall through to code after the `if`.",
-    "unreachable": "Nothing may follow a `return`.",
-    "missing_return": "End the workflow function with `return <value>`.",
-    "invalid_group": "`fn=` must name another async function in this module (no recursion).",
-    "plan_limit": "A plan has at most 512 steps and 8 nested scopes; move work into activities or subflows.",
-    "activity_abi": "An activity entry is a plain `def NAME(ctx, inputs)` with no defaults or decorators.",
-    "undeclared_read": "`ctx.read` needs a literal alias listed in the activity's `reads` and a `key=` argument.",
-    "unexpected_file": "Add the file to `include` in workflow.toml, or move it out of the project.",
-    "invalid_pylock": "pylock.toml must be lock-version 1.0 with at most 128 packages.",
-    "invalid_wheel": "Each pylock package needs exactly one wheel with name, size and sha256, sorted by name.",
-    "compiler_runtime_mismatch": "Reinstall the toolchain with a CPython 3.13 interpreter (`workflow tool install`).",
-    "syntax_error": "This is not valid Python; fix the marked line.",
 }
 
 
@@ -62,12 +44,7 @@ def render_one(diagnostic: Mapping[str, Any], files: Mapping[str, bytes] | None 
     severity = diagnostic.get("severity", "error")
     code = diagnostic.get("code", "invalid")
     message = diagnostic.get("message", "")
-    hint = diagnostic.get("hint")
-    specific = HINTS.get(code)
-    # The pinned compiler gives every lowering error the generic hint; prefer
-    # the code's own advice when there is one.
-    if specific and (not hint or (hint == HINTS["unsupported_syntax"] and code != "unsupported_syntax")):
-        hint = specific
+    hint = diagnostic.get("hint") or HINTS.get(code)
     span = diagnostic.get("span")
     where = ""
     lines: list[str] = []

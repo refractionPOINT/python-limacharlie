@@ -34,9 +34,9 @@ from .contract import CATALOG, canonical, loads, sha256, validate
 COMPILER = {
     "version": "1.0.0",
     "blob": {
-        "sha256": "7039b312067ae56268369f3a8038aa1bdfe883be5d6de1ef9d5957f6d751ee7f",
+        "sha256": "67067679d09db2be5a0708866e9b5e518a061182abf0c6c2dbbdb19d8dca9bbf",
         "media_type": "text/x-python",
-        "size": 14367,
+        "size": 31473,
     },
 }
 MAX_REQUEST = 48 << 20
@@ -276,13 +276,14 @@ def _load_receipt(raw: bytes) -> dict:
     return receipt
 
 
-# Callback protocol: one JSON object per line in each direction.
-#   -> line 1: the ToolRequest (simulate or test).
-#   <- {"call": KIND, "id": N, ...}       the simulator needs an answer
-#   -> {"id": N, "result": Result, ...}   or {"id": N, "error": {...}}
-#   <- {"done": ToolResponse}             last line
-CALLBACK_ARG = "--callback"
-MAX_LINE = 8 << 20
+# Callback mode: one JSON object per line in each direction.
+#   -> line 1: the ToolRequest.
+#   <- {"call": KIND, "case": ..., "now_ms": N, ...}   the simulator asks
+#   -> exactly one of {"result": JSON}, {"fault": {"status", "code"?}} (either
+#      may carry "offset_ms", counted from the case's clock) or {"missing": true}
+#   <- {"response": ToolResponse}                      last line
+CALLBACK_ARGS = ("--host", "callback")
+MAX_LINE = 48 << 20
 
 
 def _session(executable, python, request, handler, timeout):
@@ -290,7 +291,7 @@ def _session(executable, python, request, handler, timeout):
     with tempfile.TemporaryDirectory(dir=_HOME) as work:
         deadline = time.monotonic() + timeout
         with subprocess.Popen(
-            [str(executable), CALLBACK_ARG],
+            [str(executable), *CALLBACK_ARGS],
             cwd=work,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -303,10 +304,12 @@ def _session(executable, python, request, handler, timeout):
                 proc.stdin.write(canonical(request) + b"\n")
                 proc.stdin.flush()
                 buffer = bytearray()
+                scanned = 0
                 with selectors.DefaultSelector() as selector:
                     selector.register(proc.stdout, selectors.EVENT_READ)
                     while True:
-                        while b"\n" not in buffer:
+                        while (end := buffer.find(b"\n", scanned)) < 0:
+                            scanned = len(buffer)
                             remaining = deadline - time.monotonic()
                             if remaining <= 0 or not selector.select(remaining):
                                 raise ValueError("workflow-tool timed out")
@@ -316,20 +319,18 @@ def _session(executable, python, request, handler, timeout):
                             buffer.extend(chunk)
                             if len(buffer) > MAX_LINE:
                                 raise ValueError("workflow-tool line exceeds limit")
-                        line, _, rest = bytes(buffer).partition(b"\n")
-                        buffer = bytearray(rest)
-                        message = loads(line)
+                        message = loads(bytes(buffer[:end]))
+                        del buffer[: end + 1]
+                        scanned = 0
                         if not isinstance(message, dict):
                             raise ValueError("invalid workflow-tool message")
-                        if "done" in message:
-                            if set(message) != {"done"}:
+                        if "response" in message:
+                            if set(message) != {"response"}:
                                 raise ValueError("invalid workflow-tool message")
-                            return message["done"]
-                        if not isinstance(message.get("call"), str) or type(message.get("id")) is not int:
+                            return message["response"]
+                        if not isinstance(message.get("call"), str):
                             raise ValueError("invalid workflow-tool callback")
-                        reply = handler(message)
-                        reply = {"id": message["id"], **reply}
-                        proc.stdin.write(canonical(reply) + b"\n")
+                        proc.stdin.write(canonical(handler(message)) + b"\n")
                         proc.stdin.flush()
             except BrokenPipeError:
                 raise ValueError("workflow-tool ended without a result") from None
@@ -443,9 +444,10 @@ class Toolchain:
         """Simulate with live callbacks answered by ``handler`` (the local test loop).
 
         The tool runs the plan in the same deterministic simulator as the
-        regional build. Each activity, read, effect, approval, signal and table
-        operation is sent to ``handler(message) -> reply`` instead of being
-        matched against recorded observations. Nothing leaves this machine.
+        regional build. The keyed events and each activity, read, effect,
+        approval, signal and table operation are asked of ``handler(message)
+        -> reply`` instead of being matched against the case's observations.
+        Nothing leaves this machine.
         """
         if command not in {"simulate", "test"}:
             raise ValueError("callbacks are only available to simulate and test")

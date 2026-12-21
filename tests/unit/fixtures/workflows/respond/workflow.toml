@@ -1,0 +1,17 @@
+format = 1
+name = "respond"
+entry = "flow:respond"
+include = ["*.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["dr", "manual"]
+approvals = ["ask"]
+effects = ["adapter.disable@1"]
+
+[connections.lc]
+adapter = "lc@1"
+operations = ["adapter.disable@1"]

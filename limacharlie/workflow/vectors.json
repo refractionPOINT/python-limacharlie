@@ -733,5 +733,126 @@
         "signature": "72fb42db558c2620c242052c621cdc533b292ac9c553e709d84769c8405a079b"
       }
     ]
-  }
+  },
+  "table_observation": [
+    {
+      "request": [
+        {
+          "table": "runtime_config",
+          "key": "flags"
+        }
+      ],
+      "observation": {
+        "at": {
+          "step_id": "flags",
+          "path": [],
+          "attempt": 1
+        },
+        "kind": "table",
+        "offset_ms": 5,
+        "op": "table_read",
+        "request": {
+          "version": 1,
+          "request_sha256": "eb85cb67889aed00f530a3855065a01c95a301ca5a220df536bc3d4146cab6bd"
+        },
+        "result": {
+          "status": "ok",
+          "value": [
+            {
+              "table": "runtime_config",
+              "key": "flags",
+              "value": {
+                "shadow": true
+              },
+              "etag": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": [
+        {
+          "table": "entity_scores",
+          "key": "ws1",
+          "op": "incr",
+          "column": "batches",
+          "by": 1
+        }
+      ],
+      "observation": {
+        "at": {
+          "step_id": "seen",
+          "path": [],
+          "attempt": 1
+        },
+        "kind": "table",
+        "offset_ms": 6,
+        "op": "table_write",
+        "request": {
+          "version": 1,
+          "request_sha256": "0d660db26096b98a566a2bb0c9930fef6f1f6c50292d5bb3236191ef0dcaa25b"
+        },
+        "result": {
+          "status": "ok",
+          "value": {
+            "ok": true,
+            "results": [
+              {
+                "table": "entity_scores",
+                "key": "ws1",
+                "etag": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                "value": {
+                  "batches": 5
+                },
+                "action": "incr"
+              }
+            ],
+            "conflicts": []
+          }
+        }
+      }
+    },
+    {
+      "request": [
+        {
+          "table": "runtime_config",
+          "key": "flags",
+          "op": "put",
+          "value": {
+            "shadow": false
+          },
+          "if_etag": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "observation": {
+        "at": {
+          "step_id": "again",
+          "path": [],
+          "attempt": 1
+        },
+        "kind": "table",
+        "offset_ms": 7,
+        "op": "table_write",
+        "request": {
+          "version": 1,
+          "request_sha256": "f325fec0d52913fd32c12491988d5704d47af56970e48506e6a6a36b9f5c4971"
+        },
+        "result": {
+          "status": "ok",
+          "value": {
+            "ok": false,
+            "results": [],
+            "conflicts": [
+              {
+                "table": "runtime_config",
+                "key": "flags",
+                "reason": "etag_mismatch"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
 }

@@ -4428,7 +4428,8 @@
             "cancel",
             "fault",
             "event",
-            "table_fault"
+            "table_fault",
+            "table"
           ]
         },
         "offset_ms": {

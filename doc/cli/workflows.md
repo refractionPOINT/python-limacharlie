@@ -100,7 +100,16 @@ def test_low_priority_waits_then_scores():
   `--junit FILE` writes a report. Options after `--` go to pytest. The
   pytest report is printed on stderr; stdout carries the result.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
-  "suite/case")` turns a test into a version 3 suite case for the build gate.
+  "suite/case")` turns a test into a version 3 suite case for the build gate,
+  and checks it with the tool. A run that replaced an activity's code with a
+  fake is refused, because the build runs the real code.
+- A read or effect fake returns the operation's full result, as `workflow
+  schema` shows it. The flow and its activities see only the declared
+  projection. Raise `Fault(status, code)` from a fake to fail its step, or set
+  `fakes.table_faults[step_id]` for a table step.
+- A JSON suite case with activities runs them in your Python and answers
+  everything else from the case. A case that cancels a run with activities
+  runs only in the regional build.
 - The table fake applies the engine's TTL, preconditions, `merge`, `incr` and
   `max_records` and passes the shared table vectors.
 - Activities run in your Python. A version different from the runtime's 3.13
@@ -270,7 +279,10 @@ from `get decision` or `policy get decision` in place of the creation values.
 ### Optional release review
 
 Review defaults to off. When required, a user or API key other than the
-release author can inspect and decide with **only** `workflow.approve`.
+release author can inspect and decide with **only** `workflow.approve`. Each
+API key counts as its own person. When the author of the release is not known,
+nobody can approve it: `can_review` is false and `blockers` says why. Write the
+policy again with a change to record its author.
 Use the release ID from activation status. Check the target's author,
 package and `can_review`, then use the exact proof and revision returned.
 
@@ -351,7 +363,11 @@ helpers are `release_history`, `rollback_policy` and
 [--all]` (SDK `fleet_activations`) lists which release each org runs, across
 the orgs you can read with `workflow_policy.get`. Filtering is server side. An
 org whose site cannot answer is listed as `unknown` with
-`SITE_UNAVAILABLE`.
+`SITE_UNAVAILABLE`. A page can be empty and still have a `cursor`: only a page
+without one is the last. `--all` follows them. If the site of an org that a
+page ended inside does not answer, `--all` asks two more times, then prints
+the items it has with `"ok": false` and the `cursor` to resume from, and exits
+4. The SDK's `fleet_pages` does the same and yields each page.
 
 If a job shows a `sensor_quota` or `ticket_pair` hold in
 `held_reservation`, check the destination and record what you found.

@@ -18,7 +18,7 @@ from limacharlie.workflow.files import check_path, collect
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "d912742030c747eed24a9187128dc122bf116e53c0235993e336adecba22b431"
+ARTIFACT = "6ef8ea4c204183d7d6516a223082bc17e1700ce86060ebbf7d24a32836fd816a"
 BUNDLE = loads(GOLDEN.read_bytes())
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 
@@ -308,9 +308,9 @@ def test_cli_install_requires_local_python(install, tmp_path):
     assert verified.exit_code == 0 and json.loads(verified.output) == installed
 
 
-def native_install(tmp_path, monkeypatch):
+def native_install(tmp_path, monkeypatch, home=None):
     """Install the externally built native tool with an explicit local CPython 3.13."""
-    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
+    monkeypatch.setattr(toolchain, "_HOME", home or tmp_path / "trusted")
     return Toolchain.install(
         Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
         Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),

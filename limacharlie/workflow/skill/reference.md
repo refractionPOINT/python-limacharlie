@@ -4,6 +4,53 @@ Every Flow call takes a literal, unique step ID first. `timeout_s` is a literal
 integer. The step ID is what you see in run history, the canvas, `run io`,
 test failures and suite assertions.
 
+`timeout_s` is required for `approval`, `signal`, `sleep_until`, `collect`,
+`map`, `spawn`, `join`, `group`, `subflow` and `restore`. An activity defaults
+to its `timeout_seconds` in `workflow.toml`; reads, effects and table steps
+default to 10 seconds.
+
+## `workflow.toml`
+
+```toml
+format = 1
+name = "score-entity"
+entry = "flow:score"                      # module:function
+include = ["flow.py", "activities/*.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"             # not matched by include
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["dr", "manual"]               # dr, manual, schedule, subflow, webhook
+effects = ["adapter.disable@1"]           # every operation a w.intent names
+approvals = ["ask"]                       # every w.approval step ID
+
+[connections.lc]                          # exactly the operations the project uses
+adapter = "lc@1"
+operations = ["adapter.disable@1", "sensor.get@1"]
+
+[reads.sensor]
+operation = "sensor.get@1"
+binding = "lc"                            # a connection
+projection = ["/hostname"]                # the only fields the code sees
+max_calls = 1                             # per step, 1 to 8
+
+[tables]
+entity_scores = "write"
+runtime_config = "read"
+
+[activities.score_entity]                 # see "Activities"
+```
+
+Lists are sorted. What is declared must be used and what is used must be
+declared, or the build refuses the project with `invalid_package`.
+
+Schemas are a closed subset of JSON Schema: `type`, `properties`, `required`,
+`additionalProperties`, `items`, `enum`, `maxItems` and `maxLength`. Every
+object, nested ones too, needs `properties` and `"additionalProperties":
+false`; every array needs `items`. Anything else is `invalid_package: schema`.
+
 ## Values and branches
 
 ```python
@@ -14,8 +61,12 @@ else:
     ...
 ```
 
-Every branch needs both arms in the plan (an empty arm is allowed). Return
-after the `if`.
+Return after the `if`. A name bound before the `if` cannot be bound again
+inside it.
+
+Read an optional field with `.get`: `flags.get("shadow", False)`. The key and
+the default are literals, and the default is None when you leave it out.
+`x["key"]` and `x.key` fail the run when the key is absent.
 
 ## Activities: run Python
 
@@ -37,6 +88,9 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   ```
 - The entry is `def activity(ctx, inputs)`. `ctx.read(alias, args, key=...)`
   reads a declared projection; `ctx.log(level, message, fields)` logs.
+- `key` names the read within the step: a retry of the step reuses the
+  result it already has. At most 8 keys, and `max_calls` per alias. A failed
+  read ends the attempt and cannot be caught.
 - The third argument is either a dict literal (its keys become the inputs) or
   a value whose fields are the input schema's properties.
 - `retry`: try n+1 waits `min(60, backoff_s * 2**(n-1))` seconds. Without
@@ -65,7 +119,10 @@ receipt = await w.effect("do_open", i, approval=ok, timeout_s=10)
 
 `operation_key` makes the effect idempotent. Approval-gated operations
 (`quota.sensor_raise@1`, `mail.quarantine@1`, `okta.suspend@1`,
-`jira.sync@1`) need `approval=`. `w.on_cancel("undo", intent)` registers a
+`jira.sync@1`) need `approval=`. A denied or late approval ends the run
+(`blocked` or `timed_out`). The approver is a user or an org API key with
+`workflow.approve` that neither started the run nor gave it input; each API
+key counts as its own person. `w.on_cancel("undo", intent)` registers a
 compensation; `await w.restore("restore", intent, timeout_s=...)` runs one.
 
 ## Waiting
@@ -109,12 +166,13 @@ async def score(w: Flow, first: Inputs) -> Outputs:
 - No `until_ms`: return what is queued now (the usual call after a delay).
 - `until_ms=T`: wait until `max_items` are queued, `T` passes or a flush
   event arrives, bounded by `timeout_s`.
-- `max_items` ≤ 256, `max_bytes` ≤ 512 KiB.
+- `max_items` 1 to 256, `max_bytes` 16 KiB to 512 KiB (one event can be
+  16 KiB). Both, and `release`, are literals.
 - `release=True` (default): when the step completes the run stops owning the
   key; later events start a successor. `release=False` keeps it for another
   `collect`. An unkeyed run gets `[]`.
-- `trigger.get("key")` and `trigger.get("source_oid")` tell the flow which
-  entity and tenant it is batching.
+- `trigger.get("key", "")` and `trigger.get("source_oid", "")` tell the flow
+  which entity and tenant it is batching.
 
 Policy controls: `queue: {max_per_key, max_total, ttl_seconds}`,
 `max_events_per_hour`, `max_events_per_source_hour`, `max_active`. Over a
@@ -129,7 +187,7 @@ declared in `workflow.toml` (`[tables] alias = "read" | "write"`) and granted in
 the policy (`tables: {alias: read | write}`).
 
 ```python
-flags = await w.flags("flags", table="runtime_config")            # value or {}
+flags = await w.flags("flags", table="runtime_config")            # value or {}: use flags.get("shadow", False)
 rec = await w.table_get("prev", "entity_scores", trigger["key"])  # {table, key, value?, etag?}
 recs = await w.table_read("many", keys=[{"table": "t", "key": "a"}, {"table": "t", "key": "b"}])
 res = await w.table_write("save", ops=[
@@ -176,9 +234,9 @@ the start to pin a run to one value. Flip one with
 ## Trigger environment
 
 `trigger["kind"]` is `manual`, `dr`, `webhook`, `schedule`, `key` (a
-successor started by leftover events) or `subflow`. `trigger.get("key")`,
-`trigger.get("source_oid")` and `trigger.get("rule")` are present when they
-apply. Use literal keys only.
+successor started by leftover events) or `subflow`. `key`, `source_oid` and
+`rule` are set only when they apply: read them with `trigger.get("key", "")`
+and compare with `""`.
 
 ## Testing API (`limacharlie.workflow.testing`)
 
@@ -190,9 +248,33 @@ apply. Use literal keys only.
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
 | `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal` |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
-| `Fault(status, code)` | Raise from a fake to fail a read or effect |
+| `Fault(status, code)` | Raise from a fake to fail that step |
+| `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
 | `run.state`, `run.output`, `run.step(id)`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.to_case(ref)`, `write_case(path, run, ref)` | Promote to the JSON suite |
+
+What each step can report (the first code is the default):
+
+| Step | `Fault` |
+|---|---|
+| read, effect | `failed` (`unknown`, `not_sent`, `conflict`), `denied` (`denied`, `authorization_revoked`), `timed_out` |
+| effect only | `unknown`: the change may or may not have happened (`needs_resolution`) |
+| approval | `denied`, `timed_out`; return `False` for a plain denial |
+| activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`) |
+| table step | `failed` (`table_invalid`, `reference_invalid`), `denied` |
+
+A signal with no fake times out. `on: ["lost"]` retries `infrastructure` and
+`lease_expired`; `"exception"` retries `user_error`.
+
+Read and effect fakes return the operation's full result, checked against its
+model, not the projection. Tables a test seeds must be declared under
+`[tables]`.
+
+`run.to_case` records reads, effects, approvals, signals, events, table seeds
+and faults, and checks the case with the tool. It asserts the final state, the
+output and the intents. Add `{"kind": "table", "pointer":
+"/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
+cancels a run with activities runs only in the regional build.
 
 The pytest plugin adds `--workflow-project`, `--workflow-suite`,
 `--workflow-case SUITE/CASE` and the fixtures `workflow_project` and
@@ -202,19 +284,30 @@ The pytest plugin adds `--workflow-project`, `--workflow-suite`,
 
 | Code | Fix |
 |---|---|
-| `await_required` | Await every operation except `value`, `intent`, `on_cancel`. |
-| `literal_required` | Step IDs, aliases, keys and table names are literal strings. |
-| `unsupported_syntax` | Use named Flow operations; move logic into an activity. |
-| `branch_rebinding_unsupported` | Bind a new name inside the branch. |
-| `branch_return_unsupported` | Return after the `if`. |
-| `return_after_branch_required` | One branch must continue after the `if`. |
-| `invalid_retry` | `retry={"max_attempts": N, "backoff_s": B, "on": [...]}`; reads take no `on`. |
-| `invalid_group` | `fn=` names another async function in the module. |
+| `await_required`, `await_forbidden` | Await every operation except `value`, `intent` and `on_cancel`. |
+| `literal_required` | Step IDs, aliases, operations and table names are string literals. |
+| `invalid_get` | `.get` takes a literal key and a literal default. |
+| `unsupported_syntax`, `lowering_failed` | Use named Flow operations; move logic into an activity. |
+| `unknown_operation`, `invalid_arguments` | Check the call against this reference. |
+| `invalid_timeout`, `timeout_required` | `timeout_s=60`, a positive integer literal. |
+| `invalid_retry` | `retry={"max_attempts": N, "backoff_s": B}` on a read or activity; only an activity takes `"on"`. |
+| `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config` and `trigger` are taken. |
+| `flow_rebinding`, `branch_rebinding_unsupported` | Bind a new name. |
+| `branch_return_unsupported`, `return_after_branch_required`, `unreachable`, `missing_return` | Return once, after the `if`. |
+| `invalid_module` | Only imports and `async def name(w, inputs)` in a flow module. No docstring, constant or helper. |
+| `invalid_group` | `fn=` names another async function of the module, without recursion. |
+| `invalid_collect` | `max_items` 1 to 256, `max_bytes` 16384 to 524288, `release` a literal. |
+| `unknown_activity`, `undeclared_read`, `undeclared_child`, `undeclared_table` | Declare it in `workflow.toml`. An activity also lists its reads. |
+| `table_write_denied` | Declare the table as `"write"`. |
+| `invalid_table_key`, `invalid_table_op` | Dict literals as shown under Tables: at most 32, over 4 tables. |
+| `read_key_required` | `ctx.read("alias", args, key="...")`. |
 | `activity_abi` | `def activity(ctx, inputs)`, no defaults or decorators. |
-| `undeclared_read` | List the alias in the activity's `reads`, pass `key=`. |
-| `unexpected_file` | Add the file to `include`. |
+| `invalid_project`, `unexpected_file` | Fix `workflow.toml`; add the file to `include`. |
+| `invalid_package` | A declaration does not match its use, or a schema is not closed. |
+| `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |
+| `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
-| `suite_version` | Suites are version 3. |
+| `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. |
 
 ## CLI quick reference
 
@@ -227,6 +320,7 @@ workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...
 workflow history NAME           workflow rollback NAME --back N | --to SHA
 workflow fleet status [--workflow W] [--package P] [--group G] [--oid O ...] [--all]
+workflow usage --period YYYY-MM [--workflow W] [--by source]
 workflow review list            workflow webhook sign NAME ... [--key K] [--delay S] [--flush]
 workflow skill install [--dir .claude/skills]
 ```

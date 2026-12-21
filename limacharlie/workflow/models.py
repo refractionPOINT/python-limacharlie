@@ -1222,7 +1222,7 @@ Observation = TypedDict("Observation", {
     'at': NotRequired['Occurrence'],
     'flush': NotRequired['bool'],
     'key': NotRequired['str'],
-    'kind': "Literal['read', 'effect', 'approval', 'signal', 'cancel', 'fault', 'event', 'table_fault']",
+    'kind': "Literal['read', 'effect', 'approval', 'signal', 'cancel', 'fault', 'event', 'table_fault', 'table']",
     'offset_ms': 'int',
     'op': NotRequired['str'],
     'request': NotRequired['Any'],

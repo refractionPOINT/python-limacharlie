@@ -36,6 +36,17 @@
   source line, a caret and a hint in human output.
 - `workflow skill install` installs a Claude skill for Workflows, versioned
   with this SDK.
+- `workflow test` drives the tool's callback host. Reads and effects are
+  checked against the operation's result model and projected as in
+  production, `Fault` accepts only what the step can report, and
+  `fakes.table_faults` maps a step ID to a `Fault`.
+- `workflow usage --by source` replaces `--by-file`.
+- `workflow fleet status --all` and the SDK's `fleet_pages` ask again when a
+  site does not answer, then return what they have with the cursor to resume
+  from.
+- Request values are bounded as the service bounds them: signal and callback
+  values 64 KiB, keyed start inputs 16 KiB. A webhook key that starts or ends
+  with a space or tab is refused.
 - New hosted reads: `workflow health get|list`, `workflow package plan`,
   `workflow run graph` and `workflow run io`.
 

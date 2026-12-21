@@ -364,7 +364,8 @@
     "or",
     "not",
     "object",
-    "array"
+    "array",
+    "get"
   ],
   "states": [
     "accepted",

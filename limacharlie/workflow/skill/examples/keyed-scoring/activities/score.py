@@ -9,6 +9,5 @@ def score_batch(first: dict, more: list[dict]) -> int:
 
 def activity(ctx, inputs):
     score = score_batch(inputs["first"], inputs["more"])
-    shadow = bool(inputs["flags"].get("shadow", False))
-    ctx.log("info", "scored", {"score": score, "shadow": shadow})
-    return {"score": score, "shadow": shadow}
+    ctx.log("info", "scored", {"score": score, "shadow": inputs["shadow"]})
+    return {"score": score, "shadow": inputs["shadow"]}

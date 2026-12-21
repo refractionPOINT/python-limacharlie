@@ -22,7 +22,7 @@ my-flow/
   workflow.toml        # name, entry, schemas, suite, capabilities, activities
   flow.py              # the @workflow orchestration (compiled, never imported)
   activities/score.py  # activity code: def activity(ctx, inputs) -> value
-  schemas/event.json   # closed JSON schemas for inputs, outputs, config
+  schemas/event.json   # closed JSON schemas for inputs, outputs, config, activities
   schemas/config.json
   tests/workflow.json  # JSON suite (version 3): the regional build gate
   tests/test_flow.py   # pytest tests: the dev loop
@@ -38,21 +38,27 @@ typed `Inputs`, `Config` and `ProjectFlow` hints.
 
 The compiler accepts only this, and refuses anything else with a located error:
 
-- Module level: imports and `async def` functions decorated with `@workflow`
-  taking exactly `(w, inputs)`. Other functions in the module are the bodies
-  of `w.map`, `w.spawn` and `w.group`.
+- Module level: imports and `async def` functions taking exactly `(w, inputs)`.
+  The entry is decorated with `@workflow`. The others are the bodies of
+  `w.map`, `w.spawn` and `w.group`, with or without the decorator. Nothing
+  else, not even a docstring: use `#` comments.
 - Statements: `x = await w.<op>("step_id", ...)`, `await w.<op>(...)`,
   `x = <expression>`, `if w.branch("step_id", <condition>): ... else: ...`
   and `return <expression>`.
 - Expressions: literals, names, `a["key"]` / `a.key` with **literal** keys,
-  dicts with literal string keys, lists, one comparison (`==`, `!=`, `<`,
-  `<=`, `>`, `>=`), `not`, and `and` / `or` of two operands.
+  `a.get("key", <literal default>)`, dicts with literal string keys, lists,
+  one comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`), `not`, and `and` / `or`
+  of two operands. `a["key"]` and `a.key` fail the run when the key is
+  absent; `.get` gives the default (None without one). Use `.get` for every
+  optional field, table flag and trigger field.
 - Every step ID is a literal string, unique in its scope. Aliases, operations
   and table names are literals.
 - Three names are always in scope: the input parameter, `config` (the release's
-  frozen profile config) and `trigger` (`trigger["kind"]`, `trigger.get("key")`,
-  `trigger.get("source_oid")`, `trigger.get("rule")`).
-- No loops, no arithmetic, no function calls other than `w.<op>`, no
+  frozen profile config) and `trigger` (`trigger["kind"]`, `trigger.get("key", "")`,
+  `trigger.get("source_oid", "")`, `trigger.get("rule", "")`). Compare an
+  optional one with `""`: `trigger.get("key", "") != ""` is true only in a
+  keyed run.
+- No loops, no arithmetic, no function calls other than `w.<op>` and `.get`, no
   rebinding a name inside a branch that was bound before it, no `return` inside
   a branch body (return after the `if`). Iterate with `w.map`; compute in an
   activity.
@@ -94,6 +100,10 @@ def test_low_priority_waits_then_scores():
     assert fakes.tables["entity_scores"]["ws1"]["score"] == 2
 ```
 
+`examples/keyed-scoring/` is the whole project. Copy it, run
+`limacharlie workflow lock --project .` to pin your installed toolchain, then
+`limacharlie workflow test`.
+
 - `limacharlie workflow test` runs pytest in the project with the plugin and
   every JSON suite case. Pass pytest options after `--`
   (`limacharlie workflow test -- -k shadow --cov=activities`). `--case SUITE/CASE`
@@ -105,15 +115,24 @@ def test_low_priority_waits_then_scores():
 - Reads, effects and approvals never reach the network. An unfaked one fails
   the test with its step ID (`UnfakedCall`). Fake reads by alias
   (`fakes.reads["sensor"] = lambda args: {...}`), effects by operation
-  (`fakes.effects["cases.create@1"] = {...}`), approvals by step ID.
-  Raise `Fault("failed", "not_sent")` from a fake to test the failure branch.
+  (`fakes.effects["cases.create@1"] = {...}`), approvals by step ID. A read or
+  effect fake returns the operation's **full** result and must match its
+  request (`limacharlie workflow schema SensorOutput` prints a shape); the
+  flow sees only the declared `projection`.
+- Raise `Fault(status, code)` from a fake to fail that step, for example
+  `Fault("failed", "not_sent")` or `Fault("denied")`. A failed step ends the
+  run: check `run.state` and `run.step(id).reason`.
 - Tables are in memory with the engine's TTL, preconditions, `merge`/`incr`
   and `max_records`. Seed with `fakes.tables[alias][key] = value`, give
   types with `fakes.tables.define(alias, {"columns": {...}, ...})`, and read
   them back after the run.
 - A raising activity fails its step; `repr(run)` shows the traceback.
+- A failed `ctx.read` ends the attempt. The activity cannot catch it, here
+  or in production.
 - Promote a scenario into the build gate:
-  `write_case("tests/workflow.json", run, "suite/case-id")`.
+  `write_case("tests/workflow.json", run, "suite/case-id")`. The build runs
+  your real activity code, so a run that used `fakes.activities` is refused
+  unless the fake only raised a `Fault`.
 
 It needs the native tool and CPython 3.13 installed once with
 `limacharlie workflow tool install` (see the CLI docs for the trusted install).
@@ -153,14 +172,18 @@ Policy grants a flow needs: `tables: {runtime_config: read, entity_scores: write
   It prints the activation status. A release older than `keep_releases` must be
   re-published from its commit.
 - Fleet: `limacharlie workflow fleet status --workflow NAME --all` shows which
-  release each org runs.
+  release each org runs. If a region stays down it exits 4 with the items it
+  has and a `cursor` to resume from.
 - Reviews: `limacharlie workflow review list` lists releases awaiting review.
+  A person or an org API key can review or decide, but nobody approves their
+  own work: not a release they wrote, nor a run they started or gave input to.
+  Each API key counts as its own person.
 - Plan for PR review: `limacharlie workflow graph --format mermaid`.
 
 ## Debugging
 
 - Compile errors print as `flow.py:12:9: error[await_required]: ...` with the
-  source line and a caret (human output; `--output json` keeps the span in
+  source line, a caret and a hint (human output; `--output json` keeps the span in
   `diagnostics[].span`). The hint line says what to write instead. The
   common ones are in `reference.md`.
 - A failed run: `limacharlie workflow run get --run-id ID`, `run jobs`,

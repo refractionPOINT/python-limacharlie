@@ -24,6 +24,13 @@ _ECHOES = frozenset(
 
 # contract MaxRecordTables: one atomic batch spans at most this many tables.
 MAX_RECORD_TABLES = 4
+# A signal's or a callback's value (canonical JSON).
+MAX_VALUE_BYTES = 64 << 10
+# The inputs of a keyed start (canonical JSON): the event must fit the run's
+# queue whether it starts the run or joins it.
+MAX_KEYED_INPUT_BYTES = LIMITS["queue_message_bytes"]
+# A run graph page holds up to one plan's nodes; every other page 100 rows.
+_PAGE_ROWS = {"RunGraph": 512}
 
 
 def _require(condition, message="inconsistent workflow response"):
@@ -164,6 +171,16 @@ def _record_ops(ops):
     _require(len(tables) <= MAX_RECORD_TABLES, "a batch spans at most 4 tables")
 
 
+def _webhook_key(key):
+    """Check a key sent in a header, where padding is trimmed on the way."""
+    _text(key, 256)
+    _require(key.strip(" \t") == key, "a webhook key has no leading or trailing space or tab")
+
+
+def _keyed_inputs(inputs):
+    _require(len(canonical(inputs)) <= MAX_KEYED_INPUT_BYTES, "keyed start inputs are limited to 16 KiB")
+
+
 def _keyed_start(request):
     _require(
         not ("delay_seconds" in request and "start_at_ms" in request),
@@ -171,6 +188,11 @@ def _keyed_start(request):
     )
     if "key" in request:
         _text(request["key"], 256)
+        if "body" in request:
+            _webhook_key(request["key"])
+            _keyed_inputs(loads(request["body"].encode()))
+        else:
+            _keyed_inputs(request["inputs"])
 
 
 def _inventory(files):
@@ -221,11 +243,9 @@ def _prepare(op, oid, request):
         _require(request["consent"] is True, "live access requires explicit consent")
     if "files" in request:
         _inventory(request["files"])
-    for name in ("inputs", "value"):
+    for name, most in (("inputs", LIMITS["input_bytes"]), ("value", MAX_VALUE_BYTES)):
         if name in request:
-            _require(
-                len(canonical(request[name])) <= LIMITS["input_bytes"], "workflow input too large"
-            )
+            _require(len(canonical(request[name])) <= most, f"workflow {name} too large")
     if op == "search_records" and "key" in request:
         _text(request["key"])
     if op == "change_records":
@@ -275,6 +295,8 @@ def _response_limit(model):
         return 512 << 10
     if model == "Upload":
         return 8 << 20
+    if model == "PlanView":
+        return 4 << 20
     if model in ("PackageChunk", "ExportChunk"):
         return 384 << 10
     if model in ("Inspection", "ApprovalDetail", "Sample"):
@@ -341,7 +363,8 @@ def _verify(op, oid, req, out):
     validate(model, out)
     rows = out.get("items", [])
     if "items" in out:
-        _require(len(rows) <= req.get("limit", 100))
+        most = _PAGE_ROWS.get(model, 100)
+        _require(len(rows) <= min(req.get("limit", most), most))
     for row in [out, *rows]:
         for field in _ECHOES & req.keys() & row.keys():
             _require(row[field] == req[field])
@@ -420,6 +443,22 @@ def _verify(op, oid, req, out):
                     and parsed.password is None
                     and endpoint == parsed.scheme + "://" + parsed.netloc
                 )
+    elif model == "ReleaseHistoryPage":
+        # Each entry carries the policy fields a rollback writes back.
+        for row in rows:
+            policy = row["policy"]
+            _require(policy.get("package_sha256") == row["package_sha256"])
+            _require(policy.get("profile") == row["profile"])
+            _policy(policy)
+    elif model == "StepIO":
+        # Values travel only when the service says they are available.
+        if not out["available"]:
+            _require(
+                "input" not in out
+                and "output" not in out
+                and not out["input_truncated"]
+                and not out["output_truncated"]
+            )
     elif model == "Release":
         policy = out["policy"]
         _policy(policy)

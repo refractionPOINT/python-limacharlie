@@ -671,6 +671,7 @@ _POSITIONAL_WORKFLOW = {
     "get_current_release",
 }
 _FIELD_HELP = {
+    "by": "Also break the usage down by the org the events came from.",
     "key": "Batch key: events with the same key and source org go to the run that owns it, or start one.",
     "start_at_ms": "Hold a new keyed run until this epoch ms (at most 7 days ahead). Not with --delay.",
 }
@@ -731,8 +732,9 @@ def _remote(op, path):
             )
         elif field.get("type") == "integer":
             params.append(click.Option([option], type=int, help=hint))
-        elif "enum" in field or field.get("type") == "string":
-            kind = click.Choice(field["enum"]) if "enum" in field else str
+        elif "enum" in field or isinstance(field.get("const"), str) or field.get("type") == "string":
+            allowed = field.get("enum") or ([field["const"]] if "const" in field else None)
+            kind = click.Choice(allowed) if allowed else str
             params.append(click.Option([option], type=kind, help=hint))
         else:
             json_fields.add(key)
@@ -987,10 +989,10 @@ def rollback(ctx, name, to, back):
 @_parent("fleet").command("status")
 @click.option("--workflow", help="Only this workflow.")
 @click.option("--package", "package_sha256", help="Only policies on this package_sha256.")
-@click.option("--group", "group_id", help="Only the orgs of this group.")
-@click.option("--oid", "oids", multiple=True, help="Only these orgs (repeat, at most 256).")
+@click.option("--group", "group_id", help="Add the orgs of this group.")
+@click.option("--oid", "oids", multiple=True, help="Only these orgs (repeat).")
 @click.option("--cursor")
-@click.option("--limit", type=click.IntRange(1, 256))
+@click.option("--limit", type=click.IntRange(1, 2048), help="Orgs per page.")
 @click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
 @_command
 def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, all_pages):
@@ -998,22 +1000,33 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
 
     Filtering happens server side. An org whose site cannot answer is listed
     as unknown with SITE_UNAVAILABLE. Needs workflow_policy.get in each org.
+
+    A result with a cursor is not complete: pass it back with --cursor, or
+    use --all. If a site stops answering in the middle of an org, --all stops
+    there, prints what it read with the cursor to resume from, and exits 4.
     """
     service = _get_workflows(ctx)
-    items = []
-    for _ in range(1000):
-        page = service.fleet_activations(
-            workflow=workflow,
-            package_sha256=package_sha256,
-            group_id=group_id,
-            oids=list(oids) or None,
-            cursor=cursor,
-            limit=limit,
-        )
-        items.extend(page["items"])
-        cursor = page.get("cursor")
-        if not all_pages or not cursor:
-            break
+    query = dict(
+        workflow=workflow,
+        package_sha256=package_sha256,
+        group_id=group_id,
+        oids=list(oids) or None,
+        cursor=cursor,
+        limit=limit,
+    )
+    if not all_pages:
+        return service.fleet_activations(**query)
+    items, cursor = [], None
+    try:
+        for page in service.fleet_pages(**query):
+            items.extend(page["items"])
+            cursor = page.get("cursor")
+    except WorkflowsError as exc:
+        # The items read so far are good: the cursor says where to resume.
+        if not (exc.retryable and exc.reason_code == "SITE_UNAVAILABLE" and cursor):
+            raise
+        click.echo("A site did not answer, so the list is incomplete: resume with --cursor.", err=True)
+        return {"ok": False, "items": items, "cursor": cursor}
     return {"items": items, **({"cursor": cursor} if cursor else {})}
 
 

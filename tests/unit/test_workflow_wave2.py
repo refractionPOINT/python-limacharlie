@@ -4,8 +4,13 @@ import ast
 import hashlib
 import hmac
 import json
-import tomllib
 from unittest.mock import Mock
+from urllib.parse import parse_qs, unquote_plus
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    import tomli as tomllib
 
 import pytest
 from click.testing import CliRunner
@@ -13,7 +18,9 @@ from click.testing import CliRunner
 from limacharlie.cli import cli
 from limacharlie.client import Client
 from limacharlie.commands import workflow
+from limacharlie.commands.hive import _record_from_input
 from limacharlie.sdk import _workflow_http as http
+from limacharlie.sdk.hive import Hive
 from limacharlie.sdk.organization import Organization
 from limacharlie.sdk.workflows import (
     LIVE_CONTROLS,
@@ -281,6 +288,79 @@ def test_cli_records_get(cli_sdk, send):
     assert invoke("records", "get", "--table", "t", "--key", "k").exit_code != 0
 
 
+# ---- value limits and read projections ----
+
+
+def _sized(n, overhead):
+    """A string that makes canonical JSON of n bytes with overhead other bytes"""
+    return "x" * (n - overhead - 2)
+
+
+def _inputs(n):
+    return {"a": _sized(n, len('{"a":}'))}
+
+
+@pytest.mark.parametrize("limit, call", [
+    (512 << 10, lambda sdk, n: sdk.start_run(workflow="score", inputs=_inputs(n), idempotency_key="k")),
+    (16 << 10, lambda sdk, n: sdk.start_run(workflow="score", inputs=_inputs(n), key="h", idempotency_key="k")),
+    (64 << 10, lambda sdk, n: sdk.signal_run(
+        run_id=ID, job_id=OLD, at={"step_id": "s", "path": [], "attempt": 1}, expected_revision="1",
+        name="go", value=_sized(n, 0), idempotency_key="k")),
+])
+def test_values_are_bounded_as_the_service_bounds_them(sdk, send, limit, call):
+    send.return_value = 503, b"{}"
+    with pytest.raises(WorkflowsError):
+        call(sdk, limit)
+    assert send.call_count == 1
+    with pytest.raises(ValueError):
+        call(sdk, limit + 1)
+    assert send.call_count == 1
+
+
+def test_webhook_key_padding_and_keyed_body(sdk, send):
+    secret = b"s" * 32
+    for key in (" h", "h "):
+        with pytest.raises(ValueError, match="space or tab"):
+            webhook_headers(secret, OID, "score", "d1", b"{}", key=key)
+        with pytest.raises(ValueError, match="space or tab"):
+            sdk.start_webhook_run(workflow="score", id="d1", timestamp="1", signature=ID, body="{}", key=key)
+    webhook_headers(secret, OID, "score", "d1", canonical(_inputs(16 << 10)), key="h")
+    webhook_headers(secret, OID, "score", "d1", canonical(_inputs(64 << 10)))
+    with pytest.raises(ValueError, match="16 KiB"):
+        webhook_headers(secret, OID, "score", "d1", canonical(_inputs((16 << 10) + 1)), key="h")
+    assert not send.called
+
+
+def test_run_graph_page_holds_one_plan(sdk, send):
+    def reply(n):
+        node = {"scope": [], "use": "run", "states": {"succeeded": 1}, "attempts": 1, "job_ids": [],
+                "values_available": False}
+        return 200, canonical({"run_id": ID, "items": [dict(node, step_id=f"s{i}") for i in range(n)]})
+
+    send.return_value = reply(512)
+    assert len(sdk.get_run_graph(run_id=ID)["items"]) == 512
+    send.return_value = reply(101)
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.get_run_graph(run_id=ID, limit=100)
+
+
+def test_step_io_carries_values_only_when_available(sdk, send):
+    base = {"run_id": ID, "job_id": OLD, "input_truncated": False, "output_truncated": False}
+    refused = dict(base, available=False, reason="inspection_expired")
+    for reply, valid in (
+        (dict(base, available=True, input={"a": 1}), True),
+        (refused, True),
+        (dict(refused, input={"a": 1}), False),
+        (dict(refused, output_truncated=True), False),
+    ):
+        send.return_value = 200, canonical(reply)
+        if valid:
+            assert sdk.get_step_io(run_id=ID, job_id=OLD) == reply
+        else:
+            with pytest.raises(WorkflowsError, match="invalid_response"):
+                sdk.get_step_io(run_id=ID, job_id=OLD)
+
+
 # ---- rollback ----
 
 RELEASE_POLICY = {
@@ -361,6 +441,92 @@ def test_rollback_policy(rollback_sdk):
             sdk.rollback_policy("score", **kwargs)
 
 
+# A record's system metadata as the service returns it, with a key this SDK does not know.
+SYS_MTD = {
+    "etag": "etag-1", "write_version": "version-1", "guid": "read-guid", "created_by": "read-creator",
+    "created_at": 111222333, "last_author": "read-author", "last_mod": 444555666,
+    "last_content_author_person": "read-person",
+}
+
+
+def _only_preconditions(sent):
+    text = unquote_plus(sent if isinstance(sent, str) else sent.decode())
+    return "etag-1" in text and not any(
+        str(v) in text for k, v in SYS_MTD.items() if k not in ("etag", "write_version")
+    ) and "sys_mtd" not in text and "last_content_author_person" not in text
+
+
+def test_policy_read_modify_write_sends_only_the_preconditions(sdk, send):
+    receipt = {
+        "record_id": {"hive": {"name": "workflow_policy", "partition": OID}, "name": "score", "guid": "g"},
+        "etag": "etag-2", "write_version": "version-2",
+    }
+    record = {"data": LIVE_POLICY, "usr_mtd": {"enabled": True}, "sys_mtd": SYS_MTD}
+    send.return_value = 200, canonical(record)
+    read = sdk.get_record("workflow_policy", "score")
+    assert read["sys_mtd"]["last_content_author_person"] == "read-person"
+    send.return_value = 200, canonical(receipt)
+    sdk.save_policy(
+        "score", {**read["data"], "paused": True},
+        etag=read["sys_mtd"]["etag"], expected_version=read["sys_mtd"]["write_version"],
+    )
+    form = parse_qs(send.call_args.args[2].decode())
+    assert set(form) == {"data", "etag", "expected_version"}
+    assert _only_preconditions(send.call_args.args[2])
+
+    history = {"workflow": "score", "items": _history()}
+    status = {"workflow": "score", "state": "ready"}
+    send.side_effect = [(200, canonical(d)) for d in (record, history, receipt, status)]
+    sdk.rollback_policy("score", back=1)
+    assert _only_preconditions(send.call_args_list[-2].args[2])
+
+
+def test_hive_record_read_modify_write_sends_only_the_etag():
+    raw = {"data": {"v": 1}, "usr_mtd": {"enabled": True, "tags": ["prod"]}, "sys_mtd": SYS_MTD}
+    client = Mock(oid=OID)
+    client.request.return_value = raw
+    org = Mock(oid=OID, client=client)
+    hive = Hive(org, "workflow_table")
+    record = hive.get("scores")
+    record.data["v"] = 2
+    hive.set(record)
+    # `hive get` piped into `hive set` sends the same.
+    hive.set(_record_from_input("scores", raw))
+    writes = [c.kwargs["params"] for c in client.request.call_args_list if c.args[0] == "POST"]
+    assert len(writes) == 2
+    for params in writes:
+        assert set(params) == {"data", "usr_mtd", "etag"} and _only_preconditions(json.dumps(params))
+
+
+def test_cli_usage_by_source(cli_sdk, send):
+    usage = dict.fromkeys(
+        ("run_count", "provider_calls", "cpu_ms", "memory_mib_ms", "storage_bytes", "egress_bytes", "ai_tokens",
+         "cost_micros"), "0")
+    usage["sources"] = [{"source_oid": OTHER, "run_count": "1", "event_count": "2"}]
+    send.return_value = 200, canonical(usage)
+    result = invoke("usage", "--period", "2026-12", "--by", "source")
+    assert result.exit_code == 0, result.output
+    assert loads(result.output)["sources"] == usage["sources"]
+    assert loads(send.call_args.args[2]) == {"period": "2026-12", "by": "source"}
+    assert invoke("usage", "--period", "2026-12", "--by", "workflow").exit_code == 2
+
+
+def test_rollback_back_needs_a_live_release(rollback_sdk, monkeypatch):
+    sdk, calls = rollback_sdk
+    monkeypatch.setattr(sdk, "release_history", lambda workflow: [dict(e, live=False) for e in _history()])
+    with pytest.raises(ValueError, match="no release is live"):
+        sdk.rollback_policy("score", back=1)
+    assert "save" not in calls
+    assert sdk.rollback_policy("score", to=ID)["release"]["release_sha256"] == ID
+
+
+def test_release_history_describes_its_own_release(sdk, send):
+    entry = _history()[0]
+    send.return_value = 200, canonical({"workflow": "score", "items": [dict(entry, package_sha256=OLD)]})
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.release_history("score")
+
+
 def test_cli_rollback(monkeypatch, rollback_sdk):
     sdk, calls = rollback_sdk
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
@@ -407,10 +573,76 @@ def test_fleet_activations(sdk, send):
         with pytest.raises(WorkflowsError, match="invalid_response"):
             sdk.fleet_activations(workflow="score", package_sha256=ID)
     calls = send.call_count
-    for bad in ({"oids": []}, {"oids": [OID, OID]}, {"oids": ["nope"]}, {"limit": 257}, {"workflow": "Bad Name"}):
+    for bad in ({"oids": []}, {"oids": [OID, OID]}, {"oids": ["nope"]}, {"limit": 2049}, {"workflow": "Bad Name"}, {"group_id": "g"}, {"cursor": "a.b"}):
         with pytest.raises(ValueError):
             sdk.fleet_activations(**bad)
     assert send.call_count == calls
+
+
+UNKNOWN = {"oid": OID, "state": "unknown", "reason": "SITE_UNAVAILABLE"}
+READY = {"oid": OID, "workflow": "score", "state": "ready", "package_sha256": ID}
+
+
+@pytest.mark.parametrize("query, page, valid", [
+    # Without a workflow filter, an unknown org names no workflow.
+    ({}, {"items": [READY, dict(UNKNOWN, oid=OTHER)]}, True),
+    ({}, {"items": [dict(UNKNOWN, workflow="score")]}, False),
+    ({}, {"items": [dict(UNKNOWN, package_sha256=ID)]}, False),
+    ({}, {"items": [READY, dict(READY, workflow="triage")], "cursor": "c2"}, True),
+    ({}, {"items": [dict(READY, workflow="triage"), READY]}, False),
+    ({}, {"items": [READY, READY]}, False),
+    ({}, {"items": [], "cursor": "c.2"}, False),
+    ({"oids": [OTHER]}, {"items": [READY]}, False),
+    # A group adds its members to the explicit orgs.
+    ({"oids": [OTHER], "group_id": OTHER}, {"items": [READY]}, True),
+    # Only the unknown org to retry may repeat the request's cursor.
+    ({"cursor": "c1"}, {"items": [UNKNOWN], "cursor": "c1"}, True),
+    ({"cursor": "c1"}, {"items": [], "cursor": "c1"}, False),
+    ({"cursor": "c1"}, {"items": [READY], "cursor": "c1"}, False),
+])
+def test_fleet_page_is_bound_to_its_request(sdk, send, query, page, valid):
+    send.return_value = 200, canonical(page)
+    if valid:
+        assert sdk.fleet_activations(**query) == page
+        return
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_activations(**query)
+
+
+FIRST_PAGE = {"items": [READY], "cursor": "c1"}
+REPEAT_PAGE = {"items": [UNKNOWN], "cursor": "c1"}
+LAST_PAGE = {"items": [dict(READY, workflow="triage")]}
+
+
+@pytest.fixture
+def no_wait(monkeypatch):
+    waits = []
+    monkeypatch.setattr("limacharlie.sdk.workflows.time.sleep", waits.append)
+    return waits
+
+
+def test_fleet_pages_retries_a_repeated_cursor(sdk, send, no_wait):
+    send.side_effect = [(200, canonical(p)) for p in (FIRST_PAGE, REPEAT_PAGE, REPEAT_PAGE, LAST_PAGE)]
+    # Tries of one page do not use up the page budget.
+    assert list(sdk.fleet_pages(max_pages=2)) == [FIRST_PAGE, LAST_PAGE]
+    assert [loads(c.args[2]) for c in send.call_args_list] == [{}] + [{"cursor": "c1"}] * 3
+    assert len(no_wait) == 2
+
+
+def test_fleet_pages_reports_a_site_that_stays_down(sdk, send, no_wait):
+    send.side_effect = [(200, canonical(p)) for p in (FIRST_PAGE, REPEAT_PAGE, REPEAT_PAGE, REPEAT_PAGE)]
+    pages = sdk.fleet_pages()
+    assert [next(pages), next(pages)] == [FIRST_PAGE, REPEAT_PAGE]
+    with pytest.raises(WorkflowsError, match="unavailable") as caught:
+        next(pages)
+    assert caught.value.retryable and caught.value.reason_code == "SITE_UNAVAILABLE"
+
+
+def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):
+    send.side_effect = [(200, canonical(p)) for p in (FIRST_PAGE, REPEAT_PAGE, REPEAT_PAGE, REPEAT_PAGE)]
+    result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "fleet", "status", "--all"])
+    assert result.exit_code == 4
+    assert loads(result.stdout) == {"ok": False, "items": [READY, UNKNOWN], "cursor": "c1"}
 
 
 def test_cli_fleet_status_all_pages(cli_sdk, send):
@@ -471,21 +703,23 @@ def test_diagnostics_render_caret_and_hint():
     diag = {
         "code": "await_required",
         "severity": "error",
-        "message": "Cannot lower orchestration.",
-        "hint": HINTS["unsupported_syntax"],
+        "message": "`w.flags` must be awaited.",
+        "hint": "Write `x = await w.flags(...)`.",
         "span": {"path": "flow.py", "file_sha256": sha256(source), "start_byte": start, "end_byte": start + 7},
     }
     text = render_one(diag, {"flow.py": source})
     lines = text.splitlines()
-    assert lines[0] == "flow.py:2:9: error[await_required]: Cannot lower orchestration."
+    assert lines[0] == "flow.py:2:9: error[await_required]: `w.flags` must be awaited."
     assert lines[2] == "2 | flags = w.flags('f', table='t')"
     assert lines[3] == "  |         ^^^^^^^"
-    assert lines[4] == f"  = hint: {HINTS['await_required']}"
+    assert lines[4] == "  = hint: Write `x = await w.flags(...)`."
     # A changed file is not misattributed: the byte offset is shown instead.
     assert render_one(diag, {"flow.py": source + b"#"}).startswith("flow.py:byte 14: error[await_required]")
     assert render([{"code": "suite_version", "message": "v2", "step_id": "suite"}], {}).startswith(
         "step suite: error[suite_version]: v2"
     )
+    # A diagnostic without a hint gets this SDK's advice for its code.
+    assert render_one({"code": "suite_version", "message": "v2"}).endswith(f"  = hint: {HINTS['suite_version']}")
 
 
 def test_diagnostics_render_reads_project_files(tmp_path):
@@ -508,8 +742,8 @@ def test_skill_ships_and_installs(tmp_path):
         elif rel.endswith(".json"):
             json.loads(data)
         elif rel.endswith(".toml"):
-            manifest = tomllib.loads(data.decode())
-            assert manifest["entry"] == "flow:score"
+            tomllib.loads(data.decode())
+    assert tomllib.loads(files[example + "workflow.toml"].decode())["entry"] == "flow:score"
     assert example + "tests/test_flow.py" in files
     result = invoke("skill", "install", "--dir", str(tmp_path))
     assert result.exit_code == 0, result.output
