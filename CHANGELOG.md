@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+### Workflows wave 2 (experimental, breaking)
+
+- Keyed starts: `start_run(key=, delay_seconds=, start_at_ms=, flush=)` and
+  `workflow run start NAME --key K --delay 15m --flush`. The receipt's
+  `outcome` is `started`, `queued` or `pending`. Flows drain the key's queue
+  with `w.collect`. `workflow queue list NAME` shows the backlog.
+- Webhook signature v2. `webhook_headers(..., key=, delay_seconds=, flush=)`
+  and `workflow webhook sign --key --delay --flush` sign
+  `v2.<ts>.<oid>.<len(workflow)>:<workflow>.<len(id)>:<id>.<len(key)>:<key>.<delay>.<flush>.<body>` (`len` is the UTF-8 byte length; an absent key is `0:`, delay `0` when
+  absent, flush `1` or `0`; `webhook_signed_bytes` returns the text). Version 1
+  signatures are no longer produced.
+- Tables: `change_records` (an atomic batch of `put`, `merge`, `incr` and
+  `delete` ops with `if_etag` or `if_absent`) replaces `change_record`, and
+  `workflow records change` takes the batch. New `workflow records
+  put|merge|incr|delete|get|list`. Flows gain `w.table_get`, `w.table_read`,
+  `w.table_write` and `w.flags`, and the reserved name `trigger`.
+- Activity retries can opt into re-running on exceptions:
+  `retry={"max_attempts": N, "backoff_s": B, "on": ["lost", "exception"]}`.
+- Rollback and fleet: `workflow history NAME`, `workflow rollback NAME
+  --back N | --to SHA` (one conditional policy write; prints the activation
+  status), `workflow fleet status`, and the SDK's `release_history`,
+  `rollback_policy`, `rollback_policy_document` and `fleet_activations`.
+  `Workflows.list_reviews` is the review queue.
+- Local dev loop: `workflow test` runs the project's pytest tests with the
+  new `limacharlie.workflow.testing` plugin (registered as a `pytest11` entry
+  point) and every JSON suite case. Activities run in-process; reads,
+  effects, tables, signals and keyed events are faked in memory. JSON suites
+  are now version 3; version 2 suites are refused. `workflow test
+  --package FILE` keeps testing a bundle's embedded suite.
+- `workflow graph --format mermaid|json` renders a compiled plan offline.
+  Compile errors print as `file:line:col: error[code]: message` with the
+  source line, a caret and a hint in human output.
+- `workflow skill install` installs a Claude skill for Workflows, versioned
+  with this SDK.
+- `workflow test` drives the tool's callback host. Reads and effects are
+  checked against the operation's result model and projected as in
+  production, `Fault` accepts only what the step can report, and
+  `fakes.table_faults` maps a step ID to a `Fault`.
+- `workflow usage --by source` replaces `--by-file`.
+- `workflow fleet status --all` and the SDK's `fleet_pages` ask again when a
+  site does not answer, then return what they have with the cursor to resume
+  from.
+- Request values are bounded as the service bounds them: signal and callback
+  values 64 KiB, keyed start inputs 16 KiB. A webhook key that starts or ends
+  with a space or tab is refused.
+- New hosted reads: `workflow health get|list`, `workflow package plan`,
+  `workflow run graph` and `workflow run io`.
+
+### New permissions: Workflows wave 2
+
+- `workflow queue list`, `workflow health get|list` and `workflow run graph`
+  need `workflow.run.get`.
+- `workflow run io` needs `workflow.run.get` and `workflow.evidence.get`.
+- `workflow package plan` needs `workflow.get`.
+- `workflow history`, `workflow fleet status` and `workflow records get|list`
+  need `workflow_policy.get` (fleet: in each org listed).
+- `workflow rollback` and `workflow records put|merge|incr|delete|change` need
+  `workflow_policy.get` and `workflow_policy.set`.
+
 ### Workflows deployment and permissions (experimental)
 
 - Publish a locked project with `workflow publish` or `Workflows.publish`.
@@ -22,7 +81,8 @@
   same status, body and exit code (1). Its message is the extension's text,
   which names each refused record as `hive/key op: CODE (field): message`
   (up to 20), and `errors` holds those records as `SyncError` strings,
-  parsed on a best-effort basis. Other failed requests raise as before.
+  parsed on a best-effort basis: a line that does not parse is kept as a
+  plain string. Other failed requests raise as before.
 - A sync answer that carries an `error` is a failure for every sync, not
   only Workflows ones: it raises `SyncFailedError` with the reason and, for
   a push, the refused records (`errors`), held-back records (`skipped`) and

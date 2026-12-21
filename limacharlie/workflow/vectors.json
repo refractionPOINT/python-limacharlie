@@ -51,9 +51,9 @@
       "sha256": "f2c026d343ea6f4cf31752a1c57b23ff9ead4e31aff9a450741f7ec1f1371edc"
     },
     {
-      "input": "{\"format\":\"limacharlie.workflow-tests\",\"suites\":[{\"cases\":[{\"baseline\":{\"state\":\"completed\",\"steps\":[{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"state\":\"completed\"}]},\"clock_ms\":10,\"config\":{},\"expect\":{\"assertions\":[{\"equals\":true,\"kind\":\"output\"},{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"equals\":\"completed\",\"kind\":\"step_state\"}],\"state\":\"completed\"},\"id\":\"yes\",\"inputs\":{\"choice\":true},\"name\":\"Accepted\",\"observations\":[],\"seed\":1}],\"id\":\"decisions\",\"name\":\"Decisions\"}],\"version\":2}",
-      "canonical": "{\"format\":\"limacharlie.workflow-tests\",\"suites\":[{\"cases\":[{\"baseline\":{\"state\":\"completed\",\"steps\":[{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"state\":\"completed\"}]},\"clock_ms\":10,\"config\":{},\"expect\":{\"assertions\":[{\"equals\":true,\"kind\":\"output\"},{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"equals\":\"completed\",\"kind\":\"step_state\"}],\"state\":\"completed\"},\"id\":\"yes\",\"inputs\":{\"choice\":true},\"name\":\"Accepted\",\"observations\":[],\"seed\":1}],\"id\":\"decisions\",\"name\":\"Decisions\"}],\"version\":2}",
-      "sha256": "69550c3ed530938cb3c986bdc5513a1dbac514559e5ec6a325f422e4014cfdd2"
+      "input": "{\"format\":\"limacharlie.workflow-tests\",\"suites\":[{\"cases\":[{\"baseline\":{\"state\":\"completed\",\"steps\":[{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"state\":\"completed\"}]},\"clock_ms\":10,\"config\":{},\"expect\":{\"assertions\":[{\"equals\":true,\"kind\":\"output\"},{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"equals\":\"completed\",\"kind\":\"step_state\"}],\"state\":\"completed\"},\"id\":\"yes\",\"inputs\":{\"choice\":true},\"name\":\"Accepted\",\"observations\":[],\"seed\":1}],\"id\":\"decisions\",\"name\":\"Decisions\"}],\"version\":3}",
+      "canonical": "{\"format\":\"limacharlie.workflow-tests\",\"suites\":[{\"cases\":[{\"baseline\":{\"state\":\"completed\",\"steps\":[{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"state\":\"completed\"}]},\"clock_ms\":10,\"config\":{},\"expect\":{\"assertions\":[{\"equals\":true,\"kind\":\"output\"},{\"at\":{\"attempt\":1,\"path\":[],\"step_id\":\"choose\"},\"equals\":\"completed\",\"kind\":\"step_state\"}],\"state\":\"completed\"},\"id\":\"yes\",\"inputs\":{\"choice\":true},\"name\":\"Accepted\",\"observations\":[],\"seed\":1}],\"id\":\"decisions\",\"name\":\"Decisions\"}],\"version\":3}",
+      "sha256": "e65fbc660d3bdb9280bb5f14e99781d24bf514668bce7e1e264c470669c8b3d7"
     },
     {
       "input": "[\"lc.release.v1\",\"tenant\",\"sample\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"]",
@@ -95,7 +95,7 @@
   },
   "suite": {
     "format": "limacharlie.workflow-tests",
-    "version": 2,
+    "version": 3,
     "suites": [
       {
         "id": "decisions",
@@ -596,8 +596,22 @@
         "max_active": 3,
         "owner": "team",
         "monitor": {
-          "failures": true
-        }
+          "failures": true,
+          "backlog_runs": 5,
+          "lag_seconds": 60
+        },
+        "max_starts_per_hour": 500000,
+        "max_events_per_hour": 5000000,
+        "max_events_per_source_hour": 1000,
+        "keep_releases": 20,
+        "queue": {
+          "max_per_key": 10,
+          "max_total": 1000,
+          "ttl_seconds": 300
+        },
+        "source_orgs": [
+          "00000000-0000-4000-8000-000000000002"
+        ]
       },
       "intent_sha256": "28cec63edfc9d6ae9b16a892d41a233341b7074e681b859f0bebae19d640fe49"
     },
@@ -631,6 +645,214 @@
         }
       },
       "intent_sha256": "98ffe771af7ad63c1db81f686a35b835116e51102aea43b7c915d36baf4e5f36"
+    },
+    {
+      "policy": {
+        "version": 3,
+        "package_sha256": "68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969",
+        "profile": "standard",
+        "profile_sha256": "be8300af44dbab2d00683c6e11dc4db9d6264eaf0effd60d7d1987907177a8ae",
+        "allow_manual": true,
+        "activity_classes": [
+          "small"
+        ],
+        "inspect_step_values": true
+      },
+      "intent_sha256": "ef0bb851238a3fdb999f0a10d37146401c3477eaa49a1e24f9a2b35052b89e28"
+    }
+  ],
+  "webhook": {
+    "secret": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "oid": "00000000-0000-4000-8000-000000000001",
+    "cases": [
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "{\"flag\":true}"
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.0:.0.0.{\"flag\":true}",
+        "signature": "13235daa01fbb04c77a0b21ce28f3e774fd46f09a2d0767aeb7b7172d4351ebc"
+      },
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "{\"flag\":true}",
+          "key": "a.1"
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.3:a.1.0.0.{\"flag\":true}",
+        "signature": "42efb70ba80e29a404b8096dabe2cfde0454b7be12d441147cfbf4690c8396f0"
+      },
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "{\"flag\":true}",
+          "key": "a",
+          "delay_seconds": 1
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.1:a.1.0.{\"flag\":true}",
+        "signature": "ec6dafc612af64e12e21e873be6bc4bf0ea5004ce2888095e58fc721e6221dce"
+      },
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "{\"flag\":true}",
+          "key": "host.é",
+          "delay_seconds": 604800,
+          "flush": true
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.7:host.é.604800.1.{\"flag\":true}",
+        "signature": "d40e6d194e5779bf934fc1e4df5654cc4915e79861423f8cc1d3551f89a757a1"
+      },
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "",
+          "flush": true
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.0:.0.1.",
+        "signature": "b815f9c74468ebbd860c2b9effd2472b75c027e0d44fad816de2368a8b54e603"
+      },
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "{ \"x\" : \"a.b.c\" }\n"
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.0:.0.0.{ \"x\" : \"a.b.c\" }\n",
+        "signature": "72fb42db558c2620c242052c621cdc533b292ac9c553e709d84769c8405a079b"
+      }
+    ]
+  },
+  "table_observation": [
+    {
+      "request": [
+        {
+          "table": "runtime_config",
+          "key": "flags"
+        }
+      ],
+      "observation": {
+        "at": {
+          "step_id": "flags",
+          "path": [],
+          "attempt": 1
+        },
+        "kind": "table",
+        "offset_ms": 5,
+        "op": "table_read",
+        "request": {
+          "version": 1,
+          "request_sha256": "eb85cb67889aed00f530a3855065a01c95a301ca5a220df536bc3d4146cab6bd"
+        },
+        "result": {
+          "status": "ok",
+          "value": [
+            {
+              "table": "runtime_config",
+              "key": "flags",
+              "value": {
+                "shadow": true
+              },
+              "etag": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": [
+        {
+          "table": "entity_scores",
+          "key": "ws1",
+          "op": "incr",
+          "column": "batches",
+          "by": 1
+        }
+      ],
+      "observation": {
+        "at": {
+          "step_id": "seen",
+          "path": [],
+          "attempt": 1
+        },
+        "kind": "table",
+        "offset_ms": 6,
+        "op": "table_write",
+        "request": {
+          "version": 1,
+          "request_sha256": "0d660db26096b98a566a2bb0c9930fef6f1f6c50292d5bb3236191ef0dcaa25b"
+        },
+        "result": {
+          "status": "ok",
+          "value": {
+            "ok": true,
+            "results": [
+              {
+                "table": "entity_scores",
+                "key": "ws1",
+                "etag": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                "value": {
+                  "batches": 5
+                },
+                "action": "incr"
+              }
+            ],
+            "conflicts": []
+          }
+        }
+      }
+    },
+    {
+      "request": [
+        {
+          "table": "runtime_config",
+          "key": "flags",
+          "op": "put",
+          "value": {
+            "shadow": false
+          },
+          "if_etag": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "observation": {
+        "at": {
+          "step_id": "again",
+          "path": [],
+          "attempt": 1
+        },
+        "kind": "table",
+        "offset_ms": 7,
+        "op": "table_write",
+        "request": {
+          "version": 1,
+          "request_sha256": "f325fec0d52913fd32c12491988d5704d47af56970e48506e6a6a36b9f5c4971"
+        },
+        "result": {
+          "status": "ok",
+          "value": {
+            "ok": false,
+            "results": [],
+            "conflicts": [
+              {
+                "table": "runtime_config",
+                "key": "flags",
+                "reason": "etag_mismatch"
+              }
+            ]
+          }
+        }
+      }
     }
   ]
 }

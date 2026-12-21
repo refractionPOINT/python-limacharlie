@@ -260,4 +260,4 @@ def test_package_sha256_shared_fixture():
     from pathlib import Path
 
     fixture = Path(__file__).parent / "fixtures" / "workflows" / "package"
-    assert package_sha256(fixture) == "1ae36ec82071c70b445b8363eb6aeb37d9f2284a2124249670d1a16c541ea915"
+    assert package_sha256(fixture) == "1fbe1eaf53e4d73e5051e906682bfdc6ce67d0c15ce34fed9a33eb4c78648537"

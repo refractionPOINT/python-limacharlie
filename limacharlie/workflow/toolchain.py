@@ -21,6 +21,7 @@ import signal
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -34,9 +35,9 @@ from .contract import CATALOG, canonical, loads, sha256, validate
 COMPILER = {
     "version": "1.0.0",
     "blob": {
-        "sha256": "ae5eee89acee8296e4f64f3b5c21eced516156ca4683939939edc7368da4adfe",
+        "sha256": "67067679d09db2be5a0708866e9b5e518a061182abf0c6c2dbbdb19d8dca9bbf",
         "media_type": "text/x-python",
-        "size": 13869,
+        "size": 31473,
     },
 }
 MAX_REQUEST = 48 << 20
@@ -276,6 +277,91 @@ def _load_receipt(raw: bytes) -> dict:
     return receipt
 
 
+# Callback mode: one JSON object per line in each direction.
+#   -> line 1: the ToolRequest.
+#   <- {"call": KIND, "case": ..., "now_ms": N, ...}   the simulator asks
+#   -> exactly one of {"result": JSON}, {"fault": {"status", "code"?}} (either
+#      may carry "offset_ms", counted from the case's clock) or {"missing": true}
+#   <- {"response": ToolResponse}                      last line
+CALLBACK_ARGS = ("--host", "callback")
+MAX_LINE = 48 << 20
+
+
+def _session(executable, python, request, handler, timeout):
+    # Private cwd, no inherited environment, killed as a group whatever happens.
+    with tempfile.TemporaryDirectory(dir=_HOME) as work:
+        deadline = time.monotonic() + timeout
+        with subprocess.Popen(
+            [str(executable), *CALLBACK_ARGS],
+            cwd=work,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            env={"WORKFLOW_COMPILER_PYTHON": str(python), "LC_ALL": "C", "TZ": "UTC"},
+        ) as proc:
+            assert proc.stdin is not None and proc.stdout is not None
+
+            def kill():
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+            def ended():
+                why = "timed out" if time.monotonic() >= deadline else "ended without a result"
+                return ValueError("workflow-tool " + why)
+
+            # Killing the tool unblocks a read and also a write it stopped reading.
+            timer = threading.Timer(timeout, kill)
+            timer.daemon = True
+            timer.start()
+            try:
+                try:
+                    proc.stdin.write(canonical(request) + b"\n")
+                    proc.stdin.flush()
+                except BrokenPipeError:
+                    raise ended() from None
+                buffer = bytearray()
+                scanned = 0
+                while True:
+                    while (end := buffer.find(b"\n", scanned)) < 0:
+                        scanned = len(buffer)
+                        chunk = os.read(proc.stdout.fileno(), 65536)
+                        if not chunk:
+                            raise ended()
+                        buffer.extend(chunk)
+                        if len(buffer) > MAX_LINE:
+                            raise ValueError("workflow-tool line exceeds limit")
+                    message = loads(bytes(buffer[:end]))
+                    del buffer[: end + 1]
+                    scanned = 0
+                    if not isinstance(message, dict):
+                        raise ValueError("invalid workflow-tool message")
+                    if "response" in message:
+                        if set(message) != {"response"}:
+                            raise ValueError("invalid workflow-tool message")
+                        return message["response"]
+                    if not isinstance(message.get("call"), str):
+                        raise ValueError("invalid workflow-tool callback")
+                    reply = canonical(handler(message)) + b"\n"
+                    try:
+                        proc.stdin.write(reply)
+                        proc.stdin.flush()
+                    except BrokenPipeError:
+                        raise ended() from None
+            finally:
+                # Before the process is reaped, so the timer never signals a reused PID.
+                timer.cancel()
+                timer.join()
+                kill()
+                try:
+                    proc.stdin.close()
+                except BrokenPipeError:
+                    # Bytes the dead tool never read; Popen would raise this over the real error.
+                    pass
+
+
 class Toolchain:
     """Use only the explicitly installed and verified offline compiler"""
 
@@ -374,6 +460,28 @@ class Toolchain:
             },
             "trust": _TRUST,
         }
+
+    def session(self, command: str, handler, *, timeout: float = 300, **fields: Any) -> dict:
+        """Simulate with live callbacks answered by ``handler`` (the local test loop).
+
+        The tool runs the plan in the same deterministic simulator as the
+        regional build. The keyed events and each activity, read, effect,
+        approval, signal and table operation are asked of ``handler(message)
+        -> reply`` instead of being matched against the case's observations.
+        Nothing leaves this machine.
+        """
+        if command not in {"simulate", "test"}:
+            raise ValueError("callbacks are only available to simulate and test")
+        request = {"command": command, "version": 1, **fields}
+        validate("ToolRequest", request)
+        if len(canonical(request)) > MAX_REQUEST or not 0 < timeout <= 3600:
+            raise ValueError("workflow-tool input or timeout out of bounds")
+        receipt = self._receipt()
+        result = _session(self._binary, receipt["python"], request, handler, timeout)
+        validate("ToolResponse", result)
+        if not result["ok"] and not result["diagnostics"]:
+            raise ValueError("inconsistent workflow-tool verdict")
+        return result
 
     def run(self, command: str, *, timeout: float = 60, **fields: Any) -> dict:
         """Invoke one command, preserving refusal diagnostics and case reports"""

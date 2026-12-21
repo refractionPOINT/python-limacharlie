@@ -1,0 +1,1610 @@
+{
+  "cases": [
+    {
+      "description": "put creates a record with the table TTL",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "state": "new"
+              }
+            }
+          }
+        }
+      },
+      "id": "put_creates",
+      "initial": {},
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "put",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "state": "new"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "new"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "every column may be absent; merge adds columns",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "flag": true
+              }
+            }
+          }
+        }
+      },
+      "id": "absent_columns",
+      "initial": {},
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "put",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {}
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "value": {}
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "merge",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "flag": true
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "merge",
+              "table": "items",
+              "value": {
+                "flag": true
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "merge is a shallow upsert",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "flag": true,
+                "n": 2,
+                "state": "a"
+              }
+            },
+            "k2": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "state": "b"
+              }
+            }
+          }
+        }
+      },
+      "id": "merge",
+      "initial": {
+        "items": {
+          "k1": {
+            "etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expires_at_ms": 1767229200000,
+            "value": {
+              "n": 1,
+              "state": "a"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "merge",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "flag": true,
+                  "n": 2,
+                  "state": "a"
+                }
+              },
+              {
+                "action": "merge",
+                "etag": "new",
+                "key": "k2",
+                "table": "items",
+                "value": {
+                  "state": "b"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "merge",
+              "table": "items",
+              "value": {
+                "flag": true,
+                "n": 2
+              }
+            },
+            {
+              "key": "k2",
+              "op": "merge",
+              "table": "items",
+              "value": {
+                "state": "b"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "incr adds to a number column, absent counts as 0, and creates the record",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "n": 1.5,
+                "state": "a"
+              }
+            },
+            "k3": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "n": 5
+              }
+            }
+          }
+        }
+      },
+      "id": "incr",
+      "initial": {
+        "items": {
+          "k1": {
+            "etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expires_at_ms": 1767229200000,
+            "value": {
+              "state": "a"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "incr",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "n": 2,
+                  "state": "a"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "by": 2,
+              "column": "n",
+              "key": "k1",
+              "op": "incr",
+              "table": "items"
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "incr",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "n": 1.5,
+                  "state": "a"
+                }
+              },
+              {
+                "action": "incr",
+                "etag": "new",
+                "key": "k3",
+                "table": "items",
+                "value": {
+                  "n": 5
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "by": -0.5,
+              "column": "n",
+              "key": "k1",
+              "op": "incr",
+              "table": "items"
+            },
+            {
+              "by": 5,
+              "column": "n",
+              "key": "k3",
+              "op": "incr",
+              "table": "items"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "delete removes a live record; an absent key is a noop",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {}
+      },
+      "id": "delete",
+      "initial": {
+        "items": {
+          "k1": {
+            "etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expires_at_ms": 1767229200000,
+            "value": {
+              "state": "a"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "delete",
+                "key": "k1",
+                "table": "items"
+              },
+              {
+                "action": "noop",
+                "key": "k9",
+                "table": "items"
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "delete",
+              "table": "items"
+            },
+            {
+              "key": "k9",
+              "op": "delete",
+              "table": "items"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "if_absent conflicts on a live record",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "state": "a"
+              }
+            },
+            "k2": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "state": "c"
+              }
+            }
+          }
+        }
+      },
+      "id": "if_absent",
+      "initial": {
+        "items": {
+          "k1": {
+            "etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expires_at_ms": 1767229200000,
+            "value": {
+              "state": "a"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [
+              {
+                "key": "k1",
+                "reason": "exists",
+                "table": "items"
+              }
+            ],
+            "ok": false,
+            "results": []
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "if_absent": true,
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "b"
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "merge",
+                "etag": "new",
+                "key": "k2",
+                "table": "items",
+                "value": {
+                  "state": "c"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "if_absent": true,
+              "key": "k2",
+              "op": "merge",
+              "table": "items",
+              "value": {
+                "state": "c"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "if_etag compares with the live etag; each write makes a new one",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "n": 1,
+                "state": "b"
+              }
+            }
+          }
+        }
+      },
+      "id": "if_etag",
+      "initial": {
+        "items": {
+          "k1": {
+            "etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expires_at_ms": 1767229200000,
+            "value": {
+              "state": "a"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [
+              {
+                "key": "k1",
+                "reason": "etag_mismatch",
+                "table": "items"
+              }
+            ],
+            "ok": false,
+            "results": []
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "if_etag": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "x"
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [
+              {
+                "key": "k2",
+                "reason": "absent",
+                "table": "items"
+              }
+            ],
+            "ok": false,
+            "results": []
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "if_etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "key": "k2",
+              "op": "delete",
+              "table": "items"
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "put",
+                "etag": "new",
+                "etag_as": "second",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "state": "b"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "if_etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "b"
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [
+              {
+                "key": "k1",
+                "reason": "etag_mismatch",
+                "table": "items"
+              }
+            ],
+            "ok": false,
+            "results": []
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "if_etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "key": "k1",
+              "op": "merge",
+              "table": "items",
+              "value": {
+                "n": 1
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "merge",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "n": 1,
+                  "state": "b"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "if_etag": "$second",
+              "key": "k1",
+              "op": "merge",
+              "table": "items",
+              "value": {
+                "n": 1
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "one failed precondition fails the batch; every conflict is listed in op order",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "state": "a"
+              }
+            },
+            "k3": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "state": "c"
+              }
+            }
+          }
+        }
+      },
+      "id": "all_or_nothing",
+      "initial": {
+        "items": {
+          "k1": {
+            "etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expires_at_ms": 1767229200000,
+            "value": {
+              "state": "a"
+            }
+          },
+          "k3": {
+            "etag": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "expires_at_ms": 1767229200000,
+            "value": {
+              "state": "c"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [
+              {
+                "key": "k1",
+                "reason": "etag_mismatch",
+                "table": "items"
+              },
+              {
+                "key": "k3",
+                "reason": "exists",
+                "table": "items"
+              }
+            ],
+            "ok": false,
+            "results": []
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k2",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "b"
+              }
+            },
+            {
+              "if_etag": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "key": "k1",
+              "op": "merge",
+              "table": "items",
+              "value": {
+                "n": 1
+              }
+            },
+            {
+              "if_absent": true,
+              "key": "k3",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "z"
+              }
+            },
+            {
+              "by": 1,
+              "column": "n",
+              "key": "c1",
+              "op": "incr",
+              "table": "counters"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "a batch spans tables; the default TTL is 7 days",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "counters": {
+            "c1": {
+              "expires_at_ms": 1767830400000,
+              "value": {
+                "n": 1
+              }
+            }
+          },
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "state": "a"
+              }
+            }
+          }
+        }
+      },
+      "id": "cross_table_batch",
+      "initial": {},
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "put",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "state": "a"
+                }
+              },
+              {
+                "action": "incr",
+                "etag": "new",
+                "key": "c1",
+                "table": "counters",
+                "value": {
+                  "n": 1
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "a"
+              }
+            },
+            {
+              "by": 1,
+              "column": "n",
+              "key": "c1",
+              "op": "incr",
+              "table": "counters"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "each write restarts the TTL; an expired record is absent",
+      "final": {
+        "at_ms": 1767231000000,
+        "records": {
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767234600000,
+              "value": {
+                "state": "b"
+              }
+            }
+          }
+        }
+      },
+      "id": "ttl_from_write",
+      "initial": {},
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "put",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "state": "a"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "a"
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "merge",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "n": 1,
+                  "state": "a"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767227400000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "merge",
+              "table": "items",
+              "value": {
+                "n": 1
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [
+              {
+                "key": "k1",
+                "reason": "exists",
+                "table": "items"
+              }
+            ],
+            "ok": false,
+            "results": []
+          },
+          "now_ms": 1767230999000,
+          "ops": [
+            {
+              "if_absent": true,
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "b"
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "put",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "state": "b"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767231000000,
+          "ops": [
+            {
+              "if_absent": true,
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "b"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "writes keep the first expiry; an expired record is created anew",
+      "final": {
+        "at_ms": 1767229200000,
+        "records": {
+          "events": {
+            "k1": {
+              "expires_at_ms": 1767232800000,
+              "value": {
+                "n": 1
+              }
+            }
+          }
+        }
+      },
+      "id": "ttl_from_create",
+      "initial": {},
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "put",
+                "etag": "new",
+                "key": "k1",
+                "table": "events",
+                "value": {
+                  "state": "a"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "put",
+              "table": "events",
+              "value": {
+                "state": "a"
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "merge",
+                "etag": "new",
+                "key": "k1",
+                "table": "events",
+                "value": {
+                  "n": 1,
+                  "state": "a"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767227400000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "merge",
+              "table": "events",
+              "value": {
+                "n": 1
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "incr",
+                "etag": "new",
+                "key": "k1",
+                "table": "events",
+                "value": {
+                  "n": 1
+                }
+              }
+            ]
+          },
+          "now_ms": 1767229200000,
+          "ops": [
+            {
+              "by": 1,
+              "column": "n",
+              "key": "k1",
+              "op": "incr",
+              "table": "events"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "a per-op TTL may only shorten; with ttl_from create it applies at creation only",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "events": {
+            "k1": {
+              "expires_at_ms": 1767228600000,
+              "value": {
+                "n": 2,
+                "state": "a"
+              }
+            },
+            "k2": {
+              "expires_at_ms": 1767225720000,
+              "value": {
+                "n": 3
+              }
+            }
+          },
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767225660000,
+              "value": {
+                "state": "a"
+              }
+            }
+          }
+        }
+      },
+      "id": "op_ttl",
+      "initial": {
+        "events": {
+          "k1": {
+            "etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expires_at_ms": 1767228600000,
+            "value": {
+              "state": "a"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "put",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "state": "a"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "ttl_seconds": 60,
+              "value": {
+                "state": "a"
+              }
+            }
+          ]
+        },
+        {
+          "error": "invalid",
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k2",
+              "op": "put",
+              "table": "items",
+              "ttl_seconds": 3601,
+              "value": {
+                "state": "a"
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "merge",
+                "etag": "new",
+                "key": "k1",
+                "table": "events",
+                "value": {
+                  "n": 2,
+                  "state": "a"
+                }
+              },
+              {
+                "action": "put",
+                "etag": "new",
+                "key": "k2",
+                "table": "events",
+                "value": {
+                  "n": 3
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "merge",
+              "table": "events",
+              "ttl_seconds": 60,
+              "value": {
+                "n": 2
+              }
+            },
+            {
+              "key": "k2",
+              "op": "put",
+              "table": "events",
+              "ttl_seconds": 120,
+              "value": {
+                "n": 3
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "a bounded table never expires and refuses a new key past max_records",
+      "final": {
+        "at_ms": 1801785600000,
+        "records": {
+          "flags": {
+            "f2": {
+              "value": {
+                "mode": "on"
+              }
+            },
+            "f3": {
+              "value": {
+                "mode": "off"
+              }
+            }
+          }
+        }
+      },
+      "id": "table_full",
+      "initial": {
+        "flags": {
+          "f1": {
+            "etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "value": {
+              "shadow": false
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "put",
+                "etag": "new",
+                "key": "f2",
+                "table": "flags",
+                "value": {
+                  "mode": "on"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "f2",
+              "op": "put",
+              "table": "flags",
+              "value": {
+                "mode": "on"
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [
+              {
+                "key": "f3",
+                "reason": "table_full",
+                "table": "flags"
+              }
+            ],
+            "ok": false,
+            "results": []
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "f3",
+              "op": "merge",
+              "table": "flags",
+              "value": {
+                "shadow": true
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "merge",
+                "etag": "new",
+                "key": "f1",
+                "table": "flags",
+                "value": {
+                  "shadow": true
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "f1",
+              "op": "merge",
+              "table": "flags",
+              "value": {
+                "shadow": true
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "delete",
+                "key": "f1",
+                "table": "flags"
+              },
+              {
+                "action": "put",
+                "etag": "new",
+                "key": "f3",
+                "table": "flags",
+                "value": {
+                  "mode": "off"
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "f1",
+              "op": "delete",
+              "table": "flags"
+            },
+            {
+              "key": "f3",
+              "op": "put",
+              "table": "flags",
+              "value": {
+                "mode": "off"
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [
+              {
+                "key": "f4",
+                "reason": "table_full",
+                "table": "flags"
+              }
+            ],
+            "ok": false,
+            "results": []
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "f4",
+              "op": "put",
+              "table": "flags",
+              "value": {}
+            },
+            {
+              "key": "f2",
+              "op": "delete",
+              "table": "flags"
+            }
+          ]
+        },
+        {
+          "error": "invalid",
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "f2",
+              "op": "put",
+              "table": "flags",
+              "ttl_seconds": 60,
+              "value": {
+                "mode": "x"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "type, column, size and incr errors fail the request and write nothing",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "state": "a"
+              }
+            }
+          }
+        }
+      },
+      "id": "schema_errors",
+      "initial": {
+        "items": {
+          "k1": {
+            "etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expires_at_ms": 1767229200000,
+            "value": {
+              "state": "a"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "error": "invalid",
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k2",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "other": 1
+              }
+            }
+          ]
+        },
+        {
+          "error": "invalid",
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k2",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "n": "x"
+              }
+            }
+          ]
+        },
+        {
+          "error": "invalid",
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k1",
+              "op": "merge",
+              "table": "items",
+              "value": {
+                "flag": "yes"
+              }
+            }
+          ]
+        },
+        {
+          "error": "invalid",
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "by": 1,
+              "column": "state",
+              "key": "k1",
+              "op": "incr",
+              "table": "items"
+            }
+          ]
+        },
+        {
+          "error": "invalid",
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "by": 1,
+              "column": "missing",
+              "key": "k1",
+              "op": "incr",
+              "table": "items"
+            }
+          ]
+        },
+        {
+          "error": "invalid",
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k2",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+              }
+            }
+          ]
+        },
+        {
+          "error": "invalid",
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "key": "k3",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "ok"
+              }
+            },
+            {
+              "key": "k1",
+              "op": "merge",
+              "table": "items",
+              "value": {
+                "n": true
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "an expired record fails if_etag with absent and incr starts from 0",
+      "final": {
+        "at_ms": 1767225600000,
+        "records": {
+          "items": {
+            "k1": {
+              "expires_at_ms": 1767229200000,
+              "value": {
+                "n": 1
+              }
+            }
+          }
+        }
+      },
+      "id": "expired_is_absent",
+      "initial": {
+        "items": {
+          "k1": {
+            "etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expires_at_ms": 1767225600000,
+            "value": {
+              "n": 7,
+              "state": "a"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "expect": {
+            "conflicts": [
+              {
+                "key": "k1",
+                "reason": "absent",
+                "table": "items"
+              }
+            ],
+            "ok": false,
+            "results": []
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "if_etag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "key": "k1",
+              "op": "put",
+              "table": "items",
+              "value": {
+                "state": "b"
+              }
+            }
+          ]
+        },
+        {
+          "expect": {
+            "conflicts": [],
+            "ok": true,
+            "results": [
+              {
+                "action": "incr",
+                "etag": "new",
+                "key": "k1",
+                "table": "items",
+                "value": {
+                  "n": 1
+                }
+              }
+            ]
+          },
+          "now_ms": 1767225600000,
+          "ops": [
+            {
+              "by": 1,
+              "column": "n",
+              "key": "k1",
+              "op": "incr",
+              "table": "items"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "format": "limacharlie.workflow-table-vectors",
+  "tables": {
+    "counters": {
+      "columns": {
+        "label": "string",
+        "n": "number"
+      }
+    },
+    "events": {
+      "columns": {
+        "n": "number",
+        "state": "string"
+      },
+      "ttl_from": "create",
+      "ttl_seconds": 3600
+    },
+    "flags": {
+      "columns": {
+        "mode": "string",
+        "shadow": "boolean"
+      },
+      "max_records": 2,
+      "ttl_seconds": 0
+    },
+    "items": {
+      "columns": {
+        "flag": "boolean",
+        "n": "number",
+        "state": "string"
+      },
+      "ttl_seconds": 3600
+    }
+  },
+  "version": 1
+}

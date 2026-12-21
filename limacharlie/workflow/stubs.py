@@ -84,6 +84,7 @@ def generate(doc, files):
     for key in ("inputs", "outputs", "config"):
         hint(loads(files[doc[key]]), key.title())
     out.append("config: Config")
+    out.append("trigger: m.TriggerEnv")
     methods = []
     for method, section in [("activity", "activities"), ("read", "reads")]:
         aliases = doc.get(section, {})

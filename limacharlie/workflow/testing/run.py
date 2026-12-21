@@ -1,0 +1,723 @@
+"""Run a project's flow locally: the Go simulator drives, Python answers.
+
+The plan runs in the same deterministic simulator as the regional build
+(``workflow-tool``), so behaviour cannot drift between a laptop and the build.
+Every activity, read, effect, approval, signal and table operation is sent
+back over stdio to this process and answered here: activities run in-process
+(coverage and monkeypatching work), the rest comes from :class:`Fakes`.
+"""
+
+from __future__ import annotations
+
+import copy
+import importlib
+import os
+import random
+import sys
+import traceback
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from ..contract import CATALOG, LIMITS, canonical, loads, validate
+from ..diagnostics import render as render_diagnostics
+from ..tables import TableInvalid
+from .fakes import DEFAULT_CLOCK_MS, Fakes, Fault
+
+LOCAL_SUITE = "local"
+LOCAL_CASE = "run"
+# The states of a report whose run stopped before its end.
+UNSETTLED = ("", "incomplete")
+_SEED = 1
+# The project root each project module was imported from.
+_IMPORTED: dict[str, str] = {}
+
+
+class WorkflowTestError(AssertionError):
+    """The local run could not complete as a test (compile error, tool failure)"""
+
+
+class UnfakedCall(WorkflowTestError):
+    """A read, effect or approval had no fake. Local runs never reach the network."""
+
+    def __init__(self, kind: str, name: str, step_id: str):
+        super().__init__(
+            f"step {step_id!r}: {kind} {name!r} has no fake; set fakes.{kind}s[{name!r}]"
+        )
+        self.kind = kind
+        self.name = name
+        self.step_id = step_id
+
+
+class ActivityContext:
+    """The broker context passed to an activity running in-process"""
+
+    def __init__(self, session: "_Session", message: dict[str, Any]):
+        self.clock = message["clock_ms"]
+        self.random = random.Random(message["seed"])
+        self._session = session
+        self._message = message
+        self.logs: list[dict[str, Any]] = []
+
+    def read(self, alias: str, args: dict[str, Any], *, key: str) -> Any:
+        """Answer a declared read from ``fakes.reads[alias]``, projected as in production.
+
+        A failed read ends the attempt; the activity cannot catch it.
+        """
+        return self._session.activity_read(self._message, alias, args, key)
+
+    def log(self, level: str, message: str, fields: dict[str, Any] | None = None) -> None:
+        """Keep a private diagnostic in the run (never uploaded)"""
+        self.logs.append({"level": level, "message": message, "fields": fields or {}})
+        self._session.logs.append({"step_id": self._message["at"]["step_id"], **self.logs[-1]})
+
+
+class Step:
+    """One step occurrence from the simulator's report"""
+
+    def __init__(self, trace: dict[str, Any], attempts: int):
+        self.trace = trace
+        self.at = trace["at"]
+        self.state = trace["state"]
+        self.reason = trace.get("reason")
+        self.branch = trace.get("branch")
+        self.output = trace.get("output")
+        self.intent = trace.get("intent")
+        self.receipt = trace.get("receipt")
+        self.clock_ms = trace["clock_ms"]
+        self.attempts = attempts
+
+    def __repr__(self) -> str:
+        return f"Step({self.at['step_id']!r}, state={self.state!r}, attempts={self.attempts})"
+
+
+class Run:
+    """The outcome of one local run"""
+
+    def __init__(self, project: "Project", response, session: "_Session", case, tables_seed):
+        self.response = response
+        reports = response["reports"]
+        self.report = reports[0]
+        self.state = self.report["state"]
+        self.output = self.report.get("output")
+        self.steps = self.report["steps"]
+        self.calls = session.calls
+        self.failures = session.failures
+        self.logs = session.logs
+        self.effects = session.effects
+        self.intents = [s["intent"] for s in self.steps if s.get("intent") is not None]
+        self._project = project
+        self._case = case
+        self._start_ms = session.start_ms
+        self._tables_seed = tables_seed
+
+    def __repr__(self) -> str:
+        text = f"Run(state={self.state!r}, steps={len(self.steps)})"
+        for step_id, tb in self.failures:
+            text += f"\n--- activity {step_id!r} raised ---\n{tb}"
+        return text
+
+    def step(self, step_id: str, *, attempt: int | None = None, path: list | None = None) -> Step:
+        """Return a step's last attempt (or the given one) in the root scope or ``path``"""
+        matches = [
+            s
+            for s in self.steps
+            if s["at"]["step_id"] == step_id and (path is None or s["at"]["path"] == path)
+        ]
+        if not matches:
+            raise KeyError(f"step {step_id!r} did not run")
+        attempts = max(s["at"]["attempt"] for s in matches)
+        if attempt is not None:
+            matches = [s for s in matches if s["at"]["attempt"] == attempt]
+            if not matches:
+                raise KeyError(f"step {step_id!r} has no attempt {attempt}")
+        return Step(matches[-1], attempts)
+
+    def to_case(self, ref: str, *, name: str | None = None) -> dict[str, Any]:
+        """Serialize this run as a v3 suite case to promote into the build gate.
+
+        Args:
+            ref: ``suite_id/case_id``.
+            name: Human case name, defaulting to the case ID.
+
+        Returns:
+            dict: ``{"suite_id", "case"}``. An activity's reads are recorded,
+            not its output: the regional build runs its code in the sandbox.
+            An attempt that raised becomes an injected fault.
+
+        Raises:
+            ValueError: Bad ``ref``, an activity was replaced by a fake, or a
+                fake's answer is one the platform could not give.
+        """
+        suite_id, sep, case_id = ref.partition("/")
+        if not sep:
+            raise ValueError("expected suite_id/case_id")
+        validate("id", suite_id)
+        validate("id", case_id)
+        case = copy.deepcopy(self._case)
+        case["id"] = case_id
+        case["name"] = name or case_id
+        observations = list(case["observations"])
+        assertions = []
+        for call in self.calls:
+            for o in self._observed(call):
+                observations.append(o)
+                if o["kind"] == "effect":
+                    assertions.append({"kind": "intent", "at": o["at"], "equals": o["request"]})
+        # Stable: answers that landed together keep the order they were asked in.
+        observations.sort(key=lambda o: o["offset_ms"])
+        case["observations"] = observations
+        if self._tables_seed:
+            case["tables"] = self._tables_seed
+        if self.output is not None:
+            assertions.append({"kind": "output", "equals": self.output})
+        assertions.append({"kind": "intent_count", "equals": len(self.intents)})
+        case["expect"] = {"state": self.state, "assertions": assertions}
+        validate("Case", case)
+        self._project._check_case(suite_id, case)
+        return {"suite_id": suite_id, "case": case}
+
+    def _observed(self, call: dict[str, Any]) -> list[dict[str, Any]]:
+        """The suite observations that make the simulator give this call's answer again"""
+        kind = call["call"]
+        if kind == "events" or kind == "read" and "key" in call:
+            # Events come from the case; ctx.read entries from their activity.
+            return []
+        fault = call.get("fault")
+        result = {"status": "ok", "value": call["result"]} if fault is None else fault
+        o = {"at": call["at"], "offset_ms": call.get("offset_ms", max(0, call["now_ms"] - self._start_ms))}
+        if kind == "activity":
+            if fault is not None:
+                # Injected before the activity runs, so its reads are left out.
+                return [{**o, "kind": "fault", "op": "python", "result": fault}]
+            if call.get("faked"):
+                raise ValueError(
+                    f"step {call['at']['step_id']!r} used fakes.activities[{call['alias']!r}]: the build runs the "
+                    "real code, so promote a run that does too"
+                )
+            return [
+                {
+                    "kind": "read", "at": call["at"], "offset_ms": r["offset_ms"], "op": r["op"], "key": r["key"],
+                    "request": r["request"], "result": {"status": "ok", "value": r["result"]},
+                }
+                for r in call["reads"]
+            ]
+        if kind in ("table_read", "table_write"):
+            # The seeds replay an ordinary table step; only a failure is recorded.
+            return [] if fault is None else [{**o, "kind": "table_fault", "op": kind, "result": fault}]
+        if kind == "signal":
+            return [{**o, "kind": kind, "op": call["name"], "key": call["name"], "result": result}]
+        return [{**o, "kind": kind, "op": call["op"], "request": call["request"], "result": result}]
+
+
+class _Stop(BaseException):
+    """Ends an activity from inside ``ctx.read``, as the platform does.
+
+    Not an Exception: activity code that catches everything must not turn a
+    failed read or a missing fake into an ordinary answer.
+    """
+
+    def __init__(self, *, error: WorkflowTestError | None = None, fault: dict[str, Any] | None = None):
+        super().__init__()
+        self.error = error
+        self.fault = fault
+
+
+def _pointer(value: Any, pointer: str) -> Any:
+    """Resolve a JSON pointer, raising LookupError when it names nothing"""
+    for part in pointer.split("/")[1:]:
+        part = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, list) and part.isdigit():
+            value = value[int(part)]
+        elif isinstance(value, dict):
+            value = value[part]
+        else:
+            raise LookupError(pointer)
+    return value
+
+
+def _projected(value: Any, pointers: list[str]) -> dict[str, Any]:
+    """Keep only a read's declared projection, which is all a flow or activity ever sees"""
+    out: dict[str, Any] = {}
+    for pointer in pointers:
+        parts = [p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/")[1:]]
+        target = out
+        for part in parts[:-1]:
+            target = target.setdefault(part, {})
+        target[parts[-1]] = _pointer(value, pointer)
+    return out
+
+
+def _key(value: Any) -> bytes:
+    """Compare as JSON: 1 equals 1.0 and never True"""
+    return canonical(value)
+
+
+class _Session:
+    """Answers one case's callbacks. Subclasses choose where the answers come from."""
+
+    def __init__(self, project: "Project", fakes: Fakes, start_ms: int):
+        self.project = project
+        self.fakes = fakes
+        self.start_ms = start_ms
+        self.events: list[dict[str, Any]] = []
+        self.calls: list[dict[str, Any]] = []
+        self.failures: list[tuple[str, str]] = []
+        self.logs: list[dict[str, Any]] = []
+        self.effects: list[dict[str, Any]] = []
+        self.unfaked: UnfakedCall | None = None
+        # Reads of one activity step by key: its retries reuse them.
+        self._reads: dict[bytes, dict[str, dict[str, Any]]] = {}
+
+    def __call__(self, message: dict[str, Any]) -> dict[str, Any]:
+        kind = message["call"]
+        now = message.get("now_ms")
+        if kind not in _KINDS or type(now) is not int:
+            raise WorkflowTestError(f"this SDK does not know the workflow-tool callback {kind!r}")
+        self.fakes.now_ms = max(self.fakes.now_ms, now)
+        record = copy.deepcopy(message)
+        self.calls.append(record)
+        try:
+            reply = getattr(self, "_" + kind)(message)
+        except UnfakedCall as exc:
+            self.unfaked = self.unfaked or exc
+            reply = {"missing": True}
+        record.update(copy.deepcopy(reply))
+        return reply
+
+    def _offset(self, message):
+        return max(0, message["now_ms"] - self.start_ms)
+
+    def _failed(self, fault: Fault, kind: str, message: dict[str, Any]) -> dict[str, Any]:
+        try:
+            reply: dict[str, Any] = {"fault": fault.result(kind)}
+        except ValueError as exc:
+            raise WorkflowTestError(f"step {message['at']['step_id']!r}: {exc}") from None
+        if fault.status == "timed_out":
+            # A timeout is only known at the step's deadline.
+            reply["offset_ms"] = _LAST_OFFSET_MS
+        return reply
+
+    def _fake(self, kind, name, argument, message):
+        found, value = self.fakes.answer(kind, name, argument)
+        if not found:
+            raise UnfakedCall(kind, name, message["at"]["step_id"])
+        canonical(value)
+        return value
+
+    def _conforms(self, what: str, model: str, value: Any, step_id: str) -> None:
+        try:
+            validate(model, value)
+        except ValueError as exc:
+            raise WorkflowTestError(f"step {step_id!r}: {what} is not a {model}: {exc}") from None
+
+    def _events(self, message):
+        return {"result": self.events}
+
+    def _read(self, message):
+        alias = message["alias"]
+        try:
+            value = self._fake("read", alias, message["request"], message)
+        except Fault as fault:
+            return self._failed(fault, "read", message)
+        self._conforms(
+            f"fakes.reads[{alias!r}]", CATALOG["operations"][message["op"]]["outputs"], value, message["at"]["step_id"]
+        )
+        return {"result": value}
+
+    def _effect(self, message):
+        self.effects.append(copy.deepcopy(message["request"]))
+        op = message["op"]
+        try:
+            value = self._fake("effect", op, message["request"], message)
+        except Fault as fault:
+            return self._failed(fault, "effect", message)
+        # An effect with a callback answers with the workflow's own output schema.
+        if not message["request"].get("callback"):
+            self._conforms(
+                f"fakes.effects[{op!r}]", CATALOG["operations"][op]["outputs"], value, message["at"]["step_id"]
+            )
+        return {"result": value}
+
+    def _approval(self, message):
+        try:
+            value = self._fake("approval", message["at"]["step_id"], message["request"], message)
+        except Fault as fault:
+            return self._failed(fault, "approval", message)
+        return {"result": value in (True, "approve", "approved")}
+
+    def _signal(self, message):
+        taken = self.fakes.signals.take(message["name"])
+        if taken is None:
+            return self._failed(Fault("timed_out"), "signal", message)
+        offset, value = taken
+        return {"result": value, **({} if offset is None else {"offset_ms": offset})}
+
+    def _table(self, message, run):
+        fault = self.fakes.table_faults.get(message["at"]["step_id"])
+        if fault is not None:
+            return self._failed(fault, "table", message)
+        try:
+            return {"result": run(message["now_ms"])}
+        except TableInvalid:
+            return self._failed(Fault("failed", "table_invalid"), "table", message)
+
+    def _table_read(self, message):
+        return self._table(message, lambda now: self.fakes.store.read(message["keys"], now))
+
+    def _table_write(self, message):
+        return self._table(message, lambda now: self.fakes.store.apply(message["ops"], now))
+
+    def _brokered(self, message, alias, args, key, operation):
+        """The raw adapter value for one new ``ctx.read``, and when it arrived"""
+        return self._fake("read", alias, args, message), self._offset(message)
+
+    def activity_read(self, message: dict[str, Any], alias: str, args: dict[str, Any], key: str) -> Any:
+        """Answer ``ctx.read`` under the platform's rules: declared, keyed, bounded and projected"""
+        at = message["at"]
+        step_id = at["step_id"]
+        activity = self.project.manifest["activities"][message["alias"]]
+
+        def refuse(why):
+            return _Stop(error=WorkflowTestError(f"step {step_id!r}: ctx.read({alias!r}): {why}"))
+
+        if alias not in activity["reads"]:
+            raise refuse("list the alias in the activity's reads")
+        if not isinstance(key, str) or not 0 < len(key.encode()) <= 128:
+            raise refuse("key is a string of 1 to 128 bytes")
+        read = self.project.manifest["capabilities"]["reads"][alias]
+        operation = CATALOG["operations"][read["operation"]]
+        slot = _key([step_id, at["path"]])
+        done = self._reads.setdefault(slot, {})
+        try:
+            validate(operation["inputs"], args)
+        except ValueError as exc:
+            raise refuse(f"the arguments are not a {operation['inputs']}: {exc}") from None
+        if key in done:
+            if _key(done[key]["request"]) != _key(args) or done[key]["alias"] != alias:
+                raise refuse(f"key {key!r} was already used for another read of this step")
+        else:
+            if len(done) >= LIMITS["read_keys"]:
+                raise refuse(f"an activity makes at most {LIMITS['read_keys']} reads")
+            if sum(r["alias"] == alias for r in done.values()) >= read["max_calls"]:
+                raise refuse(f"workflow.toml allows {read['max_calls']} calls (max_calls)")
+            try:
+                value, offset = self._brokered(message, alias, args, key, read["operation"])
+                self._conforms(f"fakes.reads[{alias!r}]", operation["outputs"], value, step_id)
+            except Fault as fault:
+                result = fault.result("read")
+                # The platform ends the attempt: the activity never sees it.
+                code = "user_error" if result["status"] == "denied" else "infrastructure"
+                raise _Stop(fault={"status": "failed", "code": code}) from None
+            except WorkflowTestError as exc:
+                raise _Stop(error=exc) from None
+            done[key] = {
+                "call": "read", "at": at, "now_ms": message["now_ms"], "alias": alias, "op": read["operation"],
+                "key": key, "request": copy.deepcopy(args), "result": copy.deepcopy(value), "offset_ms": offset,
+            }
+            self.calls.append(copy.deepcopy(done[key]))
+        message.setdefault("reads", {})[key] = done[key]
+        try:
+            return copy.deepcopy(_projected(done[key]["result"], read["projection"]))
+        except LookupError as exc:
+            raise refuse(f"the projection names a field the value lacks: {exc}") from None
+
+    def _activity(self, message):
+        alias = message["alias"]
+        if alias in self.fakes.activities:
+            self.calls[-1]["faked"] = True
+            try:
+                return {"result": self._fake("activity", alias, message["input"], message)}
+            except Fault as fault:
+                return self._failed(fault, "activity", message)
+        return self._call_activity(message)
+
+    def _call_activity(self, message):
+        """Run the activity's own code in this process"""
+        record = self.calls[-1]
+        module_name, _, function = self.project.activity_entry(message["alias"]).partition(":")
+        try:
+            with self.project.importable():
+                fn = getattr(importlib.import_module(module_name), function)
+                output = fn(ActivityContext(self, message), copy.deepcopy(message["input"]))
+            canonical(output)
+        except _Stop as stop:
+            if stop.error is not None:
+                raise stop.error from None
+            return {"fault": stop.fault}
+        except Exception:
+            self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8)))
+            return {"fault": {"status": "failed", "code": "user_error"}}
+        record["reads"] = [copy.deepcopy(r) for r in message.get("reads", {}).values()]
+        # The step settles once its last read has arrived.
+        return {"result": output, "offset_ms": max([self._offset(message), *(r["offset_ms"] for r in record["reads"])])}
+
+
+# 30 days, the longest offset the simulator takes: past any step's deadline.
+_LAST_OFFSET_MS = 2592000000
+_KINDS = {"events", "activity", "read", "effect", "approval", "signal", "table_read", "table_write"}
+
+
+def suite_of(suite_id: str, case: dict[str, Any]) -> dict[str, Any]:
+    """A v3 suite document holding one case"""
+    return {
+        "format": "limacharlie.workflow-tests",
+        "version": 3,
+        "suites": [{"id": suite_id, "name": suite_id, "cases": [case]}],
+    }
+
+
+class Project:
+    """A workflow project compiled once by the installed ``workflow-tool``"""
+
+    def __init__(
+        self,
+        directory: str | Path = ".",
+        *,
+        wheels_dir: str | Path | None = None,
+        tool=None,
+        package: dict[str, Any] | None = None,
+    ):
+        self.root = Path(directory).resolve()
+        self._wheels = wheels_dir
+        self._tool = tool
+        self._built: dict[str, Any] | None = None
+        if package is not None:
+            # A prebuilt Bundle (for example from `workflow build --out`).
+            validate("Bundle", package)
+            self._built = {"ok": True, "package": package}
+        if self._tool is None and package is not None:
+            from ..toolchain import Toolchain
+
+            self._tool = Toolchain()
+
+    def _project(self):
+        from ..project import WorkflowProject
+
+        project = WorkflowProject.__new__(WorkflowProject)
+        project.root = self.root
+        project.wheels = Path(self._wheels) if self._wheels else None
+        if self._tool is None:
+            from ..toolchain import Toolchain
+
+            self._tool = Toolchain()
+        project.tool = self._tool
+        return project
+
+    def build(self) -> dict[str, Any]:
+        """Compile once; a refused compile raises with rendered diagnostics"""
+        if self._built is None:
+            result = self._project().build()
+            if not result["ok"]:
+                raise WorkflowTestError(
+                    "workflow does not compile:\n" + render_diagnostics(result["diagnostics"], self.root)
+                )
+            self._built = result
+        return self._built
+
+    @property
+    def package(self) -> dict[str, Any]:
+        return self.build()["package"]
+
+    @property
+    def manifest(self) -> dict[str, Any]:
+        return self.package["manifest"]
+
+    def activity_entry(self, alias: str) -> str:
+        activities = self.manifest.get("activities", {})
+        if alias not in activities:
+            raise WorkflowTestError(f"unknown activity alias {alias!r}")
+        return activities[alias]["entry"]
+
+    @contextmanager
+    def importable(self):
+        """Import the project's own modules (activities) from its root"""
+        root = str(self.root)
+        # Two projects may name their modules alike: forget another project's.
+        for name in [n for n, owner in _IMPORTED.items() if owner != root]:
+            del _IMPORTED[name]
+            sys.modules.pop(name, None)
+        known = set(sys.modules)
+        added = root not in sys.path
+        if added:
+            sys.path.insert(0, root)
+        try:
+            yield
+        finally:
+            for name in set(sys.modules) - known:
+                module = sys.modules[name]
+                paths = [getattr(module, "__file__", None) or "", *getattr(module, "__path__", [])]
+                if any(p.startswith(root + os.sep) for p in paths):
+                    _IMPORTED[name] = root
+            if added:
+                try:
+                    sys.path.remove(root)
+                except ValueError:
+                    pass
+
+    def _simulate(self, session: _Session, suite: dict[str, Any], case: str, timeout: float) -> dict[str, Any]:
+        """Run one suite case with its callbacks answered by session, to a settled report"""
+        validate("Suite", suite)
+        raised: list[Exception] = []
+
+        def answer(message):
+            try:
+                return session(message)
+            except Exception as exc:
+                raised.append(exc)
+                raise
+
+        try:
+            response = self._tool.session(
+                "simulate", answer, timeout=timeout, package=self.package, suite=suite, case=case
+            )
+        except ValueError as exc:
+            if raised:
+                # From a fake, not from the tool: keep it as it is.
+                raise
+            raise WorkflowTestError(f"workflow-tool failed: {exc}") from None
+        if session.unfaked is not None:
+            raise session.unfaked
+        reports = response.get("reports") or []
+        if len(reports) != 1 or reports[0]["state"] in UNSETTLED:
+            raise WorkflowTestError(
+                f"case {case} did not run to its end:\n" + render_diagnostics(response["diagnostics"], self.root)
+            )
+        return response
+
+    def _check_case(self, suite_id: str, case: dict[str, Any]) -> None:
+        """Refuse a promoted case the build would refuse or that does not give the run's outcome"""
+        ref = f"{suite_id}/{case['id']}"
+        response = self._tool.run("simulate", package=self.package, suite=suite_of(suite_id, case), case=ref)
+        codes = {d["code"] for d in response["diagnostics"]}
+        if "invalid_suite" in codes:
+            raise ValueError(
+                f"{ref}: a fake gave an answer the platform could not give; a result must match its request "
+                "(sensor.get@1 returns the sid it was asked for, entity.resolve@1 returns its input, an effect's "
+                "receipt names its target)"
+            )
+        # The build's sandbox runs activities; everything else is checked here.
+        if not response["ok"] and "isolated_runtime_unavailable" not in codes:
+            raise ValueError(f"{ref} does not replay:\n" + render_diagnostics(response["diagnostics"], self.root))
+
+    def run(
+        self,
+        workflow: str | None = None,
+        *,
+        inputs: dict[str, Any],
+        trigger: dict[str, Any] | None = None,
+        config: dict[str, Any] | None = None,
+        fakes: Fakes | None = None,
+        seed: int = _SEED,
+        timeout: float = 300,
+    ) -> Run:
+        """Run the flow once against fakes, offline.
+
+        Args:
+            workflow: The entry function or project name (checked when given).
+            inputs: The start's inputs.
+            trigger: ``{kind, source_oid?, key?, delay_seconds?}``. A keyed
+                start with a delay holds the run while ``fakes.events`` queue
+                up; a flush event before the delay ends starts it at once.
+            config: Profile config for this run. Defaults to ``{}``.
+            fakes: The outside world. Defaults to empty fakes.
+            seed: Activity random seed.
+            timeout: Wall-clock bound on the whole run.
+
+        Returns:
+            Run: State, output, steps, intents and every callback.
+
+        Raises:
+            UnfakedCall: A read, effect or approval had no fake.
+            WorkflowTestError: The project does not compile or the tool failed.
+        """
+        fakes = fakes or Fakes()
+        manifest = self.manifest
+        entry = manifest.get("entry", "")
+        if workflow is not None and workflow not in (manifest.get("name"), entry.partition(":")[2]):
+            raise WorkflowTestError(f"this project's flow is {entry!r}, not {workflow!r}")
+        trigger = dict(trigger or {"kind": "manual"})
+        delay_ms = int(trigger.pop("delay_seconds", 0) or 0) * 1000
+        case_trigger = {k: v for k, v in trigger.items() if k in ("kind", "source_oid", "key")}
+        case_trigger.setdefault("kind", "manual")
+        start = fakes.clock_ms
+        events = [dict(e) for e in fakes.events.items]
+        if delay_ms:
+            # The keyed run is held for the delay while events coalesce; a
+            # flush event during the delay makes it due at once.
+            flushes = [e["offset_ms"] for e in events if e["flush"] and e["offset_ms"] < delay_ms]
+            shift = min([delay_ms, *flushes])
+            start += shift
+            for e in events:
+                e["offset_ms"] = max(0, e["offset_ms"] - shift)
+        declared = manifest["capabilities"]["tables"]
+        unknown = sorted(set(fakes.store.tables) - set(declared))
+        if unknown:
+            raise WorkflowTestError(f"tables {unknown} are not declared under [tables] in workflow.toml")
+        fakes.now_ms = start
+        tables_seed = fakes.tables.live()
+        observations = []
+        for e in events:
+            o = {"kind": "event", "offset_ms": e["offset_ms"], "value": e["value"]}
+            if e["flush"]:
+                o["flush"] = True
+            observations.append(o)
+        case = {
+            "id": LOCAL_CASE,
+            "name": "local run",
+            "inputs": inputs,
+            "config": config or {},
+            "clock_ms": start,
+            "seed": seed,
+            "trigger": case_trigger,
+            "observations": observations,
+            "expect": {"state": "completed", "assertions": []},
+        }
+        session = _Session(self, fakes, start)
+        session.events = events
+        response = self._simulate(session, suite_of(LOCAL_SUITE, case), f"{LOCAL_SUITE}/{LOCAL_CASE}", timeout)
+        fakes.now_ms = max(fakes.now_ms, response["reports"][0]["clock_ms"])
+        run = Run(self, response, session, case, tables_seed)
+        for step_id, tb in session.failures:
+            print(f"activity at step {step_id!r} raised:\n{tb}", file=sys.stderr)
+        return run
+
+
+def project(
+    directory: str | Path = ".",
+    *,
+    wheels_dir: str | Path | None = None,
+    tool=None,
+    package: dict[str, Any] | None = None,
+) -> Project:
+    """Open a workflow project for local runs; it compiles on first use.
+
+    Args:
+        directory: Project root (activities are imported from here).
+        wheels_dir: Directory with the project's locked wheels.
+        tool: A Toolchain; defaults to the installed workflow-tool.
+        package: Use this prebuilt Bundle instead of compiling.
+    """
+    return Project(directory, wheels_dir=wheels_dir, tool=tool, package=package)
+
+
+def write_case(suite_path: str | Path, run: Run, ref: str, *, name: str | None = None) -> dict[str, Any]:
+    """Insert or replace ``run.to_case(ref)`` in a v3 suite file and return the suite"""
+    from ..toolchain import write_file
+
+    promoted = run.to_case(ref, name=name)
+    path = Path(suite_path)
+    suite = loads(path.read_bytes())
+    validate("Suite", suite)
+    for entry in suite["suites"]:
+        if entry["id"] == promoted["suite_id"]:
+            entry["cases"] = [c for c in entry["cases"] if c["id"] != promoted["case"]["id"]]
+            entry["cases"].append(promoted["case"])
+            break
+    else:
+        suite["suites"].append(
+            {"id": promoted["suite_id"], "name": promoted["suite_id"], "cases": [promoted["case"]]}
+        )
+    validate("Suite", suite)
+    write_file(path, canonical(suite))
+    return suite

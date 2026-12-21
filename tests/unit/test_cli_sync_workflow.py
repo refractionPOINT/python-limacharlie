@@ -288,8 +288,10 @@ def test_refused_push_from_the_gateway(gateway, tmp_path):
     assert err.response_body == REFUSED_BODY and err.error_code == "EXTENSION_ERROR"
     assert answer.call_count == 1
     assert err.reason == REFUSED_TEXT
-    first, second = err.errors
+    first, second, more = err.errors
     assert isinstance(first, SyncError) and isinstance(second, SyncError)
+    # A line that names no record is kept as plain text.
+    assert more == "… and 20 more" and not isinstance(more, SyncError)
     assert first.details == {"hive": "workflow_policy", "key": "demo", "operation": "add",
                              "code": "policy_enum", "field": "data.profile",
                              "error": "profile is not in the package"}
@@ -308,17 +310,32 @@ def test_refused_push_from_the_gateway(gateway, tmp_path):
     assert REFUSED_TEXT in str(result.exception)
 
 
-@pytest.mark.parametrize("text", [
-    "push refused 1 record(s):\nnot a record line",
-    "push refused 1 record(s):",
+@pytest.mark.parametrize("text,errors", [
+    ("push refused 1 record(s):\nnot a record line", ["not a record line"]),
+    ("push refused 1 record(s):", []),
 ])
-def test_refused_push_text_that_does_not_parse(gateway, text):
+def test_refused_push_text_that_does_not_parse(gateway, text, errors):
     org, answer = gateway
     answer.return_value = (400, {"error": "lc_error_code:EXTENSION_ERROR - " + text})
     with pytest.raises(SyncFailedError) as refused:
         Configs(org).push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True})
-    assert refused.value.reason == text and refused.value.errors == []
+    assert refused.value.reason == text and refused.value.errors == errors
+    assert not any(isinstance(e, SyncError) for e in refused.value.errors)
     assert text in str(refused.value)
+
+
+def test_refused_push_fields_and_messages_keep_their_text(gateway):
+    # A field may hold parentheses, and only "\n" separates records: a message
+    # with a Unicode line separator stays one record.
+    text = ("push refused 1 record(s):\n"
+            "workflow_policy/demo add: policy_enum (data.limits(run_seconds)): too\u2028long")
+    org, answer = gateway
+    answer.return_value = (400, {"error": "lc_error_code:EXTENSION_ERROR - " + text})
+    with pytest.raises(SyncFailedError) as refused:
+        Configs(org).push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True})
+    (record,) = refused.value.errors
+    assert record.details == {"hive": "workflow_policy", "key": "demo", "operation": "add", "code": "policy_enum",
+                              "field": "data.limits(run_seconds)", "error": "too\u2028long"}
 
 
 @pytest.mark.parametrize("status,body", [

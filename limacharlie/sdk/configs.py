@@ -100,7 +100,7 @@ def _describe_skipped(rec: Any) -> str:
 # "hive/key op: CODE (field): message", field and message optional.
 _REFUSED_LINE = re.compile(
     r"(?P<hive>[^/\s]+)/(?P<key>.+?) (?P<operation>add|update|remove): (?P<code>[^\s:()]+)"
-    r"(?: \((?P<field>[^)]*)\))?(?:: (?P<error>.*))?")
+    r"(?: \((?P<field>.*?)\))?(?:: (?P<error>.*))?")
 _PUSH_REFUSED = "push refused "
 
 
@@ -116,12 +116,20 @@ def _push_refusal(err: ApiError) -> str | None:
 
 
 def _refused_records(text: str) -> list[str]:
-    """Best-effort SyncErrors for the records named in a push refusal text."""
+    """The records named in a push refusal text, one per line after the first.
+
+    A line in the ``hive/key op: CODE (field): message`` form becomes a
+    SyncError that keeps those fields; any other non-empty line is kept as
+    a plain string. Only ``\\n`` separates lines: a message may hold other
+    line or paragraph separators.
+    """
     out: list[str] = []
-    for line in text.splitlines()[1:]:
+    for line in text.split("\n")[1:]:
         match = _REFUSED_LINE.fullmatch(line)
         if match:
             out.append(SyncError({k: v for k, v in match.groupdict().items() if v}))
+        elif line.strip():
+            out.append(line)
     return out
 
 

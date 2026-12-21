@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"detect_id":{"type":"string"},"priority":{"type":"integer"}},"required":["detect_id","priority"],"type":"object"}

@@ -55,7 +55,7 @@
     "response": "Catalog",
     "success_status": 200
   },
-  "change_record": {
+  "change_records": {
     "method": "POST",
     "mutation": true,
     "path": "/records/change",
@@ -63,8 +63,8 @@
       "workflow_policy.get",
       "workflow_policy.set"
     ],
-    "request": "ChangeRecordRequest",
-    "response": "RecordChange",
+    "request": "ChangeRecordsRequest",
+    "response": "RecordChanges",
     "success_status": 200
   },
   "check_connection": {
@@ -216,6 +216,17 @@
     "response": "Export",
     "success_status": 202
   },
+  "fleet_activation_status": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "FleetActivationStatusRequest",
+    "response": "FleetActivationPage",
+    "success_status": 200
+  },
   "get_activation_status": {
     "method": "GET",
     "mutation": false,
@@ -318,6 +329,17 @@
     "response": "Export",
     "success_status": 200
   },
+  "get_health": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/health/{workflow}",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "GetHealthRequest",
+    "response": "Health",
+    "success_status": 200
+  },
   "get_package": {
     "method": "GET",
     "mutation": false,
@@ -327,6 +349,17 @@
     ],
     "request": "GetPackageRequest",
     "response": "Artifact",
+    "success_status": 200
+  },
+  "get_plan_view": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/packages/{artifact_sha256}/plan",
+    "permission": [
+      "workflow.get"
+    ],
+    "request": "GetPlanViewRequest",
+    "response": "PlanView",
     "success_status": 200
   },
   "get_read_session": {
@@ -411,6 +444,17 @@
     "response": "Budget",
     "success_status": 200
   },
+  "get_run_graph": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/{run_id}/graph",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "GetRunGraphRequest",
+    "response": "RunGraph",
+    "success_status": 200
+  },
   "get_schedule": {
     "method": "GET",
     "mutation": false,
@@ -420,6 +464,18 @@
     ],
     "request": "GetScheduleRequest",
     "response": "ScheduleStatus",
+    "success_status": 200
+  },
+  "get_step_io": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/{run_id}/jobs/{job_id}/io",
+    "permission": [
+      "workflow.run.get",
+      "workflow.evidence.get"
+    ],
+    "request": "GetStepIoRequest",
+    "response": "StepIO",
     "success_status": 200
   },
   "get_upload_targets": {
@@ -468,6 +524,17 @@
     "response": "EventPage",
     "success_status": 200
   },
+  "list_health": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/health/search",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "ListHealthRequest",
+    "response": "HealthPage",
+    "success_status": 200
+  },
   "list_jobs": {
     "method": "POST",
     "mutation": false,
@@ -499,6 +566,28 @@
     ],
     "request": "ListObligationsRequest",
     "response": "ObligationPage",
+    "success_status": 200
+  },
+  "list_queue": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/queues/search",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "ListQueueRequest",
+    "response": "QueuePage",
+    "success_status": 200
+  },
+  "list_release_history": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/releases/history",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "ListReleaseHistoryRequest",
+    "response": "ReleaseHistoryPage",
     "success_status": 200
   },
   "list_releases": {

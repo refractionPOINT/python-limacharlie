@@ -1,0 +1,39 @@
+format = 1
+name = "scoring"
+entry = "flow:scoring"
+include = ["*.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["dr", "manual"]
+
+[tables]
+entity_scores = "write"
+runtime_config = "read"
+
+[connections.lc]
+adapter = "lc@1"
+operations = ["entity.resolve@1", "sensor.get@1"]
+
+[reads.sensor]
+operation = "sensor.get@1"
+binding = "lc"
+projection = ["/hostname"]
+max_calls = 1
+
+[reads.owner]
+operation = "entity.resolve@1"
+binding = "lc"
+projection = ["/entity_id", "/match_count"]
+max_calls = 2
+
+[activities.score]
+entry = "workflow_loop_scoring:score"
+inputs = "schemas/score.json"
+outputs = "schemas/result.json"
+reads = ["owner"]
+timeout_seconds = 30
+class = "small"

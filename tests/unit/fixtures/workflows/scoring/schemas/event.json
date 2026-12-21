@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"id":{"type":"string"},"sid":{"type":"string"}},"required":["id","sid"],"type":"object"}

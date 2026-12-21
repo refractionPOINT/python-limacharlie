@@ -1,0 +1,527 @@
+"""The local test loop: pytest plugin, fakes and the stdio callback protocol.
+
+The flows are the two projects in fixtures/workflows (scoring and respond),
+compiled by the real compiler. CI has no native tool, so the tool side is
+workflow_standin.py, which speaks the same protocol. With LC_TEST_WORKFLOW_TOOL
+set, every scenario also runs through the real tool.
+"""
+
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from limacharlie.workflow import Toolchain, WorkflowProject, skills, toolchain
+from limacharlie.workflow.contract import CATALOG, canonical, loads, sha256
+from limacharlie.workflow.testing import Fakes, Fault, UnfakedCall, WorkflowTestError, project, write_case
+from limacharlie.workflow.testing.plugin import CaseSession, suite_case, suite_refs
+from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
+
+STANDIN = Path(__file__).with_name("workflow_standin.py")
+PROJECTS = Path(__file__).parent / "fixtures/workflows"
+NATIVE = "LC_TEST_WORKFLOW_TOOL" in os.environ
+START = {"id": "d1", "sid": "s1"}
+KEYED = {"kind": "dr", "key": "ws1", "delay_seconds": 900}
+TARGET = {"name": "a1"}
+RECEIPT = {"changed": True, "enabled": False, "name": "a1"}
+OWNER = {
+    "ambiguous": False, "approximate": False, "confidence": "direct", "entity_id": "eh_abc", "index_ready": True,
+    "match_count": 1, "observed_at_ms": 1, "possible_count": 1, "source_count": 1, "stale_source_count": 0,
+}
+
+
+def package(name):
+    return loads((PROJECTS / f"{name}.json").read_bytes())
+
+
+def install_standin(tmp_path):
+    exe = tmp_path / "standin"
+    response = canonical({"version": 1, "ok": True, "diagnostics": [], "catalog": CATALOG}).decode()
+    source = STANDIN.read_text().replace("CATALOG_RESPONSE = None", f"CATALOG_RESPONSE = {response!r}")
+    exe.write_text(f"#!{Path(sys.executable).resolve()} -I\n" + source)
+    exe.chmod(0o700)
+    (tmp_path / "py").mkdir()
+    interpreter = fake_python(tmp_path / "py" / "python3.13")
+    manifest = tmp_path / "manifest"
+    manifest.write_bytes(canonical(manifest_doc(exe)))
+    Toolchain.install(exe, manifest, sha256(manifest.read_bytes()), interpreter)
+
+
+@pytest.fixture
+def standin(tmp_path, monkeypatch):
+    """Install the stand-in tool exactly like a distributor binary."""
+    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
+    install_standin(tmp_path)
+
+
+@pytest.fixture(params=["standin", "native"] if NATIVE else ["standin"])
+def tool(request, tmp_path, monkeypatch):
+    """The tool side of the loop: the stand-in, and the real tool when one is given."""
+    if request.param == "native":
+        native_install(tmp_path, monkeypatch)
+    else:
+        monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
+        install_standin(tmp_path)
+
+
+@pytest.fixture
+def scoring(tool):
+    sys.modules.pop("workflow_loop_scoring", None)
+    yield project(PROJECTS / "scoring", package=package("scoring"))
+    sys.modules.pop("workflow_loop_scoring", None)
+
+
+@pytest.fixture
+def respond(tool):
+    return project(PROJECTS / "respond", package=package("respond"))
+
+
+def raising(*fault):
+    def fake(_):
+        raise Fault(*fault)
+
+    return fake
+
+
+def scoring_fakes(mode=None):
+    fakes = Fakes()
+    fakes.tables.define("runtime_config", {"columns": {"mode": "string"}, "ttl_seconds": 0, "max_records": 8})
+    fakes.tables.define("entity_scores", {"columns": {"score": "number"}, "ttl_seconds": 3600})
+    if mode:
+        fakes.tables["runtime_config"]["flags"] = {"mode": mode}
+    fakes.reads["sensor"] = lambda args: {"sid": args["sid"], "hostname": "ws1." + args["sid"]}
+    fakes.reads["owner"] = lambda args: {**OWNER, "input": args}
+    return fakes
+
+
+def respond_fakes(approval=True, receipt=RECEIPT):
+    fakes = Fakes()
+    fakes.signals.at(5000, "go", {"note": "isolate"})
+    fakes.approvals["ask"] = approval
+    fakes.effects["adapter.disable@1"] = receipt
+    return fakes
+
+
+def replayed(wf, run):
+    """Promote a run and evaluate it as `workflow test` evaluates the project's own suite."""
+    promoted = run.to_case("loop/promoted")
+    session = CaseSession(wf, "loop/promoted", case=promoted["case"])
+    return session.run()
+
+
+def test_keyed_delay_collects_events_then_scores(scoring):
+    fakes = scoring_fakes("shadow")
+    fakes.events.at(60_000, {"id": "d2", "sid": "s1"})
+    fakes.events.at(120_000, {"id": "d3", "sid": "s1"})
+    fakes.events.at(2_000_000, {"id": "late", "sid": "s1"})
+    run = scoring.run("scoring", inputs=START, trigger=KEYED, fakes=fakes)
+    assert run.state == "completed", run
+    # The run was held 900 s, so both early events coalesced; the late one did not.
+    assert [e["id"] for e in run.step("batch").output] == ["d2", "d3"]
+    assert run.step("batch").clock_ms == fakes.clock_ms + 900_000
+    assert run.output == {"mode": "shadow", "owner": "eh_abc", "score": 3}
+    assert run.step("host").output == {"hostname": "ws1.s1"}
+    assert fakes.tables["entity_scores"]["s1"] == {"score": 3}
+    assert run.step("stored").branch == "then"
+    assert run.intents == [] and run.logs[0]["fields"] == {"mode": "shadow"}
+    assert replayed(scoring, run)["passed"]
+
+
+def test_flush_event_ends_the_delay(scoring):
+    fakes = scoring_fakes()
+    fakes.events.at(30_000, {"id": "crit", "sid": "s1"}, flush=True)
+    run = scoring.run(inputs=START, trigger=KEYED, fakes=fakes)
+    assert run.step("batch").clock_ms == fakes.clock_ms + 30_000
+    assert [e["id"] for e in run.step("batch").output] == ["crit"]
+
+
+def test_unkeyed_run_collects_nothing(scoring):
+    fakes = scoring_fakes()
+    fakes.events.at(0, {"id": "ignored", "sid": "s1"})
+    assert scoring.run(inputs=START, fakes=fakes).step("batch").output == []
+
+
+def test_flag_flip_changes_behaviour_without_a_release(scoring):
+    fakes = scoring_fakes()
+    assert scoring.run(inputs=START, fakes=fakes).output["mode"] == "live"
+    fakes.tables["runtime_config"]["flags"] = {"mode": "shadow"}
+    assert scoring.run(inputs=START, fakes=fakes).output["mode"] == "shadow"
+
+
+def test_table_precondition_conflict_takes_the_other_branch(scoring):
+    fakes = scoring_fakes()
+    fakes.tables["entity_scores"]["s1"] = {"score": 99}
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert run.step("save").output == {
+        "ok": False, "results": [], "conflicts": [{"table": "entity_scores", "key": "s1", "reason": "exists"}]
+    }
+    assert run.step("stored").branch == "else"
+    assert fakes.tables["entity_scores"]["s1"] == {"score": 99}
+    assert replayed(scoring, run)["passed"]
+
+
+def test_undeclared_table_is_refused(scoring):
+    fakes = scoring_fakes()
+    fakes.tables["other"]["k"] = {"a": 1}
+    with pytest.raises(WorkflowTestError, match=r"\['other'\] are not declared"):
+        scoring.run(inputs=START, fakes=fakes)
+
+
+@pytest.mark.parametrize("alias,step_id", [("sensor", "host"), ("owner", "score")])
+def test_unfaked_read_fails_with_the_step_id(scoring, alias, step_id):
+    fakes = scoring_fakes()
+    del fakes.reads[alias]
+    with pytest.raises(UnfakedCall) as err:
+        scoring.run(inputs=START, fakes=fakes)
+    assert (err.value.step_id, err.value.kind) == (step_id, "read")
+    assert f"fakes.reads['{alias}']" in str(err.value)
+
+
+def test_a_fake_must_be_the_whole_result(scoring):
+    for alias, step_id in (("sensor", "host"), ("owner", "score")):
+        fakes = scoring_fakes()
+        fakes.reads[alias] = {"hostname": "ws1"}
+        with pytest.raises(WorkflowTestError, match=f"step '{step_id}': fakes.reads"):
+            scoring.run(inputs=START, fakes=fakes)
+
+
+def test_activity_exception_is_retried_with_on_exception(scoring):
+    run = scoring.run(inputs=START, fakes=scoring_fakes("flaky"))
+    assert run.state == "completed"
+    assert run.step("score").attempts == 2
+    assert run.step("score", attempt=1).state == "failed"
+    # min(60, backoff_s * 2**0) = 2 s on the virtual clock between attempts.
+    assert run.step("score", attempt=2).clock_ms - run.step("score", attempt=1).clock_ms == 2000
+    assert "boom from the activity" in run.failures[0][1]
+    # The retry reused the first attempt's read.
+    assert sum(c["call"] == "read" and c.get("key") == "owner" for c in run.calls) == 1
+    assert replayed(scoring, run)["passed"]
+
+
+def test_activity_exception_fails_the_run_with_its_traceback(scoring, capsys):
+    run = scoring.run(inputs=START, fakes=scoring_fakes("explode"))
+    assert run.state == "failed" and run.step("score").reason == "user_error"
+    assert run.step("score").attempts == 3
+    assert "boom from the activity" in repr(run)
+    assert "boom from the activity" in capsys.readouterr().err
+    assert replayed(scoring, run)["passed"]
+
+
+def test_an_activity_cannot_catch_a_failed_read(scoring):
+    fakes = scoring_fakes("swallow")
+    assert scoring.run(inputs=START, fakes=fakes).output["mode"] == "swallow"
+
+    def owner(args):
+        if args["value"] == "other":
+            raise Fault("denied")
+        return {**OWNER, "input": args}
+
+    fakes.reads["owner"] = owner
+    run = scoring.run(inputs=START, fakes=fakes)
+    # Every retry makes the same refused read again.
+    assert run.state == "failed" and run.step("score").reason == "user_error" and run.step("score").attempts == 3
+    fakes.reads["owner"] = raising("failed", "not_sent")
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert run.step("score").reason == "infrastructure"
+    assert replayed(scoring, run)["passed"]
+
+
+def test_activities_run_in_process(scoring, monkeypatch):
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    module = sys.modules["workflow_loop_scoring"]
+    assert module.CALLS[-1]["hostname"] == "ws1.s1"
+    monkeypatch.setattr(module, "score", lambda ctx, inputs: {"mode": "patched", "owner": "", "score": 42})
+    assert scoring.run(inputs=START, fakes=scoring_fakes()).output["score"] == 42
+
+
+@pytest.mark.parametrize(
+    "read,why",
+    [
+        (lambda ctx: ctx.read("sensor", {"sid": "s1"}, key="k"), "list the alias"),
+        (lambda ctx: ctx.read("owner", {"type": "hostname", "value": "h"}, key=""), "key is a string"),
+        (lambda ctx: ctx.read("owner", {"type": "ip", "value": "h"}, key="k"), "arguments are not"),
+        (lambda ctx: [ctx.read("owner", {"type": "hostname", "value": v}, key="k") for v in "ab"], "already used"),
+        (lambda ctx: [ctx.read("owner", {"type": "hostname", "value": v}, key=v) for v in "abc"], "allows 2 calls"),
+    ],
+)
+def test_ctx_read_rules(scoring, monkeypatch, read, why):
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", lambda ctx, inputs: read(ctx))
+    with pytest.raises(WorkflowTestError, match=why):
+        scoring.run(inputs=START, fakes=scoring_fakes())
+
+
+def test_activity_fake_overrides_real_code(scoring):
+    fakes = scoring_fakes()
+    fakes.activities["score"] = lambda inputs: {"mode": "faked", "owner": "", "score": len(inputs["batch"]) + 100}
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert run.output["score"] == 100
+    # The build runs the real code: such a run proves nothing there.
+    with pytest.raises(ValueError, match="the build runs the real code"):
+        run.to_case("loop/faked")
+
+
+@pytest.mark.parametrize("code,attempts", [("infrastructure", 3), ("lease_expired", 3), ("oom", 1), ("timeout", 1)])
+def test_activity_faults(scoring, code, attempts):
+    fakes = scoring_fakes()
+    fakes.activities["score"] = raising("failed", code)
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert (run.state, run.step("score").reason, run.step("score").attempts) == ("failed", code, attempts)
+    assert replayed(scoring, run)["passed"]
+
+
+@pytest.mark.parametrize(
+    "fault,state", [(("failed", "not_sent"), "failed"), (("denied",), "blocked"), (("timed_out",), "timed_out")]
+)
+def test_read_faults_end_the_run(scoring, fault, state):
+    fakes = scoring_fakes()
+    fakes.reads["sensor"] = raising(*fault)
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert (run.state, run.step("host").state) == (state, state)
+    assert replayed(scoring, run)["passed"]
+
+
+@pytest.mark.parametrize("step_id", ["flags", "save"])
+@pytest.mark.parametrize("fault,state", [(("failed", "reference_invalid"), "failed"), (("denied",), "blocked")])
+def test_table_faults_are_injectable(scoring, step_id, fault, state):
+    fakes = scoring_fakes()
+    fakes.table_faults[step_id] = Fault(*fault)
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert (run.state, run.step(step_id).state) == (state, state)
+    assert replayed(scoring, run)["passed"]
+
+
+def test_a_fault_the_step_cannot_have_is_refused(scoring, respond):
+    fakes = scoring_fakes()
+    fakes.table_faults["save"] = Fault("timed_out")
+    with pytest.raises(WorkflowTestError, match="step 'save': timed_out is not a fault of a table step"):
+        scoring.run(inputs=START, fakes=fakes)
+    with pytest.raises(WorkflowTestError, match="step 'ask': failed is not a fault of an approval step"):
+        respond.run(inputs=TARGET, fakes=respond_fakes(approval=raising("failed")))
+
+
+def test_signal_fakes_and_timeouts(respond):
+    fakes = respond_fakes()
+    run = respond.run(inputs=TARGET, fakes=fakes)
+    assert run.output == {"changed": True, "note": "isolate"}
+    assert run.step("wait").clock_ms == fakes.clock_ms + 5000
+    unanswered = respond.run(inputs=TARGET, fakes=Fakes())
+    assert unanswered.state == "timed_out" and unanswered.step("wait").clock_ms == fakes.clock_ms + 600_000
+    late = Fakes()
+    late.signals.at(700_000, "go", {"note": "late"})
+    assert respond.run(inputs=TARGET, fakes=late).state == "timed_out"
+    assert replayed(respond, unanswered)["passed"]
+
+
+def test_effects_and_approvals_need_fakes(respond):
+    fakes = respond_fakes()
+    del fakes.approvals["ask"]
+    with pytest.raises(UnfakedCall) as err:
+        respond.run(inputs=TARGET, fakes=fakes)
+    assert err.value.kind == "approval" and err.value.step_id == "ask"
+    fakes = respond_fakes()
+    del fakes.effects["adapter.disable@1"]
+    with pytest.raises(UnfakedCall) as err:
+        respond.run(inputs=TARGET, fakes=fakes)
+    assert err.value.kind == "effect" and err.value.name == "adapter.disable@1"
+
+
+def test_effects_and_denied_approvals(respond):
+    run = respond.run(inputs=TARGET, fakes=respond_fakes("approve", lambda intent: {**RECEIPT, "name": intent["target"]}))
+    assert run.state == "completed" and len(run.intents) == len(run.effects) == 1
+    case = run.to_case("loop/approved")["case"]
+    effect = next(o for o in case["observations"] if o["kind"] == "effect")
+    assert {"kind": "intent", "at": effect["at"], "equals": effect["request"]} in case["expect"]["assertions"]
+    denied = respond.run(inputs=TARGET, fakes=respond_fakes(approval=False))
+    assert denied.state == "blocked" and denied.effects == []
+    assert replayed(respond, denied)["passed"]
+
+
+@pytest.mark.parametrize(
+    "fault,state",
+    [
+        (("failed", "conflict"), "failed"),
+        (("denied", "authorization_revoked"), "blocked"),
+        (("timed_out",), "timed_out"),
+        (("unknown",), "needs_resolution"),
+    ],
+)
+def test_effect_faults(respond, fault, state):
+    run = respond.run(inputs=TARGET, fakes=respond_fakes(receipt=raising(*fault)))
+    assert run.state == state and run.step("apply").state == state
+    assert replayed(respond, run)["passed"]
+
+
+def test_to_case_promotes_the_run_into_a_v3_suite(scoring, tmp_path):
+    fakes = scoring_fakes("shadow")
+    fakes.events.at(1000, {"id": "d2", "sid": "s1"})
+    run = scoring.run(inputs=START, trigger={"kind": "dr", "key": "ws1"}, fakes=fakes)
+    promoted = run.to_case("regression/keyed-batch")
+    case = promoted["case"]
+    assert promoted["suite_id"] == "regression" and case["id"] == "keyed-batch"
+    assert case["trigger"] == {"kind": "dr", "key": "ws1"}
+    assert case["tables"]["runtime_config"]["flags"]["value"] == {"mode": "shadow"}
+    kinds = [(o["kind"], o.get("at", {}).get("step_id")) for o in case["observations"]]
+    assert kinds == [("read", "host"), ("read", "score"), ("event", None)]
+    assert {"kind": "output", "equals": run.output} in case["expect"]["assertions"]
+    suite = tmp_path / "tests.json"
+    suite.write_bytes(canonical({"format": "limacharlie.workflow-tests", "version": 3, "suites": [
+        {"id": "regression", "name": "r", "cases": [dict(case, id="old")]}]}))
+    write_case(suite, run, "regression/keyed-batch")
+    write_case(suite, run, "regression/keyed-batch")
+    doc = loads(suite.read_bytes())
+    assert [c["id"] for c in doc["suites"][0]["cases"]] == ["old", "keyed-batch"]
+    with pytest.raises(ValueError):
+        run.to_case("no-slash")
+
+
+def test_wrong_workflow_name_is_refused(scoring):
+    with pytest.raises(WorkflowTestError, match="not 'other'"):
+        scoring.run("other", inputs=START, fakes=scoring_fakes())
+
+
+def test_embedded_suite_cases_run_through_the_tool(tool, tmp_path):
+    wf = project(tmp_path, package=BUNDLE)
+    assert suite_refs(wf) == ["decision/then", "decision/else"]
+    assert suite_case(wf, "decision/then")["passed"]
+    assert suite_case(wf, "decision/else")["state"] == "completed"
+
+
+def test_suite_cases_with_and_without_activities(scoring, respond):
+    assert suite_refs(respond) == ["loop/approved", "loop/denied", "loop/unanswered"]
+    assert suite_refs(scoring) == ["loop/batch", "loop/exists", "loop/explode"]
+    for wf in (scoring, respond):
+        for ref in suite_refs(wf):
+            assert suite_case(wf, ref)["passed"], ref
+
+
+def test_suite_case_reports_what_does_not_hold(scoring):
+    case = CaseSession(scoring, "loop/batch").case
+
+    def report(**changes):
+        return CaseSession(scoring, "loop/batch", case={**copy.deepcopy(case), **changes}).run()
+
+    assert report()["passed"]
+    wrong = copy.deepcopy(case["expect"])
+    wrong["assertions"][-1]["equals"] = 7
+    assert report(expect=wrong)["issues"] == ["assertion_table"]
+    unused = {**case["observations"][-1], "key": "never-read"}
+    result = report(observations=[*case["observations"], unused])
+    assert result["issues"] == ["unused_observation"] and not result["passed"]
+    with pytest.raises(WorkflowTestError, match="step 'host': no observation answers read"):
+        report(observations=[o for o in case["observations"] if o.get("op") != "sensor.get@1"])
+
+
+def test_tool_crash_and_garbage_are_errors(standin, monkeypatch):
+    wf = project(PROJECTS / "scoring", package=package("scoring"))
+    real = toolchain._session
+
+    def crash(executable, python, request, handler, timeout):
+        return real(Path("/bin/true"), python, request, handler, timeout)
+
+    monkeypatch.setattr(toolchain, "_session", crash)
+    with pytest.raises(WorkflowTestError, match="ended without a result"):
+        wf.run(inputs=START, fakes=scoring_fakes())
+
+
+def test_session_deadline_covers_a_tool_that_stops_reading(standin, monkeypatch, tmp_path):
+    """The request is larger than a pipe holds, so writing it blocks until the deadline."""
+    stuck = tmp_path / "stuck"
+    stuck.write_text("#!/bin/sh\nexec sleep 600\n")
+    stuck.chmod(0o700)
+    request = {"fill": "x" * (1 << 20)}
+    with pytest.raises(ValueError, match="timed out"):
+        toolchain._session(stuck, sys.executable, request, lambda m: {}, 0.2)
+
+
+def test_projects_with_the_same_module_names_run_their_own_code(standin, tmp_path):
+    start = {"inputs": START}
+    seen = []
+    for name in ("one", "two", "one"):
+        root = tmp_path / name
+        if not root.exists():
+            shutil.copytree(PROJECTS / "scoring", root)
+            module = root / "workflow_loop_scoring.py"
+            module.write_text(module.read_text() + f"\nWHO = {name!r}\n")
+        project(root, package=package("scoring")).run(fakes=scoring_fakes(), **start)
+        seen.append(sys.modules["workflow_loop_scoring"].WHO)
+    sys.modules.pop("workflow_loop_scoring", None)
+    assert seen == ["one", "two", "one"]
+
+
+def test_session_refuses_non_simulation_commands(standin):
+    with pytest.raises(ValueError):
+        Toolchain().session("build", lambda m: {})
+
+
+def test_plugin_fixtures_and_suite_items(tmp_path, monkeypatch):
+    """Run pytest itself with the plugin on a project, as `workflow test` does."""
+    home = tmp_path / "home"
+    monkeypatch.setattr(toolchain, "_HOME", home / ".limacharlie.d" / "workflow-tool")
+    install_standin(tmp_path)
+    root = tmp_path / "proj"
+    root.mkdir()
+    (root / "bundle.json").write_bytes(canonical(BUNDLE))
+    (root / "conftest.py").write_text(
+        "import json\n"
+        "from limacharlie.workflow.testing import plugin, Project\n\n\n"
+        "def pytest_configure(config):\n"
+        "    bundle = json.load(open(str(config.rootpath / 'bundle.json')))\n"
+        "    config.stash[plugin._PROJECT] = Project(str(config.rootpath), package=bundle)\n"
+    )
+    (root / "test_flow.py").write_text(
+        "def test_fixtures(workflow_project, workflow_fakes):\n"
+        "    run = workflow_project.run(inputs={'flag': True}, fakes=workflow_fakes)\n"
+        "    assert run.state == 'completed' and run.step('respond').branch == 'then'\n"
+    )
+    env = {
+        "HOME": str(home),
+        "PATH": "/usr/bin:/bin",
+        "PYTHONPATH": str(Path(__file__).parents[2]),
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+    }
+    args = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "limacharlie.workflow.testing.plugin"]
+    done = subprocess.run([*args, "--workflow-suite", str(root)], cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0 and "3 passed" in done.stdout, done.stdout + done.stderr
+    done = subprocess.run([*args, str(root)], cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0 and "1 passed" in done.stdout, done.stdout + done.stderr
+
+
+def test_skill_example_is_locked_to_this_sdk():
+    """The shipped example must be re-locked whenever the compiler or catalog pin moves."""
+    files = skills.skill_files()
+    example = "examples/keyed-scoring/"
+    lock = json.loads(files[example + "workflow.lock"])
+    assert lock["compiler"] == toolchain.COMPILER and lock["catalog"] == toolchain.catalog_blob()
+    assert lock["pylock"]["sha256"] == sha256(files[example + "pylock.toml"])
+    assert lock["dependency_spec_sha256"] == sha256(files[example + "pyproject.toml"])
+
+
+if NATIVE:
+
+    @pytest.mark.parametrize("name", ["respond", "scoring"])
+    def test_native_loop_packages_are_current(tmp_path, monkeypatch, name):
+        native_install(tmp_path, monkeypatch)
+        built = WorkflowProject(PROJECTS / name).build()
+        assert built["ok"], built["diagnostics"]
+        assert built["package"] == package(name)
+
+    def test_native_skill_example(tmp_path, monkeypatch):
+        """The example the skill ships compiles and its own tests and suite pass."""
+        home = tmp_path / "home"
+        home.mkdir(mode=0o700)
+        native_install(tmp_path, monkeypatch, home=home / ".limacharlie.d" / "workflow-tool")
+        root = Path(skills.install(tmp_path)["path"]) / "examples/keyed-scoring"
+        env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(Path(__file__).parents[2]),
+               "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+        done = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p",
+             "limacharlie.workflow.testing.plugin", "--workflow-suite", "."],
+            cwd=root, env=env, capture_output=True, text=True, timeout=300,
+        )
+        assert done.returncode == 0 and "9 passed" in done.stdout, done.stdout + done.stderr

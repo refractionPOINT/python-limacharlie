@@ -1,0 +1,281 @@
+"""A small stand-in for workflow-tool's simulator, for the plugin tests.
+
+It speaks the real tool's protocol (cmd/workflow-tool, ``--host callback``):
+the ToolRequest on line 1, ``{"call": ...}`` lines out, one line in for each
+(``{"result"}``, ``{"fault"}`` with an optional ``offset_ms``, or
+``{"missing": true}``) and ``{"response": ToolResponse}`` last. Without the
+flag it answers a case from its own observations, as the build does, and
+cannot run activities.
+
+It interprets only what the two loop projects next to it compile to: one
+scope, no map, spawn or subflow. This exists so the Python side is tested in
+CI without a native binary; test_workflow_testing.py runs the same scenarios
+through the real tool when one is installed. Standard library only.
+"""
+
+import base64
+import json
+import sys
+
+CATALOG_RESPONSE = None  # replaced by the installer with the canonical catalog response
+LAST_OFFSET_MS = 2592000000
+STATES = {"failed": "failed", "denied": "blocked", "timed_out": "timed_out", "unknown": "needs_resolution"}
+
+
+class Stop(Exception):
+    """Ends the run before its end, with a diagnostic code"""
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj, separators=(",", ":"), sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def same(a, b):
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
+def pointer(doc, ptr):
+    for part in ptr.split("/")[1:]:
+        part = part.replace("~1", "/").replace("~0", "~")
+        doc = doc[int(part)] if isinstance(doc, list) else doc[part]
+    return doc
+
+
+def projected(doc, pointers):
+    return {p[1:]: pointer(doc, p) for p in pointers}
+
+
+class Callbacks:
+    """Asks the driving process, one line each way"""
+
+    def ask(self, kind, now, **fields):
+        out({"call": kind, "now_ms": now, **fields})
+        reply = json.loads(sys.stdin.readline())
+        assert set(reply) - {"offset_ms"} in ({"result"}, {"fault"}, {"missing"}), reply
+        assert 0 <= reply.get("offset_ms", 0) <= LAST_OFFSET_MS, reply
+        if "missing" in reply:
+            raise Stop("missing_evidence")
+        return reply
+
+    def events(self, interp):
+        return self.ask("events", interp.now, case=interp.ref, trigger=interp.env["trigger"])["result"]
+
+    def step(self, interp, kind, at, **fields):
+        return self.ask(kind, interp.now, case=interp.ref, at=at, **fields)
+
+    def finish(self):
+        pass
+
+
+class Observations:
+    """Answers from the case, matching each observation once"""
+
+    def __init__(self, case):
+        self.case = case
+        self.left = [o for o in case["observations"] if o["kind"] != "event"]
+
+    def events(self, interp):
+        return [o for o in self.case["observations"] if o["kind"] == "event"]
+
+    def step(self, interp, kind, at, **fields):
+        op = {"signal": fields.get("name"), "activity": "python"}.get(kind, fields.get("op", kind))
+        for o in self.left:
+            if not same(o["at"], at) or o["op"] != op or "request" in o and not same(o["request"], fields["request"]):
+                continue
+            if kind == "activity" and o["kind"] != "fault":
+                continue
+            self.left.remove(o)
+            status = o["result"]["status"]
+            body = {"result": o["result"]["value"]} if status == "ok" else {"fault": o["result"]}
+            return {**body, "offset_ms": o["offset_ms"]}
+        if kind == "activity":
+            raise Stop("isolated_runtime_unavailable")
+        if kind == "table_read":
+            rows = self.case.get("tables", {})
+            return {"result": [{**k, **rows.get(k["table"], {}).get(k["key"], {})} for k in fields["keys"]]}
+        raise Stop("missing_evidence")
+
+    def finish(self):
+        if self.left:
+            raise Stop("invalid_suite")
+
+
+class Interp:
+    def __init__(self, package, suite_id, case, host):
+        self.m = package["manifest"]
+        self.plan = json.loads(base64.b64decode(package["blobs"][self.m["plan"]["sha256"]]))
+        self.case = case
+        self.suite_id = suite_id
+        self.ref = f"{suite_id}/{case['id']}"
+        self.host = host
+        self.now = self.start = case["clock_ms"]
+        self.env = {
+            "input": case["inputs"], "config": case["config"], "trigger": case.get("trigger", {"kind": "manual"}),
+        }
+        self.steps = []
+
+    def value(self, v):
+        if "literal" in v:
+            return v["literal"]
+        if "ref" in v:
+            return pointer(self.env[v["ref"]], v["pointer"])
+        op = v["op"]
+        if op == "get":
+            source, key, default = v["args"]
+            try:
+                return self.value(source).get(key["literal"], default["literal"])
+            except (KeyError, AttributeError):
+                return default["literal"]
+        args = [self.value(a) for a in v["args"]]
+        if op == "object":
+            return {args[i]: args[i + 1] for i in range(0, len(args), 2)}
+        return {"array": lambda: args, "eq": lambda: args[0] == args[1], "ne": lambda: args[0] != args[1],
+                "not": lambda: not args[0], "and": lambda: args[0] and args[1]}[op]()
+
+    def run(self):
+        nodes = {n["id"]: n for n in self.plan["nodes"]}
+        order = [n["id"] for n in self.plan["nodes"]]
+        self.events = [{**e, "when": self.start + e["offset_ms"]} for e in self.host.events(self)]
+        node_id = self.plan["entry"]
+        while node_id:
+            n = nodes[node_id]
+            state, branch = self.attempts(n)
+            if state != "completed":
+                return state, None
+            nxt = n.get("next", {})
+            following = order[order.index(node_id) + 1 :]
+            node_id = nxt.get(branch) if branch else nxt.get("next", following[0] if following else None)
+        return "completed", self.value(self.plan["returns"])
+
+    def attempts(self, n):
+        attempt = 0
+        while True:
+            attempt += 1
+            at = {"step_id": n["id"], "path": [], "attempt": attempt}
+            deadline = self.now + n.get("timeout_seconds", 86400) * 1000
+            trace = {"at": at, "deadline_ms": deadline}
+            w = {k: v for k, v in n.get("with", {}).items()}
+            try:
+                reply = self.step(n, w, at, trace)
+            except (KeyError, IndexError, TypeError):
+                reply = {"fault": {"status": "failed", "code": "invalid_value"}}
+            when = self.start + reply["offset_ms"] if "offset_ms" in reply else self.now
+            if when >= deadline:
+                when, reply = deadline, {"fault": {"status": "timed_out", "code": "deadline"}}
+            self.now = max(self.now, when)
+            fault = reply.get("fault")
+            state = "completed" if fault is None else STATES[fault["status"]]
+            self.env[n["id"]] = trace["output"] = reply.get("result")
+            if fault is not None:
+                trace["reason"] = fault["code"]
+            self.steps.append({**trace, "state": state, "clock_ms": self.now})
+            retry = n.get("retry", {"max_attempts": 1})
+            retried = {"lost": ("infrastructure", "lease_expired"), "exception": ("user_error",)}
+            codes = [c for on in retry.get("on", ["lost"]) for c in retried[on]]
+            if fault is None or attempt >= retry["max_attempts"] or fault["code"] not in codes:
+                return state, trace.get("branch")
+            self.now += min(60, retry["backoff_s"] * 2 ** (attempt - 1)) * 1000
+
+    def step(self, n, w, at, trace):
+        use = n["use"]
+        if use == "value":
+            return {"result": self.value(w["value"])}
+        if use == "branch":
+            taken = bool(self.value(w["condition"]))
+            trace["branch"] = "then" if taken else "else"
+            return {"result": taken}
+        if use == "intent":
+            return {"result": {k: self.value(v) for k, v in w.items()}}
+        if use == "collect":
+            limit = w["max_items"]["literal"]
+            due = [e for e in self.events if e["when"] <= self.now][:limit] if self.env["trigger"].get("key") else []
+            self.events = [e for e in self.events if e not in due]
+            return {"result": [e["value"] for e in due]}
+        if use == "python":
+            return self.host.step(
+                self, "activity", at, alias=n["activity"], input={k: self.value(v) for k, v in w.items()},
+                clock_ms=self.now, budget_ms=n["timeout_seconds"] * 1000, seed=self.case["seed"],
+            )
+        if use == "read":
+            read = self.m["capabilities"]["reads"][w["alias"]["literal"]]
+            reply = self.host.step(
+                self, "read", at, alias=w["alias"]["literal"], op=read["operation"], request=self.value(w["args"])
+            )
+            if "result" in reply:
+                reply["result"] = projected(reply["result"], read["projection"])
+            return reply
+        if use in ("effect", "approval"):
+            intent = self.value(w["intent"])
+            if use == "effect":
+                trace["intent"] = intent
+            reply = self.host.step(self, use, at, alias=intent["connection"], op=intent["operation"], request=intent)
+            if use == "approval" and reply.get("result") is False:
+                return {**reply, "fault": {"status": "denied", "code": "denied"}}
+            return reply
+        if use == "signal":
+            return self.host.step(self, "signal", at, name=w["name"]["literal"])
+        if use == "table_read":
+            reply = self.host.step(self, use, at, keys=self.value(w["keys"]))
+            if "result" in reply:
+                # w.flags reads an absent row as an empty value.
+                reply["result"] = [{"value": {}, **r} for r in reply["result"]]
+            return reply
+        if use == "table_write":
+            return self.host.step(self, use, at, ops=self.value(w["ops"]))
+        raise ValueError("unsupported node " + use)
+
+    def holds(self, a, report):
+        at = [s for s in self.steps if "at" in a and same(s["at"], a["at"])]
+        if a["kind"] == "output":
+            return same(report.get("output"), a["equals"])
+        if a["kind"] == "intent_count":
+            return sum("intent" in s for s in self.steps) == a["equals"]
+        if a["kind"] in ("intent", "branch"):
+            return bool(at) and same(at[0].get(a["kind"]), a["equals"])
+        raise ValueError("unsupported assertion " + a["kind"])
+
+
+def evaluate(req, callback):
+    package = req["package"]
+    suite = req.get("suite")
+    if suite is None:
+        suite = json.loads(base64.b64decode(package["blobs"][package["manifest"]["suite"]["sha256"]]))
+    suite_id, _, case_id = req["case"].partition("/")
+    case = next(c for s in suite["suites"] if s["id"] == suite_id for c in s["cases"] if c["id"] == case_id)
+    host = Callbacks() if callback else Observations(case)
+    interp = Interp(package, suite_id, case, host)
+    report = {"suite_id": suite_id, "case_id": case_id, "steps": interp.steps, "issues": [], "passed": False}
+    code = "test_failed"
+    try:
+        report["state"], output = interp.run()
+        if output is not None:
+            report["output"] = output
+        host.finish()
+        report["issues"] = [
+            "assertion_" + a["kind"] for a in case["expect"]["assertions"] if not interp.holds(a, report)
+        ]
+        report["passed"] = report["state"] == case["expect"]["state"] and not report["issues"]
+    except Stop as exc:
+        code = str(exc)
+        report.setdefault("state", "incomplete")
+    report["clock_ms"] = interp.now
+    diagnostics = [] if report["passed"] else [{"code": code, "severity": "error", "message": "The case failed."}]
+    return {"version": 1, "ok": report["passed"], "diagnostics": diagnostics, "reports": [report]}
+
+
+def main():
+    callback = sys.argv[1:] == ["--host", "callback"]
+    assert callback or not sys.argv[1:], sys.argv
+    req = json.loads(sys.stdin.readline() if callback else sys.stdin.read())
+    if req["command"] == "catalog":
+        print(CATALOG_RESPONSE)
+        return
+    response = evaluate(req, callback)
+    out({"response": response} if callback else response)
+    if not callback and not response["ok"]:
+        sys.exit(4)
+
+
+if __name__ == "__main__":
+    main()

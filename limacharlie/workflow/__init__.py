@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Awaitable, Callable, Generic, Literal, Protocol, TYPE_CHECKING, TypeVar, overload
 
+from typing_extensions import NotRequired, TypedDict
+
 from .models import (
     AdapterInput,
     CaseInput,
@@ -13,15 +15,52 @@ from .models import (
     OktaSuspendInput,
     QuotaRaiseInput,
     QuotaRaiseResult,
+    RecordChanges,
+    RecordOp,
     Retry,
     TicketReceipt,
     TicketSync,
+    TriggerEnv,
 )
 
 __all__ = [
     "workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain",
-    "package_sha256", "profile_sha256",
+    "package_sha256", "profile_sha256", "ReadRetry", "Retry", "TableKey", "TableRecord",
+    "RecordOp", "RecordChanges", "TriggerEnv",
 ]
+
+# ``trigger`` is a reserved name in a flow, next to the input parameter and
+# ``config``: ``trigger["kind"]``, ``trigger.get("source_oid")``,
+# ``trigger.get("key")`` and ``trigger.get("rule")`` describe how this run
+# started. Read it with literal keys only. Project stubs declare it as
+# ``trigger: m.TriggerEnv``.
+
+
+class ReadRetry(TypedDict):
+    """Retry a lost read: ``min(60, backoff_s * 2**(n-1))`` seconds before try n+1.
+
+    Reads have no ``on``: only a step the platform lost is retried.
+    """
+
+    max_attempts: int
+    backoff_s: int
+
+
+class TableKey(TypedDict):
+    """Name one record of a table alias bound by the policy grant"""
+
+    table: str
+    key: str
+
+
+class TableRecord(TypedDict):
+    """One record as read: value and etag are absent when no live record exists"""
+
+    table: str
+    key: str
+    value: NotRequired[dict[str, Any]]
+    etag: NotRequired[str]
+    expires_at_ms: NotRequired[int]
 
 
 if TYPE_CHECKING:
@@ -196,6 +235,58 @@ class FlowControl(Protocol):
     async def subflow(self, step: str, /, child: str, *, inputs: Any, timeout_s: int) -> Any: ...
     def on_cancel(self, step: str, /, intent: Intent) -> None: ...
     async def restore(self, step: str, /, intent: Intent, *, timeout_s: int) -> Any: ...
+    async def collect(
+        self,
+        step: str,
+        /,
+        *,
+        max_items: int,
+        timeout_s: int,
+        max_bytes: int = ...,
+        until_ms: int | None = None,
+        release: bool = True,
+    ) -> list[Any]:
+        """Drain the key queue of a keyed run, in arrival order.
+
+        Without ``until_ms`` it returns what is queued now (the usual call
+        after a delayed start). With ``until_ms`` it waits until
+        ``max_items`` (at most 256) are queued, ``until_ms`` passes or a
+        flush event arrives, bounded by ``timeout_s``. ``max_bytes`` caps the
+        batch (at most 512 KiB). With ``release=True`` the run stops owning
+        its key when the step completes: later events start a successor run.
+        An unkeyed run gets ``[]``.
+        """
+        ...
+    async def table_read(
+        self, step: str, /, *, keys: list[TableKey], timeout_s: int = ...
+    ) -> list[TableRecord]:
+        """Read up to 32 records live, in key order. The values read are recorded for replay."""
+        ...
+    async def table_get(
+        self, step: str, /, table: str, key: str, *, timeout_s: int = ...
+    ) -> TableRecord:
+        """Read one record live. ``value`` is absent when the record does not exist."""
+        ...
+    async def table_write(
+        self, step: str, /, *, ops: list[RecordOp], timeout_s: int = ...
+    ) -> RecordChanges:
+        """Apply up to 32 ops atomically with the step itself (exactly once).
+
+        Ops are ``put``, ``merge`` (upsert), ``incr`` (number column) and
+        ``delete``, each with an optional ``if_etag`` or ``if_absent``. A failed
+        precondition writes nothing and returns ``ok`` false with
+        ``conflicts``; branch on it. Schema errors fail the step.
+        """
+        ...
+    async def flags(
+        self, step: str, /, *, table: str, key: str = "flags", timeout_s: int = ...
+    ) -> dict[str, Any]:
+        """Read one table record as live flags: its value, or ``{}`` when absent.
+
+        A flag flip is a records write, not a release. Each call reads live and
+        the value is recorded for replay; read once to pin a run to one value.
+        """
+        ...
 
 
 class Flow(FlowControl, Protocol):
@@ -209,7 +300,7 @@ class Flow(FlowControl, Protocol):
         *,
         args: dict[str, Any] | None = None,
         timeout_s: int = 10,
-        retry: Retry | None = None,
+        retry: ReadRetry | None = None,
         **fields: Any,
     ) -> Any: ...
     async def activity(
@@ -222,7 +313,14 @@ class Flow(FlowControl, Protocol):
         timeout_s: int = ...,
         retry: Retry | None = None,
         **fields: Any,
-    ) -> Any: ...
+    ) -> Any:
+        """Run an isolated activity.
+
+        ``retry={"max_attempts": N, "backoff_s": B, "on": ["lost", "exception"]}``
+        also re-runs the activity with the same input when its code raises.
+        Without ``on`` only steps the platform lost are retried.
+        """
+        ...
 
 
 def __getattr__(name: str) -> Any:
