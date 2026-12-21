@@ -70,8 +70,8 @@
   refuse them. For an incomplete export it names the steps whose value is left
   out (the first 20), with the reason. When a run used activities, which the local tool cannot
   run, the result lists those steps and points to `workflow run replay`.
-- The SDK accepts an approval or a run inspection of up to 512 KiB (was 128 KiB). Their text
-  may contain `[redacted]`, escapes, and a marker where a long value was cut.
+- The SDK accepts an approval, a run inspection or a read sample of up to 1 MiB, plus
+  4 KiB for its envelope (was 128 KiB). The text of the first two may contain `[redacted]`, escapes, and a marker where a long value was cut.
 - `workflow rollback` reports a policy that was written although its status
   could not be read, and names the chosen release when the write fails.
   `workflow records` prints the idempotency key before it sends the change.
