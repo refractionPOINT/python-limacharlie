@@ -144,7 +144,7 @@ def _command(fn, *, discovery=False):
                 if exc.hint is not None:
                     info["hint"] = exc.hint
                 if exc.build_id is not None:
-                    info.update(build_id=exc.build_id, hint=_go_on(ctx, exc.build_id))
+                    info.update(build_id=exc.build_id, hint=_refused_wait(ctx, exc))
                 if exc.release_sha256 is not None:
                     # --back counts from the live release, which this write may have changed.
                     info.update(
@@ -827,12 +827,22 @@ def _all_pages(pages):
 
 
 def _go_on(ctx, build_id):
-    """Say how to wait on for a build, for the same organization"""
+    """Say how to wait on for a build, for the same organization and credentials"""
+    env = f"--env {shlex.quote(ctx.obj.environment)} " if ctx.obj.environment else ""
     oid = f"--oid {shlex.quote(ctx.obj.oid)} " if ctx.obj.oid else ""
     return (
         "The build may still be running. Go on with: "
-        f"limacharlie {oid}workflow builds get --build-id {shlex.quote(build_id)} --wait 600"
+        f"limacharlie {env}{oid}workflow builds get --build-id {shlex.quote(build_id)} --wait 600"
     )
+
+
+def _refused_wait(ctx, exc):
+    """Say what to do about a refusal that ended the wait for a build"""
+    if exc.error_code == "not_found":
+        return "Check the build ID and the organization."
+    if exc.error_code in ("unauthorized", "denied"):
+        return f"First fix the credentials or their permissions. {_go_on(ctx, exc.build_id)}"
+    return _go_on(ctx, exc.build_id)
 
 
 def _waited(ctx, build):

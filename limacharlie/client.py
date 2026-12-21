@@ -20,6 +20,7 @@ import sys
 import time
 import uuid
 import zlib
+from http.client import HTTPException
 from typing import Any, Callable
 from urllib.error import HTTPError
 from urllib.parse import quote as urlescape
@@ -797,7 +798,11 @@ class Client:
                 u.close()
         except HTTPError as e:
             code = e.code
-            error_body = self._read_error_body(e).decode() if hasattr(e, "read") else str(e)
+            try:
+                error_body = self._read_error_body(e).decode(errors="replace") if hasattr(e, "read") else str(e)
+            except (OSError, HTTPException):
+                # The body broke off. The status is the answer.
+                error_body = str(e)
             error = AuthenticationError(
                 f"Failed to get JWT: {error_body}",
                 code=code,

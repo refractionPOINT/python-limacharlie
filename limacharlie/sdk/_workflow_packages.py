@@ -117,7 +117,7 @@ def _wait(service, receipt, seconds, expected=None, *, package_id=None):
                 exc.build_id = receipt["build_id"]
                 raise
             # A poll that the end of the wait cut short says nothing about the service.
-            if timeout == _POLL_SECONDS or exc.status_code is not None:
+            if timeout == _POLL_SECONDS or exc.status_code is not None or time.monotonic() < deadline:
                 reason = "unavailable"
             failures += 1
             pause = max(min(2 ** (failures - 1), _MAX_PAUSE_SECONDS), (exc.retry_after_ms or 0) / 1000)

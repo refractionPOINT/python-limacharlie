@@ -1,6 +1,7 @@
 """Offline Workflows gateway tests. No cloud, credentials or live operator actions."""
 
 import base64
+import io
 import json
 import socket
 from http.client import IncompleteRead
@@ -738,12 +739,19 @@ def test_a_healthy_service_is_not_unavailable_at_the_deadline(sdk, send, pauses)
     def poll(*args):
         timeouts.append(args[5])
         if args[5] < 15:
+            pauses.append(args[5])  # the time it took
             raise WorkflowsError("unavailable")
         return 200, canonical(QUEUED)
 
     send.side_effect = poll
     assert workflow._wait(sdk, QUEUED, 30) == {**QUEUED, "ok": False, "reason": "wait_timeout"}
     assert min(timeouts) < 15
+
+
+def test_a_short_wait_for_a_service_that_refuses_connections_is_unavailable(sdk, send, pauses):
+    send.side_effect = WorkflowsError("unavailable")
+    assert workflow._wait(sdk, QUEUED, 6)["reason"] == "unavailable"
+    assert sum(pauses) == 6
 
 
 def test_the_first_read_of_a_short_wait_has_its_full_time(sdk, send, pauses):
@@ -768,20 +776,39 @@ def test_cli_wait_for_a_build_repeats_its_first_read_too(sdk, send, pauses, monk
     assert loads(result.stdout) == {"build_id": ID, "ok": False, "reason": "unavailable"}
     go_on = f"The build may still be running. Go on with: limacharlie workflow builds get --build-id {ID} --wait 600"
     assert f"did not answer. {go_on}" in result.stderr
-    other = CliRunner(mix_stderr=False).invoke(cli, ["--oid", OID, *get])
-    assert f"limacharlie --oid {OID} workflow builds get" in other.stderr
-    send.return_value = 403, b"{}"
-    refused = loads(CliRunner(mix_stderr=False).invoke(cli, get).stderr)
-    assert (refused["error_code"], refused["build_id"], refused["hint"]) == ("denied", ID, go_on)
+    other = CliRunner(mix_stderr=False).invoke(cli, ["--env", "my org", "--oid", OID, *get])
+    assert f"limacharlie --env 'my org' --oid {OID} workflow builds get" in other.stderr
+    for status, code, hint in [
+        (403, "denied", f"First fix the credentials or their permissions. {go_on}"),
+        (404, "not_found", "Check the build ID and the organization."),
+        (400, "invalid", go_on),
+    ]:
+        send.return_value = status, b"{}"
+        refused = loads(CliRunner(mix_stderr=False).invoke(cli, get).stderr)
+        assert (refused["error_code"], refused["build_id"], refused["hint"]) == (code, ID, hint)
     send.return_value = 504, b""
     saved = CliRunner(mix_stderr=False).invoke(cli, [*get, "--out", str(tmp_path / "build.json")])
     assert saved.exit_code == 4 and loads(saved.stdout)["reason"] == "unavailable" and "Go on with" in saved.stderr
+
+
+class BrokenBody(io.BytesIO):
+    """The body of an answer that breaks off"""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def read(self, *args):
+        raise self.error
 
 
 @pytest.mark.parametrize("lost,code", [
     (HTTPError("https://jwt.invalid", 503, "", {}, None), "unavailable"),
     (URLError("timed out"), "unavailable"),
     (IncompleteRead(b""), "unavailable"),
+    (HTTPError("https://jwt.invalid", 503, "", {}, BrokenBody(TimeoutError())), "unavailable"),
+    (HTTPError("https://jwt.invalid", 503, "", {}, BrokenBody(IncompleteRead(b"x"))), "unavailable"),
+    (HTTPError("https://jwt.invalid", 401, "", {}, BrokenBody(TimeoutError())), "unauthorized"),
     (HTTPError("https://jwt.invalid", 401, "", {}, None), "unauthorized"),
 ])
 def test_a_token_service_without_an_answer_is_unavailable(send, monkeypatch, lost, code):
@@ -792,6 +819,22 @@ def test_a_token_service_without_an_answer_is_unavailable(send, monkeypatch, los
         service.get_build(build_id=ID)
     assert error.value.error_code == code
     send.assert_not_called()
+
+
+def test_a_token_request_has_the_time_of_its_call(send, monkeypatch):
+    asked = Mock(side_effect=URLError("offline"))
+    monkeypatch.setattr(http.api, "urlopen", asked)
+    clock = Mock()
+    clock.monotonic.return_value = 100.0
+    monkeypatch.setattr(http, "time", clock)
+    client = Client(oid=OID, api_key="test-only")
+    client._jwt = None
+    client._timeout = 3
+    with pytest.raises(WorkflowsError):
+        Workflows(Organization(client)).get_build(build_id=ID)
+    with pytest.raises(LimaCharlieError):
+        client.refresh_jwt()
+    assert [call.kwargs["timeout"] for call in asked.call_args_list] == [3, 60]
 
 
 @pytest.fixture

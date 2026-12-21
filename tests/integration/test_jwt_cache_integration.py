@@ -405,7 +405,7 @@ class TestOAuthCacheE2E:
              }), \
              patch("limacharlie.client.Client._refresh_jwt_oauth") as mock_oauth:
             # Simulate what _refresh_jwt_oauth does: call JWT endpoint, cache result
-            def oauth_side_effect(effective_oid, expiry, oid_override=None):
+            def oauth_side_effect(effective_oid, expiry, oid_override=None, timeout=None):
                 from limacharlie.jwt_cache import put_cached_jwt
                 c1._jwt = jwt
                 if expiry is None and oid_override is None:

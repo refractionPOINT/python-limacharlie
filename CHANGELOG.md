@@ -48,11 +48,11 @@
 - When the wait ends first, the output has the `build_id` and a `reason`,
   `wait_timeout` or `unavailable`, and stderr has the command to go on with. The
   exit status is 4, as for a timeout before. A refusal that ends the wait, such as
-  `denied`, has the `build_id` and that command too.
+  `denied`, has the `build_id` and a `hint` on what to do.
 - When the service that issues tokens does not answer, a workflow command says
   `unavailable` and exits 1. Before, it said `unauthorized` and exited 2.
-- Every SDK call and command: a request for a token ends after 60 seconds without
-  an answer. Before, it had no timeout and could hang.
+- Every SDK call and command: a request for a token ends when the service is silent
+  for 60 seconds. Before, it had no timeout and could hang.
 - `run replay` of a run that was not recorded says that only a run with `capture`
   in its policy can be replayed.
 
