@@ -1809,6 +1809,149 @@
       "name": "unknown field deep in a policy",
       "model": "Release",
       "text": "{\"artifact_sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"author\":\"user:x\",\"bindings_sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"blockers\":[],\"intent_sha256\":\"28cec63edfc9d6ae9b16a892d41a233341b7074e681b859f0bebae19d640fe49\",\"package_sha256\":\"68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969\",\"policy\":{\"activity_classes\":[\"small\"],\"allow_manual\":true,\"monitor\":{\"new_alert\":true},\"package_sha256\":\"68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969\",\"profile\":\"standard\",\"profile_sha256\":\"be8300af44dbab2d00683c6e11dc4db9d6264eaf0effd60d7d1987907177a8ae\",\"version\":3},\"policy_etag\":\"e\",\"profile\":\"standard\",\"proof_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"release_sha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"revision\":\"1\",\"state\":\"ready\",\"workflow\":\"sample\"}"
+    },
+    {
+      "name": "unknown field beside a binding",
+      "model": "ReleaseDetails",
+      "text": "{\"artifact_sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"author\":\"user:a\",\"bindings\":[{\"adapter\":\"cases@1\",\"alias\":\"cases\",\"kind\":\"connection\",\"name\":\"cases-prod\"}],\"bindings_sha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"config\":{\"any\":{\"thing\":1}},\"gate\":{\"approved\":false,\"note\":1,\"revoked\":false},\"intent_sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"note\":\"x\",\"package_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"profile\":\"default\",\"proof_sha256\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"release_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"revision\":\"1\",\"tested\":true}",
+      "dropped": [
+        "/gate/note",
+        "/note"
+      ],
+      "projected": {
+        "release_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "package_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "artifact_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "intent_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "bindings_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "proof_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "revision": "1",
+        "profile": "default",
+        "author": "user:a",
+        "config": {
+          "any": {
+            "thing": 1
+          }
+        },
+        "tested": true,
+        "bindings": [
+          {
+            "kind": "connection",
+            "alias": "cases",
+            "name": "cases-prod",
+            "adapter": "cases@1"
+          }
+        ],
+        "gate": {
+          "approved": false,
+          "revoked": false
+        }
+      }
+    },
+    {
+      "name": "unknown field in a binding",
+      "model": "ReleaseDetails",
+      "text": "{\"artifact_sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"author\":\"user:a\",\"bindings\":[{\"adapter\":\"cases@1\",\"alias\":\"cases\",\"kind\":\"connection\",\"name\":\"cases-prod\",\"write\":true}],\"bindings_sha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"config\":{\"any\":{\"thing\":1}},\"gate\":{\"approved\":false,\"revoked\":false},\"intent_sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"package_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"profile\":\"default\",\"proof_sha256\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"release_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"revision\":\"1\",\"tested\":true}"
+    },
+    {
+      "name": "manifest",
+      "model": "Manifest",
+      "text": "{\"activities\":{},\"adapters\":{},\"capabilities\":{\"approvals\":[],\"capture_fields\":[],\"children\":{},\"connections\":{},\"effects\":[],\"reads\":{},\"tables\":{},\"targets\":[],\"triggers\":[\"manual\"]},\"catalog\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"compiler\":{\"blob\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"version\":\"1.0.0\"},\"entry\":\"flow.py\",\"format\":\"limacharlie.workflow-package\",\"lock\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"name\":\"sample\",\"plan\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"runtime\":{\"abi\":\"cp313\",\"builder_image\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"id\":\"r\",\"image\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"protocol\":1,\"sdk\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1}},\"schemas\":{\"config\":\"config.json\",\"inputs\":\"in.json\",\"outputs\":\"out.json\"},\"source\":[{\"blob\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"path\":\"flow.py\"}],\"source_map\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"suite\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"version\":1}",
+      "dropped": [],
+      "projected": {
+        "format": "limacharlie.workflow-package",
+        "version": 1,
+        "name": "sample",
+        "entry": "flow.py",
+        "source": [
+          {
+            "path": "flow.py",
+            "blob": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "size": 1,
+              "media_type": "application/json"
+            }
+          }
+        ],
+        "lock": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 1,
+          "media_type": "application/json"
+        },
+        "compiler": {
+          "version": "1.0.0",
+          "blob": {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1,
+            "media_type": "application/json"
+          }
+        },
+        "catalog": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 1,
+          "media_type": "application/json"
+        },
+        "runtime": {
+          "id": "r",
+          "image": {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1,
+            "media_type": "application/json"
+          },
+          "abi": "cp313",
+          "protocol": 1,
+          "sdk": {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1,
+            "media_type": "application/json"
+          },
+          "builder_image": {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1,
+            "media_type": "application/json"
+          }
+        },
+        "adapters": {},
+        "activities": {},
+        "schemas": {
+          "inputs": "in.json",
+          "outputs": "out.json",
+          "config": "config.json"
+        },
+        "plan": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 1,
+          "media_type": "application/json"
+        },
+        "source_map": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 1,
+          "media_type": "application/json"
+        },
+        "suite": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 1,
+          "media_type": "application/json"
+        },
+        "capabilities": {
+          "triggers": [
+            "manual"
+          ],
+          "reads": {},
+          "effects": [],
+          "connections": {},
+          "tables": {},
+          "children": {},
+          "targets": [],
+          "approvals": [],
+          "capture_fields": []
+        }
+      }
+    },
+    {
+      "name": "unknown field in a manifest",
+      "model": "Manifest",
+      "text": "{\"activities\":{},\"adapters\":{},\"capabilities\":{\"approvals\":[],\"capture_fields\":[],\"children\":{},\"connections\":{},\"effects\":[],\"reads\":{},\"tables\":{},\"targets\":[],\"triggers\":[\"manual\"]},\"catalog\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"compiler\":{\"blob\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"version\":\"1.0.0\"},\"entry\":\"flow.py\",\"format\":\"limacharlie.workflow-package\",\"lock\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"name\":\"sample\",\"note\":\"x\",\"plan\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"runtime\":{\"abi\":\"cp313\",\"builder_image\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"id\":\"r\",\"image\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"protocol\":1,\"sdk\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1}},\"schemas\":{\"config\":\"config.json\",\"inputs\":\"in.json\",\"outputs\":\"out.json\"},\"source\":[{\"blob\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"path\":\"flow.py\"}],\"source_map\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"suite\":{\"media_type\":\"application/json\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1},\"version\":1}"
     }
   ]
 }

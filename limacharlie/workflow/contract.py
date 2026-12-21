@@ -109,9 +109,10 @@ def validate(name: str, value: Any, at: str = "") -> None:
         raise ValueError(explain(DEFS, name, value, _accepts, at) or f"invalid {name}") from None
 
 
-# A person approves these, so an unknown field in one refuses the reply instead
-# of leaving a grant out of view.
-_NEVER_PROJECTED = frozenset({"Policy", "Capabilities"})
+# An unknown field in one of these refuses the reply: what a reviewer grants
+# with a release is never shown with something missing, and the digest of a
+# manifest covers all of it.
+_NEVER_PROJECTED = frozenset({"Policy", "Capabilities", "BindingDetail", "Manifest"})
 
 
 def project(name: str, value: Any) -> tuple[Any, list[str]]:

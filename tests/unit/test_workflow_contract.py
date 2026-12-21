@@ -18,7 +18,7 @@ def test_contract_provenance():
     for name, digest in {
         "schema": "42f07eb3852843dc67f5faf9cce8d3678d20486fd39980d447aaaf5b6865d62b",
         "routes": "ad634e7a3b03a6c62e92d19dae68ff75414c3ab68b1f411bb95267142f2e92e7",
-        "vectors": "1be0c9bd71b440ac64261aab7e70e98bbe015573f80a401febec55ecc934db1d",
+        "vectors": "1cb4db38146afe79957ec7b92a6bc7762dddf76278254dd823d85a2e48149e27",
         "catalog": "9c8d10ebc64a17a8414bcf36498412d6143e2f9d6331b76e35f7ff9399ff080c",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest

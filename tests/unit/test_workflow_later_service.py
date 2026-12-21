@@ -83,3 +83,17 @@ def test_unknown_field_of_a_request_is_refused(sdk, send):
     with pytest.raises(TypeError):
         sdk.list_revocations(new_field=1)
     assert send.call_count == 0
+
+
+def test_unknown_field_of_a_binding_refuses_the_details(sdk, send):
+    details = {
+        "release_sha256": ID, "package_sha256": ID, "artifact_sha256": ID, "intent_sha256": ID,
+        "bindings_sha256": ID, "proof_sha256": ID, "revision": "1", "profile": "default", "author": "user:a",
+        "config": {}, "tested": True, "gate": {"approved": False, "revoked": False},
+        "bindings": [{"kind": "connection", "alias": "cases", "name": "cases-prod", "adapter": "cases@1"}],
+    }
+    send.return_value = 200, canonical(_later(details, ("gate",)))
+    assert sdk.get_release_details(release_sha256=ID, expected_revision="1") == details
+    send.return_value = 200, canonical(_later(details, ("bindings", 0)))
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.get_release_details(release_sha256=ID, expected_revision="1")

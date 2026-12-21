@@ -8,8 +8,8 @@
   field. Earlier versions refuse the whole answer with `invalid_response`, so
   upgrade: the fields below are the first that they refuse. Everything else is
   checked as before (required fields, types, limits, repeated keys). A release
-  whose policy has an unknown field is still refused, because a person approves
-  it. Requests, stored records and project files stay strict.
+  whose policy or bindings have an unknown field is still refused, because a
+  person approves them. Requests, stored records and project files stay strict.
 - `fleet status` (SDK `fleet_activations`) has `profile`, `profile_sha256`,
   `policy_sha256` and `blocking_child`. `policy_sha256` is equal for two orgs
   whose policies grant the same. It is for comparison only: a difference never
