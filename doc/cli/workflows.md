@@ -49,10 +49,12 @@ limacharlie workflow tool verify
 After an upgrade of that Python the next command refreshes the installation
 from the local copy. If that Python is gone, it uses the next safe one it
 finds. `tool verify` does the same, and the line on stderr names the Python
-that is now used. An upgrade of limacharlie that needs another toolchain does
-not remember the choice: run `tool install --python` again. An upgrade of limacharlie downloads the new toolchain
-when it needs another one. A project that was locked with another version is
-refused with the command to run: `limacharlie workflow lock --project DIR`.
+that is now used.
+
+An upgrade of limacharlie downloads the new toolchain when it needs another
+one. It does not remember a Python that you chose: run `tool install --python`
+again. A project that was locked with another version is refused with the
+command to run: `limacharlie workflow lock --project DIR`.
 
 #### Without downloads
 

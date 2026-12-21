@@ -21,6 +21,8 @@
   that it must be installed from its files.
 - A project or a package of another toolchain version is refused with the
   command to run.
+- `workflow tool install` also refreshes an installation whose Python is a
+  launcher that now starts another version.
 
 ### Workflows: find the step that failed
 

@@ -84,7 +84,10 @@ class _Connection(http.client.HTTPSConnection):
             raise TimeoutError("too slow")
 
     def abort(self):
+        self.deadline = 0.0
         # The plain shutdown leaves the TLS state to the thread that uses it.
+        # During a TLS handshake there is no socket to end: the idle timeout
+        # ends it, and connect() then stops at the deadline.
         with contextlib.suppress(OSError):
             if sock := self.live or self.sock:
                 socket.socket.shutdown(sock, socket.SHUT_RDWR)
@@ -141,11 +144,15 @@ def download(url: str, size: int) -> bytes:
     # kept from outside, over all of them.
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
-    thread.join(seconds)
-    got = result[0] if result else TimeoutError("too slow")
-    if not result:
-        for connection in list(https.connections):
-            connection.abort()
+    try:
+        thread.join(seconds)
+    finally:
+        # Also after Ctrl-C: the process may go on, and the download must not.
+        got = result[0] if result else TimeoutError("too slow")
+        if not result:
+            https.deadline = 0.0
+            for connection in list(https.connections):
+                connection.abort()
     if isinstance(got, bytes):
         if len(got) == size:
             return got
