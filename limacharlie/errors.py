@@ -340,14 +340,32 @@ def size_limit_suggestion(status_code: int, body: Any) -> str | None:
 _REFUSED_RECORD = "Nothing was written. Correct the record and write it again."
 
 
-_REFUSAL_CODES = frozenset((
-    "invalid", "unprocessable", "denied", "not_found", "conflict", "incomplete", "outcome_unknown",
-    "budget_exceeded", "unavailable",
-))
+_REFUSAL_STATUS = {
+    "invalid": 400,
+    "unprocessable": 422,
+    "denied": 403,
+    "not_found": 404,
+    "conflict": 409,
+    "incomplete": 409,
+    "outcome_unknown": 409,
+    "budget_exceeded": 429,
+    "unavailable": 503,
+}
 _REFUSAL_MEMBERS = frozenset((
     "error", "error_code", "http_status", "retryable", "reason_code", "field", "retry_after_ms",
 ))
 _MAX_SENTENCE = 1024
+
+
+def is_refusal(code: Any, status: int | None) -> bool:
+    """Whether a status fits an error code of the Workflows service"""
+    if not isinstance(code, str) or code not in _REFUSAL_STATUS:
+        return False
+    return (
+        status == _REFUSAL_STATUS[code]
+        or (status in (502, 504) and code in ("unavailable", "outcome_unknown"))
+        or (status in (413, 415) and code == "invalid")
+    )
 
 
 def one_sentence(text: Any) -> str | None:
@@ -370,9 +388,9 @@ def _refusal_text(status_code: int, body: Any) -> str | None:
     if not isinstance(body, dict) or body.get("http_status") != status_code or not _REFUSAL_MEMBERS.issuperset(body):
         return None
     text, code = one_sentence(body.get("error")), body.get("error_code")
-    if text is None or not isinstance(code, str) or code not in _REFUSAL_CODES or not isinstance(body.get("retryable"), bool):
+    if text is None or not is_refusal(code, status_code) or not isinstance(body.get("retryable"), bool):
         return None
-    details = [code]
+    details = [str(code)]
     reason, field = body.get("reason_code"), body.get("field")
     if isinstance(reason, str) and re.fullmatch("[A-Za-z][A-Za-z_]{0,63}", reason) and reason not in text:
         details.append(reason)

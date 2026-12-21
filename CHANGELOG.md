@@ -21,7 +21,9 @@
   CLI now shows the field and what is allowed there, for example
   `queue.ttl_seconds must be a whole number from 300 to 604800`. This covers
   `hive set`, `hive validate`, the `workflow` commands and `sync push`. The
-  text never holds a value of the record.
+  text holds no value of the record. An older service may repeat one: the
+  `workflow` commands and `WorkflowsError` drop such a text, while `hive` and
+  `sync push` show the answer as it came, as before.
 - `WorkflowsError` has a `message` with that text (`None` otherwise).
   `str(error)` has it after the code, followed by a suggestion that fits the
   code. The JSON errors of the `workflow` commands have

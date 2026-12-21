@@ -11,7 +11,7 @@ import time
 from urllib.parse import urlsplit
 
 from .. import client as api
-from ..errors import ApiError, AuthenticationError, one_sentence
+from ..errors import ApiError, AuthenticationError, is_refusal, one_sentence
 from ..workflow.contract import loads, validate
 
 
@@ -22,7 +22,7 @@ _REASON = re.compile(r"[A-Za-z][A-Za-z_]{0,63}")
 _MISSING = re.compile(r"unauthorized: missing permission ([a-z][a-z0-9_.]{0,63})")
 # A refused record: the record store's codes for "this record is not valid".
 _INVALID = re.compile(r"lc_error_code:(?:INVALID|INVALID_RECORD|INVALID_EXPIRY_TIME)\b[ :-]*")
-# An earlier record store named the kind of record twice, and quoted values.
+# An earlier record store named the kind of record twice, and showed values.
 _OLD_VERDICT = re.compile(r": workflow(?:_[a-z]+)?: ")
 _HINTS = {
     "outcome_unknown": "Check the current state and revision before resubmitting with the original key.",
@@ -41,9 +41,11 @@ def _verdict(text):
     """The record store's sentence about a record, or None when it may hold a value
 
     People paste credentials into the wrong field, and an earlier record store
-    quoted what it refused.
+    showed what it refused. A refusal quotes only the characters of a name, and
+    refers to a secret only by the form of a reference.
     """
-    if _OLD_VERDICT.search(text) or '"' in text.replace('"_" or "-"', ""):
+    rest = text.replace('"_" or "-"', "").replace("hive://secret/<name>", "")
+    if _OLD_VERDICT.search(text) or '"' in rest or "hive://" in rest:
         return None
     return one_sentence(text)
 
@@ -89,7 +91,9 @@ class WorkflowsError(ApiError):
             code if message is None else f"{code}: {message}",
             status_code=status,
             response_body=body,
-            suggestion=_HINTS.get(code),
+            suggestion="Try again later."
+            if retryable and code in ("invalid", "unprocessable", "conflict")
+            else _HINTS.get(code),
         )
 
 
@@ -131,7 +135,12 @@ def _error(op, status, data, mutation):
                 return WorkflowsError("denied", 403)
             invalid = _INVALID.match(error)
             if invalid is not None:
-                return WorkflowsError("invalid", status, message=_verdict(error[invalid.end() :]))
+                return WorkflowsError(
+                    "invalid",
+                    status,
+                    retryable=data.get("retry") is True,
+                    message=_verdict(error[invalid.end() :]),
+                )
             if mutation and "retry" in data and not code.startswith("lc_error_code:"):
                 # A write without a version relays any failure as a 400, also
                 # one that came after the record was stored.
@@ -152,22 +161,7 @@ def _error(op, status, data, mutation):
     try:
         data, reason, sentence = _contract_error(data)
         code = data["error_code"]
-        expected = {
-            "invalid": 400,
-            "unprocessable": 422,
-            "denied": 403,
-            "not_found": 404,
-            "conflict": 409,
-            "incomplete": 409,
-            "outcome_unknown": 409,
-            "budget_exceeded": 429,
-            "unavailable": 503,
-        }
-        if (
-            status == expected[code]
-            or (status in (502, 504) and code in ("unavailable", "outcome_unknown"))
-            or (status in (413, 415) and code == "invalid")
-        ):
+        if is_refusal(code, status):
             return WorkflowsError(
                 code,
                 status,

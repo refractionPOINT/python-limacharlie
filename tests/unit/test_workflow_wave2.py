@@ -698,7 +698,11 @@ _REFUSED = {"error_code": "invalid", "field": "dr_rules[1]", "retryable": False,
               "retry": False}, "workflow_policy/score: http_hosts[0] must not be an IP address"),
     ("hive", dict(_REFUSED, error="a\x1b[31m\nb"), "a [31m b"),
     ("hive", dict(_REFUSED, error="x" * 5000), "x" * 1024 + "..."),
-    # An earlier record store quoted values: its text is dropped, not its code.
+    ("hive", {"error": "lc_error_code:INVALID - workflow_policy/score: identity must be hive://secret/<name>",
+              "retry": False}, "workflow_policy/score: identity must be hive://secret/<name>"),
+    # An earlier record store showed values: its text is dropped, not its code.
+    ("hive", {"error": "lc_error_code:INVALID - workflow_connection/slack: secret hive://secret/canary: this write binds "
+                       "the connection's secrets, so the workflow would use that secret", "retry": False}, None),
     ("hive", {"error": 'lc_error_code:INVALID - workflow_policy/score: workflow_policy: http_hosts[0]: host "canary" '
                        "must be lowercase", "retry": False}, None),
     ("hive", {"error": 'lc_error_code:INVALID - workflow_policy/score: owner "canary" is wrong', "retry": False}, None),
@@ -776,6 +780,7 @@ def test_hive_command_shows_the_refusal(status, body, text):
         {k: v for k, v in body.items() if k != "retryable"},
         dict(body, error_code="invalid_argument"),
         dict(body, detail="x"),
+        dict(body, error_code="outcome_unknown"),
     ):
         assert str(other) in str(error_from_status_code(status, other))
 
@@ -786,6 +791,9 @@ def test_hive_command_bounds_the_refusal():
 
 
 def test_refusal_says_what_to_do():
+    e = http._error("hive", 400, {"error": "lc_error_code:INVALID - workflow_policy/score: a table could not be read now",
+                                  "retry": True}, True)
+    assert e.retryable and e.suggestion == "Try again later."
     e = http._error("hive", 400, _REFUSED, True)
     assert str(e) == f"invalid: {_REFUSED['error']}\nSuggestion: Correct the request or the record and try again."
 

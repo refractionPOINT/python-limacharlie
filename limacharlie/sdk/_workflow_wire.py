@@ -112,7 +112,9 @@ def _policy_limit(key, value):
 
 
 def _entry(parent, alias, field):
-    return f"{parent}.{alias if plain_name(alias) else '(name not shown)'}.{field}"
+    if plain_name(alias):
+        return f"{parent}.{alias}.{field}"
+    return f"{field} in an entry of {parent} whose name is not shown"
 
 
 def _secret_ref(field, ref):

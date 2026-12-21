@@ -299,7 +299,8 @@ when you supply the observed `sys_mtd.etag` and `sys_mtd.write_version`
 from `get decision` or `policy get decision` in place of the creation values.
 
 A record that the service refuses is not written. The answer names the field
-and what is allowed there, and never repeats a value of the record:
+and what is allowed there, and repeats no value of the record (an older service
+may repeat one, and `hive` and `sync push` show its answer as it came):
 
 ```
 $ limacharlie hive set --hive-name workflow_policy --key triage --input-file policy.yaml
