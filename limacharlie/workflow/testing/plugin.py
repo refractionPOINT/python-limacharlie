@@ -7,6 +7,9 @@ To load it in a plain pytest run, pass ``-p limacharlie.workflow.testing.plugin`
 - With ``--workflow-suite``, every case of the project's JSON suite (the
   build gate) also runs as a test item, offline, with activities in-process.
   Everything else in a case is answered by its own observations and seeds.
+  A case that calls a child workflow it does not fake is reported as "not
+  decided locally": not passed, not failed, and never a green run. When
+  nothing else is wrong, the exit status is ``NOT_DECIDED_EXIT``.
 """
 
 from __future__ import annotations
@@ -20,9 +23,12 @@ import pytest
 from ..contract import canonical, loads
 from ..diagnostics import render as render_diagnostics
 from .fakes import Fakes
-from .run import UNSETTLED, Project, WorkflowTestError, _pointer, _Session, suite_of
+from .run import NOT_DECIDED, UNSETTLED, NotDecidedLocally, Project, WorkflowTestError, _pointer, _Session, suite_of
 
 _PROJECT = pytest.StashKey[Project]()
+# pytest's own statuses are 0 to 5.
+NOT_DECIDED_EXIT = 10
+_OUTCOME = "not decided locally"
 
 
 def pytest_addoption(parser):
@@ -84,6 +90,39 @@ class SuiteCase(pytest.Item):
         return super().repr_failure(excinfo)
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    if isinstance(item, SuiteCase) and call.excinfo is not None and call.excinfo.errisinstance(NotDecidedLocally):
+        outcome.get_result().workflow_not_decided = True
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_report_teststatus(report):
+    if getattr(report, "workflow_not_decided", False):
+        return _OUTCOME, "N", ("NOT DECIDED", {"yellow": True})
+    return None
+
+
+def pytest_terminal_summary(terminalreporter):
+    reports = terminalreporter.stats.get(_OUTCOME, [])
+    if not reports:
+        return
+    terminalreporter.section("workflow cases " + _OUTCOME, yellow=True)
+    for report in reports:
+        terminalreporter.line(report.nodeid)
+        terminalreporter.line(report.longreprtext)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    terminal = session.config.pluginmanager.get_plugin("terminalreporter")
+    if terminal is None or exitstatus != pytest.ExitCode.TESTS_FAILED:
+        return
+    if terminal.stats.get(_OUTCOME) and not terminal.stats.get("failed") and not terminal.stats.get("error"):
+        session.exitstatus = NOT_DECIDED_EXIT
+
+
 def suite_case(project: Project, ref: str) -> dict[str, Any]:
     """Evaluate one embedded suite case and return its report.
 
@@ -96,6 +135,8 @@ def suite_case(project: Project, ref: str) -> dict[str, Any]:
     reports = response.get("reports") or []
     # A settled report may still be refused: a wrong final state or a failed
     # assertion, or an observation no step used.
+    if len(reports) == 1 and reports[0]["state"] == NOT_DECIDED:
+        raise NotDecidedLocally(render_diagnostics(response["diagnostics"], project.root))
     if len(reports) == 1 and reports[0]["state"] not in UNSETTLED:
         return reports[0]
     if any(d["code"] == "isolated_runtime_unavailable" for d in response["diagnostics"]):
@@ -192,6 +233,20 @@ class CaseSession(_Session):
 
     def _signal(self, message):
         return self._answer(message, message["name"], key=message["name"])
+
+    def _subflow(self, message):
+        for i, o in enumerate(self.case["observations"]):
+            if o["kind"] != "subflow" or canonical(o["at"]) != canonical(message["at"]) or o.get("op") != message["name"]:
+                continue
+            if "request" in o and canonical(o["request"]) != canonical(message["input"]):
+                raise WorkflowTestError(
+                    f"suite case {self.ref}: step {message['at']['step_id']!r}: the flow calls the child "
+                    f"{message['name']!r} with other inputs than the `request` of its subflow observation"
+                )
+            self.used.add(i)
+            return self._reply(o)
+        # Not an error here: the tool ends the case as not decided.
+        return {"missing": True}
 
     def _table(self, message, run):
         o = self._find("table_fault", message["at"], message["call"])

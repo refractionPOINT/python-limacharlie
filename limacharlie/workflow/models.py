@@ -267,6 +267,7 @@ CaseReport = TypedDict("CaseReport", {
 CaseTrigger = TypedDict("CaseTrigger", {
     'key': NotRequired['str'],
     'kind': "Literal['manual', 'dr', 'webhook', 'schedule', 'key', 'subflow']",
+    'rule': NotRequired['str'],
     'source_oid': NotRequired['str'],
 })
 
@@ -1222,7 +1223,7 @@ Observation = TypedDict("Observation", {
     'at': NotRequired['Occurrence'],
     'flush': NotRequired['bool'],
     'key': NotRequired['str'],
-    'kind': "Literal['read', 'effect', 'approval', 'signal', 'cancel', 'fault', 'event', 'table_fault', 'table']",
+    'kind': "Literal['read', 'effect', 'approval', 'signal', 'subflow', 'cancel', 'fault', 'event', 'table_fault', 'table']",
     'offset_ms': 'int',
     'op': NotRequired['str'],
     'request': NotRequired['Any'],
@@ -1292,6 +1293,11 @@ OperationsRequest = TypedDict("OperationsRequest", {
     'workflow': NotRequired['str'],
 })
 
+Overlay = TypedDict("Overlay", {
+    'path': 'str',
+    'text': 'str',
+})
+
 PackageChunk = TypedDict("PackageChunk", {
     'artifact_sha256': 'str',
     'data': 'str',
@@ -1317,6 +1323,16 @@ PlanActivity = TypedDict("PlanActivity", {
     'class': 'str',
     'entry': 'str',
     'timeout_seconds': 'int',
+})
+
+PlanPreview = TypedDict("PlanPreview", {
+    'compiler_sha256': 'str',
+    'complete': 'bool',
+    'cut': NotRequired['Span'],
+    'diagnostics': 'list[Diagnostic]',
+    'files': 'dict[str, str]',
+    'synthetic': 'list[str]',
+    'view': NotRequired['PlanView'],
 })
 
 PlanView = TypedDict("PlanView", {
@@ -2009,10 +2025,11 @@ Tool = TypedDict("Tool", {
 ToolRequest = TypedDict("ToolRequest", {
     'candidate': NotRequired['Bundle'],
     'case': NotRequired['str'],
-    'command': "Literal['catalog', 'digest', 'validate', 'compile', 'build', 'test', 'simulate', 'replay']",
+    'command': "Literal['catalog', 'digest', 'validate', 'compile', 'build', 'test', 'simulate', 'replay', 'preview']",
     'evidence': NotRequired['Evidence'],
     'files': NotRequired['dict[str, str]'],
     'manifest': NotRequired['Manifest'],
+    'overlay': NotRequired['Overlay'],
     'package': NotRequired['Bundle'],
     'plan': NotRequired['Plan'],
     'suite': NotRequired['Suite'],
@@ -2027,6 +2044,7 @@ ToolResponse = TypedDict("ToolResponse", {
     'ok': 'bool',
     'package': NotRequired['Bundle'],
     'plan': NotRequired['Plan'],
+    'preview': NotRequired['PlanPreview'],
     'reports': NotRequired['list[Report]'],
     'source_map': NotRequired['SourceMap'],
     'version': 'Literal[1]',

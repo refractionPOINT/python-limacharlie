@@ -49,7 +49,8 @@ declared, or the build refuses the project with `invalid_package`.
 Schemas are a closed subset of JSON Schema: `type`, `properties`, `required`,
 `additionalProperties`, `items`, `enum`, `maxItems` and `maxLength`. Every
 object, nested ones too, needs `properties` and `"additionalProperties":
-false`; every array needs `items`. Anything else is `invalid_package: schema`.
+false`; every array needs `items`. Anything else is refused as
+`invalid_package`, with the file and the JSON pointer.
 
 ## Values and branches
 
@@ -149,10 +150,27 @@ c = await w.subflow("enrich", "enrichment", inputs=event, timeout_s=600)
 
 `mode` is `all`, `settled` or `quorum` (with `quorum=N`). Children of
 `subflow` are declared in `workflow.toml` `children` and pinned by release.
-`workflow test` does not run a flow with a `subflow` yet (`missing_evidence`):
-the regional build tests it when you publish. Publish the locked children
-first, and add `workflow.test-children.json` to the parent's project source,
-with a fixture config per child alias.
+
+Locally a child never runs. In pytest set `fakes.children["enrichment"]`; in a
+JSON suite case add an observation that answers the call:
+
+```json
+{"kind": "subflow", "at": {"step_id": "enrich", "path": [], "attempt": 1}, "offset_ms": 2000,
+ "op": "enrichment", "request": {"host": "ws1"}, "result": {"status": "failed"}}
+```
+
+`result` is `{"status": "ok", "value": <the child's output>}`, or `failed`,
+`timed_out`, `denied` or `unknown` without a `code`. Leave `request` out to
+accept any inputs. The fake wins everywhere, also in the regional build, which
+checks it and the call's inputs against the schemas of the pinned child.
+
+Without a fake the regional build runs the real child, and a local run reports
+the case as `not decided locally`: neither passed nor failed, and
+`workflow test` does not succeed. Fake a child to test what the parent does
+when it fails. Keep at least one case with the real child: only that proves
+they fit together. For it, publish the locked children first and add
+`workflow.test-children.json` to the parent's project source, with a fixture
+config per child alias.
 
 ## Keyed starts and `collect`
 
@@ -254,7 +272,7 @@ and compare with `""`.
 |---|---|
 | `project(path=".", *, package=None, wheels_dir=None)` | Build once, then `.run(...)` |
 | `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1)` | One offline run |
-| `Fakes(clock_ms=...)` | `reads`, `effects`, `approvals`, `activities`, `signals`, `events`, `tables`, `table_faults` |
+| `Fakes(clock_ms=...)` | `reads`, `effects`, `approvals`, `activities`, `children`, `signals`, `events`, `tables`, `table_faults` |
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
 | `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal` |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
@@ -271,6 +289,7 @@ What each step can report (the first code is the default):
 | effect only | `unknown`: the change may or may not have happened (`needs_resolution`) |
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
 | activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`) |
+| child (`w.subflow`) | `failed`, `timed_out`, `denied`, `unknown`, without a code. `failed` is any child that did not complete, also cancelled or partial |
 | table step | `failed` (`table_invalid`, `reference_invalid`), `denied` |
 
 A signal with no fake times out. `on: ["lost"]` retries `infrastructure` and
@@ -280,12 +299,13 @@ Read and effect fakes return the operation's full result, checked against its
 model, not the projection. Tables a test seeds must be declared under
 `[tables]`.
 
-`trigger` takes `kind`, `source_oid` and `key`, which the flow sees, and
+`trigger` takes `kind`, `source_oid`, `key` and `rule` (`kind: "dr"` only),
+which the flow sees, and
 `delay_seconds` or `start_at_ms` (at most 7 days) or `flush`, which say how long
-the start is held. `rule` cannot be simulated. An activity's output, real or
+the start is held. An activity's output, real or
 faked, must match its output schema and stay within 128 KiB.
 
-`run.to_case` records reads, effects, approvals, signals, events, table seeds
+`run.to_case` records reads, effects, approvals, signals, faked children, events, table seeds
 and faults, and checks the case with the tool. It asserts the final state, the
 output and the intents. Add `{"kind": "table", "pointer":
 "/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
@@ -310,7 +330,9 @@ cancels a run with activities runs only in the regional build.
 | `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config` and `trigger` are taken. |
 | `flow_rebinding`, `branch_rebinding_unsupported` | Bind a new name. |
 | `branch_return_unsupported`, `return_after_branch_required`, `unreachable`, `missing_return` | Return once, after the `if`. |
-| `invalid_module` | Only imports and `async def name(w, inputs)` in a flow module. No docstring, constant or helper. |
+| `invalid_module` | Only imports and `async def name(w, inputs)` in a flow module. A docstring may come first. No constant, class or plain helper. |
+| `undefined_name` | Use the input, `config`, `trigger` or a name assigned above. Constants go where they are used, or in config. |
+| `branch_name` | A name assigned in a branch stays there. Choose the value in an activity. |
 | `invalid_group` | `fn=` names another async function of the module, without recursion. |
 | `invalid_collect` | `max_items` 1 to 256, `max_bytes` 16384 to 524288, `release` a literal. |
 | `unknown_activity`, `undeclared_read`, `undeclared_child`, `undeclared_table` | Declare it in `workflow.toml`. An activity also lists its reads. |
@@ -319,11 +341,12 @@ cancels a run with activities runs only in the regional build.
 | `read_key_required` | `ctx.read("alias", args, key="...")`. |
 | `activity_abi` | `def activity(ctx, inputs)`, no defaults or decorators. |
 | `invalid_project`, `unexpected_file` | Fix `workflow.toml`; add the file to `include`. |
-| `invalid_package` | A declaration does not match its use, or a schema is not closed. |
+| `invalid_package` | A declaration does not match its use, or a schema is not closed. The message names the file, the place and what is missing. |
 | `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
-| `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. |
+| `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. The message names the case and the step. |
+| `not_decided_locally` | The case calls a child workflow. Fake the call, or let the regional build run it. |
 
 ## CLI quick reference
 

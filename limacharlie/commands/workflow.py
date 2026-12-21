@@ -310,8 +310,10 @@ def test(ctx, project, package, case, junit, no_suite, pytest_args):
     on a virtual clock; activities run in this Python, so coverage and fixtures
     work. Reads, effects, tables, signals and events come from in-memory fakes
     (limacharlie.workflow.testing). Nothing is uploaded. Extra arguments go to
-    pytest, for example: workflow test -- -k keyed --cov=. Local reports never
-    confer release authority.
+    pytest, for example: workflow test -- -k keyed --cov=. A suite case that
+    calls a child workflow without faking it is reported as "not decided
+    locally" and the command does not succeed: the regional build runs the
+    real child. Local reports never confer release authority.
     """
     if package is not None:
         try:
@@ -332,6 +334,8 @@ def _run_pytest(project, case, junit, no_suite, extra):
 
     if importlib.util.find_spec("pytest") is None:
         raise ValueError("workflow test needs pytest: pip install pytest")
+    from ..workflow.testing.plugin import NOT_DECIDED_EXIT
+
     root = Path(project).resolve()
     if not (root / "workflow.toml").is_file():
         raise ValueError("no workflow.toml in the project directory")
@@ -348,7 +352,11 @@ def _run_pytest(project, case, junit, no_suite, extra):
     args.extend(extra)
     # pytest's report goes to stderr so stdout carries only this command's result.
     code = subprocess.call(args, cwd=root, stdout=2)
-    return {"ok": code == 0, "pytest_exit_code": code, "project": str(root)}
+    result = {"ok": code == 0, "pytest_exit_code": code, "project": str(root)}
+    if code == NOT_DECIDED_EXIT:
+        # Nothing failed, but a case needs the regional build, or a fake, to say anything.
+        result["not_decided_locally"] = True
+    return result
 
 
 @group.command("simulate")

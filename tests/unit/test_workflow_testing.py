@@ -1,6 +1,6 @@
 """The local test loop: pytest plugin, fakes and the stdio callback protocol.
 
-The flows are the two projects in fixtures/workflows (scoring and respond),
+The flows are the projects in fixtures/workflows (scoring, respond and enrich),
 compiled by the real compiler. CI has no native tool, so the tool side is
 workflow_standin.py, which speaks the same protocol. With LC_TEST_WORKFLOW_TOOL
 set, every scenario also runs through the real tool.
@@ -19,7 +19,9 @@ import pytest
 
 from limacharlie.workflow import Toolchain, WorkflowProject, skills, toolchain
 from limacharlie.workflow.contract import CATALOG, canonical, loads, sha256
-from limacharlie.workflow.testing import Fakes, Fault, UnfakedCall, WorkflowTestError, project, write_case
+from limacharlie.workflow.testing import (
+    Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
+)
 from limacharlie.workflow.testing.plugin import CaseSession, suite_case, suite_refs
 from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
 
@@ -80,6 +82,11 @@ def scoring(tool):
 @pytest.fixture
 def respond(tool):
     return project(PROJECTS / "respond", package=package("respond"))
+
+
+@pytest.fixture
+def enrich(tool):
+    return project(PROJECTS / "enrich", package=package("enrich"))
 
 
 def raising(*fault):
@@ -184,7 +191,7 @@ def test_a_start_is_held_as_the_service_holds_it(scoring, trigger, held_ms):
 
 
 @pytest.mark.parametrize("trigger, why", [
-    ({"kind": "dr", "rule": "r"}, "trigger.rule cannot be simulated"),
+    ({"kind": "manual", "rule": "r1"}, "trigger.rule is the D&R rule"),
     ({"kind": "dr", "delay": 5}, r"unknown trigger fields \['delay'\]"),
     ({"kind": "sideways"}, "invalid trigger"),
     ({"kind": "dr", "delay_seconds": 604_801}, "from 0 to 604800"),
@@ -437,6 +444,76 @@ def test_signal_fakes_and_timeouts(respond):
     assert replayed(respond, unanswered)["passed"]
 
 
+@pytest.mark.parametrize("queue", [lambda s, v: s.__setitem__("go", v), lambda s, v: s.at(5, "go", v)])
+def test_a_faked_signal_is_json(respond, queue):
+    fakes = respond_fakes()
+    fakes.signals = type(fakes.signals)()
+    queue(fakes.signals, {"note": {1, 2}})
+    with pytest.raises(WorkflowTestError, match=r"step 'wait': fakes.signals\['go'\] is not JSON"):
+        respond.run(inputs=TARGET, fakes=fakes)
+
+
+def test_a_child_is_faked_by_alias(enrich):
+    fakes = Fakes()
+    asked = []
+    fakes.children["host-owner"] = lambda inputs: asked.append(inputs) or {"owner": "it"}
+    run = enrich.run(inputs=TARGET, trigger={"kind": "dr", "rule": "r1"}, fakes=fakes)
+    assert run.state == "completed" and run.output == {"owner": "it", "rule": "r1"}
+    assert asked == [TARGET]
+    assert replayed(enrich, run)["passed"]
+    case = run.to_case("loop/promoted")["case"]
+    assert case["trigger"] == {"kind": "dr", "rule": "r1"}
+    assert [(o["kind"], o["op"], o["request"]) for o in case["observations"]] == [("subflow", "host-owner", TARGET)]
+
+
+@pytest.mark.parametrize("status,state,reason", [
+    ("failed", "failed", "child_outcome"),
+    ("denied", "blocked", "child_outcome"),
+    ("timed_out", "timed_out", "child_timeout"),
+])
+def test_a_child_that_does_not_complete(enrich, status, state, reason):
+    fakes = Fakes()
+    fakes.children["host-owner"] = raising(status)
+    run = enrich.run(inputs=TARGET, fakes=fakes)
+    assert run.state == state and run.step("lookup").reason == reason
+    assert replayed(enrich, run)["passed"]
+
+
+def test_a_child_that_needs_resolution(enrich):
+    fakes = Fakes()
+    fakes.children["host-owner"] = raising("unknown")
+    assert enrich.run(inputs=TARGET, fakes=fakes).state == "needs_resolution"
+
+
+def test_an_unfaked_child_names_its_fake(enrich):
+    with pytest.raises(UnfakedCall, match=r"step 'lookup': child 'host-owner' has no fake; set fakes.children\['host-owner'\]"):
+        enrich.run(inputs=TARGET)
+    fakes = Fakes()
+    fakes.children["host-owner"] = raising("failed", "user_error")
+    with pytest.raises(WorkflowTestError, match="is not a fault of a child step; use failed; timed_out; denied; unknown"):
+        enrich.run(inputs=TARGET, fakes=fakes)
+
+
+def test_a_suite_case_that_needs_the_real_child_is_not_decided(enrich):
+    assert suite_refs(enrich) == ["loop/faked", "loop/child-fails", "loop/real-child"]
+    for ref in ("loop/faked", "loop/child-fails"):
+        assert suite_case(enrich, ref)["passed"], ref
+        assert CaseSession(enrich, ref).run()["passed"], ref
+    with pytest.raises(NotDecidedLocally, match="not_decided_locally"):
+        suite_case(enrich, "loop/real-child")
+    with pytest.raises(NotDecidedLocally, match="not_decided_locally"):
+        CaseSession(enrich, "loop/real-child").run()
+
+
+def test_a_child_observation_with_other_inputs_is_refused(enrich):
+    case = copy.deepcopy(CaseSession(enrich, "loop/faked").case)
+    case["observations"][0]["request"] = {"name": "other"}
+    with pytest.raises(WorkflowTestError, match="with other inputs than the `request`"):
+        CaseSession(enrich, "loop/faked", case=case).run()
+    del case["observations"][0]["request"]
+    assert CaseSession(enrich, "loop/faked", case=case).run()["passed"]
+
+
 def test_effects_and_approvals_need_fakes(respond):
     fakes = respond_fakes()
     del fakes.approvals["ask"]
@@ -615,6 +692,44 @@ def test_plugin_fixtures_and_suite_items(tmp_path, monkeypatch):
     assert done.returncode == 0 and "1 passed" in done.stdout, done.stdout + done.stderr
 
 
+def test_plugin_reports_undecided_cases_apart(tmp_path, monkeypatch):
+    """An undecided case is no pass and no failure, and the run is not green."""
+    home = tmp_path / "home"
+    monkeypatch.setattr(toolchain, "_HOME", home / ".limacharlie.d" / "workflow-tool")
+    install_standin(tmp_path)
+    root = tmp_path / "proj"
+    root.mkdir()
+    shutil.copyfile(PROJECTS / "enrich.json", root / "bundle.json")
+    (root / "workflow.toml").write_text("")
+    (root / "conftest.py").write_text(
+        "import json\n"
+        "from limacharlie.workflow.testing import plugin, Project\n\n\n"
+        "def pytest_configure(config):\n"
+        "    bundle = json.load(open(str(config.rootpath / 'bundle.json')))\n"
+        "    config.stash[plugin._PROJECT] = Project(str(config.rootpath), package=bundle)\n"
+    )
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(Path(__file__).parents[2]),
+           "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    cli = [sys.executable, "-m", "limacharlie", "--output", "json", "workflow", "test", "--project", str(root)]
+
+    def run(*args):
+        done = subprocess.run([*cli, *args], env=env, capture_output=True, text=True, timeout=300)
+        return done, json.loads(done.stdout)
+
+    done, result = run("--junit", str(tmp_path / "report.xml"))
+    assert done.returncode == 4 and not result["ok"] and result["not_decided_locally"], done.stderr
+    assert "2 passed" in done.stderr and "1 not decided locally" in done.stderr, done.stderr
+    assert " failed" not in done.stderr.splitlines()[-1] and "suite[loop/real-child]" in done.stderr, done.stderr
+    assert "not_decided_locally" in (tmp_path / "report.xml").read_text()
+    done, result = run("--case", "loop/faked")
+    assert done.returncode == 0 and result["ok"], done.stderr
+    # A real failure is never hidden behind an undecided case.
+    (root / "test_flow.py").write_text("def test_wrong():\n    assert False\n")
+    done, result = run()
+    assert done.returncode == 4 and result["pytest_exit_code"] == 1 and "not_decided_locally" not in result, done.stderr
+    assert "1 failed" in done.stderr and "1 not decided locally" in done.stderr, done.stderr
+
+
 def test_skill_example_is_locked_to_this_sdk():
     """The shipped example must be re-locked whenever the compiler or catalog pin moves."""
     files = skills.skill_files()
@@ -627,7 +742,7 @@ def test_skill_example_is_locked_to_this_sdk():
 
 if NATIVE:
 
-    @pytest.mark.parametrize("name", ["respond", "scoring"])
+    @pytest.mark.parametrize("name", ["respond", "scoring", "enrich"])
     def test_native_loop_packages_are_current(tmp_path, monkeypatch, name):
         native_install(tmp_path, monkeypatch)
         built = WorkflowProject(PROJECTS / name).build()

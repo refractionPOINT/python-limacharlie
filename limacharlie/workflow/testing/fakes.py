@@ -18,6 +18,7 @@ _ADAPTER_FAULTS = {
     "timed_out": ("deadline",),
 }
 # What each step can report when it fails. The first code is the default.
+# A child workflow that did not complete has no code.
 _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "read": _ADAPTER_FAULTS,
     "effect": {**_ADAPTER_FAULTS, "unknown": ("outcome_unknown",)},
@@ -28,12 +29,13 @@ _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
             "user_error", "infrastructure", "lease_expired", "oom", "timeout", "import_error", "output_too_large",
         )
     },
+    "child": {"failed": (), "timed_out": (), "denied": (), "unknown": ()},
     "table": {"failed": ("table_invalid", "reference_invalid"), "denied": ("authorization_revoked",)},
 }
 
 
 class Fault(Exception):
-    """Raise from a read, effect, approval or activity fake to fail the step as the platform would.
+    """Raise from a read, effect, approval, activity or child fake to fail the step as the platform would.
 
     ``status`` and the ``code`` each step can report (the first is the default):
 
@@ -45,6 +47,9 @@ class Fault(Exception):
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,
       ``oom``, ``timeout``, ``import_error``, ``output_too_large``)
+    - child workflow, without a code: ``failed`` (however the child ended,
+      also cancelled or partial), ``timed_out`` (the step's own deadline),
+      ``denied``, ``unknown`` (the child needs resolution)
     - table step (``fakes.table_faults``): ``failed`` (``table_invalid``,
       ``reference_invalid``), ``denied``
     """
@@ -56,10 +61,12 @@ class Fault(Exception):
 
     def result(self, kind: str) -> dict[str, Any]:
         """The fault as a ``kind`` step reports it; refuses one that step cannot have"""
-        codes = _FAULTS[kind].get(self.status, ())
+        codes = _FAULTS[kind].get(self.status)
+        if codes == () and self.code is None:
+            return {"status": self.status}
         code = self.code or (codes[0] if codes else None)
-        if code not in codes:
-            allowed = "; ".join(f"{s} ({', '.join(c)})" for s, c in _FAULTS[kind].items())
+        if code not in (codes or ()):
+            allowed = "; ".join(f"{s} ({', '.join(c)})" if c else s for s, c in _FAULTS[kind].items())
             article = "an" if kind[0] in "ae" else "a"
             raise ValueError(f"{self} is not a fault of {article} {kind} step; use {allowed}")
         return {"status": self.status, "code": code}
@@ -192,11 +199,15 @@ class Fakes:
       ``callable(intent) -> bool``.
     - ``activities[alias]``: optional override of a real activity, a value or
       ``callable(inputs) -> value``. Unset activities run your real code.
+    - ``children[alias]``: the output of a child workflow (``w.subflow``), or
+      ``callable(inputs) -> output``. Raise :class:`Fault` for a child that
+      did not complete. A child never runs locally: the regional build runs
+      the real one in the JSON suite.
     - ``signals``, ``events``: see :class:`Signals` and :class:`Events`.
     - ``tables[alias][key] = value``: seed records; read them after the run.
     - ``table_faults[step_id] = Fault(...)``: fail that table step.
 
-    A read, effect or approval with no fake fails the test with the step ID.
+    A read, effect, approval or child with no fake fails the test with the step ID.
     """
 
     def __init__(self, *, clock_ms: int = DEFAULT_CLOCK_MS, tables: dict[str, dict] | None = None):
@@ -208,6 +219,7 @@ class Fakes:
         self.effects: dict[str, Any] = {}
         self.approvals: dict[str, Any] = {}
         self.activities: dict[str, Any] = {}
+        self.children: dict[str, Any] = {}
         self.signals = Signals()
         self.events = Events()
         self.table_faults: dict[str, Fault] = {}
@@ -215,7 +227,7 @@ class Fakes:
         self.tables = Tables(self)
 
     def answer(self, kind: str, key: str, argument: Any) -> tuple[bool, Any]:
-        """Return ``(found, value)`` for a read, effect, approval or activity fake.
+        """Return ``(found, value)`` for a read, effect, approval, activity or child fake.
 
         The value of a constant fake is the test's own object: copy it before use.
         """
@@ -224,6 +236,7 @@ class Fakes:
             "effect": self.effects,
             "approval": self.approvals,
             "activity": self.activities,
+            "child": self.children,
         }[kind]
         if key not in registry:
             return False, None

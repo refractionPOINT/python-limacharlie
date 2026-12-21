@@ -280,7 +280,9 @@ def junit(report: dict) -> bytes:
     for case in cases:
         element = ET.SubElement(root, "testcase", classname=case["suite_id"], name=case["case_id"])
         if not case["passed"]:
-            ET.SubElement(element, "failure", message="Workflow assertions failed")
+            undecided = case["state"] == "not_decided"
+            why = "Not decided locally: the case calls a child workflow" if undecided else "Workflow assertions failed"
+            ET.SubElement(element, "failure", message=why)
     if error:
         ET.SubElement(ET.SubElement(root, "testcase", name="harness"), "error", message="Workflow refused")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)

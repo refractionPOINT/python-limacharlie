@@ -1049,6 +1049,9 @@
             "subflow"
           ]
         },
+        "rule": {
+          "$ref": "#/$defs/s"
+        },
         "source_oid": {
           "$ref": "#/$defs/oid"
         }
@@ -4425,6 +4428,7 @@
             "effect",
             "approval",
             "signal",
+            "subflow",
             "cancel",
             "fault",
             "event",
@@ -4669,6 +4673,22 @@
       "required": [],
       "type": "object"
     },
+    "Overlay": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "text": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "path",
+        "text"
+      ],
+      "type": "object"
+    },
     "PackageChunk": {
       "additionalProperties": false,
       "properties": {
@@ -4763,6 +4783,54 @@
         "entry",
         "class",
         "timeout_seconds"
+      ],
+      "type": "object"
+    },
+    "PlanPreview": {
+      "additionalProperties": false,
+      "properties": {
+        "compiler_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "complete": {
+          "$ref": "#/$defs/b"
+        },
+        "cut": {
+          "$ref": "#/$defs/Span"
+        },
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "type": "array"
+        },
+        "files": {
+          "additionalProperties": {
+            "$ref": "#/$defs/hash"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/path"
+          },
+          "type": "object"
+        },
+        "synthetic": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "array"
+        },
+        "view": {
+          "$ref": "#/$defs/PlanView"
+        }
+      },
+      "required": [
+        "complete",
+        "diagnostics",
+        "synthetic",
+        "files",
+        "compiler_sha256"
       ],
       "type": "object"
     },
@@ -7363,7 +7431,8 @@
             "build",
             "test",
             "simulate",
-            "replay"
+            "replay",
+            "preview"
           ]
         },
         "evidence": {
@@ -7377,6 +7446,9 @@
         },
         "manifest": {
           "$ref": "#/$defs/Manifest"
+        },
+        "overlay": {
+          "$ref": "#/$defs/Overlay"
         },
         "package": {
           "$ref": "#/$defs/Bundle"
@@ -7423,6 +7495,9 @@
         },
         "plan": {
           "$ref": "#/$defs/Plan"
+        },
+        "preview": {
+          "$ref": "#/$defs/PlanPreview"
         },
         "reports": {
           "items": {

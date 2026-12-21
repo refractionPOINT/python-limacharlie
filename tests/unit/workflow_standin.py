@@ -7,8 +7,8 @@ the ToolRequest on line 1, ``{"call": ...}`` lines out, one line in for each
 flag it answers a case from its own observations, as the build does, and
 cannot run activities.
 
-It interprets only what the two loop projects next to it compile to: one
-scope, no map, spawn or subflow. This exists so the Python side is tested in
+It interprets only what the loop projects next to it compile to: one scope, no
+map or spawn, and child calls that a fake answers. This exists so the Python side is tested in
 CI without a native binary; test_workflow_testing.py runs the same scenarios
 through the real tool when one is installed. Standard library only.
 """
@@ -55,7 +55,7 @@ class Callbacks:
         assert set(reply) - {"offset_ms"} in ({"result"}, {"fault"}, {"missing"}), reply
         assert 0 <= reply.get("offset_ms", 0) <= LAST_OFFSET_MS, reply
         if "missing" in reply:
-            raise Stop("missing_evidence")
+            raise Stop("not_decided_locally" if kind == "subflow" else "missing_evidence")
         return reply
 
     def events(self, interp):
@@ -79,9 +79,9 @@ class Observations:
         return [o for o in self.case["observations"] if o["kind"] == "event"]
 
     def step(self, interp, kind, at, **fields):
-        op = {"signal": fields.get("name"), "activity": "python"}.get(kind, fields.get("op", kind))
+        op = {"signal": fields.get("name"), "subflow": fields.get("name"), "activity": "python"}.get(kind, fields.get("op", kind))
         for o in self.left:
-            if not same(o["at"], at) or o["op"] != op or "request" in o and not same(o["request"], fields["request"]):
+            if not same(o["at"], at) or o["op"] != op or "request" in o and not same(o["request"], fields.get("request", fields.get("input"))):
                 continue
             if kind == "activity" and o["kind"] != "fault":
                 continue
@@ -94,7 +94,7 @@ class Observations:
         if kind == "table_read":
             rows = self.case.get("tables", {})
             return {"result": [{**k, **rows.get(k["table"], {}).get(k["key"], {})} for k in fields["keys"]]}
-        raise Stop("missing_evidence")
+        raise Stop("not_decided_locally" if kind == "subflow" else "missing_evidence")
 
     def finish(self):
         if self.left:
@@ -168,12 +168,13 @@ class Interp:
             state = "completed" if fault is None else STATES[fault["status"]]
             self.env[n["id"]] = trace["output"] = reply.get("result")
             if fault is not None:
-                trace["reason"] = fault["code"]
+                child = {"timed_out": "child_timeout"}.get(fault["status"], "child_outcome")
+                trace["reason"] = child if n["use"] == "subflow" else fault["code"]
             self.steps.append({**trace, "state": state, "clock_ms": self.now})
             retry = n.get("retry", {"max_attempts": 1})
             retried = {"lost": ("infrastructure", "lease_expired"), "exception": ("user_error",)}
             codes = [c for on in retry.get("on", ["lost"]) for c in retried[on]]
-            if fault is None or attempt >= retry["max_attempts"] or fault["code"] not in codes:
+            if fault is None or attempt >= retry["max_attempts"] or fault.get("code") not in codes:
                 return state, trace.get("branch")
             self.now += min(60, retry["backoff_s"] * 2 ** (attempt - 1)) * 1000
 
@@ -213,6 +214,8 @@ class Interp:
             if use == "approval" and reply.get("result") is False:
                 return {**reply, "fault": {"status": "denied", "code": "denied"}}
             return reply
+        if use == "subflow":
+            return self.host.step(self, use, at, name=w["child"]["literal"], input=self.value(w["inputs"]))
         if use == "signal":
             return self.host.step(self, "signal", at, name=w["name"]["literal"])
         if use == "table_read":
@@ -228,10 +231,10 @@ class Interp:
     def holds(self, a, report):
         at = [s for s in self.steps if "at" in a and same(s["at"], a["at"])]
         if a["kind"] == "output":
-            return same(report.get("output"), a["equals"])
+            return same(pointer(report.get("output"), a.get("pointer", "")), a["equals"])
         if a["kind"] == "intent_count":
             return sum("intent" in s for s in self.steps) == a["equals"]
-        if a["kind"] in ("intent", "branch"):
+        if a["kind"] in ("intent", "branch", "reason"):
             return bool(at) and same(at[0].get(a["kind"]), a["equals"])
         raise ValueError("unsupported assertion " + a["kind"])
 
@@ -258,7 +261,7 @@ def evaluate(req, callback):
         report["passed"] = report["state"] == case["expect"]["state"] and not report["issues"]
     except Stop as exc:
         code = str(exc)
-        report.setdefault("state", "incomplete")
+        report.setdefault("state", "not_decided" if code == "not_decided_locally" else "incomplete")
     report["clock_ms"] = interp.now
     diagnostics = [] if report["passed"] else [{"code": code, "severity": "error", "message": "The case failed."}]
     return {"version": 1, "ok": report["passed"], "diagnostics": diagnostics, "reports": [report]}
