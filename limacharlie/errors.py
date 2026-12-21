@@ -12,6 +12,7 @@ Exit codes:
     5 = rate limit error
 """
 
+import re
 from typing import Any
 
 
@@ -336,6 +337,68 @@ def size_limit_suggestion(status_code: int, body: Any) -> str | None:
     return None
 
 
+_REFUSED_RECORD = "Nothing was written. Correct the record and write it again."
+
+
+_REFUSAL_STATUS = {
+    "invalid": 400,
+    "unprocessable": 422,
+    "denied": 403,
+    "not_found": 404,
+    "conflict": 409,
+    "incomplete": 409,
+    "outcome_unknown": 409,
+    "budget_exceeded": 429,
+    "unavailable": 503,
+}
+_REFUSAL_MEMBERS = frozenset((
+    "error", "error_code", "http_status", "retryable", "reason_code", "field", "retry_after_ms",
+))
+_MAX_SENTENCE = 1024
+
+
+def is_refusal(code: Any, status: int | None) -> bool:
+    """Whether a status fits an error code of the Workflows service"""
+    if not isinstance(code, str) or code not in _REFUSAL_STATUS:
+        return False
+    return (
+        status == _REFUSAL_STATUS[code]
+        or (status in (502, 504) and code in ("unavailable", "outcome_unknown"))
+        or (status in (413, 415) and code == "invalid")
+    )
+
+
+def one_sentence(text: Any) -> str | None:
+    """Bound the service's sentence about a refusal and keep it on one line"""
+    if not isinstance(text, str):
+        return None
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    if len(text) > _MAX_SENTENCE:
+        text = text[:_MAX_SENTENCE] + "..."
+    return text or None
+
+
+def _refusal_text(status_code: int, body: Any) -> str | None:
+    """The sentence of an answer that refuses one record, with its codes.
+
+    The gateway repeats the HTTP status in such an answer, next to a sentence
+    that names the field and what is allowed there. Any other answer is None,
+    also one of another service that repeats its status: it is shown whole.
+    """
+    if not isinstance(body, dict) or body.get("http_status") != status_code or not _REFUSAL_MEMBERS.issuperset(body):
+        return None
+    text, code = one_sentence(body.get("error")), body.get("error_code")
+    if text is None or not is_refusal(code, status_code) or not isinstance(body.get("retryable"), bool):
+        return None
+    details = [str(code)]
+    reason, field = body.get("reason_code"), body.get("field")
+    if isinstance(reason, str) and re.fullmatch("[A-Za-z][A-Za-z_]{0,63}", reason) and reason not in text:
+        details.append(reason)
+    if isinstance(field, str) and re.fullmatch(r"[A-Za-z0-9_./\[\]-]{1,256}", field):
+        details.append(f"field {field}")
+    return f"{text} ({', '.join(details)})"
+
+
 def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieError:
     """Create the appropriate exception from an HTTP status code.
 
@@ -351,7 +414,8 @@ def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieErr
     Returns:
         A LimaCharlieError subclass instance.
     """
-    body_str = str(body) if body else "No response body"
+    refusal = _refusal_text(status_code, body)
+    body_str = refusal or (str(body) if body else "No response body")
 
     err: LimaCharlieError
     if status_code == 401:
@@ -373,6 +437,7 @@ def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieErr
         err = ValidationError(
             f"Validation error: {body_str}",
             code=status_code,
+            suggestion=_REFUSED_RECORD if refusal else None,
         )
     elif status_code == 429:
         err = RateLimitError(
@@ -384,7 +449,7 @@ def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieErr
             f"API error ({status_code}): {body_str}",
             status_code=status_code,
             response_body=body,
-            suggestion=size_limit_suggestion(status_code, body),
+            suggestion=_REFUSED_RECORD if refusal and status_code == 400 else size_limit_suggestion(status_code, body),
         )
     err.response_body = body
     return err

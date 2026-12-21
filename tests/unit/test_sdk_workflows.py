@@ -372,7 +372,8 @@ def test_webhook_exact_bytes_and_no_bearer(sdk, send):
         signature=headers["X-Workflow-Signature"],
         body=body.decode(),
     )
-    assert send.call_args.args[2:4] == (body, headers)
+    detail = {"Accept": "application/json; errors=detailed"}
+    assert send.call_args.args[2:4] == (body, {**headers, **detail})
 
 
 @pytest.fixture

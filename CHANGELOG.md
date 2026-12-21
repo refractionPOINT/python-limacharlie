@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Workflows: every refusal says why
+
+- A refused start, signal, decision, review, revocation, run control or read
+  shows its reason, the field or limit it is about and one sentence, for
+  example `max_starts_per_hour is reached: the policy allows 100 runs an
+  hour`. `WorkflowsError` has it in `reason_code`, `field` and `message`, and
+  the `workflow` commands print the same keys. Before, most refusals had only
+  `error_code`. The service may send reasons that this version does not list.
+- Without a permission that a request needs, `message` names it, for example
+  `the caller needs the permission workflow.exec`. A caller that may start a
+  workflow but not read its policy is told which permission shows the reason.
+
+### Workflows: a refused record says which field is wrong
+
+- When the service refuses a `workflow`, `workflow_policy`,
+  `workflow_connection`, `workflow_table` or `workflow_library` record, the
+  CLI now shows the field and what is allowed there, for example
+  `queue.ttl_seconds must be a whole number from 300 to 604800`. This covers
+  `hive set`, `hive validate`, the `workflow` commands and `sync push`. The
+  text holds no value of the record. An older service may repeat one: the
+  `workflow` commands and `WorkflowsError` drop such a text, while `hive` and
+  `sync push` show the answer as it came, as before.
+- `WorkflowsError` has a `message` with that text (`None` otherwise).
+  `str(error)` has it after the code, followed by a suggestion that fits the
+  code. The JSON errors of the `workflow` commands have
+  it under `message`; `error` stays the code.
+- Documents that the SDK checks before it sends them (`workflow policy set`,
+  `workflow render`, `save_policy`) are refused with the same sentences:
+  `queue.ttl_seconds must be a whole number from 300 to 604800` replaces
+  `invalid Policy/queue/ttl_seconds`.
+
 ### Workflows wave 2 (experimental, breaking)
 
 - Keyed starts: `start_run(key=, delay_seconds=, start_at_ms=, flush=)` and
@@ -71,7 +102,7 @@
   It used to fail the run with `invalid_input`. The fix is in the compiler, so
   run `workflow lock` again and build the package again.
 - A run that ends because a value is missing or does not fit its schema says
-  which one: `detail` in `workflow run events`, and `run.detail` and the
+  which one: `detail` in `workflow run events` and `run jobs`, and `run.detail` and the
   failure message in `workflow test`. It names places of the plan and of
   schemas, not values.
 - A `GraphNode` tells how many of its steps wait for a sandbox (`queued`).

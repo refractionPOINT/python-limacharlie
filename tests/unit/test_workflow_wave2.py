@@ -21,6 +21,7 @@ from limacharlie.cli import cli
 from limacharlie.client import Client
 from limacharlie.commands import workflow
 from limacharlie.commands.hive import _record_from_input
+from limacharlie.errors import error_from_status_code
 from limacharlie.sdk import _workflow_http as http
 from limacharlie.sdk._workflow_wire import _prepare
 from limacharlie.sdk.hive import Hive
@@ -684,6 +685,121 @@ def test_rollback_policy_failures_name_the_release(rollback_sdk, monkeypatch):
 def test_hive_write_errors_keep_the_reason(status, body, want):
     e = http._error("hive", status, body, True)
     assert (e.error_code, e.reason_code, e.field, bool(e.retryable)) == want
+
+
+_REFUSED = {"error_code": "invalid", "field": "dr_rules[1]", "retryable": False, "http_status": 400,
+            "error": "dr_rules[1] must be a string, not a number"}
+
+
+@pytest.mark.parametrize("op, body, message", [
+    ("hive", _REFUSED, "dr_rules[1] must be a string, not a number"),
+    # The record store has rules of its own and answers with its error code.
+    ("hive", {"error": "lc_error_code:INVALID - workflow_policy/score: http_hosts[0] must not be an IP address",
+              "retry": False}, "workflow_policy/score: http_hosts[0] must not be an IP address"),
+    ("hive", dict(_REFUSED, error="a\x1b[31m\nb"), "a [31m b"),
+    ("hive", dict(_REFUSED, error="x" * 5000), "x" * 1024 + "..."),
+    ("hive", {"error": "lc_error_code:INVALID - workflow_policy/score: identity must be hive://secret/<name>",
+              "retry": False}, "workflow_policy/score: identity must be hive://secret/<name>"),
+    ("hive", {"error": 'lc_error_code:INVALID - workflow_policy/score: inspect_fields[0] must start with a step id or "input"',
+              "retry": False}, 'workflow_policy/score: inspect_fields[0] must start with a step id or "input"'),
+    # An earlier record store showed values: its text is dropped, not its code.
+    ("hive", {"error": "lc_error_code:INVALID - workflow_connection/slack: secret hive://secret/canary: this write binds "
+                       "the connection's secrets, so the workflow would use that secret", "retry": False}, None),
+    ("hive", {"error": 'lc_error_code:INVALID - workflow_policy/score: workflow_policy: http_hosts[0]: host "canary" '
+                       "must be lowercase", "retry": False}, None),
+    ("hive", {"error": 'lc_error_code:INVALID - workflow_policy/score: owner "canary" is wrong', "retry": False}, None),
+    ("hive", {"error": 'lc_error_code:INVALID - workflow_policy/score: letters, "_" or "-"', "retry": False},
+     'workflow_policy/score: letters, "_" or "-"'),
+    # No sentence, or a text that is not about a record.
+    ("hive", dict(_REFUSED, error="invalid"), None),
+    ("hive", {"error": "proxy text"}, None),
+    ("hive", {"error": "lc_error_code:QUOTA - private text"}, None),
+    ("start_run", _REFUSED, None),
+])
+def test_refused_record_says_what_is_wrong(op, body, message, monkeypatch, sdk):
+    e = http._error(op, 400, body, True)
+    assert (e.error_code, e.message) == ("invalid", message)
+    assert e.raw_message == ("invalid" if message is None else f"invalid: {message}")
+    monkeypatch.setattr(sdk, "rollback_policy", Mock(side_effect=e))
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    result = CliRunner(mix_stderr=False).invoke(cli, ["workflow", "rollback", "score", "--back", "1"])
+    shown = json.loads(result.stderr)
+    assert result.exit_code == 4 and shown["error"] == "invalid" and shown["error_code"] == "invalid"
+    assert shown.get("message") == message and shown["field"] == e.field
+
+
+def _error_body(code, retryable=False, **more):
+    return dict(more, error_code=code, retryable=retryable)
+
+
+@pytest.mark.parametrize("op", ["start_run", "signal_run", "decide", "add_review", "revoke", "cancel_run", "get_run"])
+@pytest.mark.parametrize("status, body, want", [
+    # The service knows more reasons than the contract of this version.
+    (429, _error_body("budget_exceeded", reason_code="LIMIT_REACHED", field="max_starts_per_hour", retry_after_ms=9,
+                      message="max_starts_per_hour is reached: the policy allows 100 runs an hour"),
+     ("budget_exceeded", "LIMIT_REACHED", "max_starts_per_hour",
+      "max_starts_per_hour is reached: the policy allows 100 runs an hour")),
+    (403, _error_body("denied", reason_code="POLICY_PAUSED", field="paused"), ("denied", "POLICY_PAUSED", "paused", None)),
+    (400, _error_body("invalid", message="a\x1b[31m\nb"), ("invalid", None, None, "a [31m b")),
+    (413, _error_body("invalid", reason_code="REQUEST_INVALID", message="the request body must be at most 1 MiB"),
+     ("invalid", "REQUEST_INVALID", None, "the request body must be at most 1 MiB")),
+    # Not an error of the contract: the code of the status, and none of the text.
+    (403, _error_body("denied", reason_code="not a reason!", message="proxy text"), ("denied", None, None, None)),
+    (403, _error_body("denied", debug="proxy text"), ("denied", None, None, None)),
+    (409, _error_body("denied", message="proxy text"), ("conflict", None, None, None)),
+    (401, {"error": "unauthorized: missing permission workflow.exec"},
+     ("unauthorized", None, None, "the caller needs the permission workflow.exec")),
+    (401, {"error": "unauthorized: org proxy text"}, ("unauthorized", None, None, None)),
+])
+def test_every_refusal_says_why(op, status, body, want):
+    e = http._error(op, status, body, op != "get_run")
+    assert (e.error_code, e.reason_code, e.field, e.message) == want
+    assert "proxy text" not in str(e)
+
+
+def test_only_workflow_routes_ask_for_detail(monkeypatch):
+    seen = []
+    monkeypatch.setattr(http, "_http", lambda url, verb, body, headers, *a: seen.append(headers) or (200, b"{}"))
+    given = {"Content-Type": "application/json"}
+    http._request(None, "start_run", "POST", "x", b"{}", mutation=True, headers=given)
+    http._request(None, "hive", "POST", "x", b"{}", mutation=True, headers=given)
+    assert [h.get("Accept") for h in seen] == ["application/json; errors=detailed", None]
+    assert given == {"Content-Type": "application/json"}
+
+
+@pytest.mark.parametrize("status, body, text", [
+    (400, _REFUSED, "API error (400): dr_rules[1] must be a string, not a number (invalid, field dr_rules[1])"),
+    (422, {"error_code": "unprocessable", "reason_code": "TEST_FAILED", "retryable": False, "http_status": 422,
+           "error": "the package failed its own tests (TEST_FAILED)"},
+     "Validation error: the package failed its own tests (TEST_FAILED) (unprocessable)"),
+])
+def test_hive_command_shows_the_refusal(status, body, text):
+    e = error_from_status_code(status, body)
+    assert e.raw_message == text and e.response_body == body and "write it again" in e.suggestion
+    # Any other answer is shown as it came.
+    for other in (
+        {k: v for k, v in body.items() if k != "http_status"},
+        {k: v for k, v in body.items() if k != "retryable"},
+        dict(body, error_code="invalid_argument"),
+        dict(body, detail="x"),
+        dict(body, error_code="outcome_unknown"),
+    ):
+        assert str(other) in str(error_from_status_code(status, other))
+
+
+def test_hive_command_bounds_the_refusal():
+    e = error_from_status_code(400, dict(_REFUSED, error="a\x1b[31m\nb\u202e" + "x" * 5000, reason_code="b\nad", field="a b"))
+    assert e.raw_message == "API error (400): a [31m b " + "x" * 1015 + "... (invalid)"
+
+
+def test_refusal_says_what_to_do():
+    e = http._error("hive", 400, {"error": "lc_error_code:INVALID - workflow_policy/score: a table could not be read now",
+                                  "retry": True}, True)
+    assert e.retryable and e.suggestion == "Try again later."
+    e = http._error("hive", 400, {"error": "lc_error_code:INVALID_EXPIRY_TIME", "retry": True}, True)
+    assert not e.retryable and e.suggestion.startswith("Correct")
+    e = http._error("hive", 400, _REFUSED, True)
+    assert str(e) == f"invalid: {_REFUSED['error']}\nSuggestion: Correct the request or the record and try again."
 
 
 def test_search_records_leaves_out_expired_rows(sdk, send):

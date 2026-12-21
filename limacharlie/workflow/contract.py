@@ -12,6 +12,8 @@ from typing import Any
 
 import rfc8785
 
+from .explain import explain
+
 _ROOT = Path(__file__).parent
 SCHEMA = json.loads((_ROOT / "schema.json").read_bytes())
 DEFS = SCHEMA["$defs"]
@@ -92,12 +94,27 @@ def binary(text: str) -> bytes:
     return value
 
 
-def validate(name: str, value: Any) -> None:
-    """Check a named wire document including byte limits and strict integer tokens"""
+def validate(name: str, value: Any, at: str = "") -> None:
+    """Check a named wire document including byte limits and strict integer tokens
+
+    The ValueError says which field is wrong and what is allowed there, never
+    its value. at is the path of value in the document the caller wrote.
+    """
     if name not in DEFS:
         raise ValueError("unknown Workflows schema")
     _check(value)
-    _shape(DEFS[name], value, name)
+    try:
+        _shape(DEFS[name], value, name)
+    except ValueError:
+        raise ValueError(explain(DEFS, name, value, _accepts, at) or f"invalid {name}") from None
+
+
+def _accepts(schema, value):
+    try:
+        _shape(schema, value, "")
+    except ValueError:
+        return False
+    return True
 
 
 def _shape(s, value, path):

@@ -30,6 +30,7 @@ from ._workflow_wire import (
     _policy,
     _require,
     _response_limit,
+    _secret_ref,
     _text,
     _verify,
     _webhook_key,
@@ -310,20 +311,20 @@ def _config(value, *, library=False, sensitive=False, root=True):
 
 
 def _library(name, data):
-    _require(isinstance(data.get("content"), str), "expected JSON library content")
-    _require(len(data["content"].encode()) <= 256 << 10, "library content too large")
+    _require(isinstance(data.get("content"), str), "content must be a JSON object written as text")
+    _require(len(data["content"].encode()) <= 256 << 10, "content must be at most 262144 bytes")
     content = loads(data["content"])
-    _require(isinstance(content, dict), "expected library object")
+    _require(isinstance(content, dict), "content must be a JSON object written as text")
     _config(content, library=True)
     if data.get("kind") == "tests":
         _require(
             set(content) == {"version", "artifact_sha256", "suite_sha256"}
             and data.get("workflow") == name,
-            "expected a package suite reference",
+            "content of a tests item must hold version, artifact_sha256 and suite_sha256, and workflow must be the item's name",
         )
-        validate("two", content["version"])
-        validate("hash", content["artifact_sha256"])
-        validate("hash", content["suite_sha256"])
+        validate("two", content["version"], "content.version")
+        validate("hash", content["artifact_sha256"], "content.artifact_sha256")
+        validate("hash", content["suite_sha256"], "content.suite_sha256")
 
 
 def _candidate(data, oid=None):
@@ -764,11 +765,7 @@ class Workflows(Packages):
         if hive == "workflow_connection":
             for field in ("secret", "test_secret"):
                 if field in data:
-                    _require(
-                        isinstance(data[field], str)
-                        and re.fullmatch(r"hive://secret/[^/?#\s]+", data[field]),
-                        "expected a Hive Secret reference",
-                    )
+                    _secret_ref(field, data[field])
         return self._write(hive, name, data, etag)
 
     def delete_record(

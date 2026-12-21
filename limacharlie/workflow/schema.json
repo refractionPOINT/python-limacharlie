@@ -2764,6 +2764,9 @@
         "at": {
           "$ref": "#/$defs/Occurrence"
         },
+        "detail": {
+          "$ref": "#/$defs/s"
+        },
         "due_ms": {
           "$ref": "#/$defs/u"
         },

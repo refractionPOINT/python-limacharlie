@@ -298,6 +298,38 @@ data object. These create-only examples preserve Hive metadata on edits
 when you supply the observed `sys_mtd.etag` and `sys_mtd.write_version`
 from `get decision` or `policy get decision` in place of the creation values.
 
+A record that the service refuses is not written. The answer names the field
+and what is allowed there, and repeats no value of the record (an older service
+may repeat one, and `hive` and `sync push` show its answer as it came):
+
+```
+$ limacharlie hive set --hive-name workflow_policy --key triage --input-file policy.yaml
+Error: API error (400): queue.ttl_seconds must be a whole number from 300 to 604800 (invalid, field queue.ttl_seconds)
+Suggestion: Nothing was written. Correct the record and write it again.
+```
+
+`hive validate` answers the same without writing. `sync push` names each
+refused record with its field and the same text. The `workflow` commands print
+JSON with `error_code`, `field` and `message`. A field name that is not a plain
+identifier, or that looks like a key, is not shown: its parent is named.
+
+### Refused requests
+
+A start, signal, decision, review, revocation, run control or read that is
+refused prints why. `error_code` is the class, `reason_code` the stable reason,
+`field` the request field or the policy field it is about and `message` one
+sentence for people:
+
+```
+$ limacharlie workflow run start triage --inputs-file inputs.json --idempotency-key case-7
+{"error": "budget_exceeded", "status": 429, "message": "max_starts_per_hour is reached: the policy allows 100 runs an hour", "error_code": "budget_exceeded", "reason_code": "LIMIT_REACHED", "field": "max_starts_per_hour", "retryable": true, "retry_after_ms": null}
+```
+
+Use the codes in scripts, and expect reasons that this version does not list:
+the service may add some. A caller that may start a workflow but not read it is
+told which permission shows the reason. A sentence never repeats a value that
+was sent.
+
 ### Optional release review
 
 Review defaults to off. When required, a user or API key other than the
@@ -335,9 +367,11 @@ Start a ready workflow with `run start decision --input-file event.json
 --idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
 `run jobs`, `run events`, `run graph` (per-step counts) and `run io`
 (step values, only inside the policy's inspect window). When a run failed
-because a value is missing or does not fit its schema, the `detail` of its last
-event names that value (add `--output json`: a table does not show it). Run approvals and
-recovery are separate from release review.
+because a value is missing or does not fit its schema, the `detail` of the step
+that failed names that value, in `run events` and `run jobs` (add `--output
+json`: a table does not show it). That step is not always the last one: it can
+be in a map item or a spawned child. Run approvals and recovery are separate
+from release review.
 
 ### Keyed starts
 

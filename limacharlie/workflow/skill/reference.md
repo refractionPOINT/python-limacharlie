@@ -205,7 +205,8 @@ async def score(w: Flow, first: Inputs) -> Outputs:
 
 Policy controls: `queue: {max_per_key, max_total, ttl_seconds}`,
 `max_events_per_hour`, `max_events_per_source_hour`, `max_active`. Over a
-limit the start is refused (`QUEUE_FULL`, `Budget`) and a health event is
+limit the start is refused (`QUEUE_FULL` for the queue, `LIMIT_REACHED` for the
+others; the error names the policy field and its value) and a health event is
 emitted; nothing is dropped silently.
 
 ## Tables
@@ -213,7 +214,8 @@ emitted; nothing is dropped silently.
 A table is a Hive `workflow_table` record (columns, `ttl_seconds`, `ttl_from`,
 `max_records`) bound by alias in the profile (`tables: {alias: record_name}`),
 declared in `workflow.toml` (`[tables] alias = "read" | "write"`) and granted in
-the policy (`tables: {alias: read | write}`).
+the policy by the name of the record, not by the alias
+(`tables: {record_name: read | write}`).
 
 ```python
 flags = await w.flags("flags", table="runtime_config")            # value or {}: use flags.get("shadow", False)

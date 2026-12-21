@@ -127,7 +127,9 @@ def test_low_priority_waits_then_scores():
 - Raise `Fault(status, code)` from a fake to fail that step, for example
   `Fault("failed", "not_sent")` or `Fault("denied")`. A failed step ends the
   run: check `run.state` and `run.step(id).reason`. A step that reads a
-  missing value ends the run without running: `run.detail` names the value.
+  missing value fails without running. When that ends the run, `run.detail`
+  names the value; it is empty when an error edge or a map that tolerates
+  failures lets the run go on.
 - Tables are in memory with the engine's TTL, preconditions, `merge`/`incr`
   and `max_records`. Seed with `fakes.tables[alias][key] = value`, give
   types with `fakes.tables.define(alias, {"columns": {...}, ...})`, and read
@@ -158,7 +160,8 @@ It needs the native tool and CPython 3.13 installed once with
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
    (read `reason`).
 
-Policy grants a flow needs: `tables: {runtime_config: read, entity_scores: write}`,
+Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
+`workflow_table` records that the profile binds, not the aliases),
 `dr_rules`, `allow_manual`, `operations`, `connections`. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
 `max_events_per_source_hour`, `queue`, `source_orgs`, `keep_releases`,
