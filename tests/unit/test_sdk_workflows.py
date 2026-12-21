@@ -1,14 +1,20 @@
 """Offline Workflows gateway tests. No cloud, credentials or live operator actions."""
 
 import base64
+import io
 import json
+import socket
+from http.client import IncompleteRead
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs
+from urllib.request import urlopen
 from unittest.mock import Mock
 
 import pytest
+import requests
 from click.testing import CliRunner
 
 from limacharlie.cli import cli
@@ -675,6 +681,243 @@ def test_wait_deadline_and_resume_handle(sdk, send, monkeypatch):
 
 
 @pytest.fixture
+def pauses(monkeypatch):
+    """A clock that only a sleep moves. Holds the length of each sleep."""
+    slept = []
+    clock = Mock()
+    clock.monotonic.side_effect = lambda: sum(slept)
+    clock.sleep.side_effect = slept.append
+    monkeypatch.setattr(_workflow_packages, "time", clock)
+    return slept
+
+
+QUEUED = {"state": "queued", "revision": "1", "build_id": ID, "package_sha256": ID}
+DONE = {**QUEUED, "state": "completed", "artifact_sha256": ARTIFACT}
+BUSY = {"error_code": "unavailable", "retryable": True, "retry_after_ms": 20000}
+
+
+def test_wait_survives_polls_without_an_answer(sdk, send, pauses):
+    send.side_effect = [
+        (504, b"upstream request timeout"),
+        TimeoutError(),
+        WorkflowsError("unavailable"),
+        (429, b"{}"),
+        (500, b""),
+        (200, canonical(QUEUED)),
+        (408, b""),
+        (503, canonical(BUSY)),
+        (200, canonical(DONE)),
+    ]
+    assert workflow._wait(sdk, QUEUED, 600, ARTIFACT) == DONE
+    # The backoff starts again after an answer, and is never shorter than the service asks.
+    assert pauses == [1, 1, 2, 4, 8, 15, 1, 1, 20]
+    assert {(call.args[1], call.args[5]) for call in send.call_args_list} == {("GET", 15)}
+
+
+@pytest.mark.parametrize("answers,reason", [(["lost"], "unavailable"), (["lost", "queued"], "wait_timeout")])
+def test_wait_reports_the_build_when_the_time_is_up(sdk, send, pauses, answers, reason):
+    replies = {"lost": (504, b""), "queued": (200, canonical(QUEUED))}
+    send.side_effect = [replies[a] for a in answers] + [replies[answers[-1]]] * 100
+    assert workflow._wait(sdk, QUEUED, 60) == {**QUEUED, "ok": False, "reason": reason}
+    assert sum(pauses) == 60
+
+
+@pytest.mark.parametrize("status,code", [(401, "unauthorized"), (403, "denied"), (404, "not_found"), (400, "invalid")])
+def test_wait_ends_on_a_refusal(sdk, send, pauses, monkeypatch, status, code):
+    monkeypatch.setattr(sdk._org.client, "refresh_jwt", lambda timeout: None)
+    send.return_value = status, b"{}"
+    with pytest.raises(WorkflowsError) as error:
+        workflow._wait(sdk, QUEUED, 60)
+    assert error.value.error_code == code and pauses == [1]
+    assert error.value.build_id == ID
+
+
+def test_a_healthy_service_is_not_unavailable_at_the_deadline(sdk, send, pauses):
+    """The end of the wait cuts the last poll short: that says nothing about the service."""
+    timeouts = []
+
+    def poll(*args):
+        timeouts.append(args[5])
+        if args[5] < 15:
+            pauses.append(args[5])  # the time it took
+            raise WorkflowsError("unavailable")
+        return 200, canonical(QUEUED)
+
+    send.side_effect = poll
+    assert workflow._wait(sdk, QUEUED, 30) == {**QUEUED, "ok": False, "reason": "wait_timeout"}
+    assert min(timeouts) < 15
+
+
+def test_a_short_wait_for_a_service_that_refuses_connections_is_unavailable(sdk, send, pauses):
+    send.side_effect = WorkflowsError("unavailable")
+    assert workflow._wait(sdk, QUEUED, 6)["reason"] == "unavailable"
+    assert sum(pauses) == 6
+
+
+def test_the_first_read_of_a_short_wait_has_its_full_time(sdk, send, pauses):
+    send.return_value = 200, canonical(QUEUED)
+    assert workflow._wait(sdk, {"build_id": ID}, 2)["state"] == "queued"
+    assert [call.args[5] for call in send.call_args_list][0] == 15
+    assert all(call.args[5] <= 2 for call in send.call_args_list[1:])
+
+
+def test_cli_wait_for_a_build_repeats_its_first_read_too(sdk, send, pauses, monkeypatch, tmp_path):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    get = ["--output", "json", "workflow", "builds", "get", "--build-id", ID, "--wait", "60"]
+    send.side_effect = [(504, b""), (200, canonical(DONE))]
+    result = CliRunner(mix_stderr=False).invoke(cli, get)
+    assert result.exit_code == 0 and loads(result.stdout) == DONE, result.output
+    assert pauses == [1]
+
+    send.side_effect = None
+    send.return_value = 504, b""
+    result = CliRunner(mix_stderr=False).invoke(cli, get)
+    assert result.exit_code == 4
+    assert loads(result.stdout) == {"build_id": ID, "ok": False, "reason": "unavailable"}
+    go_on = f"The build may still be running. Go on with: limacharlie workflow builds get --build-id {ID} --wait 600"
+    assert f"did not answer. {go_on}" in result.stderr
+    other = CliRunner(mix_stderr=False).invoke(cli, ["--env", "my org", "--oid", OID, *get])
+    assert f"limacharlie --env 'my org' --oid {OID} workflow builds get" in other.stderr
+    for status, code, hint in [
+        (403, "denied", f"First fix the credentials or their permissions. {go_on}"),
+        (404, "not_found", "Check the build ID and the organization."),
+        (400, "invalid", go_on),
+    ]:
+        send.return_value = status, b"{}"
+        refused = loads(CliRunner(mix_stderr=False).invoke(cli, get).stderr)
+        assert (refused["error_code"], refused["build_id"], refused["hint"]) == (code, ID, hint)
+    send.return_value = 504, b""
+    saved = CliRunner(mix_stderr=False).invoke(cli, [*get, "--out", str(tmp_path / "build.json")])
+    assert saved.exit_code == 4 and loads(saved.stdout)["reason"] == "unavailable" and "Go on with" in saved.stderr
+
+
+class BrokenBody(io.BytesIO):
+    """The body of an answer that breaks off"""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def read(self, *args):
+        raise self.error
+
+
+@pytest.mark.parametrize("lost,code", [
+    (HTTPError("https://jwt.invalid", 503, "", {}, None), "unavailable"),
+    (URLError("timed out"), "unavailable"),
+    (IncompleteRead(b""), "unavailable"),
+    (HTTPError("https://jwt.invalid", 503, "", {}, BrokenBody(TimeoutError())), "unavailable"),
+    (HTTPError("https://jwt.invalid", 503, "", {}, BrokenBody(IncompleteRead(b"x"))), "unavailable"),
+    (HTTPError("https://jwt.invalid", 401, "", {}, BrokenBody(TimeoutError())), "unauthorized"),
+    (HTTPError("https://jwt.invalid", 401, "", {}, None), "unauthorized"),
+])
+def test_a_token_service_without_an_answer_is_unavailable(send, monkeypatch, lost, code):
+    monkeypatch.setattr(http.api, "urlopen", Mock(side_effect=lost))
+    service = Workflows(Organization(Client(oid=OID, api_key="test-only")))
+    service._org.client._jwt = None
+    with pytest.raises(WorkflowsError) as error:
+        service.get_build(build_id=ID)
+    assert error.value.error_code == code
+    send.assert_not_called()
+
+
+def test_a_token_request_has_the_time_of_its_call(send, monkeypatch):
+    asked = Mock(side_effect=URLError("offline"))
+    monkeypatch.setattr(http.api, "urlopen", asked)
+    clock = Mock()
+    clock.monotonic.return_value = 100.0
+    monkeypatch.setattr(http, "time", clock)
+    client = Client(oid=OID, api_key="test-only")
+    client._jwt = None
+    client._timeout = 3
+    with pytest.raises(WorkflowsError):
+        Workflows(Organization(client)).get_build(build_id=ID)
+    with pytest.raises(LimaCharlieError):
+        client.refresh_jwt()
+    assert [call.kwargs["timeout"] for call in asked.call_args_list] == [3, 60]
+
+
+@pytest.fixture
+def token_service(monkeypatch):
+    """A loopback token service that accepts a connection and sends only what the test gives it."""
+    # conftest.py blocks urlopen: this one only gets the loopback address below.
+    monkeypatch.setattr(http.api, "urlopen", urlopen)
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(10)
+        monkeypatch.setattr(http.api, "JWT_URL", f"http://127.0.0.1:{listener.getsockname()[1]}")
+        yield listener
+
+
+@pytest.mark.parametrize("fleet", [False, True])
+def test_a_silent_token_service_does_not_hang_a_call(send, token_service, fleet):
+    service = Workflows(Organization(Client(oid=OID, api_key="test-only")))
+    service._org.client._jwt = None
+    service._org.client._timeout = 0.2
+    with pytest.raises(WorkflowsError) as error:
+        service.fleet_activations() if fleet else service.get_build(build_id=ID)
+    assert error.value.error_code == "unavailable"
+    token_service.accept()[0].close()  # the service was asked
+    send.assert_not_called()
+
+
+def test_a_page_instead_of_a_token_is_no_answer(send, token_service):
+    def serve():
+        peer, _ = token_service.accept()
+        with peer, peer.makefile("rb") as request:
+            length = 0
+            while (line := request.readline()) not in (b"\r\n", b""):
+                if line.lower().startswith(b"content-length:"):
+                    length = int(line.split(b":")[1])
+            request.read(length)
+            peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html></html>")
+
+    thread = Thread(target=serve)
+    thread.start()
+    service = Workflows(Organization(Client(oid=OID, api_key="test-only")))
+    service._org.client._jwt = None
+    try:
+        with pytest.raises(WorkflowsError) as error:
+            service.get_build(build_id=ID)
+    finally:
+        thread.join()
+    assert error.value.error_code == "unavailable"
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("status,code", [(None, "unavailable"), (503, "unavailable"), (400, "unauthorized")])
+def test_an_oauth_refresh_without_an_answer_is_unavailable(send, monkeypatch, status, code):
+    def post(url, data, timeout):
+        assert 0 < timeout <= 10
+        if status is None:
+            raise requests.exceptions.ConnectionError("offline")
+        response = requests.Response()
+        response.status_code = status
+        return response
+
+    monkeypatch.setattr("limacharlie.oauth_firebase_simple.requests.post", post)
+    client = Client(oid=OID, api_key="test-only")
+    client._jwt = None
+    client._oauth_creds = {"id_token": "old", "refresh_token": "r", "expires_at": 1, "provider": "google"}
+    with pytest.raises(WorkflowsError) as error:
+        Workflows(Organization(client)).get_build(build_id=ID)
+    assert error.value.error_code == code
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("status,code", [(404, "not_found"), (403, "denied")])
+def test_run_replay_says_that_a_run_must_be_recorded(sdk, send, monkeypatch, status, code):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    sentence = "there is no such object in this organization, or it is past its retention"
+    send.return_value = status, canonical({"error_code": code, "retryable": False, "message": sentence})
+    run = ["--output", "json", "workflow", "run"]
+    result = CliRunner(mix_stderr=False).invoke(cli, [*run, "replay", "--run-id", ID, "--idempotency-key", "k"])
+    error = loads(result.stderr)
+    assert error["error_code"] == code and error["message"] == sentence
+    assert "Only a recorded run can be replayed" in error["hint"] and "capture" in error["hint"]
+    assert "hint" not in loads(CliRunner(mix_stderr=False).invoke(cli, [*run, "get", "--run-id", ID]).stderr)
+
+
+@pytest.fixture
 def gateway(sdk, monkeypatch):
     """A loopback-only HTTP peer. A None reply closes after reading the entire request."""
     calls = []
@@ -736,7 +979,7 @@ def test_hive_and_selected_sync_reject_redirects(sdk, gateway):
 def test_hive_get_page_and_refresh(sdk, gateway, monkeypatch):
     calls, replies, _ = gateway
     client = sdk._org.client
-    refresh = Mock(side_effect=lambda: setattr(client, "_jwt", "new"))
+    refresh = Mock(side_effect=lambda timeout: setattr(client, "_jwt", "new"))
     monkeypatch.setattr(client, "refresh_jwt", refresh)
     record = {"data": {"version": 3}, "usr_mtd": {"enabled": False}, "sys_mtd": {"etag": "p1"}}
     replies.extend(
@@ -754,7 +997,8 @@ def test_hive_get_page_and_refresh(sdk, gateway, monkeypatch):
     ]
     assert calls[0][0] == calls[1][0] == f"/v1/hive/workflow/{OID}/demo/data"
     assert calls[2][0] == f"/v1/hive/workflow/{OID}?limit=2&cursor=a%26b"
-    refresh.assert_called_once_with()
+    refresh.assert_called_once()
+    assert 0 < refresh.call_args.kwargs["timeout"] <= 45
 
 
 @pytest.mark.parametrize("second", [200, 401, 429, 503, 504, None])

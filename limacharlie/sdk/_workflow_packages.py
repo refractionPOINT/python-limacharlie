@@ -62,32 +62,65 @@ def _upload_data(directory, wheels_dir):
     return files, data, build, package_id
 
 
+# A poll is one small read: rather ask again than wait long for a lost answer.
+_POLL_SECONDS = 15
+_MAX_PAUSE_SECONDS = 15
+
+
+def _passing(error: WorkflowsError) -> bool:
+    """Whether a read that failed like this may succeed when it is repeated"""
+    status = error.status_code or 0
+    return error.error_code == "unavailable" or status in (408, 429) or status >= 500
+
+
 def _wait(service, receipt, seconds, expected=None, *, package_id=None):
+    """Poll a build until it ends or the time is up
+
+    A failed poll says nothing about the build, so it is repeated with backoff
+    until the time is up. Only this read is: never the request that started the
+    build. A receipt without a state, only a ``build_id``, is polled at once.
+    """
     deadline = time.monotonic() + seconds
+    reason, failures, pause = "wait_timeout", 0, 0.0
     while True:
-        if package_id and receipt.get("package_sha256") != package_id:
-            raise WorkflowsError("unexpected_package")
-        state = receipt["state"]
-        if state == "completed":
-            artifact = receipt.get("artifact_sha256")
-            if not artifact or (expected and artifact != expected):
-                raise WorkflowsError("unexpected_artifact")
-            return receipt
-        if state in {"failed", "cancelled"}:
-            return {**receipt, "ok": False}
-        if state not in {"queued", "building"}:
-            raise WorkflowsError("invalid_response")
-        if not seconds:
-            return receipt
+        if "state" in receipt:
+            if package_id and receipt.get("package_sha256") != package_id:
+                raise WorkflowsError("unexpected_package")
+            package_id = package_id or receipt.get("package_sha256")
+            state = receipt["state"]
+            if state == "completed":
+                artifact = receipt.get("artifact_sha256")
+                if not artifact or (expected and artifact != expected):
+                    raise WorkflowsError("unexpected_artifact")
+                return receipt
+            if state in {"failed", "cancelled"}:
+                return {**receipt, "ok": False}
+            if state not in {"queued", "building"}:
+                raise WorkflowsError("invalid_response")
+            if not seconds:
+                return receipt
+            pause = pause or 1
         remaining = deadline - time.monotonic()
-        if remaining > 0:
-            time.sleep(min(1, remaining))
+        if pause and remaining > 0:
+            time.sleep(min(pause, remaining))
             remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return {**receipt, "ok": False, "reason": "wait_timeout"}
-        receipt = service._invoke(
-            "get_build", {"build_id": receipt["build_id"]}, timeout=min(40, remaining)
-        )
+            return {**receipt, "ok": False, "reason": reason}
+        # The very first read has its full time, so that a short wait shows a state.
+        first = "state" not in receipt and not failures
+        timeout = _POLL_SECONDS if first else min(_POLL_SECONDS, remaining)
+        try:
+            receipt = service._invoke("get_build", {"build_id": receipt["build_id"]}, timeout=timeout)
+            reason, failures, pause = "wait_timeout", 0, 0.0
+        except WorkflowsError as exc:
+            if not _passing(exc):
+                exc.build_id = receipt["build_id"]
+                raise
+            # A poll that the end of the wait cut short says nothing about the service.
+            if timeout == _POLL_SECONDS or exc.status_code is not None or time.monotonic() < deadline:
+                reason = "unavailable"
+            failures += 1
+            pause = max(min(2 ** (failures - 1), _MAX_PAUSE_SECONDS), (exc.retry_after_ms or 0) / 1000)
 
 
 def _compile_key(idempotency_key: str) -> str:
@@ -121,8 +154,10 @@ class Packages(WorkflowRoutes):
             wait: Seconds to poll for verification, or zero to return the receipt.
 
         Returns:
-            dict: Build with build_id and package_sha256. Failed or timed out waits
-                include ok=False. Resume polling with get_build.
+            dict: Build with build_id and package_sha256. ok=False when the build
+                failed, or when the wait ended first: then reason is
+                "wait_timeout", or "unavailable" when the last polls got no
+                answer. The build goes on, so poll its build_id with get_build.
 
         Raises:
             ValueError: Invalid project, target list or wait duration.

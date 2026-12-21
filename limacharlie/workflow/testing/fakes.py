@@ -21,7 +21,8 @@ _ADAPTER_FAULTS = {
 # A child workflow that did not complete has no code.
 _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "read": _ADAPTER_FAULTS,
-    "effect": {**_ADAPTER_FAULTS, "unknown": ("outcome_unknown",)},
+    # An effect never fails with an unknown outcome: that needs resolution.
+    "effect": {**_ADAPTER_FAULTS, "failed": ("not_sent", "conflict"), "unknown": ("outcome_unknown",)},
     "approval": {"denied": _ADAPTER_FAULTS["denied"], "timed_out": ("deadline",)},
     "signal": {"timed_out": ("deadline",)},
     "activity": {
@@ -41,7 +42,8 @@ class Fault(Exception):
 
     - read: ``failed`` (``unknown``, ``not_sent``, ``conflict``), ``denied``
       (``denied``, ``authorization_revoked``), ``timed_out``
-    - effect: as a read, plus ``unknown``, an ambiguous outcome that needs
+    - effect: ``failed`` (``not_sent``, ``conflict``), ``denied`` as a read,
+      and ``unknown`` or ``timed_out``, an ambiguous outcome that needs
       resolution
     - approval: ``denied``, ``timed_out``
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
@@ -53,6 +55,11 @@ class Fault(Exception):
     - table step (``fakes.table_faults``): ``failed`` (``table_invalid``,
       ``reference_invalid``), ``denied``
     """
+
+    # When the answer arrived, where a suite case says so.
+    offset_ms = 0
+    # False for a ctx.read that the case's attempt did not come to.
+    asked = True
 
     def __init__(self, status: str = "failed", code: str | None = None):
         super().__init__(status if code is None else f"{status}:{code}")

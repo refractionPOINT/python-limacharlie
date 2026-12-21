@@ -141,6 +141,10 @@ def _command(fn, *, discovery=False):
                     retryable=exc.retryable,
                     retry_after_ms=exc.retry_after_ms,
                 )
+                if exc.hint is not None:
+                    info["hint"] = exc.hint
+                if exc.build_id is not None:
+                    info.update(build_id=exc.build_id, hint=_refused_wait(ctx, exc))
                 if exc.release_sha256 is not None:
                     # --back counts from the live release, which this write may have changed.
                     info.update(
@@ -600,13 +604,13 @@ def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
 
     Requires workflow.get and workflow.set. Leaves Hive records unchanged.
     """
-    return _get_workflows(ctx).publish(
+    return _waited(ctx, _get_workflows(ctx).publish(
         project,
         idempotency_key=idempotency_key,
         wheels_dir=wheels_dir,
         targets=list(target) or None,
         wait=wait,
-    )
+    ))
 
 
 @_parent("package").command("download")
@@ -822,6 +826,46 @@ def _all_pages(pages):
     return _Page(items=items, **({"cursor": cursor} if cursor else {}))
 
 
+def _go_on(ctx, build_id):
+    """Say how to wait on for a build, for the same organization and credentials"""
+    env = f"--env {shlex.quote(ctx.obj.environment)} " if ctx.obj.environment else ""
+    oid = f"--oid {shlex.quote(ctx.obj.oid)} " if ctx.obj.oid else ""
+    return (
+        "The build may still be running. Go on with: "
+        f"limacharlie {env}{oid}workflow builds get --build-id {shlex.quote(build_id)} --wait 600"
+    )
+
+
+def _refused_wait(ctx, exc):
+    """Say what to do about a refusal that ended the wait for a build"""
+    if exc.error_code == "not_found":
+        return "Check the build ID and the organization."
+    if exc.error_code in ("unauthorized", "denied"):
+        return f"First fix the credentials or their permissions. {_go_on(ctx, exc.build_id)}"
+    return _go_on(ctx, exc.build_id)
+
+
+def _waited(ctx, build):
+    """A build, with how to go on when the wait ended before the build did"""
+    page = _Page(build)
+    if build.get("ok") is False and build.get("reason") in ("wait_timeout", "unavailable"):
+        why = "The time is up." if build["reason"] == "wait_timeout" else "The service did not answer."
+        page.problem = f"{why} {_go_on(ctx, build['build_id'])}"
+    return page
+
+
+# What to check when an operation is refused, where the service's own sentence leaves it open.
+_RECORDED = (
+    "Only a recorded run can be replayed: its workflow_policy had capture when it started and still has it, "
+    "and the recording has not expired (capture.retention_seconds)."
+)
+_REFUSED_HELP = {
+    ("create_replay", "not_found"): f"Check the run ID. {_RECORDED}",
+    ("create_replay", "denied"): f"Possible causes: the run has not ended, its workflow_policy is disabled, or "
+    f"--candidate-sha256 is not the package of the live release. {_RECORDED}",
+}
+
+
 def _remote(op, path):
     route = ROUTES[op]
     schema = DEFS[route["request"]]
@@ -905,8 +949,15 @@ def _remote(op, path):
             result = service.usage_by_source(data["period"], workflow=data.get("workflow"))
         elif all_pages:
             result = _all_pages(service.pages(op, max_pages=1000, **{"limit": 100, **data}))
+        elif wait and op == "get_build":
+            # The first read is a poll too: a lost answer does not end the wait.
+            result = {"build_id": data["build_id"]}
         else:
-            result = getattr(service, op)(**data)
+            try:
+                result = getattr(service, op)(**data)
+            except WorkflowsError as exc:
+                exc.hint = _REFUSED_HELP.get((op, exc.error_code))
+                raise
             if op in {"list_jobs", "list_events", "get_run_graph"}:
                 result = _Page(result)
                 if result.get("cursor"):
@@ -914,16 +965,14 @@ def _remote(op, path):
                     follow = "add --all, or repeat the command" if op == "list_jobs" else "repeat the command"
                     result.more = f"There is more: {follow} with --cursor={shlex.quote(result['cursor'])}"
         if wait:
-            result = _wait(
-                service, result, wait, data.get("artifact_sha256"), package_id=result.get("package_sha256")
-            )
+            result = _waited(ctx, _wait(service, result, wait, data.get("artifact_sha256")))
         if out:
             _write(out, canonical(dict(result)))
             if private_slots:
                 return {"upload_id": result["upload_id"], "expires_at_ms": result["expires_at_ms"]}
             saved = _Page({
                 k: result[k]
-                for k in ("state", "ok", "blockers", "build_id", "release_sha256")
+                for k in ("state", "ok", "reason", "blockers", "build_id", "release_sha256")
                 if k in result
             } | {"saved": True})
             if isinstance(result, _Page):
@@ -961,6 +1010,12 @@ for _operation, _path in [
             "exact release_sha256, proof_sha256 and expected_revision. The command sets the "
             "decision. Use a stable idempotency key. The release author cannot approve."
         )
+    elif _operation == "create_replay":
+        _explain = (
+            "Needs workflow.get, workflow.evidence.get and workflow.evidence.replay. Supply --run-id and a "
+            f"stable --idempotency-key. {_RECORDED} Without a recording the answer is not_found. "
+            "While the state is evaluating, use replays get."
+        )
     register_explain("workflow." + _path.replace(" ", "."), _explain)
 
 register_explain(
@@ -968,7 +1023,8 @@ register_explain(
     "Supply --project, --idempotency-key and any locked --wheels-dir. Without --target, only this "
     "organization receives it; with any --target, list this organization too if it needs the package. "
     "Compare the verified package_sha256 "
-    "with the rendered policy. Resume a timeout with builds get --build-id ID.",
+    "with the rendered policy. The reason wait_timeout or unavailable means that the wait ended, not "
+    "the build: go on with builds get --build-id ID --wait SECONDS.",
 )
 register_explain(
     "workflow.render",

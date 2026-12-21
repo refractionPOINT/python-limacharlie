@@ -42,6 +42,8 @@ class AuthenticationError(LimaCharlieError):
     """Raised when authentication fails (invalid key, expired JWT, missing creds)."""
 
     exit_code = 2
+    # True when the token service gave no usable answer: nothing is known about the credentials.
+    unanswered = False
 
     def __init__(self, message: str, suggestion: str | None = None, code: int | None = None) -> None:
         if suggestion is None:

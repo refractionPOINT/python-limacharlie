@@ -1249,7 +1249,7 @@ def test_fleet_keeps_a_given_token(send, monkeypatch):
     client = Client(oid=OID, jwt="given-token")
     assert client._api_key == "ambient" and client._uid == "ambient"
     monkeypatch.setattr(client, "mint_jwt", Mock(side_effect=AssertionError("minted a token")))
-    monkeypatch.setattr(client, "refresh_jwt", lambda: setattr(client, "_jwt", "ambient-token"))
+    monkeypatch.setattr(client, "refresh_jwt", lambda timeout=None: setattr(client, "_jwt", "ambient-token"))
     service = Workflows(Organization(client))
     service.fleet_activations()
     assert send.call_args.args[3]["Authorization"] == "Bearer given-token"

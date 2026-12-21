@@ -176,11 +176,16 @@ class Interp:
                 when, reply = deadline, {"fault": {"status": "timed_out", "code": "deadline"}}
             self.now = max(self.now, when)
             fault = reply.get("fault")
+            if fault is not None and n["use"] == "effect" and fault["status"] == "timed_out":
+                # Nobody knows whether an effect without an answer was carried out.
+                fault = {"status": "unknown", "code": "outcome_unknown"}
             state = "completed" if fault is None else STATES[fault["status"]]
             self.env[n["id"]] = trace["output"] = reply.get("result")
             if fault is not None:
-                child = {"timed_out": "child_timeout", "unknown": "needs_resolution"}.get(fault["status"], "child_outcome")
-                trace["reason"] = child if n["use"] == "subflow" else fault["code"]
+                child = {"timed_out": "child_timeout", "unknown": "child_needs_resolution"}.get(
+                    fault["status"], "child_outcome")
+                denied = fault["status"] == "denied" and n["use"] != "approval"
+                trace["reason"] = child if n["use"] == "subflow" else "authorization_revoked" if denied else fault["code"]
             self.steps.append({**trace, "state": state, "clock_ms": self.now})
             retry = n.get("retry", {"max_attempts": 1})
             retried = {"lost": ("infrastructure", "lease_expired"), "exception": ("user_error",)}

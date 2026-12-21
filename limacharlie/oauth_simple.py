@@ -23,14 +23,17 @@ class SimpleOAuthManager:
     def __init__(self):
         """Initialize the OAuth manager."""
         self.auth_client = SimpleFirebaseAuth()
-    
-    def ensure_valid_token(self, oauth_creds: Dict[str, str]) -> Optional[Dict[str, str]]:
+        # Whether the last refresh failed without an answer about the credentials.
+        self.unanswered = False
+
+    def ensure_valid_token(self, oauth_creds: Dict[str, str], timeout: float = 10) -> Optional[Dict[str, str]]:
         """
         Ensure we have a valid (non-expired) ID token.
-        
+
         Args:
             oauth_creds: Dictionary containing OAuth credentials
-            
+            timeout: Seconds to wait for the refresh endpoint
+
         Returns:
             Updated credentials with valid ID token, or None if refresh fails
         """
@@ -52,7 +55,7 @@ class SimpleOAuthManager:
 
         try:
             print("Refreshing expired OAuth token...", file=sys.stderr)
-            new_id_token, new_expires_at = self.auth_client.refresh_id_token(refresh_token)
+            new_id_token, new_expires_at = self.auth_client.refresh_id_token(refresh_token, timeout=timeout)
 
             # Update credentials
             oauth_creds['id_token'] = new_id_token
@@ -61,6 +64,7 @@ class SimpleOAuthManager:
             return oauth_creds
 
         except FirebaseAuthError as e:
+            self.unanswered = e.unanswered
             print(f"Failed to refresh OAuth token: {str(e)}", file=sys.stderr)
             return None
         except Exception as e:

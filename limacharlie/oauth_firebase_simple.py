@@ -35,7 +35,9 @@ from .oauth_mfa import MFAHandler, FirebaseMFAError
 
 class FirebaseAuthError(Exception):
     """Firebase authentication errors."""
-    pass
+
+    # True when Firebase gave no usable answer: nothing is known about the credentials.
+    unanswered = False
 
 
 class SimpleFirebaseAuth:
@@ -370,12 +372,13 @@ class SimpleFirebaseAuth:
         except KeyboardInterrupt:
             raise FirebaseAuthError("MFA verification cancelled by user")
 
-    def refresh_id_token(self, refresh_token: str) -> Tuple[str, int]:
+    def refresh_id_token(self, refresh_token: str, timeout: float = 10) -> Tuple[str, int]:
         """
         Refresh an expired Firebase ID token.
-        
+
         Args:
             refresh_token: The Firebase refresh token
+            timeout: Seconds to wait for Firebase
             
         Returns:
             Tuple of (new_id_token, expires_at_timestamp)
@@ -390,9 +393,9 @@ class SimpleFirebaseAuth:
         }
         
         try:
-            response = requests.post(url, data=payload, timeout=10)
+            response = requests.post(url, data=payload, timeout=timeout)
             response.raise_for_status()
-            
+
             data = response.json()
             expires_in = int(data["expires_in"])
             expires_at = int(time.time()) + expires_in - 60  # 60 second buffer
@@ -400,7 +403,10 @@ class SimpleFirebaseAuth:
             return data["id_token"], expires_at
             
         except requests.exceptions.RequestException as e:
-            raise FirebaseAuthError(f"Failed to refresh token: {str(e)}")
+            error = FirebaseAuthError(f"Failed to refresh token: {str(e)}")
+            status = e.response.status_code if isinstance(e, requests.exceptions.HTTPError) else 0
+            error.unanswered = not status or status in (408, 429) or status >= 500
+            raise error
 
 
 def _is_remote_session() -> bool:

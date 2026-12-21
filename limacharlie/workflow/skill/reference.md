@@ -90,23 +90,27 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   class = "small"
   ```
 - The entry is `def activity(ctx, inputs)`. `ctx.read(alias, args, key=...)`
-  reads a declared projection; `ctx.log(level, message, fields)` logs.
-  `ctx.clock` is an epoch in ms: use it instead of `time` and `datetime.now`, so
-  that a replay gives the same output. It is the time when the function's last
-  read, effect, signal, sleep or other wait ended (activities don't move it). In
-  the body of a map, spawn or group it is the start of the run until the body
-  has its own first wait, but tests give the current time there. After a long
-  wait, take the time in an activity right after it and put it in the items.
-- Don't use `random`, and don't use `ctx.random` to sample or to make IDs: it
-  gives the same numbers in every run and for every item. Derive the choice from
-  an input:
-  `int(hashlib.sha256(inputs["host"].encode()).hexdigest(), 16) % 100 < 10`.
+  reads a declared projection.
+- `ctx.log(level, message, fields)` logs. The level is `debug`, `info`, `warning`
+  or `error`, and the message at most 16384 bytes. `fields` has at most 64 texts,
+  numbers, booleans or None: no lists or dicts. A field name is at most 64
+  bytes and doesn't say that it holds a secret (`password`, `api_key`,
+  `token`...). Message and fields are at most 32768 bytes together. A call that
+  breaks this fails the activity.
+- One attempt makes at most 65 `ctx.read` and `ctx.log` calls together: log a
+  summary, not a line per item. At most 16 are reads, also of the same key.
+- `object_id` is reserved: no key of an activity's input or output has that name,
+  at any depth.
+- `ctx.clock` is the time in epoch ms at which the step was scheduled, and
+  `ctx.random` a `random.Random` with a seed of its own for every run, step and
+  item. Use them instead of `time`, `datetime.now` and `random`: a replay gets the
+  same time and numbers. A retry of the step gets the same numbers too.
 - `timeout_s` of a call is at most the `timeout_seconds` declared here, which is
   at most 120: to give a step longer, raise both. The `inputs` schema is an
   object; `outputs` can have any type.
 - `key` names the read within the step: a retry of the step reuses the
-  result it already has. At most 8 keys, and `max_calls` per alias. A failed
-  read ends the attempt and cannot be caught.
+  result it already has, so a key always has the same `args`. At most 8 keys, and
+  `max_calls` per alias. A failed read ends the attempt and cannot be caught.
 - The third argument is either a dict literal (its keys become the inputs) or
   a value whose fields are the input schema's properties, such as the `item`
   of a map. A field the value lacks stays absent in `inputs` (it is not None)
@@ -187,8 +191,9 @@ def activity(ctx, inputs):
       "properties": {"host": {"type": "string"}, "score": {"type": "integer"}}}}}}}}
 ```
 
-- `items` is a list of at most 256; an empty one gives `[]`, but fails with
-  `"quorum"`. `key_pointer` names a text field of 1 to 128 bytes that differs in
+- `items` is a list of at most 256. More fail the run with `too_many_items`: split
+  the list in an activity, or start a run per part. An empty one gives `[]`, but
+  fails with `"quorum"`. `key_pointer` names a text field of 1 to 128 bytes that differs in
   every item, or is `""` when the items are texts. Two items with the same key
   fail the run before the map starts (`run.detail` names the item): remove
   duplicates in an activity first. `concurrency` is 1 to 16. It, `mode`,
@@ -196,42 +201,41 @@ def activity(ctx, inputs):
 - The body sees only its item, `config` and `trigger`. When it needs more, build
   the items with those fields in an activity.
 - `mode="all"`: a failed item fails the run. `"settled"` allows failed items and
-  `"quorum"` with `quorum=N` needs N good ones. A failed item is then
-  `{"state": "failed", "value": null}`, or `"timed_out"`: compare the state with
-  `"completed"`. A denied item, or an effect whose outcome is unknown, ends the
-  run in every mode.
-- A schema has no "object or null", so an activity can take a list with a failed
-  item only when every `value` is null. For work that may fail (a failed read,
-  effect or timeout cannot be caught), let the body save its result and return
-  None. Then read the results back with a second map, which gets a value for every
-  item:
+  `"quorum"` with `quorum=N` needs N good ones. A denied item, or an effect whose
+  outcome is unknown, ends the run in every mode (`blocked`, `needs_resolution`).
+- An item that failed has a `reason` and no `value`:
+  `{"state": "failed", "reason": "user_error"}`. The state can also be
+  `"timed_out"`: compare it with `"completed"`. With `"settled"` or `"quorum"`,
+  make `value` and `reason` optional in the schema of the activity that takes the
+  list, and read `value` only from completed items:
 
 ```python
 async def look_up(w, item):
     host = await w.read("host", "sensor", args={"sid": item["sid"]}, timeout_s=10)
-    await w.table_write("save", ops=[{"table": "hosts", "key": item["sid"], "op": "put",
-                                      "value": {"hostname": host["hostname"]}}])
-    return None
-
-async def load(w, item):
-    rec = await w.table_get("rec", "hosts", item["sid"])            # value is {} when look_up failed
-    return {"sid": item["sid"], "hostname": rec["value"].get("hostname", "")}
+    return host
 
 @workflow
 async def inventory(w, event):
-    tried = await w.map("try", fn=look_up, items=event["sensors"], key_pointer="/sid",
+    hosts = await w.map("hosts", fn=look_up, items=event["sensors"], key_pointer="/sid",
                         concurrency=8, mode="settled", timeout_s=600)
-    found = await w.map("load", fn=load, items=event["sensors"], key_pointer="/sid",
-                        concurrency=8, mode="all", timeout_s=600)
-    out = await w.activity("report", "report", {"tried": tried, "found": found})
+    out = await w.activity("report", "report", {"hosts": hosts})
     return out
 ```
 
-  `tried` has the `state` of every item, and the schema of its `value` is
-  `{"type": "null"}`. A record of an earlier run is still there until its TTL:
-  trust `found` only where `tried` is `completed`. When only the activity's own
-  code can fail, catch the exception there, return a field such as `"ok": false`
-  and use `mode="all"`.
+```python
+def report(ctx, inputs):
+    found = [h["value"]["hostname"] for h in inputs["hosts"] if h["state"] == "completed"]
+    return {"found": found, "missing": len(inputs["hosts"]) - len(found)}
+```
+
+```json
+{"type": "object", "required": ["hosts"], "additionalProperties": false, "properties": {
+  "hosts": {"type": "array", "items": {"type": "object", "required": ["state"],
+    "additionalProperties": false, "properties": {
+      "state": {"type": "string"}, "reason": {"type": "string"},
+      "value": {"type": "object", "required": ["hostname"], "additionalProperties": false,
+        "properties": {"hostname": {"type": "string"}}}}}}}}
+```
 
 The others return the plain value, without `state`:
 
@@ -377,7 +381,7 @@ and compare with `""`.
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
 | `Fault(status, code)` | Raise from a fake to fail that step |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
-| `run.detail` | Which value was missing or did not fit its schema, when that ended the run |
+| `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
 | `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
@@ -388,15 +392,20 @@ What each step can report (the first code is the default):
 
 | Step | `Fault` |
 |---|---|
-| read, effect | `failed` (`unknown`, `not_sent`, `conflict`), `denied` (`denied`, `authorization_revoked`), `timed_out` |
-| effect only | `unknown`: the change may or may not have happened (`needs_resolution`) |
+| read | `failed` (`unknown`, `not_sent`, `conflict`), `denied` (`denied`, `authorization_revoked`), `timed_out` |
+| effect | `failed` (`not_sent`, `conflict`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
 | activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`) |
 | child (`w.subflow`) | `failed`, `timed_out`, `denied`, `unknown`, without a code. `failed` is any child that did not complete, also cancelled or partial |
 | table step | `failed` (`table_invalid`, `reference_invalid`), `denied` |
 
 A signal with no fake times out. `on: ["lost"]` retries `infrastructure` and
-`lease_expired`; `"exception"` retries `user_error`.
+`lease_expired`; `"exception"` retries `user_error`. The `reason` of a step is
+that code, except `authorization_revoked` for a denied read or effect (a denied
+approval has `denied`). It is `user_error` for an activity that raises, `deadline`
+for a wait out of time, `child_timeout` for a child out of time,
+`child_needs_resolution` for an `unknown` child, `child_outcome` for a map, join or
+child that failed, and `outcome_unknown` for an effect without an answer.
 
 Read and effect fakes return the operation's full result, checked against its
 model, not the projection. Tables a test seeds must be declared under
@@ -459,12 +468,15 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 - Approval: `kind` `approval` at its step, `op` and `request` as the effect,
   `value` true or false. Signal: `kind` `signal`, `op` and `"key"` both the name
   of the signal, no `request`.
-- A failure: `"result": {"status": "failed", "code": "unknown"}`, without `value`
+- A failure: `"result": {"status": "failed", "code": "not_sent"}`, without `value`
   (the `Fault` table has the codes).
-- An activity attempt that raises needs its `fault`: `kind` `fault`, `op`
-  `python`, no `request`, code `user_error`. A failed `ctx.read` is the same with
-  the code `infrastructure`, and a denied one with `user_error`. Such an attempt
-  has no `read` at all, also not of the reads that worked.
+- A failed `ctx.read` is such a `read`. It ends the attempt: the step fails with
+  `infrastructure`, or `user_error` when the read was denied.
+- On a retry, a `ctx.read` that succeeded on an earlier attempt is reused: give it
+  once, at that attempt. One that failed needs a new `read` at the next `attempt`.
+- An activity that raises needs no observation: its step fails with `user_error`.
+  To make the platform lose an attempt, add `kind` `fault`, `op` `python`, no
+  `request`, code `infrastructure`.
 - A step in a map has its item in `path`: `[{"scope": "each", "key": "ws1"}]`.
 
 `limacharlie workflow test` loads the pytest plugin (in a plain pytest run:

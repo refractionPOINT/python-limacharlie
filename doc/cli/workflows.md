@@ -177,9 +177,10 @@ def test_low_priority_waits_then_scores():
   `join`, and a map whose items all wait in one. Both refuse a step ID that the
   flow does not have, so a misspelled one never passes. They don't check the item
   keys of `path`.
-- A suite case whose activity fails needs a `fault` observation for that attempt,
-  without its `read` observations. `workflow test` refuses a case without it, as
-  the regional build does.
+- An activity that raises in a suite case fails its step, in `workflow test` and in
+  the regional build. A `read` observation with a failure as its result ends the
+  attempt. A `fault` observation is for what the platform does, such as a lost
+  attempt.
 - `trigger` of a test or a suite case takes `rule`, the D&R rule of a start of
   kind `dr`.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
@@ -345,8 +346,12 @@ organization and every recipient.
 Publishing leaves Hive unchanged. The default wait ends on `completed`
 once the regional suite has passed and grants have been delivered. You can
 then write the policy once. With `--wait 0`, publication returns the build
-receipt immediately. A timeout returns a build ID and exits nonzero.
-Resume polling with `builds get --build-id ID --wait 120`. To
+receipt immediately. A poll that gets no answer, a 408, a 429 or a 5xx is repeated
+with backoff until the wait is over. Then the command exits 4 with the
+`build_id` and a `reason`: `wait_timeout`, or `unavailable` when the last polls
+got no answer. The build goes on: resume polling with
+`builds get --build-id ID --wait 120`. The requests that upload and start the
+build are never repeated for you. To
 resume an interrupted upload, use the identical project, target set and
 key while the slots are valid. The service verifies the size and digest of
 each uploaded object. A 202 response acknowledges submission only.
@@ -621,7 +626,11 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   --export-id ID --out FILE` before expiry. The SDK verifies offsets,
   lengths and the whole-content hash. Replay, export and deletion require
   separate permissions. Use the same identity to create and read an export.
-- Submit `run replay --run-id ID --idempotency-key KEY` once. If the state
+- Only a recorded run can be replayed: its `workflow_policy` had `capture` when
+  the run started and still has it, and the recording has not expired
+  (`capture.retention_seconds`). Without a recording `run replay` answers
+  `not_found`, as for an unknown run ID, with a `hint` that says so.
+  Submit `run replay --run-id ID --idempotency-key KEY` once. If the state
   is `evaluating`, use `replays get --replay-id ID` with the same identity.
   A zero exit status while evaluating means the request succeeded. Wait
   for a terminal state before using the result. Keep revisions as opaque

@@ -14,9 +14,11 @@ import importlib
 import json
 import os
 import random
+import re
 import stat
 import sys
 import traceback
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -73,12 +75,52 @@ def _sandbox_json(output: Any) -> Any:
     return json.loads(json.dumps(output, allow_nan=False))
 
 
+def _has_object_id(value: Any) -> bool:
+    """Whether a dict anywhere in value has the key ``object_id``, which the platform reserves"""
+    if isinstance(value, dict):
+        return "object_id" in value or any(map(_has_object_id, value.values()))
+    return isinstance(value, list) and any(map(_has_object_id, value))
+
+
 def _is_test_outcome(exc: BaseException) -> bool:
     """Whether exc is pytest.fail(), skip(), xfail() or exit(), or a timeout: the test's own end"""
     pytest = sys.modules.get("pytest")
     return pytest is not None and isinstance(
         exc, (pytest.fail.Exception, pytest.skip.Exception, pytest.exit.Exception)
     )
+
+
+# What one attempt of an activity may ask of the platform, whatever max_calls says.
+_MAX_CALLS = 65
+_MAX_READ_CALLS = 16
+_LOG_LEVELS = ("debug", "info", "warning", "error")
+# A field that is named, as whole words, for a secret. "author" is an ordinary name.
+_LOG_SECRET = re.compile(
+    r"(?:^|_)(?:passwords?|passwd|secrets?|tokens?|cookies?|credentials?|api_?keys?|private_?keys?|session_?ids?)(?:_|$)"
+)
+
+
+def _log_mismatch(level: Any, message: Any, fields: Any) -> str | None:
+    """Say what a ``ctx.log`` call breaks, or None. The rules are the platform's."""
+    if level not in _LOG_LEVELS:
+        return f"the level is one of {', '.join(_LOG_LEVELS)}, not {level!r}"
+    if not isinstance(message, str) or len(message.encode()) > 16384:
+        return "the message is a text of at most 16384 bytes"
+    if not isinstance(fields, dict) or len(fields) > 64:
+        return "fields is a dict of at most 64 fields"
+    for name, value in fields.items():
+        if not 0 < len(name.encode()) <= 64 or not all(
+            (c := unicodedata.category(x)) == "Zs" or c[0] in "LMNPS" for x in name
+        ):
+            return f"field {name!r}: a name is 1 to 64 bytes of visible text"
+        words = re.sub(r"[^a-z0-9]+", "_", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
+        if _LOG_SECRET.search(words):
+            return f"field {name!r} is named for a secret: a log must not hold one"
+        if isinstance(value, (dict, list)):
+            return f"field {name!r} is a {type(value).__name__}: a value is a text, a number, a boolean or None"
+    if len(canonical({"Level": level, "Message": message, "Fields": fields})) > 32768:
+        return "the message and the fields are over 32768 bytes together"
+    return None
 
 
 class ActivityContext:
@@ -90,18 +132,43 @@ class ActivityContext:
         self._session = session
         self._message = message
         self.logs: list[dict[str, Any]] = []
+        self._calls = {"read": 0, "log": 0}
+
+    def _count(self, name: str) -> None:
+        """Count a call of this attempt, as the platform does: a read of a known key counts too"""
+        self._calls[name] += 1
+        if sum(self._calls.values()) > _MAX_CALLS:
+            why = f"an attempt makes at most {_MAX_CALLS} ctx.read and ctx.log calls together"
+        elif self._calls["read"] > _MAX_READ_CALLS:
+            why = f"an attempt makes at most {_MAX_READ_CALLS} ctx.read calls, also of the same key"
+        else:
+            return
+        raise _Stop(error=WorkflowTestError(f"step {self._message['at']['step_id']!r}: ctx.{name}: {why}"))
 
     def read(self, alias: str, args: dict[str, Any], *, key: str) -> Any:
         """Answer a declared read from ``fakes.reads[alias]``, projected as in production.
 
         A failed read ends the attempt; the activity cannot catch it.
         """
+        self._count("read")
         return self._session.activity_read(self._message, alias, args, key)
 
     def log(self, level: str, message: str, fields: dict[str, Any] | None = None) -> None:
-        """Keep a private diagnostic in the run (never uploaded)"""
-        self.logs.append({"level": level, "message": message, "fields": fields or {}})
-        self._session.logs.append({"step_id": self._message["at"]["step_id"], **self.logs[-1]})
+        """Keep a private diagnostic in the run (never uploaded).
+
+        A call that would fail the activity in production ends the test instead.
+        """
+        self._count("log")
+        step_id = self._message["at"]["step_id"]
+        try:
+            fields = _sandbox_json({} if fields is None else fields)
+            wrong = _log_mismatch(level, message, fields)
+        except (TypeError, ValueError, RecursionError) as exc:
+            wrong = f"it is not JSON: {exc}"
+        if wrong:
+            raise _Stop(error=WorkflowTestError(f"step {step_id!r}: ctx.log: {wrong}"))
+        self.logs.append({"level": level, "message": message, "fields": fields})
+        self._session.logs.append({"step_id": step_id, **self.logs[-1]})
 
 
 class Step:
@@ -309,10 +376,13 @@ class _Stop(BaseException):
     failed read or a missing fake into an ordinary answer.
     """
 
-    def __init__(self, *, error: WorkflowTestError | None = None, fault: dict[str, Any] | None = None):
+    def __init__(
+        self, *, error: WorkflowTestError | None = None, fault: dict[str, Any] | None = None, offset_ms: int = 0
+    ):
         super().__init__()
         self.error = error
         self.fault = fault
+        self.offset_ms = offset_ms
 
 
 def _pointer(value: Any, pointer: str) -> Any:
@@ -390,6 +460,8 @@ class _Session:
         self.unfaked: UnfakedCall | None = None
         # Reads of one activity step by key: its retries reuse them.
         self._reads: dict[bytes, dict[str, dict[str, Any]]] = {}
+        # What each key of a step asked for, also when the read failed: (alias, args).
+        self._asked: dict[bytes, dict[str, tuple[str, bytes]]] = {}
 
     def __call__(self, message: dict[str, Any]) -> dict[str, Any]:
         kind = message["call"]
@@ -540,22 +612,28 @@ class _Session:
             validate(operation["inputs"], args)
         except ValueError as exc:
             raise refuse(f"the arguments are not a {operation['inputs']}: {exc}") from None
-        if key in done:
-            if _key(done[key]["request"]) != _key(args) or done[key]["alias"] != alias:
-                raise refuse(f"key {key!r} was already used for another read of this step")
-        else:
-            if len(done) >= LIMITS["read_keys"]:
+        # A key is one request over all attempts of the step, and counts once.
+        asked = self._asked.setdefault(slot, {})
+        new = key not in asked
+        if new:
+            if len(asked) >= LIMITS["read_keys"]:
                 raise refuse(f"an activity makes at most {LIMITS['read_keys']} reads")
-            if sum(r["alias"] == alias for r in done.values()) >= read["max_calls"]:
+            if sum(a == alias for a, _ in asked.values()) >= read["max_calls"]:
                 raise refuse(f"workflow.toml allows {read['max_calls']} calls (max_calls)")
+            asked[key] = alias, _key(args)
+        elif asked[key] != (alias, _key(args)):
+            raise refuse(f"key {key!r} was already used for another read of this step")
+        if key not in done:
             try:
                 value, offset = self._brokered(message, alias, args, key, read["operation"])
                 self._conforms(f"fakes.reads[{alias!r}]", operation["outputs"], value, step_id)
             except Fault as fault:
+                if new and not fault.asked:
+                    del asked[key]
                 result = fault.result("read")
                 # The platform ends the attempt: the activity never sees it.
                 code = "user_error" if result["status"] == "denied" else "infrastructure"
-                raise _Stop(fault={"status": "failed", "code": code}) from None
+                raise _Stop(fault={"status": "failed", "code": code}, offset_ms=fault.offset_ms) from None
             except WorkflowTestError as exc:
                 raise _Stop(error=exc) from None
             done[key] = {
@@ -572,6 +650,7 @@ class _Session:
     def _activity(self, message):
         alias = message["alias"]
         if alias in self.fakes.activities:
+            self._check_reserved(message, f"the input of activity {alias!r}", message["input"])
             self.calls[-1]["faked"] = True
             try:
                 value = self._fake("activity", alias, message["input"], message)
@@ -590,17 +669,32 @@ class _Session:
 
     def _check_output(self, message, what, value):
         """Refuse a value the activity's own output schema refuses, naming the field"""
+        self._check_reserved(message, what, value)
         path = self.project.manifest["activities"][message["alias"]]["outputs"]
         wrong = _mismatch(self.project.schema(path), loads(canonical(value)))
         if wrong is not None:
             raise WorkflowTestError(f"step {message['at']['step_id']!r}: {what} does not match {path}: {wrong}")
 
+    def _check_reserved(self, message, what, value):
+        if _has_object_id(value):
+            raise WorkflowTestError(
+                f"step {message['at']['step_id']!r}: {what} has a key named 'object_id', which the platform reserves "
+                "at any depth: use another name"
+            )
+
     def _call_activity(self, message):
         """Run the activity's own code in this process"""
+        self._check_reserved(message, f"the input of activity {message['alias']!r}", message["input"])
         record = self.calls[-1]
         module_name, _, function = self.project.activity_entry(message["alias"]).partition(":")
         # As the sandbox: whatever the code raises fails the attempt, even SystemExit.
         code = "import_error"
+
+        def settled(offset_ms=0):
+            # The step settles once its last read has arrived.
+            reads = message.get("reads", {}).values()
+            return max([self._offset(message), offset_ms, *(r["offset_ms"] for r in reads)])
+
         try:
             with self.project.importable():
                 fn = getattr(importlib.import_module(module_name), function)
@@ -611,22 +705,21 @@ class _Session:
         except _Stop as stop:
             if stop.error is not None:
                 raise stop.error from None
-            return {"fault": stop.fault}
+            return {"fault": stop.fault, "offset_ms": settled(stop.offset_ms)}
         except KeyboardInterrupt:
             raise
         except BaseException as exc:
             if _is_test_outcome(exc):
                 raise
             self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8)))
-            return {"fault": {"status": "failed", "code": code}}
+            return {"fault": {"status": "failed", "code": code}, "offset_ms": settled()}
         if size > LIMITS["max_result_bytes"]:
             why = f"the output is {size} bytes, over the limit of {LIMITS['max_result_bytes']}"
             self.failures.append((message["at"]["step_id"], why))
-            return {"fault": {"status": "failed", "code": "output_too_large"}}
+            return {"fault": {"status": "failed", "code": "output_too_large"}, "offset_ms": settled()}
         self._check_output(message, f"the output of activity {message['alias']!r}", output)
         record["reads"] = [copy.deepcopy(r) for r in message.get("reads", {}).values()]
-        # The step settles once its last read has arrived.
-        return {"result": output, "offset_ms": max([self._offset(message), *(r["offset_ms"] for r in record["reads"])])}
+        return {"result": output, "offset_ms": settled()}
 
 
 # 30 days, the longest offset the simulator takes: past any step's deadline.

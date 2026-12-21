@@ -16,6 +16,7 @@ import sys
 from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -25,8 +26,9 @@ from limacharlie.workflow.testing import (
     Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
 from limacharlie.workflow.testing import plugin
+from limacharlie.workflow.testing.fakes import _FAULTS
 from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, SuiteCase, suite_case, suite_refs
-from limacharlie.workflow.testing.run import suite_of
+from limacharlie.workflow.testing.run import _Session, suite_of
 from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
 
 STANDIN = Path(__file__).with_name("workflow_standin.py")
@@ -439,6 +441,31 @@ def test_read_faults_end_the_run(scoring, fault, state):
     assert replayed(scoring, run)["passed"]
 
 
+@pytest.mark.parametrize("kind,status,code", [
+    (kind, status, code) for kind in ("read", "effect", "approval", "table")
+    for status, codes in _FAULTS[kind].items() for code in codes
+])
+def test_the_reason_of_a_faulted_step_is_what_the_skill_says(scoring, respond, kind, status, code):
+    """That code, but authorization_revoked for a denied read or effect."""
+    if kind in ("read", "table"):
+        wf, inputs, fakes, step_id = scoring, START, scoring_fakes(), "host"
+        if kind == "read":
+            fakes.reads["sensor"] = raising(status, code)
+        else:
+            step_id = "save"
+            fakes.table_faults[step_id] = Fault(status, code)
+    else:
+        wf, inputs, step_id = respond, TARGET, "apply" if kind == "effect" else "ask"
+        fakes = respond_fakes(**{"receipt" if kind == "effect" else "approval": raising(status, code)})
+    if kind == "effect" and status == "timed_out":
+        code = "outcome_unknown"
+    elif kind != "approval" and status == "denied":
+        code = "authorization_revoked"
+    run = wf.run(inputs=inputs, fakes=fakes)
+    assert run.step(step_id).reason == code
+    assert replayed(wf, run)["passed"]
+
+
 @pytest.mark.parametrize("step_id", ["flags", "save"])
 @pytest.mark.parametrize("fault,state", [(("failed", "reference_invalid"), "failed"), (("denied",), "blocked")])
 def test_table_faults_are_injectable(scoring, step_id, fault, state):
@@ -497,7 +524,7 @@ def test_a_child_is_faked_by_alias(enrich):
     ("failed", "failed", "child_outcome"),
     ("denied", "blocked", "child_outcome"),
     ("timed_out", "timed_out", "child_timeout"),
-    ("unknown", "needs_resolution", "needs_resolution"),
+    ("unknown", "needs_resolution", "child_needs_resolution"),
 ])
 def test_a_child_that_does_not_complete(enrich, status, state, reason):
     fakes = Fakes()
@@ -619,9 +646,10 @@ def test_effects_and_denied_approvals(respond):
 @pytest.mark.parametrize(
     "fault,state",
     [
+        (("failed",), "failed"),
         (("failed", "conflict"), "failed"),
         (("denied", "authorization_revoked"), "blocked"),
-        (("timed_out",), "timed_out"),
+        (("timed_out",), "needs_resolution"),
         (("unknown",), "needs_resolution"),
     ],
 )
@@ -695,13 +723,12 @@ def test_suite_case_reports_what_does_not_hold(scoring):
         report(observations=[o for o in case["observations"] if o.get("op") != "sensor.get@1"])
 
 
-def test_a_suite_case_whose_activity_fails_needs_its_fault(scoring, monkeypatch, capsys):
-    """The regional build takes the failure from the case and refuses code that raises."""
+def test_a_suite_case_whose_activity_fails(scoring, monkeypatch, capsys):
+    """The code runs and fails its step, as in the build. A fault says how the platform ended the attempt."""
     case = CaseSession(scoring, "loop/batch").case
-    expect = {"state": "failed", "assertions": []}
     reads = case["observations"]
-    fault = {"kind": "fault", "at": {"step_id": "score", "path": [], "attempt": 1}, "offset_ms": 0, "op": "python",
-             "result": {"status": "failed", "code": "user_error"}}
+    at = {"step_id": "score", "path": [], "attempt": 1}
+    fault = {"kind": "fault", "at": at, "offset_ms": 9000, "op": "python", "result": {"status": "failed", "code": "oom"}}
 
     def explode(ctx, inputs):
         ctx.read("owner", {"type": "hostname", "value": "ws1.s1"}, key="owner")
@@ -711,10 +738,184 @@ def test_a_suite_case_whose_activity_fails_needs_its_fault(scoring, monkeypatch,
         import workflow_loop_scoring
 
     monkeypatch.setattr(workflow_loop_scoring, "score", explode)
-    for observations in (reads, [*reads, fault]):
-        with pytest.raises(WorkflowTestError, match=r"step 'score': the activity failed \(attempt 1\).*\"user_error\""):
-            CaseSession(scoring, "loop/batch", case={**case, "observations": observations, "expect": expect}).run()
-        assert "RuntimeError: boom" in capsys.readouterr().out
+
+    def ends(observations, reason, attempts):
+        last = {**at, "attempt": attempts}
+        expect = {"state": "failed", "assertions": [{"kind": "reason", "at": last, "equals": reason}]}
+        observations = sorted(observations, key=lambda o: o["offset_ms"])
+        report = CaseSession(scoring, "loop/batch", case={**case, "observations": observations, "expect": expect}).run()
+        assert report["passed"], report
+        return report["clock_ms"] - case["clock_ms"]
+
+    ends(reads, "user_error", 3)
+    assert "RuntimeError: boom" in capsys.readouterr().out
+    assert ends([*reads, fault], "oom", 1) == 9000
+    # Each attempt asks again for a read that failed, and ends when its answer comes.
+    owner = next(o for o in reads if o.get("key") == "owner")
+    others = [o for o in reads if o is not owner]
+    for status, code, reason in (("denied", "denied", "user_error"), ("failed", "unknown", "infrastructure")):
+        lost = [{**owner, "at": {**at, "attempt": n}, "offset_ms": 7000 * n, "result": {"status": status, "code": code}}
+                for n in (1, 2, 3)]
+        assert ends([*others, *lost], reason, 3) == 21000
+    # The attempt ended after its first read: the case has no answer for the second.
+    monkeypatch.setattr(workflow_loop_scoring, "score", lambda ctx, inputs: [
+        ctx.read("owner", {"type": "hostname", "value": "ws1.s1"}, key=key) for key in ("owner", "again")])
+    ends([*reads, fault], "oom", 1)
+
+
+@pytest.mark.parametrize(
+    "call,why",
+    [
+        (("warn", "m"), "the level is one of debug, info, warning, error, not 'warn'"),
+        (("info", "é" * 8193), "the message is a text of at most 16384 bytes"),
+        (("info", {"a": 1}), "the message is a text"),
+        (("info", "m", {f"f{i}": i for i in range(65)}), "a dict of at most 64 fields"),
+        (("info", "m", [1]), "a dict of at most 64 fields"),
+        (("info", "m", {"hosts": ["a"]}), "field 'hosts' is a list"),
+        (("info", "m", {"a" * 65: 1}), "1 to 64 bytes of visible text"),
+        (("info", "m", {"a\nb": 1}), "1 to 64 bytes of visible text"),
+        (("info", "m", {"apiKey": "x"}), "field 'apiKey' is named for a secret"),
+        (("info", "m", {"at": object()}), "it is not JSON"),
+        (("info", "m", {f"f{i}": "x" * 1000 for i in range(40)}), "over 32768 bytes together"),
+    ],
+)
+def test_a_log_call_the_platform_refuses_ends_the_test(scoring, monkeypatch, call, why):
+    def score(ctx, inputs):
+        try:
+            ctx.log(*call)
+        except Exception:
+            pass  # The platform ends the activity here too.
+        return {"mode": "live", "owner": "", "score": 1}
+
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", score)
+    with pytest.raises(WorkflowTestError, match=re.escape(why)):
+        scoring.run(inputs=START, fakes=scoring_fakes())
+
+
+@pytest.mark.parametrize("reads,logs,why", [
+    (1, 64, None),
+    (0, 66, "ctx.log: an attempt makes at most 65 ctx.read and ctx.log calls together"),
+    (2, 64, "ctx.log: an attempt makes at most 65 ctx.read and ctx.log calls together"),
+    (16, 49, None),
+    (17, 0, "ctx.read: an attempt makes at most 16 ctx.read calls, also of the same key"),
+])
+def test_an_attempt_makes_as_many_calls_as_the_platform_takes(scoring, monkeypatch, reads, logs, why):
+    def score(ctx, inputs):
+        for _ in range(reads):
+            ctx.read("owner", {"type": "hostname", "value": "ws1.s1"}, key="owner")
+        for n in range(logs):
+            ctx.log("info", "host", {"n": n})
+        return {"mode": "live", "owner": "", "score": 1}
+
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", score)
+    if why is None:
+        run = scoring.run(inputs=START, fakes=scoring_fakes())
+        assert run.state == "completed" and len(run.logs) == logs
+        return
+    with pytest.raises(WorkflowTestError, match=re.escape(why)):
+        scoring.run(inputs=START, fakes=scoring_fakes())
+
+
+def test_a_read_key_is_one_request_over_all_attempts(scoring, monkeypatch):
+    """Also when the read failed. Asked again as it was, it counts once against max_calls."""
+    limit = scoring.manifest["capabilities"]["reads"]["owner"]["max_calls"]
+    values, tries = ["ws1.s1"], []
+
+    def score(ctx, inputs):
+        tries.append(None)
+        for n in range(limit):
+            ctx.read("owner", {"type": "hostname", "value": values[min(len(tries), len(values)) - 1]}, key=f"k{n}")
+        return {"mode": "live", "owner": "", "score": 1}
+
+    def fakes():
+        tries.clear()
+        fakes = scoring_fakes()
+
+        def owner(args):
+            if len(tries) == 1:
+                raise Fault("failed", "not_sent")
+            return {**OWNER, "input": args}
+
+        fakes.reads["owner"] = owner
+        return fakes
+
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", score)
+    run = scoring.run(inputs=START, fakes=fakes())
+    assert run.state == "completed" and run.step("score").attempts == 2
+    values.append("other")
+    with pytest.raises(WorkflowTestError, match="key 'k0' was already used for another read of this step"):
+        scoring.run(inputs=START, fakes=fakes())
+
+
+def test_object_id_is_a_reserved_key(scoring, monkeypatch):
+    answer = {"mode": "live", "owner": "object_id", "score": 1}
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", lambda ctx, inputs: answer)
+    assert scoring.run(inputs=START, fakes=scoring_fakes()).state == "completed"
+    answer["found"] = [[{"object_id": None}]]
+    with pytest.raises(WorkflowTestError, match="output of activity 'score' has a key named 'object_id'"):
+        scoring.run(inputs=START, fakes=scoring_fakes())
+    fakes = scoring_fakes()
+    fakes.activities["score"] = answer
+    with pytest.raises(WorkflowTestError, match=re.escape("fakes.activities['score'] has a key named 'object_id'")):
+        scoring.run(inputs=START, fakes=fakes)
+
+
+@pytest.mark.parametrize("faked", [False, True])
+def test_object_id_is_reserved_in_an_input_too(scoring, monkeypatch, faked):
+    activity = _Session._activity
+    monkeypatch.setattr(
+        _Session, "_activity", lambda self, m: activity(self, {**m, "input": {"batch": [{"object_id": "x"}]}})
+    )
+    fakes = scoring_fakes()
+    if faked:
+        fakes.activities["score"] = {"mode": "live", "owner": "", "score": 1}
+    with pytest.raises(WorkflowTestError, match="input of activity 'score' has a key named 'object_id'"):
+        scoring.run(inputs=START, fakes=fakes)
+
+
+def test_an_attempt_that_is_lost_before_its_read_keeps_the_key(scoring, monkeypatch):
+    """The first attempt asked with the key: a later one cannot use it for another request."""
+    before = Fault("failed")
+    before.asked = False
+    monkeypatch.setattr(_Session, "_brokered", Mock(side_effect=[Fault("failed"), before]))
+    values = iter("aab")
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(
+        workflow_loop_scoring, "score",
+        lambda ctx, inputs: ctx.read("owner", {"type": "hostname", "value": next(values)}, key="k"),
+    )
+    with pytest.raises(WorkflowTestError, match="already used"):
+        scoring.run(inputs=START, fakes=scoring_fakes())
+
+
+def test_log_keeps_what_the_platform_keeps(scoring, monkeypatch):
+    fields = {"author": "a", "auth type": None, "n": 1.5, "ok": True}
+
+    def score(ctx, inputs):
+        ctx.log("debug", "x" * 16384, fields)
+        ctx.log("error", "")
+        return {"mode": "live", "owner": "", "score": 1}
+
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", score)
+    run = scoring.run(inputs=START, fakes=scoring_fakes())
+    assert run.state == "completed" and [(log["level"], log["fields"]) for log in run.logs] == [("debug", fields), ("error", {})]
 
 
 def test_tool_crash_and_garbage_are_errors(standin, monkeypatch):
@@ -957,30 +1158,23 @@ if NATIVE:
         assert run.ran("check", path=path) and not run.ran("check", path=[{"scope": "each", "key": "ws2"}])
         twice = wf.run(inputs={"hosts": [{"host": "ws1"}, {"host": "ws1"}]})
         assert twice.state == "failed" and "of item 1 is the key of an earlier item" in twice.detail and not twice.ran("each")
+        many = wf.run(inputs={"hosts": [{"host": f"ws{n}"} for n in range(257)]})
+        assert many.state == "failed" and "`each`" in many.detail and "257" in many.detail and "256" in many.detail
 
     @pytest.mark.parametrize("fault", [("failed", "unknown"), ("timed_out",)])
     def test_native_skill_fan_out_that_tolerates_failures(tmp_path, monkeypatch, fault):
-        """The two maps of the reference take a sensor that cannot be read, as its schema says."""
+        """The settled map of the reference takes a sensor that cannot be read, as its schema says."""
         native_install(tmp_path, monkeypatch)
-        flow = next(b for b in skill_blocks("python", "## Fan-out and children") if "look_up" in b)
-        schema = re.search(r'the schema of its `value` is\s+`(.*?)`', skills.skill_files()["reference.md"].decode())[1]
-
-        def listed(value):
-            return {"type": "array", "items": closed(state=TEXT, value=value)}
-
-        found = closed(sid=TEXT, hostname=TEXT)
-        report = closed(names={"type": "array", "items": TEXT})
+        text = "that failed has a `reason` and no `value`"
+        flow, code = skill_blocks("python", text)[:2]
+        report = closed(found={"type": "array", "items": TEXT}, missing={"type": "integer"})
         wf = skill_project(
-            tmp_path, flow,
-            "def report(ctx, inputs):\n    pairs = zip(inputs['tried'], inputs['found'])\n"
-            "    return {'names': [f['value']['hostname'] if t['state'] == 'completed' else '?' for t, f in pairs]}\n",
-            closed(sensors={"type": "array", "items": closed(sid=TEXT)}), report,
-            {"report": ("report", closed(tried=listed(json.loads(schema)), found=listed(found)), report)},
-            head='[tables]\nhosts = "write"\n', toml=LC.format('"sensor.get@1"') + SENSOR,
+            tmp_path, flow, code, closed(sensors={"type": "array", "items": closed(sid=TEXT)}), report,
+            {"report": ("report", json.loads(skill_blocks("json", text)[0]), report)},
+            toml=LC.format('"sensor.get@1"') + SENSOR,
             case={"inputs": {"sensors": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
         )
         fakes = Fakes()
-        fakes.tables.define("hosts", {"columns": {"hostname": "string"}, "ttl_seconds": 3600})
 
         def sensor(args):
             if args["sid"] == "s2":
@@ -989,8 +1183,51 @@ if NATIVE:
 
         fakes.reads["sensor"] = sensor
         run = wf.run(inputs={"sensors": [{"sid": "s1"}, {"sid": "s2"}]}, fakes=fakes)
-        assert run.state == "completed" and run.output == {"names": ["ws1", "?"]}, run
-        assert [i["value"] for i in run.step("try").output] == [None, None]
+        assert run.state == "completed" and run.output == {"found": ["ws1"], "missing": 1}, run
+        good, bad = run.step("hosts").output
+        assert good == {"state": "completed", "value": {"hostname": "ws1"}}
+        assert bad["state"] == fault[0] and bad["reason"] and "value" not in bad
+
+    SEEDS = """async def draw(w, item):
+    out = await w.activity("draw", "draw", item, timeout_s=30, retry={"max_attempts": 2, "backoff_s": 60, "on": ["exception"]})
+    return out
+
+
+@workflow
+async def seeds(w, event):
+    await w.sleep_until("later", event["at"], timeout_s=600)
+    out = await w.map("each", fn=draw, items=event["items"], key_pointer="/id", concurrency=2, mode="all", timeout_s=600)
+    return out
+"""
+
+    def test_native_each_item_has_its_own_random_and_the_current_clock(tmp_path, monkeypatch):
+        native_install(tmp_path, monkeypatch)
+        drawn = closed(id=TEXT, n=TEXT, clock={"type": "integer"})
+        items = {"type": "array", "items": closed(id=TEXT)}
+        code = (
+            "TRIES = []\n\n\ndef draw(ctx, inputs):\n    n = str(ctx.random.random())\n"
+            "    TRIES.append((inputs['id'], n))\n    if inputs['id'] == 'b' and len([t for t in TRIES if t[0] == 'b']) % 2:\n"
+            "        raise RuntimeError('again')\n    return {'id': inputs['id'], 'n': n, 'clock': ctx.clock}\n"
+        )
+        wf = skill_project(
+            tmp_path, SEEDS, code, closed(at={"type": "integer"}, items=items),
+            {"type": "array", "items": closed(state=TEXT, value=drawn)}, {"draw": ("draw", closed(id=TEXT), drawn)},
+            case={"inputs": {"at": 1, "items": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
+        )
+        fakes = Fakes()
+        at = fakes.clock_ms + 300_000
+        inputs = {"at": at, "items": [{"id": "a"}, {"id": "b"}]}
+        run = wf.run(inputs=inputs, fakes=fakes)
+        assert run.state == "completed", run
+        a, b = (i["value"] for i in run.output)
+        assert a["n"] != b["n"]
+        # The body of a map sees the time after the wait, not the start of the run.
+        assert a["clock"] == at
+        # A retry draws the same numbers.
+        first, second = (n for item, n in sys.modules["activities.score"].TRIES if item == "b")
+        assert first == second
+        assert wf.run(inputs=inputs, fakes=Fakes()).output == run.output
+        assert wf.run(inputs=inputs, fakes=Fakes(), seed=2).output[0]["value"]["n"] != a["n"]
 
     CHANGE = """@workflow
 async def change(w, event):
@@ -1014,31 +1251,27 @@ async def change(w, event):
         assert report["passed"], report
 
     IN_FLIGHT = """async def act(w, item):
-    if w.branch("gated", item["gated"]):
-        if w.branch("slow", item["slow"]):
-            await w.sleep_until("pause", 1767225660000, timeout_s=600)
-        i = w.intent("plan", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="a1")
-        await w.approval("ask", i, timeout_s=60)
-    else:
-        j = w.intent("plan2", "adapter.disable@1", connection="lc", target="a2", args={"name": "a2"}, operation_key="a2")
-        if w.branch("also", item["slow"]):
-            await w.sleep_until("past", 1, timeout_s=10)
-        await w.effect("send", j, timeout_s=10)
-        await w.group("rest", fn=nap, inputs=item, timeout_s=600)
+    answer = await w.signal("answer", "go", timeout_s=600)
+    return None
+
+
+async def fan(w, item):
+    await w.map("each", fn=act, items=item["items"], key_pointer="/id", concurrency=2, mode="all", timeout_s=600)
     return None
 
 
 async def nap(w, item):
-    await w.sleep_until("nap", 4102444800000, timeout_s=300)
+    await w.sleep_until("nap", 4102444800000, timeout_s=600)
     return None
 
 
-async def idle(w, item):
+async def aside(w, item):
+    await w.group("rest", fn=nap, inputs=item, timeout_s=600)
     return None
 
 
 async def inner(w, item):
-    await w.map("each", fn=act, items=item["items"], key_pointer="/id", concurrency=2, mode="all", timeout_s=600)
+    await w.group("both", fn=fan, inputs=item, timeout_s=600)
     return None
 
 
@@ -1046,18 +1279,22 @@ async def inner(w, item):
 async def outer(w, event):
     if w.branch("early_child", event["early"]):
         await w.sleep_until("never", 1, timeout_s=10)
-    await w.group("both", fn=inner, inputs=event, timeout_s=600)
-    await w.sleep_until("after", 1, timeout_s=10)
-    h = await w.spawn("bg", fn=idle, inputs=event, timeout_s=60)
+    h = await w.spawn("bg", fn=inner, inputs=event, timeout_s=900)
+    g = await w.spawn("aside", fn=aside, inputs=event, timeout_s=900)
+    await w.sleep_until("pause", 1767225660000, timeout_s=600)
+    i = w.intent("plan", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="a1")
+    ok = await w.approval("ask", i, timeout_s=60)
+    await w.effect("send", i, approval=ok, timeout_s=10)
     await w.join("early", h, timeout_s=60)
+    await w.join("last", g, timeout_s=60)
     return {"ok": True}
 """
 
     def test_native_a_step_in_flight_when_the_run_ends_ran(tmp_path, monkeypatch):
-        """A denied item ends the run before the effect of its sibling settles: the effect was sent."""
+        """A denied approval ends the run while the bodies of its spawns still wait."""
         native_install(tmp_path, monkeypatch)
         flag = {"type": "boolean"}
-        items = {"type": "array", "items": closed(id=TEXT, gated=flag, slow=flag)}
+        items = {"type": "array", "items": closed(id=TEXT)}
         wf = skill_project(
             tmp_path, IN_FLIGHT, "", closed(early=flag, items=items), closed(ok=flag), {},
             toml=LC.format('"adapter.disable@1"'), head='effects = ["adapter.disable@1"]\napprovals = ["ask"]\n',
@@ -1065,27 +1302,20 @@ async def outer(w, event):
         )
         fakes = Fakes()
         fakes.approvals["ask"] = False
-        fakes.effects["adapter.disable@1"] = lambda intent: {**RECEIPT, "name": intent["target"]}
-
-        def denied(slow):
-            both = [{"id": "a", "gated": True, "slow": slow}, {"id": "b", "gated": False, "slow": slow}]
-            return wf.run(inputs={"early": False, "items": both}, fakes=fakes)
-
-        run = denied(slow=False)
-        assert run.state == "blocked" and len(run.effects) == 1, run
-        group = [{"scope": "both_child", "key": ""}]
-        assert run.ran("send") and run.ran("each") and run.ran("both")
-        assert run.ran("each", path=group) and run.ran("both", path=[])
-        assert run.ran("send", path=[*group, {"scope": "each", "key": "b"}])
-        assert not run.ran("send", path=[*group, {"scope": "each", "key": "a"}])
-        assert not run.ran("after") and not run.ran("never")
+        run = wf.run(inputs={"early": False, "items": [{"id": "a"}, {"id": "b"}]}, fakes=fakes)
+        assert run.state == "blocked" and not run.effects and not run.ran("send"), run
+        spawn = [{"scope": "bg", "key": ""}]
+        group = [*spawn, {"scope": "both_child", "key": ""}]
+        assert run.ran("answer") and run.ran("each") and run.ran("both")
+        assert run.ran("each", path=group) and run.ran("both", path=spawn)
+        assert run.ran("answer", path=[*group, {"scope": "each", "key": "b"}])
+        assert not run.ran("answer", path=[*group, {"scope": "each", "key": "c"}])
+        assert not run.ran("never") and not run.ran("last")
+        # A sleep is not seen, but the group around it is.
+        assert run.ran("rest") and not run.ran("nap")
         # This join is no group, although a step has the name of its body.
         assert run.ran("early_child") and not run.ran("early")
-        with pytest.raises(KeyError, match="'send' started, but the run ended before it did"):
-            run.step("send")
+        with pytest.raises(KeyError, match="'answer' started, but the run ended before it did"):
+            run.step("answer")
         with pytest.raises(KeyError, match="no step 'each' at"):
-            run.ran("each", path=[{"scope": "both", "key": ""}])
-        # Denied a minute later: the effect has ended, and the group after it sleeps.
-        run = denied(slow=True)
-        assert run.state == "blocked" and run.step("send").state == "completed", run
-        assert run.ran("rest") and not run.ran("nap")
+            run.ran("each", path=[*spawn, {"scope": "both", "key": ""}])

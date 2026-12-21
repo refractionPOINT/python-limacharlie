@@ -39,6 +39,23 @@
 - When a later page fails, `run jobs --all` and `fleet status --all` name the
   `--cursor` to resume from on stderr too.
 
+### Workflows: a lost answer no longer ends a wait
+
+- `workflow publish`, and `--wait` of `builds get`, `builds compile` and
+  `package test`, ask again when a poll gets no answer, a 408, a 429 or a 5xx,
+  with backoff until the wait is over. Before, one lost answer ended the command with
+  `unavailable` although the build went on. A poll takes at most 15 seconds.
+- When the wait ends first, the output has the `build_id` and a `reason`,
+  `wait_timeout` or `unavailable`, and stderr has the command to go on with. The
+  exit status is 4, as for a timeout before. A refusal that ends the wait, such as
+  `denied`, has the `build_id` and a `hint` on what to do.
+- When the service that issues tokens does not answer, a workflow command says
+  `unavailable` and exits 1. Before, it said `unauthorized` and exited 2.
+- Every SDK call and command: a request for a token ends when the service is silent
+  for 60 seconds. Before, it had no timeout and could hang.
+- `run replay` of a run that was not recorded says that only a run with `capture`
+  in its policy can be replayed.
+
 ### Workflows: tests say whether a step ran
 
 - `run.ran("step_id")` in the testing package is true when the step ran, so a
@@ -46,8 +63,15 @@
   `KeyError` for a step that did not run, and says so when the flow has no step
   of that ID. A step that had started when the run ended counts as run, so an
   effect that was sent is not missed.
-- `workflow test` refuses a suite case whose activity fails without a `fault`
-  observation. Such a case passed locally and then failed in the build.
+- An activity that raises in a suite case fails its step, in `workflow test` as in
+  the regional build. A `ctx.read` can have a failed `read` observation.
+- `ctx.log` in a local test refuses what fails the activity in production: another
+  level, a message over 16 KiB, a list or dict as a value, or a field named for a
+  secret. So do more than 65 `ctx.read` and `ctx.log` calls in one attempt, more
+  than 16 `ctx.read` calls, and a key `object_id` in an activity's input or output.
+- `Fault("failed")` of an effect has the code `not_sent`. An effect whose outcome
+  is unknown is `Fault("unknown")`, and `Fault("timed_out")` now also ends as
+  `needs_resolution`.
 - The skill describes what `w.map` returns and its limits, how to write a suite
   case by hand, and other things that AI-written projects got wrong.
 

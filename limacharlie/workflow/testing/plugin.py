@@ -24,7 +24,7 @@ import pytest
 
 from ..contract import canonical, loads
 from ..diagnostics import render as render_diagnostics
-from .fakes import Fakes
+from .fakes import Fakes, Fault
 from .run import NOT_DECIDED, UNSETTLED, NotDecidedLocally, Project, WorkflowTestError, _pointer, _Session, suite_of
 
 _PROJECT = pytest.StashKey[Project]()
@@ -189,6 +189,8 @@ class CaseSession(_Session):
         super().__init__(project, Fakes(clock_ms=self.case["clock_ms"]), self.case["clock_ms"])
         self.ref = ref
         self.used: set[int] = set()
+        # Whether the case ends the attempt that runs with a fault.
+        self.lost = False
         self.snapshots: dict[bytes, dict[str, Any]] = {}
         for alias, rows in self.case.get("tables", {}).items():
             self.fakes.tables[alias]
@@ -301,8 +303,17 @@ class CaseSession(_Session):
 
     def _brokered(self, message, alias, args, key, operation):
         o = self._find("read", message["at"], operation, key, args)
-        if o is None or o["result"]["status"] != "ok":
+        if o is None:
+            if self.lost:
+                # The attempt ended before this read.
+                fault = Fault("failed")
+                fault.asked = False
+                raise fault
             self._missing("ctx.read", f"{alias} key={key}", message)
+        if o["result"]["status"] != "ok":
+            fault = Fault(o["result"]["status"], o["result"].get("code"))
+            fault.offset_ms = o["offset_ms"]
+            raise fault
         return o["result"]["value"], o["offset_ms"]
 
     def _activity(self, message):
@@ -313,18 +324,11 @@ class CaseSession(_Session):
         )
         if fault is not None and not reads:
             return self._reply(fault)
+        self.lost = fault is not None
         reply = self._call_activity(message)
-        if "fault" in reply:
-            # The build takes a failure only from the case, never from the code.
-            print(self.failures[-1][1])
-            raise WorkflowTestError(
-                f"suite case {self.ref}: step {at['step_id']!r}: the activity failed (attempt {at['attempt']}). When the "
-                'case is about that, add {"kind": "fault", "op": "python", "result": {"status": "failed", "code": '
-                f'"{reply["fault"]["code"]}"' "}} at this step and attempt, and remove its read observations"
-            )
         if fault is None:
             return reply
-        # The attempt was lost after its reads: they were made, its output was not kept.
+        # The case says how the attempt ended: the code ran only for the reads it made.
         return {**self._reply(fault), "offset_ms": max(reply["offset_ms"], fault["offset_ms"])}
 
 
