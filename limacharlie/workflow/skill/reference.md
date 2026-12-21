@@ -94,8 +94,13 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
 - `ctx.log(level, message, fields)` logs. The level is `debug`, `info`, `warning`
   or `error`, and the message at most 16384 bytes. `fields` has at most 64 texts,
   numbers, booleans or None: no lists or dicts. A field name is at most 64
-  characters and doesn't say that it holds a secret (`password`, `api_key`,
-  `token`...). A call that breaks this fails the activity.
+  bytes and doesn't say that it holds a secret (`password`, `api_key`,
+  `token`...). Message and fields are at most 32768 bytes together. A call that
+  breaks this fails the activity.
+- One attempt makes at most 65 `ctx.read` and `ctx.log` calls together: log a
+  summary, not a line per item. At most 16 are reads, also of the same key.
+- `object_id` is reserved: no key of an activity's input or output has that name,
+  at any depth.
 - `ctx.clock` is the time in epoch ms at which the step was scheduled, and
   `ctx.random` a `random.Random` with a seed of its own for every run, step and
   item. Use them instead of `time`, `datetime.now` and `random`: a replay gets the
@@ -104,8 +109,8 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   at most 120: to give a step longer, raise both. The `inputs` schema is an
   object; `outputs` can have any type.
 - `key` names the read within the step: a retry of the step reuses the
-  result it already has. At most 8 keys, and `max_calls` per alias. A failed
-  read ends the attempt and cannot be caught.
+  result it already has, so a key always has the same `args`. At most 8 keys, and
+  `max_calls` per alias. A failed read ends the attempt and cannot be caught.
 - The third argument is either a dict literal (its keys become the inputs) or
   a value whose fields are the input schema's properties, such as the `item`
   of a map. A field the value lacks stays absent in `inputs` (it is not None)
@@ -396,8 +401,10 @@ What each step can report (the first code is the default):
 
 A signal with no fake times out. `on: ["lost"]` retries `infrastructure` and
 `lease_expired`; `"exception"` retries `user_error`. The `reason` of a step is
-that code, `user_error` for an activity that raises, `deadline` for a wait out of
-time, `child_timeout` for a child out of time, `child_outcome` for a map, join or
+that code, except `authorization_revoked` for a denied read or effect (a denied
+approval has `denied`). It is `user_error` for an activity that raises, `deadline`
+for a wait out of time, `child_timeout` for a child out of time,
+`child_needs_resolution` for an `unknown` child, `child_outcome` for a map, join or
 child that failed, and `outcome_unknown` for an effect without an answer.
 
 Read and effect fakes return the operation's full result, checked against its
@@ -465,6 +472,8 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
   (the `Fault` table has the codes).
 - A failed `ctx.read` is such a `read`. It ends the attempt: the step fails with
   `infrastructure`, or `user_error` when the read was denied.
+- On a retry, a `ctx.read` that succeeded on an earlier attempt is reused: give it
+  once, at that attempt. One that failed needs a new `read` at the next `attempt`.
 - An activity that raises needs no observation: its step fails with `user_error`.
   To make the platform lose an attempt, add `kind` `fault`, `op` `python`, no
   `request`, code `infrastructure`.

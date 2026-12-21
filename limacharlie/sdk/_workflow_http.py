@@ -79,6 +79,8 @@ class WorkflowsError(ApiError):
         self.retry_after_ms = retry_after_ms
         # The release a failed rollback had chosen.
         self.release_sha256: str | None = None
+        # What the CLI adds about the operation that failed.
+        self.hint: str | None = None
         self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 422: 4, 429: 5}.get(
             status or 0, 1
         )
@@ -261,7 +263,11 @@ def _refresh(client):
             client._on_refresh_auth(client)
         else:
             client.refresh_jwt()
-    except AuthenticationError:
+    except AuthenticationError as exc:
+        status = exc.status_code or 0
+        if status in (408, 429) or status >= 500 or not status and isinstance(exc.__context__, OSError):
+            # No answer about the credentials, and the request was not sent.
+            raise WorkflowsError("unavailable") from None
         raise WorkflowsError("unauthorized", 401) from None
     if not client._jwt:
         raise WorkflowsError("unauthorized", 401)

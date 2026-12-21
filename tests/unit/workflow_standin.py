@@ -184,7 +184,8 @@ class Interp:
             if fault is not None:
                 child = {"timed_out": "child_timeout", "unknown": "child_needs_resolution"}.get(
                     fault["status"], "child_outcome")
-                trace["reason"] = child if n["use"] == "subflow" else fault["code"]
+                denied = fault["status"] == "denied" and n["use"] != "approval"
+                trace["reason"] = child if n["use"] == "subflow" else "authorization_revoked" if denied else fault["code"]
             self.steps.append({**trace, "state": state, "clock_ms": self.now})
             retry = n.get("retry", {"max_attempts": 1})
             retried = {"lost": ("infrastructure", "lease_expired"), "exception": ("user_error",)}

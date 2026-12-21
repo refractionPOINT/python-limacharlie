@@ -77,7 +77,7 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Read platform data | `await w.read("step", "alias", args={...})` |
 | Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(...)` when reviewed |
 | Wait | `await w.signal(...)`, `await w.sleep_until(...)` |
-| Fan out / sub-flows | `w.map`, `w.spawn` + `w.join`, `w.group`, `w.subflow`. `w.map` returns `[{"state": ..., "value": ...}]`, the others the plain value |
+| Fan out / sub-flows | `w.map`, `w.spawn` + `w.join`, `w.group`, `w.subflow`. `w.map` returns `[{"state": "completed", "value": ...}]` (a failed item has `reason` instead of `value`), the others the plain value |
 | Batch events for one key | `await w.collect("step", max_items=..., timeout_s=...)` |
 | Live config and flags | `await w.flags("step", table="runtime_config")` |
 | Key-value data | `await w.table_get`, `w.table_read`, `w.table_write` |
@@ -160,7 +160,8 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 1. `limacharlie workflow lock --project .` then `limacharlie workflow build --project . --locked --out pkg.json` (offline check).
 2. `limacharlie workflow publish --project . --idempotency-key KEY --wait 600`
    uploads once; the region builds and runs the JSON suite. Note the
-   `package_sha256`.
+   `package_sha256`. With `reason` `wait_timeout` or `unavailable` only the wait
+   ended: go on with `limacharlie workflow builds get --build-id ID --wait 600`.
 3. Write two Hive records (Infrastructure as Code: `sync push`, Terraform or
    the API): `workflow/NAME` (package and profiles: `config`, `tables`,
    `connections`, `targets`, `children`) and `workflow_policy/NAME` (package,
@@ -220,3 +221,5 @@ Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of 
 - Reproduce locally: write a pytest test with the same inputs and fakes, or
   `limacharlie workflow replay --package pkg.json --evidence export.json`. A
   run with activities replays only in its region: `limacharlie workflow run replay`.
+  Only a recorded run can be replayed or exported: its policy had `capture` when it
+  started. Otherwise the answer is `not_found`.

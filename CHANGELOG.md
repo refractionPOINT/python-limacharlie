@@ -39,6 +39,20 @@
 - When a later page fails, `run jobs --all` and `fleet status --all` name the
   `--cursor` to resume from on stderr too.
 
+### Workflows: a lost answer no longer ends a wait
+
+- `workflow publish`, and `--wait` of `builds get`, `builds compile` and
+  `package test`, ask again when a poll gets no answer, a 429 or a 5xx, with
+  backoff until the wait is over. Before, one lost answer ended the command with
+  `unavailable` although the build went on. A poll takes at most 15 seconds.
+- When the wait ends first, the output has the `build_id` and a `reason`,
+  `wait_timeout` or `unavailable`, and stderr has the command to go on with. The
+  exit status is 4, as for a timeout before.
+- When the service that issues tokens does not answer, a workflow command says
+  `unavailable`. Before, it said `unauthorized`.
+- `run replay` of a run that was not recorded says that only a run with `capture`
+  in its policy can be replayed.
+
 ### Workflows: tests say whether a step ran
 
 - `run.ran("step_id")` in the testing package is true when the step ran, so a
@@ -50,7 +64,8 @@
   the regional build. A `ctx.read` can have a failed `read` observation.
 - `ctx.log` in a local test refuses what fails the activity in production: another
   level, a message over 16 KiB, a list or dict as a value, or a field named for a
-  secret.
+  secret. So do more than 65 `ctx.read` and `ctx.log` calls in one attempt, more
+  than 16 `ctx.read` calls, and a key `object_id` in an activity's input or output.
 - `Fault("failed")` of an effect has the code `not_sent`. An effect whose outcome
   is unknown is `Fault("unknown")`, and `Fault("timed_out")` now also ends as
   `needs_resolution`.

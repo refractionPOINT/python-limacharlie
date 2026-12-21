@@ -306,7 +306,9 @@ class CaseSession(_Session):
         if o is None:
             if self.lost:
                 # The attempt ended before this read.
-                raise Fault("failed")
+                fault = Fault("failed")
+                fault.asked = False
+                raise fault
             self._missing("ctx.read", f"{alias} key={key}", message)
         if o["result"]["status"] != "ok":
             fault = Fault(o["result"]["status"], o["result"].get("code"))

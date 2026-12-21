@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs
 from unittest.mock import Mock
 
@@ -672,6 +673,103 @@ def test_wait_deadline_and_resume_handle(sdk, send, monkeypatch):
     assert send.call_count == 1 and send.call_args.args[5] == 1
     with pytest.raises(WorkflowsError, match="unexpected_artifact"):
         workflow._wait(sdk, dict(receipt, state="completed", artifact_sha256=ID), 0, ARTIFACT)
+
+
+@pytest.fixture
+def pauses(monkeypatch):
+    """A clock that only a sleep moves. Holds the length of each sleep."""
+    slept = []
+    clock = Mock()
+    clock.monotonic.side_effect = lambda: sum(slept)
+    clock.sleep.side_effect = slept.append
+    monkeypatch.setattr(_workflow_packages, "time", clock)
+    return slept
+
+
+QUEUED = {"state": "queued", "revision": "1", "build_id": ID, "package_sha256": ID}
+DONE = {**QUEUED, "state": "completed", "artifact_sha256": ARTIFACT}
+BUSY = {"error_code": "unavailable", "retryable": True, "retry_after_ms": 20000}
+
+
+def test_wait_survives_polls_without_an_answer(sdk, send, pauses):
+    send.side_effect = [
+        (504, b"upstream request timeout"),
+        TimeoutError(),
+        WorkflowsError("unavailable"),
+        (429, b"{}"),
+        (500, b""),
+        (200, canonical(QUEUED)),
+        (408, b""),
+        (503, canonical(BUSY)),
+        (200, canonical(DONE)),
+    ]
+    assert workflow._wait(sdk, QUEUED, 600, ARTIFACT) == DONE
+    # The backoff starts again after an answer, and is never shorter than the service asks.
+    assert pauses == [1, 1, 2, 4, 8, 15, 1, 1, 20]
+    assert {(call.args[1], call.args[5]) for call in send.call_args_list} == {("GET", 15)}
+
+
+@pytest.mark.parametrize("answers,reason", [(["lost"], "unavailable"), (["lost", "queued"], "wait_timeout")])
+def test_wait_reports_the_build_when_the_time_is_up(sdk, send, pauses, answers, reason):
+    replies = {"lost": (504, b""), "queued": (200, canonical(QUEUED))}
+    send.side_effect = [replies[a] for a in answers] + [replies[answers[-1]]] * 100
+    assert workflow._wait(sdk, QUEUED, 60) == {**QUEUED, "ok": False, "reason": reason}
+    assert sum(pauses) == 60
+
+
+@pytest.mark.parametrize("status,code", [(401, "unauthorized"), (403, "denied"), (404, "not_found"), (400, "invalid")])
+def test_wait_ends_on_a_refusal(sdk, send, pauses, monkeypatch, status, code):
+    monkeypatch.setattr(sdk._org.client, "refresh_jwt", lambda: None)
+    send.return_value = status, b"{}"
+    with pytest.raises(WorkflowsError) as error:
+        workflow._wait(sdk, QUEUED, 60)
+    assert error.value.error_code == code and pauses == [1]
+
+
+def test_cli_wait_for_a_build_repeats_its_first_read_too(sdk, send, pauses, monkeypatch, tmp_path):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    get = ["--output", "json", "workflow", "builds", "get", "--build-id", ID, "--wait", "60"]
+    send.side_effect = [(504, b""), (200, canonical(DONE))]
+    result = CliRunner(mix_stderr=False).invoke(cli, get)
+    assert result.exit_code == 0 and loads(result.stdout) == DONE, result.output
+    assert pauses == [1]
+
+    send.side_effect = None
+    send.return_value = 504, b""
+    result = CliRunner(mix_stderr=False).invoke(cli, get)
+    assert result.exit_code == 4
+    assert loads(result.stdout) == {"build_id": ID, "ok": False, "reason": "unavailable"}
+    assert f"did not answer, and the build may still be running. Go on with: limacharlie workflow builds get --build-id {ID}" in result.stderr
+    saved = CliRunner(mix_stderr=False).invoke(cli, [*get, "--out", str(tmp_path / "build.json")])
+    assert saved.exit_code == 4 and loads(saved.stdout)["reason"] == "unavailable" and "Go on with" in saved.stderr
+
+
+@pytest.mark.parametrize("lost,code", [
+    (HTTPError("https://jwt.invalid", 503, "", {}, None), "unavailable"),
+    (URLError("timed out"), "unavailable"),
+    (HTTPError("https://jwt.invalid", 401, "", {}, None), "unauthorized"),
+])
+def test_a_token_service_without_an_answer_is_unavailable(send, monkeypatch, lost, code):
+    monkeypatch.setattr(http.api, "urlopen", Mock(side_effect=lost))
+    service = Workflows(Organization(Client(oid=OID, api_key="test-only")))
+    service._org.client._jwt = None
+    with pytest.raises(WorkflowsError) as error:
+        service.get_build(build_id=ID)
+    assert error.value.error_code == code
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("status,code", [(404, "not_found"), (403, "denied")])
+def test_run_replay_says_that_a_run_must_be_recorded(sdk, send, monkeypatch, status, code):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    sentence = "there is no such object in this organization, or it is past its retention"
+    send.return_value = status, canonical({"error_code": code, "retryable": False, "message": sentence})
+    run = ["--output", "json", "workflow", "run"]
+    result = CliRunner(mix_stderr=False).invoke(cli, [*run, "replay", "--run-id", ID, "--idempotency-key", "k"])
+    error = loads(result.stderr)
+    assert error["error_code"] == code and error["message"] == sentence
+    assert "Only a recorded run can be replayed" in error["hint"] and "capture" in error["hint"]
+    assert "hint" not in loads(CliRunner(mix_stderr=False).invoke(cli, [*run, "get", "--run-id", ID]).stderr)
 
 
 @pytest.fixture

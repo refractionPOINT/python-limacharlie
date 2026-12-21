@@ -58,6 +58,8 @@ class Fault(Exception):
 
     # When the answer arrived, where a suite case says so.
     offset_ms = 0
+    # False for a ctx.read that the case's attempt did not come to.
+    asked = True
 
     def __init__(self, status: str = "failed", code: str | None = None):
         super().__init__(status if code is None else f"{status}:{code}")

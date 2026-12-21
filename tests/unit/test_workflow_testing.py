@@ -25,6 +25,7 @@ from limacharlie.workflow.testing import (
     Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
 from limacharlie.workflow.testing import plugin
+from limacharlie.workflow.testing.fakes import _FAULTS
 from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, SuiteCase, suite_case, suite_refs
 from limacharlie.workflow.testing.run import suite_of
 from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
@@ -439,6 +440,31 @@ def test_read_faults_end_the_run(scoring, fault, state):
     assert replayed(scoring, run)["passed"]
 
 
+@pytest.mark.parametrize("kind,status,code", [
+    (kind, status, code) for kind in ("read", "effect", "approval", "table")
+    for status, codes in _FAULTS[kind].items() for code in codes
+])
+def test_the_reason_of_a_faulted_step_is_what_the_skill_says(scoring, respond, kind, status, code):
+    """That code, but authorization_revoked for a denied read or effect."""
+    if kind in ("read", "table"):
+        wf, inputs, fakes, step_id = scoring, START, scoring_fakes(), "host"
+        if kind == "read":
+            fakes.reads["sensor"] = raising(status, code)
+        else:
+            step_id = "save"
+            fakes.table_faults[step_id] = Fault(status, code)
+    else:
+        wf, inputs, step_id = respond, TARGET, "apply" if kind == "effect" else "ask"
+        fakes = respond_fakes(**{"receipt" if kind == "effect" else "approval": raising(status, code)})
+    if kind == "effect" and status == "timed_out":
+        code = "outcome_unknown"
+    elif kind != "approval" and status == "denied":
+        code = "authorization_revoked"
+    run = wf.run(inputs=inputs, fakes=fakes)
+    assert run.step(step_id).reason == code
+    assert replayed(wf, run)["passed"]
+
+
 @pytest.mark.parametrize("step_id", ["flags", "save"])
 @pytest.mark.parametrize("fault,state", [(("failed", "reference_invalid"), "failed"), (("denied",), "blocked")])
 def test_table_faults_are_injectable(scoring, step_id, fault, state):
@@ -766,6 +792,83 @@ def test_a_log_call_the_platform_refuses_ends_the_test(scoring, monkeypatch, cal
     monkeypatch.setattr(workflow_loop_scoring, "score", score)
     with pytest.raises(WorkflowTestError, match=re.escape(why)):
         scoring.run(inputs=START, fakes=scoring_fakes())
+
+
+@pytest.mark.parametrize("reads,logs,why", [
+    (1, 64, None),
+    (0, 66, "ctx.log: an attempt makes at most 65 ctx.read and ctx.log calls together"),
+    (2, 64, "ctx.log: an attempt makes at most 65 ctx.read and ctx.log calls together"),
+    (16, 49, None),
+    (17, 0, "ctx.read: an attempt makes at most 16 ctx.read calls, also of the same key"),
+])
+def test_an_attempt_makes_as_many_calls_as_the_platform_takes(scoring, monkeypatch, reads, logs, why):
+    def score(ctx, inputs):
+        for _ in range(reads):
+            ctx.read("owner", {"type": "hostname", "value": "ws1.s1"}, key="owner")
+        for n in range(logs):
+            ctx.log("info", "host", {"n": n})
+        return {"mode": "live", "owner": "", "score": 1}
+
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", score)
+    if why is None:
+        run = scoring.run(inputs=START, fakes=scoring_fakes())
+        assert run.state == "completed" and len(run.logs) == logs
+        return
+    with pytest.raises(WorkflowTestError, match=re.escape(why)):
+        scoring.run(inputs=START, fakes=scoring_fakes())
+
+
+def test_a_read_key_is_one_request_over_all_attempts(scoring, monkeypatch):
+    """Also when the read failed. Asked again as it was, it counts once against max_calls."""
+    limit = scoring.manifest["capabilities"]["reads"]["owner"]["max_calls"]
+    values, tries = ["ws1.s1"], []
+
+    def score(ctx, inputs):
+        tries.append(None)
+        for n in range(limit):
+            ctx.read("owner", {"type": "hostname", "value": values[min(len(tries), len(values)) - 1]}, key=f"k{n}")
+        return {"mode": "live", "owner": "", "score": 1}
+
+    def fakes():
+        tries.clear()
+        fakes = scoring_fakes()
+
+        def owner(args):
+            if len(tries) == 1:
+                raise Fault("failed", "not_sent")
+            return {**OWNER, "input": args}
+
+        fakes.reads["owner"] = owner
+        return fakes
+
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", score)
+    run = scoring.run(inputs=START, fakes=fakes())
+    assert run.state == "completed" and run.step("score").attempts == 2
+    values.append("other")
+    with pytest.raises(WorkflowTestError, match="key 'k0' was already used for another read of this step"):
+        scoring.run(inputs=START, fakes=fakes())
+
+
+def test_object_id_is_a_reserved_key(scoring, monkeypatch):
+    answer = {"mode": "live", "owner": "object_id", "score": 1}
+    with scoring.importable():
+        import workflow_loop_scoring
+
+    monkeypatch.setattr(workflow_loop_scoring, "score", lambda ctx, inputs: answer)
+    assert scoring.run(inputs=START, fakes=scoring_fakes()).state == "completed"
+    answer["found"] = [[{"object_id": None}]]
+    with pytest.raises(WorkflowTestError, match="output of activity 'score' has a key named 'object_id'"):
+        scoring.run(inputs=START, fakes=scoring_fakes())
+    fakes = scoring_fakes()
+    fakes.activities["score"] = answer
+    with pytest.raises(WorkflowTestError, match=re.escape("fakes.activities['score'] has a key named 'object_id'")):
+        scoring.run(inputs=START, fakes=fakes)
 
 
 def test_log_keeps_what_the_platform_keeps(scoring, monkeypatch):
