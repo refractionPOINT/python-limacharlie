@@ -433,8 +433,8 @@ class WorkflowProject:
 
         Raises:
             ValueError: The export is invalid, does not match the package, or
-                is incomplete. The message names each step whose value the
-                export leaves out, and why.
+                is incomplete. The message names the steps whose value the
+                export leaves out (the first 20), and why.
         """
         unpack(package)
         activities: list[str] = []

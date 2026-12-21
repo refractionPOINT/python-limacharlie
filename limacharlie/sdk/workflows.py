@@ -34,6 +34,7 @@ from ._workflow_wire import (
     _verify,
     _webhook_key,
 )
+from ..errors import AuthenticationError
 from .hive import _split_listing
 from .organization import Organization
 
@@ -69,6 +70,21 @@ class _FleetAuth:
 
     def refresh_jwt(self):
         self._jwt = self._client.mint_jwt(oid="-")
+
+
+class _GivenAuth(_FleetAuth):
+    """The JWT the caller gave the client, and never another one.
+
+    The client may also hold credentials from the environment, of someone else.
+    A token minted from them would list other orgs, or only one.
+    """
+
+    def __init__(self, client):
+        super().__init__(client)
+        self._jwt = client._given_jwt
+
+    def refresh_jwt(self):
+        raise AuthenticationError("The given JWT was refused.")
 
 
 def _fleet_retries(query, page):
@@ -967,7 +983,9 @@ class Workflows(Packages):
 
         With a user API key or an OAuth login this covers every org of the
         user, not only the client's org. An organization API key or a JWT
-        covers the orgs it names.
+        covers the orgs it names. A ``jwt`` given to the client is never
+        replaced here: when it expires the call fails as ``unauthorized``,
+        unless the client has an ``on_refresh_auth`` that renews it.
 
         Args:
             workflow: Only this workflow name.
@@ -1047,10 +1065,9 @@ class Workflows(Packages):
 
     def _fleet_client(self):
         client = self._org.client
-        if client._jwt_given:
-            # The caller chose this identity. The client may also hold ambient
-            # credentials, of someone else.
-            return client
+        if client._given_jwt is not None:
+            # The caller chose this identity, and only the caller can renew it.
+            return client if client._on_refresh_auth is not None else _GivenAuth(client)
         if client._oauth_creds is None and (client._uid is None or client._api_key is None):
             return client
         if self._fleet_auth is None:
@@ -1123,6 +1140,7 @@ class Workflows(Packages):
                     pages += 1
                     yield {"items": [held], "cursor": cursor}
                     if pages == max_pages:
+                        held = None
                         break
                 held = None
             if _fleet_retries(query, page) is not None:
@@ -1141,6 +1159,9 @@ class Workflows(Packages):
             if "cursor" not in page:
                 return
             query["cursor"] = page["cursor"]
+        if held is not None:
+            # Only empty pages followed: the walk resumes at this org.
+            yield {"items": [held], "cursor": resume}
         raise WorkflowsError("page_limit_reached")
 
 

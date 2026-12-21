@@ -31,7 +31,7 @@ HINTS = {
 USAGE_HINTS = {
     "by": "source also returns the runs and events of each source organization, one page at a time.",
     "cursor": "Opaque next page token for the unchanged query. Needs by.",
-    "limit": "Sources per page, 1-100. Needs by. Omitted means up to 5,000.",
+    "limit": "Sources per page, 1-100. Needs by. Omitted means 100.",
 }
 
 

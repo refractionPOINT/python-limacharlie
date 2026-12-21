@@ -263,7 +263,7 @@ class Client:
         self._jwt = jwt
         # The credentials above may come from the environment or the config
         # file, so they need not belong to the identity of a given JWT.
-        self._jwt_given = jwt is not None
+        self._given_jwt = jwt
         if self._jwt is None:
             from .jwt_cache import get_cached_jwt, _get_cache_path, _decode_jwt_exp
 

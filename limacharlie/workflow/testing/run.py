@@ -51,6 +51,11 @@ class UnfakedCall(WorkflowTestError):
         self.step_id = step_id
 
 
+def _sandbox_json(output: Any) -> Any:
+    """An activity's output as the sandbox sends it: a tuple is a list, an OrderedDict a dict"""
+    return json.loads(json.dumps(output, allow_nan=False))
+
+
 def _is_test_outcome(exc: BaseException) -> bool:
     """Whether exc is pytest.fail(), skip(), xfail() or exit(), or a timeout: the test's own end"""
     pytest = sys.modules.get("pytest")
@@ -342,6 +347,13 @@ class _Session:
         found, value = self.fakes.answer(kind, name, argument)
         if not found:
             raise UnfakedCall(kind, name, message["at"]["step_id"])
+        if kind == "activity":
+            try:
+                value = _sandbox_json(value)
+            except (TypeError, ValueError) as exc:
+                raise WorkflowTestError(
+                    f"step {message['at']['step_id']!r}: fakes.activities[{name!r}] is not JSON: {exc}"
+                ) from None
         canonical(value)
         return value
 
@@ -499,8 +511,7 @@ class _Session:
                 fn = getattr(importlib.import_module(module_name), function)
                 code = "user_error"
                 output = fn(ActivityContext(self, message), copy.deepcopy(message["input"]))
-            # As the sandbox sends it: a tuple is a list, an OrderedDict a dict.
-            output = json.loads(json.dumps(output, allow_nan=False))
+            output = _sandbox_json(output)
             size = len(canonical(output))
         except _Stop as stop:
             if stop.error is not None:

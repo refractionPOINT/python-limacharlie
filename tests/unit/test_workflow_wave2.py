@@ -851,7 +851,7 @@ STAYS_DOWN = [FIRST_PAGE, _fleet_page("c1", (1, None)), _fleet_page("c2", (1, No
     # Never more pages than asked for, and the last one's cursor resumes the walk.
     ([*STAYS_DOWN[:2], _fleet_page(None, (3, "a")), _fleet_page("d1", (1, None))], ["c0", "c1", "c0"],
      [FIRST_PAGE, _fleet_page("c1", (1, None))], 2, "page_limit_reached"),
-    ([*STAYS_DOWN[:2], _fleet_page("c2")], ["c0", "c1"], [FIRST_PAGE], 2, "page_limit_reached"),
+    ([*STAYS_DOWN[:2], _fleet_page("c2")], ["c0", "c1"], [FIRST_PAGE, _fleet_page("c0", (1, None))], 2, "page_limit_reached"),
 ])
 def test_fleet_pages_asks_again(sdk, send, no_wait, replies, asked, yielded, max_pages, fails):
     send.side_effect = [(200, canonical(p)) for p in replies]
@@ -877,9 +877,11 @@ def iter_into(seen, pages):
 def test_fleet_pages_bounds_the_requests(sdk, send, no_wait):
     """A service that never moves on does not hold the caller for ever."""
     send.side_effect = lambda *a, **k: (200, canonical(_fleet_page(f"e{send.call_count}", (send.call_count, None))))
+    got = []
     with pytest.raises(WorkflowsError, match="page_limit_reached"):
-        for _ in sdk.fleet_pages(cursor="c0", max_pages=2):
-            pytest.fail("yielded a page")
+        got.extend(iter_into(got, sdk.fleet_pages(cursor="c0", max_pages=2)))
+    # The last page's cursor resumes the walk.
+    assert len(got) == 1 and got[0]["cursor"] in {loads(c.args[2])["cursor"] for c in send.call_args_list}
     assert send.call_count <= 60
 
 
@@ -941,8 +943,24 @@ def test_fleet_keeps_a_given_token(send, monkeypatch):
     client = Client(oid=OID, jwt="given-token")
     assert client._api_key == "ambient" and client._uid == "ambient"
     monkeypatch.setattr(client, "mint_jwt", Mock(side_effect=AssertionError("minted a token")))
-    Workflows(Organization(client)).fleet_activations()
+    monkeypatch.setattr(client, "refresh_jwt", lambda: setattr(client, "_jwt", "ambient-token"))
+    service = Workflows(Organization(client))
+    service.fleet_activations()
     assert send.call_args.args[3]["Authorization"] == "Bearer given-token"
+    # Refused, or replaced by another call: never the ambient identity.
+    client.refresh_jwt()
+    send.reset_mock()
+    send.return_value = 401, b"{}"
+    for _ in range(2):
+        with pytest.raises(WorkflowsError, match="unauthorized"):
+            service.fleet_activations()
+    assert [c.args[3]["Authorization"] for c in send.call_args_list] == ["Bearer given-token"] * 2
+    # The caller's own renewal is used.
+    client = Client(oid=OID, jwt="given-token", on_refresh_auth=lambda c: setattr(c, "_jwt", "renewed-token"))
+    send.reset_mock()
+    send.side_effect = [(401, b"{}"), (200, canonical({"items": []}))]
+    Workflows(Organization(client)).fleet_activations()
+    assert [c.args[3]["Authorization"] for c in send.call_args_list] == ["Bearer given-token", "Bearer renewed-token"]
 
 
 def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):
