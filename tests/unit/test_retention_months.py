@@ -71,10 +71,8 @@ def test_push_surfaces_the_apis_retention_refusal(tmp_path, sync_transport):
 
     sync_transport.side_effect = transport
     result = CliRunner().invoke(cli, ["sync", "push", "--config-file", str(config_file), "--org-values"])
-    # The CLI's entry point prints the error and exits with its exit code.
-    assert isinstance(result.exception, LimaCharlieError), result.output
-    assert result.exception.exit_code == 4
-    assert reason in str(result.exception)
+    assert result.exit_code == 1, result.output
+    assert reason in result.output
 
 
 @pytest.mark.parametrize("status,body,reason", [

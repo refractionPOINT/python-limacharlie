@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 
-from limacharlie.sdk.configs import Configs, ConfigException, SyncFailedError
+from limacharlie.sdk.configs import Configs, ConfigException
 
 
 @pytest.fixture
@@ -125,11 +125,10 @@ class TestConfigsPush:
                 "errors": ["failed to sync output 'bad-output': invalid module"],
             }
         }
-        with pytest.raises(SyncFailedError) as failed:
-            configs.push({"version": 3}, sync_outputs=True)
-        assert len(failed.value.errors) == 1
-        assert "bad-output" in failed.value.errors[0]
-        assert "bad-output" in str(failed.value)
+        results, errors = configs.push({"version": 3}, sync_outputs=True)
+        assert results == []
+        assert len(errors) == 1
+        assert "bad-output" in errors[0]
 
 
 def _sent_push_config(mock_org):

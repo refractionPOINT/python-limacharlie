@@ -116,10 +116,6 @@ def test_acl_push_permission_error_is_visible_and_nonzero(tmp_path, sync_transpo
     result = CliRunner().invoke(cli, [
         "sync", "push", "--config-file", str(config_file), "--hive-acl",
     ])
-    # A record the push did not apply fails it: the CLI's entry point prints
-    # the error, refused records included, and exits with its exit code.
-    from limacharlie.sdk.configs import SyncFailedError
-    assert isinstance(result.exception, SyncFailedError), result.output
-    assert result.exception.exit_code == 4
-    assert "acl.set required for hive.acl/finance" in str(result.exception)
+    assert result.exit_code == 1, result.output
+    assert "acl.set required for hive.acl/finance" in result.output
     sync_transport.assert_called_once()

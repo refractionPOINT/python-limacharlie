@@ -17,19 +17,24 @@
 - `workflow status get|list` requires `workflow_policy.get`. Review is optional.
   `get_review_target` and `add_review` now need only `workflow.approve`.
   A different user or API key can use `workflow review target|approve|deny|revoke`.
-- Sync reports per-record error codes, reasons and fields across hives.
-  `Configs.push` raises `SyncFailedError` (a `ValidationError`, exit code 4)
-  when the response has an `error`, or its data has a non-empty `error`,
-  `errors` or `skipped`. The Infrastructure extension answers a push it
-  stopped or applied only in part with a success that carries those three,
-  so the records reach the caller. `reason` holds the server's reason,
-  `errors` the refused records as `SyncError` strings
-  (`hive=… key=… operation=… code=… : <message>`, with `error_code`,
-  `reason_code`, `field`, `message` and `details`) and `skipped` the
-  records held back by them (`hive`, `key`, `operation`, `depends_on`).
-  `sync push` prints all of it. A push whose data lists records it did not
-  apply used to return them in `errors` and exit with their count; it now
-  raises and exits with 4. Sync refuses redirects. A push that gets a 503 or 504 is not replayed, since it may
+- A push the Infrastructure extension refused records of raises
+  `SyncFailedError`, a subclass of the `ApiError` it raised before, with the
+  same status, body and exit code (1). Its message is the extension's text,
+  which names each refused record as `hive/key op: CODE (field): message`
+  (up to 20), and `errors` holds those records as `SyncError` strings,
+  parsed on a best-effort basis. Other failed requests raise as before.
+- A sync answer that carries an `error` is a failure for every sync, not
+  only Workflows ones: it raises `SyncFailedError` with the reason and, for
+  a push, the refused records (`errors`), held-back records (`skipped`) and
+  operations applied before the stop (`ops`) the answer lists. For
+  Workflows hives this replaces the `ValidationError` raised before
+  (`SyncFailedError` is still one), and `sync push` exits with 1, not 4.
+- In the errors `Configs.push` returns, a record naming a hive or key is a
+  `SyncError`, `hive=… key=… operation=… code=… : <message>`, with
+  `error_code`, `reason_code`, `field`, `message` and `details`. Operations
+  marked with an error code and records listed in `skipped` are returned as
+  errors too, so `sync push` exits non-zero for them. Sync refuses
+  redirects. A push that gets a 503 or 504 is not replayed, since it may
   have committed; a 429 is still retried when the client retries rate limits.
 - Policy limits must be canonical positive values: integers from 1 (not
   `true` or `1.0`) and decimal strings without a leading zero (`"1"`, not
