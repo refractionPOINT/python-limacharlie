@@ -333,6 +333,46 @@ def render(
     }
 
 
+def webhook_signed_bytes(
+    timestamp: int,
+    oid: str,
+    workflow: str,
+    delivery_id: str,
+    body: bytes,
+    *,
+    key: str | None = None,
+    delay_seconds: int | None = None,
+    flush: bool = False,
+) -> bytes:
+    """Return the exact text webhook signature v2 signs.
+
+    ``v2.<ts>.<oid>.<len(workflow)>:<workflow>.<len(id)>:<id>.<len(key)>:<key>.<delay>.<flush>.<body>``
+    where ``len`` is the UTF-8 byte length in decimal (an absent key is
+    ``0:``), ``delay`` is decimal seconds (``0`` when absent), ``flush`` is
+    ``1`` or ``0`` and the body is the exact request bytes. Every variable
+    field before the body is length-prefixed, so two different requests never
+    sign the same text. No input is validated here; :func:`webhook_headers`
+    validates before signing.
+    """
+
+    def field(value: str) -> bytes:
+        raw = value.encode()
+        return str(len(raw)).encode() + b":" + raw
+
+    parts = [
+        b"v2",
+        str(timestamp).encode(),
+        oid.encode(),
+        field(workflow),
+        field(delivery_id),
+        field(key or ""),
+        str(delay_seconds or 0).encode(),
+        b"1" if flush else b"0",
+        body,
+    ]
+    return b".".join(parts)
+
+
 def webhook_headers(
     secret: bytes,
     oid: str,
@@ -348,9 +388,9 @@ def webhook_headers(
     """Sign the exact webhook input with signature v2 without sending it.
 
     The v2 signature is the lowercase hex HMAC-SHA256 of
-    ``v2.<ts>.<oid>.<workflow>.<id>.<key>.<delay>.<flush>.<body>``. An absent
-    key is empty, delay is its decimal value when nonzero and flush is ``1``
-    or empty, so the signature also covers how the event is batched.
+    ``v2.<ts>.<oid>.<len(workflow)>:<workflow>.<len(id)>:<id>.<len(key)>:<key>.<delay>.<flush>.<body>``
+    (see :func:`webhook_signed_bytes`), so the signature also covers how the
+    event is batched.
 
     Args:
         secret: Raw secret bytes, at least 32 bytes.
@@ -386,9 +426,8 @@ def webhook_headers(
         and type(flush) is bool,
         "invalid webhook parameters",
     )
-    delay = str(delay_seconds) if delay_seconds else ""
-    signed = f"v2.{ts}.{oid}.{workflow}.{delivery_id}.{key or ''}.{delay}.{'1' if flush else ''}."
-    signature = hmac.new(secret, signed.encode() + body, hashlib.sha256).hexdigest()
+    signed = webhook_signed_bytes(ts, oid, workflow, delivery_id, body, key=key, delay_seconds=delay_seconds, flush=flush)
+    signature = hmac.new(secret, signed, hashlib.sha256).hexdigest()
     headers = {
         "Content-Type": "application/json",
         "X-Workflow-Id": delivery_id,
@@ -397,8 +436,8 @@ def webhook_headers(
     }
     if key is not None:
         headers["X-Workflow-Key"] = key
-    if delay:
-        headers["X-Workflow-Delay"] = delay
+    if delay_seconds:
+        headers["X-Workflow-Delay"] = str(delay_seconds)
     if flush:
         headers["X-Workflow-Flush"] = "1"
     return headers

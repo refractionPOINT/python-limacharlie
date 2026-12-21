@@ -415,7 +415,9 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
 - `webhook sign NAME --secret-file KEY --delivery-id ID --file INPUT
   [--key K] [--delay 15m] [--flush]` signs exact object bytes locally for
   the explicit OID with signature v2. It covers
-  `v2.<ts>.<oid>.<workflow>.<id>.<key>.<delay>.<flush>.<body>`, so a signed
+  `v2.<ts>.<oid>.<len(workflow)>:<workflow>.<len(id)>:<id>.<len(key)>:<key>.<delay>.<flush>.<body>` (`len` is the UTF-8 byte
+  length; an absent key is `0:`, delay is `0` when absent and flush is `1` or
+  `0`), so a signed
   event cannot be moved to another key or delay. Send the key, delay and
   flush in `X-Workflow-Key`, `X-Workflow-Delay` and `X-Workflow-Flush: 1`. The key file must
   contain the exact secret bytes. Do not append a newline. The CLI preserves

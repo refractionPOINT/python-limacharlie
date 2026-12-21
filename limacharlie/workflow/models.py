@@ -530,6 +530,7 @@ FleetActivationPage = TypedDict("FleetActivationPage", {
 })
 
 FleetActivationStatusRequest = TypedDict("FleetActivationStatusRequest", {
+    'cursor': NotRequired['str'],
     'oids': 'list[str]',
     'package_sha256': NotRequired['str'],
     'workflow': NotRequired['str'],

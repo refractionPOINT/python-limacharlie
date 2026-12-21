@@ -660,5 +660,78 @@
       },
       "intent_sha256": "ef0bb851238a3fdb999f0a10d37146401c3477eaa49a1e24f9a2b35052b89e28"
     }
-  ]
+  ],
+  "webhook": {
+    "secret": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "oid": "00000000-0000-4000-8000-000000000001",
+    "cases": [
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "{\"flag\":true}"
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.0:.0.0.{\"flag\":true}",
+        "signature": "13235daa01fbb04c77a0b21ce28f3e774fd46f09a2d0767aeb7b7172d4351ebc"
+      },
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "{\"flag\":true}",
+          "key": "a.1"
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.3:a.1.0.0.{\"flag\":true}",
+        "signature": "42efb70ba80e29a404b8096dabe2cfde0454b7be12d441147cfbf4690c8396f0"
+      },
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "{\"flag\":true}",
+          "key": "a",
+          "delay_seconds": 1
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.1:a.1.0.{\"flag\":true}",
+        "signature": "ec6dafc612af64e12e21e873be6bc4bf0ea5004ce2888095e58fc721e6221dce"
+      },
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "{\"flag\":true}",
+          "key": "host.é",
+          "delay_seconds": 604800,
+          "flush": true
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.7:host.é.604800.1.{\"flag\":true}",
+        "signature": "d40e6d194e5779bf934fc1e4df5654cc4915e79861423f8cc1d3551f89a757a1"
+      },
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "",
+          "flush": true
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.0:.0.1.",
+        "signature": "b815f9c74468ebbd860c2b9effd2472b75c027e0d44fad816de2368a8b54e603"
+      },
+      {
+        "request": {
+          "timestamp": "1766275200",
+          "workflow": "sample",
+          "id": "delivery-1",
+          "body": "{ \"x\" : \"a.b.c\" }\n"
+        },
+        "signed": "v2.1766275200.00000000-0000-4000-8000-000000000001.6:sample.10:delivery-1.0:.0.0.{ \"x\" : \"a.b.c\" }\n",
+        "signature": "72fb42db558c2620c242052c621cdc533b292ac9c553e709d84769c8405a079b"
+      }
+    ]
+  }
 }

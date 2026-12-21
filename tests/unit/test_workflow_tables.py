@@ -72,6 +72,18 @@ def test_read_reports_absent_records_without_value():
     assert got[1] == {"table": "flags", "key": "g"}
 
 
+def test_explicit_zeros_are_kept():
+    # ttl_seconds 0 (never expires) differs from absent (the default TTL), and incr by 0 creates the record.
+    never = tables.Table({"columns": {"n": "number"}, "ttl_seconds": 0, "max_records": 2})
+    assert never.ttl_seconds == 0
+    assert tables.Table({"columns": {"n": "number"}}).ttl_seconds == tables.DEFAULT_TTL_SECONDS
+    store = tables.TableStore({"c": {"columns": {"n": "number"}, "ttl_seconds": 0, "max_records": 2}})
+    got = store.apply([{"table": "c", "key": "k", "op": "incr", "column": "n", "by": 0}], 0)
+    assert got["ok"] and got["results"][0]["value"] == {"n": 0}
+    # Never expires: still there far in the future, with no expiry.
+    assert store.live(10**15) == {"c": {"k": {"value": {"n": 0}}}}
+
+
 def test_types_beyond_the_vectors():
     t = tables.Table({"columns": {"at": "timestamp", "run": "run", "det": "detection"}})
     assert t.accepts({"at": "2026-12-20T10:00:00Z", "run": "a" * 64, "det": "abc-1"})

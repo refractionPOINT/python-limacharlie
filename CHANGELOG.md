@@ -10,7 +10,8 @@
   with `w.collect`. `workflow queue list NAME` shows the backlog.
 - Webhook signature v2. `webhook_headers(..., key=, delay_seconds=, flush=)`
   and `workflow webhook sign --key --delay --flush` sign
-  `v2.<ts>.<oid>.<workflow>.<id>.<key>.<delay>.<flush>.<body>`. Version 1
+  `v2.<ts>.<oid>.<len(workflow)>:<workflow>.<len(id)>:<id>.<len(key)>:<key>.<delay>.<flush>.<body>` (`len` is the UTF-8 byte length; an absent key is `0:`, delay `0` when
+  absent, flush `1` or `0`; `webhook_signed_bytes` returns the text). Version 1
   signatures are no longer produced.
 - Tables: `change_records` (an atomic batch of `put`, `merge`, `incr` and
   `delete` ops with `if_etag` or `if_absent`) replaces `change_record`, and

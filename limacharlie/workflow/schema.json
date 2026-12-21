@@ -2021,6 +2021,9 @@
     "FleetActivationStatusRequest": {
       "additionalProperties": false,
       "properties": {
+        "cursor": {
+          "$ref": "#/$defs/s"
+        },
         "oids": {
           "items": {
             "$ref": "#/$defs/oid"

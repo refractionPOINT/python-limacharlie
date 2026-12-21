@@ -21,6 +21,7 @@ from limacharlie.sdk.workflows import (
     WorkflowsError,
     rollback_policy_document,
     webhook_headers,
+    webhook_signed_bytes,
 )
 from limacharlie.workflow import graph, skills
 from limacharlie.workflow.contract import canonical, loads, sha256
@@ -61,28 +62,47 @@ def invoke(*args, input=None):
 # ---- keyed starts and webhook signature v2 ----
 
 
-def test_webhook_v2_signs_batching_fields():
+def _webhook_vectors():
+    from importlib.resources import files
+
+    return json.loads(files("limacharlie.workflow").joinpath("vectors.json").read_bytes())["webhook"]
+
+
+def test_webhook_v2_matches_the_contract_vectors():
+    vectors = _webhook_vectors()
+    secret, oid = vectors["secret"].encode(), vectors["oid"]
+    assert vectors["cases"][1]["signed"] != vectors["cases"][2]["signed"]
+    signed_json_bodies = 0
+    for case in vectors["cases"]:
+        r = case["request"]
+        batching = {"key": r.get("key"), "delay_seconds": r.get("delay_seconds"), "flush": r.get("flush", False)}
+        body = r["body"].encode()
+        signed = webhook_signed_bytes(int(r["timestamp"]), oid, r["workflow"], r["id"], body, **batching)
+        assert signed == case["signed"].encode(), case
+        assert hmac.new(secret, signed, hashlib.sha256).hexdigest() == case["signature"]
+        try:
+            is_object = isinstance(json.loads(body), dict)
+        except ValueError:
+            is_object = False
+        if not is_object:
+            # webhook_headers only signs JSON object bodies; the text above is still pinned.
+            continue
+        signed_json_bodies += 1
+        headers = webhook_headers(secret, oid, r["workflow"], r["id"], body, timestamp=int(r["timestamp"]), **batching)
+        assert headers["X-Workflow-Signature"] == case["signature"]
+        assert headers.get("X-Workflow-Key") == r.get("key")
+        assert headers.get("X-Workflow-Delay") == (str(r["delay_seconds"]) if r.get("delay_seconds") else None)
+        assert headers.get("X-Workflow-Flush") == ("1" if r.get("flush") else None)
+    assert signed_json_bodies >= 4
+
+
+def test_webhook_v2_refuses_bad_batching_fields():
     body = b'{"detect_id":"d1"}'
     secret = b"s" * 32
-    headers = webhook_headers(
-        secret, OID, "score", "evt-1", body, key="ws1", delay_seconds=900, timestamp=123
-    )
-    signed = b"v2.123." + OID.encode() + b".score.evt-1.ws1.900.." + body
-    assert headers["X-Workflow-Signature"] == hmac.new(secret, signed, hashlib.sha256).hexdigest()
-    assert headers["X-Workflow-Key"] == "ws1"
-    assert headers["X-Workflow-Delay"] == "900"
-    assert "X-Workflow-Flush" not in headers
-    flushed = webhook_headers(secret, OID, "score", "evt-1", body, key="ws1", flush=True, timestamp=123)
-    assert flushed["X-Workflow-Flush"] == "1"
-    assert flushed["X-Workflow-Signature"] != headers["X-Workflow-Signature"]
+    headers = webhook_headers(secret, OID, "score", "evt-1", body, key="ws1", delay_seconds=900, timestamp=123)
     # Moving an event to another key changes the signature: nobody can re-batch it.
     moved = webhook_headers(secret, OID, "score", "evt-1", body, key="ws2", delay_seconds=900, timestamp=123)
     assert moved["X-Workflow-Signature"] != headers["X-Workflow-Signature"]
-    plain = webhook_headers(secret, OID, "score", "evt-1", body, timestamp=123)
-    assert not {"X-Workflow-Key", "X-Workflow-Delay", "X-Workflow-Flush"} & set(plain)
-    assert plain["X-Workflow-Signature"] == hmac.new(
-        secret, b"v2.123." + OID.encode() + b".score.evt-1...." + body, hashlib.sha256
-    ).hexdigest()
     for bad in ({"key": ""}, {"key": "a\nb"}, {"key": "k" * 257}, {"delay_seconds": 604801}):
         with pytest.raises(ValueError):
             webhook_headers(secret, OID, "score", "evt-1", body, timestamp=123, **bad)
@@ -236,6 +256,11 @@ def test_cli_records_verbs(cli_sdk, send):
         "ops": [{"table": "c", "key": "n", "op": "incr", "column": "n", "by": 3}],
         "idempotency_key": "fixed",
     }
+    # An explicit by 0 is sent: it is a valid increment that creates the record.
+    result = invoke("records", "incr", "--table", "c", "--key", "n", "--column", "n", "--by", "0",
+                    "--idempotency-key", "zero")
+    assert result.exit_code == 0, result.output
+    assert loads(send.call_args.args[2])["ops"] == [{"table": "c", "key": "n", "op": "incr", "column": "n", "by": 0}]
     send.return_value = 200, canonical(
         {"ok": False, "results": [], "conflicts": [{"table": "t", "key": "k", "reason": "etag_mismatch"}]}
     )
