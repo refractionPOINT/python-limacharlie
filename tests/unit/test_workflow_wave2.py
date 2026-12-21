@@ -687,6 +687,8 @@ def test_hive_write_errors_keep_the_reason(status, body, want):
     assert (e.error_code, e.reason_code, e.field, bool(e.retryable)) == want
 
 
+_PAST_EXPIRY = ("the expiry of the record is in the past: it must be a later time, in milliseconds since 1970, "
+                "or 0 for no expiry")
 _REFUSED = {"error_code": "invalid", "field": "dr_rules[1]", "retryable": False, "http_status": 400,
             "error": "dr_rules[1] must be a string, not a number"}
 
@@ -697,7 +699,7 @@ _REFUSED = {"error_code": "invalid", "field": "dr_rules[1]", "retryable": False,
     ("hive", {"error": "lc_error_code:INVALID - workflow_policy/score: http_hosts[0] must not be an IP address",
               "retry": False}, "workflow_policy/score: http_hosts[0] must not be an IP address"),
     # An expiry in the past has only a code there, inside another one.
-    *[("hive", {"error": code, "retry": retry}, http._EXPIRY_SENTENCE) for retry in (False, True)
+    *[("hive", {"error": code, "retry": retry}, _PAST_EXPIRY) for retry in (False, True)
       for code in ("lc_error_code:INVALID - lc_error_code:INVALID_EXPIRY_TIME", "lc_error_code:INVALID_EXPIRY_TIME")],
     ("hive", dict(_REFUSED, error="a\x1b[31m\nb"), "a [31m b"),
     ("hive", dict(_REFUSED, error="x" * 5000), "x" * 1024 + "..."),
@@ -788,6 +790,17 @@ def test_hive_command_shows_the_refusal(status, body, text):
         dict(body, error_code="outcome_unknown"),
     ):
         assert str(other) in str(error_from_status_code(status, other))
+
+
+@pytest.mark.parametrize("code", [
+    "lc_error_code:INVALID - lc_error_code:INVALID_EXPIRY_TIME", "lc_error_code:INVALID_EXPIRY_TIME",
+])
+def test_hive_command_says_that_the_expiry_is_in_the_past(code):
+    body = {"error": code, "retry": False}
+    e = error_from_status_code(400, body)
+    assert e.raw_message == f"API error (400): {_PAST_EXPIRY}" and e.response_body == body
+    assert "write it again" in e.suggestion
+    assert code in str(error_from_status_code(500, body))
 
 
 def test_hive_command_bounds_the_refusal():

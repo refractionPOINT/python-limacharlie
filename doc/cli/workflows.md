@@ -6,18 +6,11 @@ the release. Review is optional.
 
 ## Build and test offline
 
-Obtain the native `workflow-tool` binary and its platform manifest from the
-toolchain distributor, and the SHA-256 of that manifest from a source you
-trust independently of those files. Use a POSIX host and a trusted local
-CPython 3.13 installation outside the project. There is no PATH search,
-automatic download, account lookup or hosted fallback.
+Use Linux or macOS with CPython 3.13 installed. The compiler runs in it. The
+CLI itself can run on another Python version.
 
 ```bash
-limacharlie workflow tool install --binary "$BINARY" --manifest "$MANIFEST" \
-  --sha256 "$TRUSTED_SHA256" --python /usr/bin/python3.13
-limacharlie workflow tool verify
-limacharlie workflow template list
-limacharlie workflow init demo --template decision@1
+limacharlie workflow init demo
 limacharlie workflow lock --project demo
 limacharlie workflow validate --project demo --locked
 limacharlie workflow stubs --project demo --out demo/workflow_types.pyi
@@ -27,36 +20,96 @@ limacharlie --output json workflow test --package demo.json --junit report.xml
 limacharlie workflow simulate --package demo.json --case decision/then
 ```
 
+### The toolchain
+
+The first command that needs the toolchain (the compiler and simulator)
+downloads the one that belongs to this version of limacharlie, about 7 MB, and
+says so in one line on stderr. That line is plain text also with `--output
+json`, and comes before the JSON of an error. Later commands use it from
+`~/.limacharlie.d/workflow-tool` and need no network. There is no account
+lookup and no hosted fallback.
+
+The package holds the SHA-256 of the toolchain's manifest for each platform,
+and the manifest holds the SHA-256 of the executable. Both are checked before
+anything runs, so the host of the files cannot change what is installed. The
+download is https only, sends no credentials and uses the proxy settings of
+the environment.
+
+The compiler uses the first safe CPython 3.13 it finds: the Python that runs
+limacharlie, then `python3.13` in the directories of `PATH`, then in the usual
+places. To choose one, or to install the toolchain ahead of time, for example
+in a container image, run:
+
+```bash
+limacharlie workflow tool install
+limacharlie workflow tool install --python /usr/bin/python3.13
+limacharlie workflow tool verify
+```
+
+After an upgrade of that Python the next command refreshes the installation
+from the local copy. If that Python is gone, it uses the next safe one it
+finds. `tool verify` does the same, and the line on stderr names the Python
+that is now used. An upgrade of limacharlie that needs another toolchain does
+not remember the choice: run `tool install --python` again. An upgrade of limacharlie downloads the new toolchain
+when it needs another one. A project that was locked with another version is
+refused with the command to run: `limacharlie workflow lock --project DIR`.
+
+#### Without downloads
+
+Set `LC_NO_TOOLCHAIN_DOWNLOAD=1` to turn every download off, for example in CI.
+Install the toolchain from its files instead: the `workflow-tool` executable
+and the manifest of your platform, and the SHA-256 of that manifest from a
+source you trust independently of those files.
+
+```bash
+limacharlie workflow tool install --binary "$BINARY" --manifest "$MANIFEST" \
+  --sha256 "$TRUSTED_SHA256" --python /usr/bin/python3.13
+```
+
+This never downloads or searches `PATH`. It comes before the toolchain of the
+release until `tool install` runs without files, or an upgrade of limacharlie
+needs another version.
+
+A version of limacharlie for which no toolchain was published can only be used
+this way, and says so.
+
+#### What is checked
+
 The platform manifest is the canonical (RFC 8785) JSON object with exactly
 `platform` (for example `linux-amd64`), `version` (`1.0.0`), the binary's
 `sha256` and `pins` conforming to `limacharlie --output json workflow schema
-Lock`. Its bytes must match `--sha256` exactly. Before running anything, the
-SDK checks the platform, the binary digest and that the compiler and catalog
-pins equal the ones embedded in this SDK. The manifest names no paths and
-nothing in it is executed.
+Lock`. Before running anything, the SDK checks the manifest's own digest, the
+platform, the binary digest and that the compiler and catalog pins equal the
+ones embedded in this SDK. The manifest names no paths and nothing in it is
+executed.
 
-`--python` is your own choice and is not covered by the distributor's digest.
-Choose an absolute path in a trusted Python installation, including its
-shared libraries and standard library. The digest covers only the interpreter
-executable. Changes to a shared `libpython` or Python modules can change
-compiler behavior even when that digest matches.
+The Python is not covered by the manifest's digest. Use a trusted Python
+installation, outside the project, including its shared libraries and standard
+library. The SDK pins only the interpreter executable. Changes to a shared
+`libpython` or Python modules can change compiler behavior even when that
+digest matches.
 
 The SDK resolves links on installation. It checks that the resolved executable
 and its parent directories belong to you or root. The executable must have
-execute permission. Group or public write permission is refused except on
-sticky directories such as `/tmp`, where each child is also checked. The SDK
-repeats these checks before use and rejects a redirected path.
-It runs the interpreter once with `-I -S`, in an empty private
-directory and with no environment, to confirm CPython 3.13. The resolved
-path, SHA-256 and version are kept in a private receipt next to the verified
-manifest under `~/.limacharlie.d/workflow-tool`. Every later command rechecks
-the receipt and the digests of the executable and the interpreter, and
-refuses a change. `tool verify` also repeats the version check. Run
-`tool install` again after upgrading Python. A failed install keeps the
-previous working installation. `tool verify` reports the distributor values
+execute permission. Public write permission is refused, and so is group write
+permission, except for your own group when the system lists no other user in it
+and for the group `admin` of macOS, whose members can become root. A directory
+service may not list every user: with one, keep Python in a directory that no
+group can write. Sticky directories such as `/tmp` are
+accepted, where each child is also checked. The SDK repeats these checks before
+use and rejects a redirected path. It runs the interpreter once with `-I -S`,
+in an empty private directory and with no environment, to confirm CPython 3.13.
+The resolved path, SHA-256 and version are kept in a private receipt next to
+the verified manifest. Every later command rechecks the receipt and the digests
+of the executable and the interpreter. After an installation from files a
+change is refused: run `tool install` with the files again after upgrading
+Python. A failed install keeps the previous working installation. `tool verify`
+also repeats the version check and reports the distributor values
 (`manifest_sha256`, `sha256`, `platform`, compiler and catalog digests)
 separately from the local `python` values. A hash supplied by a project does
 not establish trust.
+
+### The project
 
 Use `--template-sha256` with a digest from `template list` to check the
 starter files before creation. The default project includes an async
@@ -246,11 +299,16 @@ status = service.get_activation_status(workflow="decision")
 
 ### Publish once and apply
 
-Configure the trusted HTTPS origin in `WORKFLOWS_UPLOAD_ORIGIN` and the bucket
-name in `WORKFLOWS_UPLOAD_BUCKET`. For a local stack only, set
-`WORKFLOWS_LOCAL_UPLOAD_ORIGIN=scheme://host:port` instead. Workflows API
-requests and signed uploads require direct access and refuse redirects.
-Signed PUTs carry no API credentials. Keep signed URLs, inputs and evidence private.
+Publishing needs no upload settings. The API answers with signed URLs, and the
+SDK uploads only to `https://storage.googleapis.com`. Workflows API requests
+and signed uploads require direct access to that host and to the API, and
+refuse redirects. Signed PUTs carry no API credentials. Keep signed URLs,
+inputs and evidence private.
+
+To allow only one bucket, set `WORKFLOWS_UPLOAD_BUCKET` to its name. A URL for
+any other bucket is then refused before anything is sent. The variable, like
+`WORKFLOWS_UPLOAD_ORIGIN`, can only narrow what is accepted. For a local stack
+only, set `WORKFLOWS_LOCAL_UPLOAD_ORIGIN=scheme://host:port`.
 
 ```bash
 limacharlie --oid "$OID" --output json workflow publish --project demo \

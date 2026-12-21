@@ -56,6 +56,8 @@ def manifest_doc(exe, **changes):
 def install(tmp_path, monkeypatch):
     """Install a test protocol peer with no compiler or evaluator implementation."""
     monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
+    # The group of the test files may be this user's own. Here others are in it.
+    monkeypatch.setattr(toolchain, "_private_group", lambda gid: False)
     monkeypatch.setenv("SHOULD_NEVER_ESCAPE", "private")
     exe = tmp_path / "peer"
     python = Path(sys.executable).resolve()
@@ -294,7 +296,7 @@ def test_cli_install_requires_local_python(install, tmp_path):
     base = ["--output", "json", "workflow", "tool", "install", "--binary", str(exe),
             "--manifest", str(manifest), "--sha256", digest]
     missing = CliRunner().invoke(cli, base)
-    assert missing.exit_code == 2 and "--python" in missing.output
+    assert missing.exit_code == 4 and "--python together" in missing.output
     relative = CliRunner().invoke(cli, base + ["--python", "python3.13"])
     assert relative.exit_code == 4
     assert "absolute path" in relative.output
@@ -598,7 +600,8 @@ def test_read_hints_follow_broker_projections(project):
         generate(doc, files)
 
 
-def test_invalid_bundle_writes_private_junit_error(tmp_path):
+def test_invalid_bundle_writes_private_junit_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(toolchain, "_HOME", tmp_path / "config" / "tool")
     source = tmp_path / "bad.json"
     source.write_text("not JSON")
     dest = tmp_path / "report.xml"
@@ -635,8 +638,9 @@ def test_install_refuses_unsafe_existing_path(install, tmp_path, monkeypatch, pa
     before = target.stat().st_mode
     if symlink:
         path.symlink_to(target, target_is_directory=True)
-    with pytest.raises(ValueError, match="unsafe workflow-tool"):
+    with pytest.raises(ValueError, match="unsafe workflow-tool") as e:
         Toolchain.install(*install)
+    assert str(e.value).endswith(f"chmod go-w {path}")
     assert target.stat().st_mode == before
     assert not list(target.iterdir())
 

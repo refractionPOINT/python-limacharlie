@@ -11,7 +11,7 @@ import time
 from urllib.parse import urlsplit
 
 from .. import client as api
-from ..errors import ApiError, AuthenticationError, is_refusal, one_sentence
+from ..errors import ApiError, AuthenticationError, is_refusal, one_sentence, past_expiry
 from ..workflow.contract import loads, validate
 
 
@@ -22,9 +22,6 @@ _REASON = re.compile(r"[A-Za-z][A-Za-z_]{0,63}")
 _MISSING = re.compile(r"unauthorized: missing permission ([a-z][a-z0-9_.]{0,63})")
 # A refused record: the record store's codes for "this record is not valid".
 _INVALID = re.compile(r"lc_error_code:(?:INVALID|INVALID_RECORD)\b[ :-]*")
-# It wraps the code of an expiry in the past in the code INVALID, without a sentence.
-_PAST_EXPIRY = re.compile(r"lc_error_code:(?:INVALID - lc_error_code:)?INVALID_EXPIRY_TIME\b")
-_EXPIRY_SENTENCE = "the expiry of the record is in the past: it must be a later time, in milliseconds since 1970, or 0 for no expiry"
 # An earlier record store named the kind of record twice, and showed values.
 _OLD_VERDICT = re.compile(r": workflow(?:_[a-z]+)?: ")
 _HINTS = {
@@ -136,9 +133,9 @@ def _error(op, status, data, mutation):
                 return WorkflowsError("not_found", 404)
             if code == "lc_error_code:UNAUTHORIZED":
                 return WorkflowsError("denied", 403)
-            if _PAST_EXPIRY.match(error):
+            if (expired := past_expiry(data)) is not None:
                 # Never retryable: an expiry in the past stays in the past.
-                return WorkflowsError("invalid", status, message=_EXPIRY_SENTENCE)
+                return WorkflowsError("invalid", status, message=expired)
             invalid = _INVALID.match(error)
             if invalid is not None:
                 return WorkflowsError(
@@ -327,12 +324,23 @@ def _request(
     return data
 
 
+# The service signs every upload for one new object at this host. The URL comes
+# from the authenticated API, so its bucket needs no configuration.
+_STORAGE = "https://storage.googleapis.com"
+_BUCKET_PATH = re.compile(r"/([a-z0-9][a-z0-9._-]{1,220}[a-z0-9])/.+")
+
+
 def _object_path(url):
+    """The path of a trusted upload URL, or ValueError
+
+    Only the host is fixed. ``WORKFLOWS_UPLOAD_ORIGIN`` and
+    ``WORKFLOWS_UPLOAD_BUCKET`` can only narrow what is accepted. A local stack
+    names its own origin in ``WORKFLOWS_LOCAL_UPLOAD_ORIGIN``.
+    """
     try:
         parsed = urlsplit(url)
         origin = parsed.scheme + "://" + parsed.netloc
         local = os.environ.get("WORKFLOWS_LOCAL_UPLOAD_ORIGIN")
-        bucket = os.environ.get("WORKFLOWS_UPLOAD_BUCKET", "")
         if (
             not parsed.hostname
             or parsed.username is not None
@@ -346,13 +354,15 @@ def _object_path(url):
         if local:
             if origin != local or parsed.scheme not in ("http", "https") or not parsed.port:
                 raise ValueError
-        elif (
-            parsed.scheme != "https"
-            or origin != os.environ.get("WORKFLOWS_UPLOAD_ORIGIN")
-            or not re.fullmatch(r"[a-zA-Z0-9._-]+", bucket)
-            or not parsed.path.startswith("/" + bucket + "/")
-        ):
-            raise ValueError
+        else:
+            bucket = _BUCKET_PATH.fullmatch(parsed.path)
+            if (
+                not bucket
+                or origin != _STORAGE
+                or origin != (os.environ.get("WORKFLOWS_UPLOAD_ORIGIN") or origin)
+                or bucket[1] != (os.environ.get("WORKFLOWS_UPLOAD_BUCKET") or bucket[1])
+            ):
+                raise ValueError
         return parsed.path
     except ValueError:
         raise ValueError("untrusted workflow upload destination") from None

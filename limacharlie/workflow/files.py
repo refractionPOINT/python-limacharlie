@@ -311,14 +311,21 @@ def wheels(pylock: bytes, project: bytes, target: str, directory: Path | None) -
     return result
 
 
-def lock_bytes(doc, files, pins):
-    """Derive a lock from externally verified platform pins and exact local inputs"""
+def lock_bytes(doc, files, pins, relock="limacharlie workflow lock"):
+    """Derive a lock from externally verified platform pins and exact local inputs
+
+    ``relock`` is the command an error names.
+    """
     if (
         doc.get("target") != pins["target"]
         or doc.get("runtime") != pins["runtime"]["id"]
         or pins["runtime"]["abi"] != "cp313"
     ):
-        raise ValueError("runtime or target differs from the installed toolchain")
+        want = f"runtime = {canonical(pins['runtime']['id']).decode()} and target = {canonical(pins['target']).decode()}"
+        raise ValueError(
+            f"workflow.toml names a runtime or target that this version of the toolchain does not have: "
+            f"set {want} in it, then run {relock}"
+        )
     connections = doc.get("connections", {})
     if not isinstance(connections, dict):
         raise ValueError("invalid connections")

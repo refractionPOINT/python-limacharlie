@@ -1,25 +1,35 @@
-"""Explicit offline installation and bounded invocation of workflow-tool.
+"""Installation and bounded invocation of workflow-tool.
 
 Two separate sources of trust meet here:
 
 - The distributor publishes a platform manifest, the canonical JSON object
-  ``{platform, version, sha256, pins}``. The user supplies its SHA-256 from an
-  independent trusted source. That digest covers the native executable, the
-  platform, the compiler and catalog pins and the runtime and adapter pins.
-- The user chooses a local CPython 3.13 interpreter for the compiler. Its
-  resolved path, digest and version are recorded in the private install
-  receipt. The distributor's digest says nothing about it, and nothing from a
-  downloaded manifest is ever executed or used as a path.
+  ``{platform, version, sha256, pins}``. Its SHA-256 comes with this package
+  (release.py), or from the user, who has it from an independent trusted
+  source. That digest covers the native executable, the platform, the compiler
+  and catalog pins and the runtime and adapter pins.
+- The compiler runs in a local CPython 3.13 interpreter, which the user names
+  or which is found on this machine. Its resolved path, digest and version are
+  recorded in the private install receipt. The distributor's digest says
+  nothing about it, and nothing from a downloaded manifest is ever executed or
+  used as a path.
+
+An installation from files has the receipt ``installed.json`` and comes first.
+The toolchain of a release has a receipt named after its manifest, so versions
+of this package that use different toolchains do not replace each other's.
 """
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import os
 import platform
 import selectors
+import shlex
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -27,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from ..file_utils import secure_makedirs
+from . import release
 from .contract import CATALOG, canonical, loads, sha256, validate
 
 # compiler/lower.py embedded by the pinned engine. The workflow-tool executable
@@ -49,11 +60,17 @@ PYTHON_TIMEOUT = 10
 _PYTHON_PROBE = "import sys;print(sys.implementation.name,*sys.version_info[:3])"
 _HOME = Path.home() / ".limacharlie.d" / "workflow-tool"
 _RECEIPT = "installed.json"
+_PINNED = "the manifest pins the executable sha256, platform, compiler, catalog and runtime pins"
+_PYTHON_PINNED = (
+    "The private receipt pins only the Python executable. It does not cover libpython or the standard library."
+)
 _TRUST = {
-    "distributor": "manifest_sha256 matched the digest you supplied; the manifest pins the "
-    "executable sha256, platform, compiler, catalog and runtime pins",
-    "local": "You selected the local Python installation. The private receipt pins only "
-    "the Python executable. It does not cover libpython or the standard library.",
+    "distributor": "manifest_sha256 matched the digest you supplied; " + _PINNED,
+    "local": "You selected the local Python installation. " + _PYTHON_PINNED,
+}
+_RELEASE_TRUST = {
+    "distributor": "manifest_sha256 matched the digest in this version of limacharlie; " + _PINNED,
+    "local": "The Python installation is on this machine. " + _PYTHON_PINNED,
 }
 
 
@@ -103,12 +120,23 @@ def catalog_blob() -> dict:
     return {"sha256": sha256(data), "size": len(data), "media_type": "application/json"}
 
 
-def _check_manifest(manifest: Any) -> None:
+def _fits(manifest: Any) -> bool:
+    """Whether a manifest is for the compiler and catalog of this SDK"""
+    pins = manifest.get("pins") if isinstance(manifest, dict) else None
+    return (
+        isinstance(pins, dict)
+        and manifest.get("version") == COMPILER["version"]
+        and pins.get("compiler") == COMPILER
+        and pins.get("catalog") == catalog_blob()
+    )
+
+
+def _check_manifest(manifest: Any, host: str | None = None) -> None:
     # Everything here comes from the distributor and is checked against
     # constants embedded in this SDK before anything is executed.
     if not isinstance(manifest, dict) or set(manifest) != MANIFEST_KEYS:
         raise ValueError("toolchain manifest must have exactly platform, version, sha256 and pins")
-    if manifest["platform"] != host_platform():
+    if manifest["platform"] != (host or host_platform()):
         raise ValueError("toolchain manifest is for another platform")
     if manifest["version"] != COMPILER["version"]:
         raise ValueError("unsupported toolchain manifest version")
@@ -133,6 +161,27 @@ def _check_python(receipt: dict) -> None:
         raise ValueError("compiler Python digest mismatch, reinstall with a trusted local --python")
 
 
+def _start(argv, **kwargs) -> subprocess.Popen:
+    try:
+        return subprocess.Popen(argv, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **kwargs)
+    except OSError as exc:
+        # An interpreter for another processor, or a file system mounted noexec.
+        raise ValueError(f"cannot run {argv[0]}: {exc.strerror or exc}") from None
+
+
+def _explained(fn):
+    """Say which file a failed read or installation was about, for example with a full disk"""
+
+    @functools.wraps(fn)
+    def explained(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except OSError as exc:
+            raise ValueError(f"cannot use or install the Workflows toolchain in {_HOME}: {exc}") from exc
+
+    return explained
+
+
 def _bounded(label, argv, env, raw, timeout, limit, cwd):
     # A file for stdin prevents a deadlock when a bad peer writes before
     # reading. The process group is killed whatever the outcome.
@@ -140,15 +189,7 @@ def _bounded(label, argv, env, raw, timeout, limit, cwd):
         stdin.write(raw)
         stdin.seek(0)
         deadline = time.monotonic() + timeout
-        with subprocess.Popen(
-            argv,
-            cwd=cwd,
-            stdin=stdin,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            env=env,
-        ) as proc:
+        with _start(argv, cwd=cwd, stdin=stdin, env=env) as proc:
             assert proc.stdout is not None
             data = bytearray()
             try:
@@ -174,6 +215,35 @@ def _bounded(label, argv, env, raw, timeout, limit, cwd):
                     pass
 
 
+def _private_group(gid: int) -> bool:
+    """Whether a group has no other known user, or only people who can already become root.
+
+    Distributions that give each user a group of their own create group-writable
+    directories by default. On macOS the group admin owns the directories of
+    Homebrew and python.org, and its members can use sudo.
+    """
+    import grp
+    import pwd
+
+    if sys.platform == "darwin" and gid == 80:
+        return True
+    try:
+        group, user = grp.getgrgid(gid), pwd.getpwuid(os.getuid())
+    except KeyError:
+        return False
+    return (
+        gid == user.pw_gid
+        and group.gr_name == user.pw_name
+        and set(group.gr_mem) <= {user.pw_name}
+        # The members do not include a user who has it as the primary group.
+        and all(other.pw_uid == user.pw_uid for other in pwd.getpwall() if other.pw_gid == gid)
+    )
+
+
+def _others_can_write(info: os.stat_result) -> bool:
+    return bool(info.st_mode & 0o002 or (info.st_mode & 0o020 and not _private_group(info.st_gid)))
+
+
 def resolve_python(python: str | Path) -> Path:
     """Resolve an explicit absolute interpreter path to its regular executable"""
     python = Path(python)
@@ -191,15 +261,15 @@ def resolve_python(python: str | Path) -> Path:
             if (
                 not stat.S_ISDIR(mode)
                 or directory.st_uid not in owners
-                or (mode & 0o022 and not mode & stat.S_ISVTX)
+                or (_others_can_write(directory) and not mode & stat.S_ISVTX)
             ):
                 raise ValueError("--python has an unsafe parent directory")
         info = resolved.lstat()
     except OSError:
         raise ValueError("--python does not exist or cannot be resolved") from None
-    if not stat.S_ISREG(info.st_mode) or not os.access(resolved, os.X_OK):
-        raise ValueError("--python is not an executable regular file")
-    if info.st_mode & 0o022 or info.st_uid not in owners:
+    if not stat.S_ISREG(info.st_mode) or not os.access(resolved, os.R_OK | os.X_OK):
+        raise ValueError("--python is not a readable and executable regular file")
+    if _others_can_write(info) or info.st_uid not in owners:
         raise ValueError("--python is writable by group or others, or owned by another user")
     return resolved
 
@@ -224,6 +294,24 @@ def probe_python(python: Path) -> str:
     return "3.13." + fields[3]
 
 
+def _find_python(preferred: str | None = None) -> Path:
+    """The first safe CPython 3.13 of this machine"""
+    refused = ""
+    for candidate in release.python_candidates(preferred):
+        try:
+            python = resolve_python(candidate)
+            probe_python(python)
+            return python
+        except ValueError as exc:
+            refused = refused or f" {candidate} was refused: {str(exc).removeprefix('--python ')}."
+    raise ValueError(
+        "the Workflows compiler needs CPython 3.13 on this machine, and none was found."
+        + refused
+        + " Install it, for example with your package manager or with: uv python install 3.13. "
+        "To name one yourself: limacharlie workflow tool install --python /path/to/python3.13"
+    )
+
+
 def _private_home():
     if not _HOME.is_absolute():
         raise ValueError("absolute toolchain directory required")
@@ -231,7 +319,10 @@ def _private_home():
     def check(path):
         info = path.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o022 or info.st_uid != os.getuid():
-            raise ValueError("unsafe workflow-tool installation directory")
+            raise ValueError(
+                f"unsafe workflow-tool installation directory {path}: it must be a real directory that belongs to you "
+                f"and that only you can write. For its permissions run: chmod go-w {shlex.quote(str(path))}"
+            )
 
     # Check both existing components before the helper can chmod through a link.
     for path in (_HOME.parent, _HOME):
@@ -242,6 +333,19 @@ def _private_home():
     secure_makedirs(str(_HOME))
     for path in (_HOME.parent, _HOME):
         check(path)
+
+
+@contextlib.contextmanager
+def _install_lock():
+    """Let one process of this user install at a time; the others then find it done"""
+    import fcntl
+
+    with open(os.open(_HOME / ".lock", os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600), "rb") as lock:
+        # Not every network file system has locks. Without one two downloads
+        # can happen, and each still installs atomically.
+        with contextlib.suppress(OSError):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def _exchange(executable, python, raw, timeout):
@@ -291,13 +395,10 @@ def _session(executable, python, request, handler, timeout):
     # Private cwd, no inherited environment, killed as a group whatever happens.
     with tempfile.TemporaryDirectory(dir=_HOME) as work:
         deadline = time.monotonic() + timeout
-        with subprocess.Popen(
+        with _start(
             [str(executable), *CALLBACK_ARGS],
             cwd=work,
             stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
             env={"WORKFLOW_COMPILER_PYTHON": str(python), "LC_ALL": "C", "TZ": "UTC"},
         ) as proc:
             assert proc.stdin is not None and proc.stdout is not None
@@ -363,9 +464,10 @@ def _session(executable, python, request, handler, timeout):
 
 
 class Toolchain:
-    """Use only the explicitly installed and verified offline compiler"""
+    """Use only an installed compiler whose digests were verified"""
 
     @staticmethod
+    @_explained
     def install(executable: Path, manifest: Path, digest: str, python: str | Path) -> dict:
         """Install a distributor binary and a locally chosen CPython 3.13 compiler host.
 
@@ -375,16 +477,23 @@ class Toolchain:
         """
         if os.name != "posix":
             raise ValueError("workflow-tool requires a POSIX host")
-        raw = read_file(manifest, 1 << 20)
+        return Toolchain._install(
+            read_file(manifest, 1 << 20), digest, lambda document: read_file(executable, MAX_EXECUTABLE), python, _RECEIPT
+        )
+
+    @staticmethod
+    def _install(raw: bytes, digest: str, fetch, python: str | Path, name: str) -> dict:
         if sha256(raw) != digest:
             raise ValueError("toolchain manifest digest mismatch")
         document = loads(raw)
         if canonical(document) != raw:
             raise ValueError("toolchain manifest must be canonical JSON")
         _check_manifest(document)
-        binary = _check_tool(document, executable)
+        binary = fetch(document)
+        if sha256(binary) != document["sha256"]:
+            raise ValueError("workflow-tool digest mismatch")
         # Only now, with the distributor's pins verified, run the local
-        # interpreter the user named.
+        # interpreter.
         interpreter = resolve_python(python)
         _private_home()
         python_sha256 = sha256(read_file(interpreter, MAX_EXECUTABLE))
@@ -403,34 +512,143 @@ class Toolchain:
         with tempfile.TemporaryDirectory(dir=_HOME) as stage:
             candidate = Toolchain.__new__(Toolchain)
             candidate._raw = receipt_raw
+            candidate._trust = _TRUST if name == _RECEIPT else _RELEASE_TRUST
             candidate._binary = Path(stage) / document["sha256"]
             candidate.pins = document["pins"]
             write_file(candidate._binary, binary, 0o700)
             result = candidate.verify()
         write_file(_HOME / document["sha256"], binary, 0o700)
-        write_file(_HOME / _RECEIPT, receipt_raw)
+        write_file(_HOME / name, receipt_raw)
         return result
 
-    def __init__(self):
+    @staticmethod
+    @_explained
+    def install_release(python: str | Path | None = None) -> dict:
+        """Install the toolchain of this version of limacharlie, downloading what is missing.
+
+        It replaces an installation from files. ``python`` is the absolute path
+        of a CPython 3.13. Without it the first safe one of this machine is used.
+        """
         if os.name != "posix":
             raise ValueError("workflow-tool requires a POSIX host")
+        _private_home()
+        tool = Toolchain.__new__(Toolchain)
+        tool._load_release(release.downloads_allowed(), python)
+        result = tool.verify()
+        (_HOME / _RECEIPT).unlink(missing_ok=True)
+        return result
+
+    @_explained
+    def __init__(self, *, download: bool = True):
+        """Use the installed toolchain.
+
+        Without one, the toolchain of this version of limacharlie is downloaded,
+        verified and installed, and one line on stderr says so. With ``download``
+        false, or the environment variable LC_NO_TOOLCHAIN_DOWNLOAD set, nothing
+        is ever downloaded.
+        """
+        if os.name != "posix":
+            raise ValueError("workflow-tool requires a POSIX host")
+        _private_home()
         try:
-            _private_home()
-            path = _HOME / _RECEIPT
-            info = path.lstat()
-            self._raw = read_file(path, 2 << 20)
+            self._load(_RECEIPT)
+            return
         except FileNotFoundError:
-            raise ValueError(
-                "missing workflow-tool, run workflow tool install with a trusted manifest digest "
-                "and a local --python"
-            ) from None
+            pass
+        self._load_release(download and release.downloads_allowed())
+
+    def _load(self, name: str, digest: str | None = None) -> None:
+        """Use an installation. ``digest`` is the manifest that this version of limacharlie names."""
+        path = _HOME / name
+        info = path.lstat()
+        raw = read_file(path, 2 << 20)
         if info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("unsafe workflow-tool receipt permissions, run workflow tool install again")
-        receipt = _load_receipt(self._raw)
-        self._binary = _HOME / receipt["manifest"]["sha256"]
-        _check_tool(receipt["manifest"], self._binary)
+        document = loads(raw)
+        if (
+            isinstance(document, dict)
+            and set(document) == RECEIPT_KEYS
+            and sha256(canonical(document["manifest"])) == document["manifest_sha256"]
+            and not _fits(document["manifest"])
+        ):
+            # An upgrade of limacharlie left it behind. A changed one is refused below.
+            raise FileNotFoundError(path)
+        receipt = _load_receipt(raw)
+        if digest is not None and receipt["manifest_sha256"] != digest:
+            raise ValueError("workflow-tool receipt was modified, run workflow tool install again")
+        binary = _HOME / receipt["manifest"]["sha256"]
+        try:
+            _check_tool(receipt["manifest"], binary)
+        except FileNotFoundError:
+            raise ValueError("the installed workflow-tool is gone, run workflow tool install again") from None
         _check_python(receipt)
-        self.pins = receipt["manifest"]["pins"]
+        self._raw, self._binary, self.pins = raw, binary, receipt["manifest"]["pins"]
+        self._trust = _TRUST if name == _RECEIPT else _RELEASE_TRUST
+
+    def _load_release(self, download: bool, python: str | Path | None = None) -> None:
+        """Use the toolchain of this version, installing or repairing it when needed"""
+        table, host = release.table(), host_platform()
+        files = table["platforms"].get(host)
+        if files is None:
+            has = ", ".join(sorted(table["platforms"]))
+            raise ValueError(
+                "missing workflow-tool for this version of limacharlie, which has none to download"
+                + (f" for {host}, only for {has}" if has else "")
+                + f". Install it from its files: {release.FROM_FILES}"
+            )
+        digest = files["manifest"]["sha256"]
+        name = f"release-{digest}.json"
+        if python is None:
+            with contextlib.suppress(FileNotFoundError, ValueError):
+                return self._load(name, digest)
+        with _install_lock():
+            if python is None:
+                # Another process may have just installed it.
+                with contextlib.suppress(FileNotFoundError, ValueError):
+                    return self._load(name, digest)
+            self._install_files(table["version"], files, name, download, python)
+            self._load(name, digest)
+
+    @staticmethod
+    def _install_files(version: str, files: dict, name: str, download: bool, python: str | Path | None) -> None:
+        # What is already here is used when its digest is right: a changed
+        # Python needs a new receipt, not a new download.
+        digest = files["manifest"]["sha256"]
+        raw, preferred, fetched = b"", None, 0
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            old = loads(read_file(_HOME / name, 2 << 20))
+            raw, preferred = canonical(old["manifest"]), str(old["python"])
+        interpreter = resolve_python(python) if python is not None else _find_python(preferred)
+
+        def get(file: dict) -> bytes:
+            nonlocal fetched
+            if not download:
+                off = "" if release.downloads_allowed() else f", and {release.NO_DOWNLOAD} turns downloads off"
+                fetch = "download it with limacharlie workflow tool install, or " if not off else ""
+                raise ValueError(
+                    f"missing workflow-tool for this version of limacharlie{off}: "
+                    f"{fetch}install it from its files: {release.FROM_FILES}"
+                )
+            data = release.download(file["url"], file["size"])
+            fetched += len(data)
+            return data
+
+        def binary(document: dict) -> bytes:
+            with contextlib.suppress(OSError, ValueError):
+                return _check_tool(document, _HOME / document["sha256"])
+            return get(files["binary"])
+
+        if sha256(raw) != digest:
+            raw = get(files["manifest"])
+        Toolchain._install(raw, digest, binary, interpreter, name)
+        source = files["binary"]["url"].split("/")[2]
+        did = f"downloaded {fetched / 1e6:.1f} MB from {source}, verified and installed" if fetched else "refreshed"
+        print(
+            f"limacharlie: {did} the Workflows toolchain {version} ({host_platform()}) in {_HOME}. "
+            f"Its compiler uses {interpreter}.",
+            file=sys.stderr,
+            flush=True,
+        )
 
     def _receipt(self) -> dict:
         receipt = _load_receipt(self._raw)
@@ -438,6 +656,7 @@ class Toolchain:
         _check_python(receipt)
         return receipt
 
+    @_explained
     def verify(self) -> dict:
         """Recheck both trust sources and that the tool supplies the pinned catalog"""
         receipt = self._receipt()
@@ -458,7 +677,7 @@ class Toolchain:
                 "sha256": receipt["python_sha256"],
                 "version": receipt["python_version"],
             },
-            "trust": _TRUST,
+            "trust": self._trust,
         }
 
     def session(self, command: str, handler, *, timeout: float = 300, **fields: Any) -> dict:
@@ -483,6 +702,7 @@ class Toolchain:
             raise ValueError("inconsistent workflow-tool verdict")
         return result
 
+    @_explained
     def run(self, command: str, *, timeout: float = 60, **fields: Any) -> dict:
         """Invoke one command, preserving refusal diagnostics and case reports"""
         request = {"command": command, "version": 1, **fields}

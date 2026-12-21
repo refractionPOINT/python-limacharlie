@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### Workflows: the toolchain installs itself
+
+- The first `workflow` command that needs the compiler and simulator downloads
+  the toolchain of this version of limacharlie, checks it against the SHA-256
+  in the package before anything runs, installs it and says so in one line.
+  Before, every author had to find three files and a digest.
+- The compiler still needs a CPython 3.13 on the machine, which is now found:
+  this Python, `PATH`, then the usual places. The CLI itself can run on another
+  version. `workflow tool install --python PATH` chooses one.
+- `workflow tool install` without files installs ahead of time. With `--binary`,
+  `--manifest`, `--sha256` and `--python` it works as before, without network.
+  `LC_NO_TOOLCHAIN_DOWNLOAD=1` turns every download off.
+- A Python in a directory that only your own group can write is accepted when
+  the system lists no other user in that group, as is one of the group `admin`
+  on macOS. That is how uv, Homebrew and python.org install it on many machines.
+- No toolchain is published for this version yet: a command that needs one says
+  that it must be installed from its files.
+- A project or a package of another toolchain version is refused with the
+  command to run.
+
+### Workflows: publishing needs no upload settings
+
+- `workflow publish` no longer needs `WORKFLOWS_UPLOAD_ORIGIN` and
+  `WORKFLOWS_UPLOAD_BUCKET`. The API answers with signed URLs, and only
+  `https://storage.googleapis.com` is accepted. Before, every upload was refused
+  when the variables were not set.
+- When they are set, the variables narrow what is accepted:
+  `WORKFLOWS_UPLOAD_BUCKET` allows only that bucket. `WORKFLOWS_UPLOAD_ORIGIN`
+  can no longer name another host. `WORKFLOWS_LOCAL_UPLOAD_ORIGIN`, for a local
+  stack, works as before.
+- `hive set` and the other Hive commands say that the expiry of a refused record
+  is in the past. They showed the raw code `INVALID_EXPIRY_TIME`.
+- `workflow schema` and `limacharlie.workflow.models` follow the current
+  contract: `Error` has a `message`, and `WorkflowConnection`,
+  `WorkflowLibrary`, `SuiteReference`, `RecordAction` and `RecordMetadata` are
+  new.
+
 ### Workflows: local tests with schemas outside `schemas/`
 
 - `workflow test` and the pytest plugin take an activity's schemas from any
