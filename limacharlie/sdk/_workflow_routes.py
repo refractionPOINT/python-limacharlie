@@ -1272,7 +1272,7 @@ class WorkflowRoutes:
     ) -> m.ReplayPage:
         """List replays with workflow.get, workflow.evidence.get.
 
-        Your own replays, newest first. They leave the list when they expire.
+        The replays that this identity created and can still read, newest first.
         A page can be short or empty and still have a cursor: continue while
         there is one.
 
@@ -1312,8 +1312,8 @@ class WorkflowRoutes:
         Args:
             cursor: Opaque next page token for the unchanged query.
             limit: Page size up to 100, or a decimal string for a monthly budget.
-            selector: Selector.
-            value: Value.
+            selector: Only revocations of this kind of scope.
+            value: Only the revocation of this scope. Needs selector.
 
         Returns:
             RevocationPage: Validated response.
@@ -1467,8 +1467,8 @@ class WorkflowRoutes:
         """Preview revocation with workflow.revoke.
 
         The generation is the expected_generation of the next revoke or
-        clear_revocation. The totals are current on every page. With incomplete
-        they are lower bounds.
+        clear_revocation. A connection has none: no revocation names it. The
+        totals are current on every page. With incomplete they are lower bounds.
 
         Args:
             cursor: Opaque next page token for the unchanged query.

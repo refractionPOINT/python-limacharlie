@@ -638,19 +638,25 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   include a comparison with the same state. States `failed` and `timed_out`
   describe execution failures and have no comparison. The CLI exits 4 for
   incomplete, nondeterministic, failed or timed-out results.
-  `replays list [--run-id ID] [--workflow NAME]` returns your own replays,
-  newest first, until they expire (24 hours at most).
+  `replays list [--run-id ID] [--workflow NAME]` returns the replays that the
+  same user or API key created, newest first, until they expire (24 hours at
+  most). One also leaves the list when you can no longer read the evidence of its
+  run, or when a revocation covers the run.
 - `policy preview-revocation --selector SELECTOR --value VALUE` shows what a
   revocation would stop before you send it, and changes nothing: the releases it
   covers, also through a pinned child (`via_child`), and their unfinished runs.
   The selector is `org`, `workflow`, `artifact` or `bindings`. Pass its
   `generation` as `--expected-generation` to `policy revoke`. The totals are for
-  the whole scope on every page. With `incomplete` they are lower bounds.
+  the whole scope on every page. With `incomplete` they are lower bounds. A run
+  that needs a resolution is not counted as unfinished.
 - `--selector connection --value GUID` shows what uses a `workflow_connection`
-  record. To stop it, disable the record: every later use is refused, also in
-  runs that have started.
+  record as it is now, without a `generation`: no revocation names a connection.
+  To stop it, disable the record: every later use is refused, also in runs that
+  have started. A release frozen with an earlier version of the record, such as
+  another secret or host, cannot use it any more and is not listed.
 - `policy revocations` lists the revocations in force, the latest change first,
-  with who revoked, when and why. `policy clear` takes the `revocation_id` and
+  with who revoked, when and why. `--selector` and `--value` narrow it; `--value`
+  needs `--selector`. `policy clear` takes the `revocation_id` and
   the `generation`. A release needs its review or its activation again after its
   revocation is cleared.
 - `budget get --period YYYY-MM [--workflow NAME]` reads an accounting month

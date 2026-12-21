@@ -783,6 +783,10 @@ _PREVIEW_HELP = {
     "selector": "Required. What the revocation would name; connection shows what disabling that record stops.",
     "value": "Required. The organization ID, workflow name, SHA-256, or the GUID of the workflow_connection record.",
 }
+_REVOCATIONS_HELP = {
+    "selector": "Only revocations of this kind of scope.",
+    "value": "Only the revocation of this scope. Needs --selector.",
+}
 _USAGE_HELP = {
     "cursor": "Read one page from this cursor. Needs --by source.",
     "limit": "Read one page of at most this many sources (1-100, default 100). "
@@ -894,6 +898,8 @@ def _remote(op, path):
             hint = _USAGE_HELP.get(key, hint)
         elif op == "preview_revocation":
             hint = _PREVIEW_HELP.get(key, hint)
+        elif op == "list_revocations":
+            hint = _REVOCATIONS_HELP.get(key, hint)
         elif op == "list_jobs":
             hint = _JOB_HELP.get(key, hint)
         hint = hint.strip()
@@ -1033,7 +1039,7 @@ for _operation, _path in [
             "--value covers, also through a pinned child (via_child), and their unfinished runs. Pass "
             "generation as --expected-generation to policy revoke, or with revocation_id to policy clear. "
             "With incomplete the totals are lower bounds. To stop a connection, disable its record: "
-            "--selector connection shows what that stops."
+            "--selector connection shows what that stops, without a generation."
         )
     register_explain("workflow." + _path.replace(" ", "."), _explain)
 

@@ -44,16 +44,18 @@
 - `workflow policy preview-revocation` (SDK `preview_revocation`) shows which
   releases and unfinished runs a revocation would stop, also through a pinned
   child workflow, and the `generation` to send with it. It changes nothing. With
-  `--selector connection` it shows what uses a `workflow_connection` record.
+  `--selector connection` it shows what uses a `workflow_connection` record, and
+  there is no `generation`: no revocation names a connection.
 - `workflow policy revocations` (SDK `list_revocations`) lists the revocations in
   force with who revoked, when and why. Both need `workflow.revoke`, as
   `policy revoke` does.
-- `workflow replays list` (SDK `list_replays`) lists your own replays, newest
-  first. It needs `workflow.get` and `workflow.evidence.get`, as `replays get`
+- `workflow replays list` (SDK `list_replays`) lists the replays that the same
+  user or API key created, newest first, while `replays get` would show them. It needs `workflow.get` and `workflow.evidence.get`, as `replays get`
   does.
-- `health get` and `health list` accept `counted_since_ms`: the start of the time
+- `health get` and `health list` return `counted_since_ms`: the start of the time
   that the numbers of the last hour cover, now the previous full clock hour and
-  the current one.
+  the current one. Earlier versions of limacharlie refuse a reply that has it with
+  `invalid_response`, so upgrade.
 
 ### Workflows: a lost answer no longer ends a wait
 

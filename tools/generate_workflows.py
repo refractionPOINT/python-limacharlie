@@ -39,6 +39,11 @@ PREVIEW_HINTS = {
     "value": "The organization ID, workflow name, digest, or GUID of the workflow_connection record.",
 }
 
+REVOCATION_HINTS = {
+    "selector": "Only revocations of this kind of scope.",
+    "value": "Only the revocation of this scope. Needs selector.",
+}
+
 JOB_HINTS = {
     "state": "Only jobs in this state, looked for in the whole run. A page can then be short or empty and "
     "still have a cursor: continue while there is one.",
@@ -131,8 +136,8 @@ def methods():
                 [
                     "",
                     "        The generation is the expected_generation of the next revoke or",
-                    "        clear_revocation. The totals are current on every page. With incomplete",
-                    "        they are lower bounds.",
+                    "        clear_revocation. A connection has none: no revocation names it. The",
+                    "        totals are current on every page. With incomplete they are lower bounds.",
                 ]
             )
         if op in {"list_revocations", "list_replays"}:
@@ -143,7 +148,7 @@ def methods():
                     + (
                         "The revocations in force, the latest change first."
                         if op == "list_revocations"
-                        else "Your own replays, newest first. They leave the list when they expire."
+                        else "The replays that this identity created and can still read, newest first."
                     ),
                     "        A page can be short or empty and still have a cursor: continue while",
                     "        there is one.",
@@ -196,6 +201,8 @@ def methods():
                     hint = USAGE_HINTS[k]
                 elif op == "preview_revocation" and k in PREVIEW_HINTS:
                     hint = PREVIEW_HINTS[k]
+                elif op == "list_revocations" and k in REVOCATION_HINTS:
+                    hint = REVOCATION_HINTS[k]
                 elif op == "list_jobs" and k in JOB_HINTS:
                     hint = JOB_HINTS[k]
                 out.append(f"            {k}: " + hint)
