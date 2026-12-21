@@ -455,6 +455,7 @@ Error = TypedDict("Error", {
 Event = TypedDict("Event", {
     'at': 'Occurrence',
     'committed_at': 'str',
+    'detail': NotRequired['str'],
     'job_id': 'str',
     'reason': NotRequired['str'],
     'seq': 'str',
@@ -1668,6 +1669,7 @@ Replay = TypedDict("Replay", {
 Report = TypedDict("Report", {
     'case_id': 'str',
     'clock_ms': 'int',
+    'detail': NotRequired['str'],
     'issues': 'list[str]',
     'output': NotRequired['Any'],
     'passed': 'bool',

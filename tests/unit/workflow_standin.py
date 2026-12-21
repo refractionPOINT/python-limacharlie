@@ -105,6 +105,10 @@ class Observations:
             raise Stop("invalid_suite")
 
 
+class MissingValue(Exception):
+    """A step reads a value that is not there: the run ends failed, without a trace of the step"""
+
+
 class Interp:
     def __init__(self, package, suite_id, case, host):
         self.m = package["manifest"]
@@ -123,7 +127,10 @@ class Interp:
         if "literal" in v:
             return v["literal"]
         if "ref" in v:
-            return pointer(self.env[v["ref"]], v["pointer"])
+            try:
+                return pointer(self.env[v["ref"]], v["pointer"])
+            except (KeyError, IndexError, TypeError):
+                raise MissingValue(f"`{v['pointer']}` of `{v['ref']}` is missing.") from None
         op = v["op"]
         if op == "get":
             source, key, default = v["args"]
@@ -198,8 +205,16 @@ class Interp:
             self.events = [e for e in self.events if e not in due]
             return {"result": [e["value"] for e in due]}
         if use == "python":
+            args = {}
+            for k, v in w.items():
+                if v.get("op") == "get" and len(v["args"]) == 2:  # an optional field of a whole value
+                    source, key = self.value(v["args"][0]), v["args"][1]["literal"]
+                    if key in source:
+                        args[k] = source[key]
+                else:
+                    args[k] = self.value(v)
             return self.host.step(
-                self, "activity", at, alias=n["activity"], input={k: self.value(v) for k, v in w.items()},
+                self, "activity", at, alias=n["activity"], input=args,
                 clock_ms=self.now, budget_ms=n["timeout_seconds"] * 1000, seed=self.case["seed"],
             )
         if use == "read":
@@ -263,7 +278,10 @@ def evaluate(req, callback):
     report = {"suite_id": suite_id, "case_id": case_id, "steps": interp.steps, "issues": [], "passed": False}
     code = "test_failed"
     try:
-        report["state"], output = interp.run()
+        try:
+            report["state"], output = interp.run()
+        except MissingValue as exc:
+            report["state"], report["detail"], output = "failed", str(exc), None
         if output is not None:
             report["output"] = output
         host.finish()

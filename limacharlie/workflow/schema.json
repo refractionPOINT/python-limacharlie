@@ -1749,6 +1749,9 @@
         "committed_at": {
           "$ref": "#/$defs/s"
         },
+        "detail": {
+          "$ref": "#/$defs/s"
+        },
         "job_id": {
           "$ref": "#/$defs/s"
         },
@@ -6128,6 +6131,9 @@
         },
         "clock_ms": {
           "$ref": "#/$defs/u"
+        },
+        "detail": {
+          "$ref": "#/$defs/s"
         },
         "issues": {
           "items": {
