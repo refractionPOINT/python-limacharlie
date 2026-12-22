@@ -84,9 +84,7 @@ def _lines(files: Mapping[str, bytes] | None, span: Mapping[str, Any] | None) ->
 def model(plan: Mapping[str, Any], source_map: Mapping[str, Any] | None = None,
           files: Mapping[str, bytes] | None = None) -> dict[str, Any]:
     """Build ``{entry, nodes, edges, scopes}`` from a plan and optional source map"""
-    spans = {}
-    for loc in (source_map or {}).get("nodes", []):
-        spans[(loc["step_id"], tuple(loc["scope"]))] = loc["span"]
+    locations = {(loc["step_id"], tuple(loc["scope"])): loc for loc in (source_map or {}).get("nodes", [])}
     nodes = []
     edges = []
     scopes: dict[str, dict[str, Any]] = {}
@@ -100,9 +98,12 @@ def model(plan: Mapping[str, Any], source_map: Mapping[str, Any] | None = None,
             "scope": list(scope),
             "label": _detail(n),
         }
-        location = _lines(files, spans.get((n["id"], scope)))
-        if location:
-            entry["source"] = location
+        location = locations.get((n["id"], scope), {})
+        if "description" in location:
+            entry["description"] = location["description"]
+        source = _lines(files, location.get("span"))
+        if source:
+            entry["source"] = source
         if "retry" in n:
             entry["retry"] = n["retry"]
         nodes.append(entry)

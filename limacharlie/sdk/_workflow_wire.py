@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 
-from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, sha256, validate
+from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, project, sha256, validate
 from ..workflow.explain import plain_name
 from ..workflow.tables import valid_key
 from ._workflow_http import _object_path
@@ -19,7 +19,7 @@ _ECHOES = frozenset(
     """
     artifact_sha256 bindings_sha256 release_sha256 proof_sha256 sha256 offset approval_id job_id run_id
     evidence_id export_id replay_id revocation_id build_id session_id
-    workflow period table key action connection delivery_id at from_ms until_ms
+    step_id workflow period table key action connection delivery_id at from_ms until_ms
 """.split()
 )
 
@@ -404,7 +404,7 @@ def _drop_expired(op, out, now_ms):
 
 def _verify(op, oid, req, out):
     model = ROUTES[op]["response"]
-    validate(model, out)
+    project(model, out)
     rows = out.get("items", [])
     if "items" in out:
         most = _PAGE_ROWS.get(model, 100)
@@ -514,6 +514,9 @@ def _verify(op, oid, req, out):
             _require(policy.get("profile") == row["profile"])
             _policy(policy)
     elif model == "StepIO":
+        # Values of a step that nobody names are not those of the requested one.
+        # A refusal has no values, and may come without the step.
+        _require(not out["available"] or "step_id" not in req or "step_id" in out)
         # Values travel only when the service says they are available.
         if not out["available"]:
             _require(
@@ -536,13 +539,13 @@ def _verify(op, oid, req, out):
         )
     elif model == "Replay":
         # Revisions are opaque. A comparison describes only a completed
-        # evaluation, and its own state must agree with the replay.
-        if out["state"] in {"matched", "different", "incomplete", "nondeterministic"}:
-            _require("comparison" in out and out["comparison"]["state"] == out["state"])
+        # evaluation, and its own state must agree with the replay. Of a state
+        # that this version does not know, only the second is sure.
+        if "comparison" in out:
+            _require(out["comparison"]["state"] == out["state"])
+            _require(out["state"] not in {"evaluating", "failed", "timed_out"})
         else:
-            _require(
-                out["state"] in {"evaluating", "failed", "timed_out"} and "comparison" not in out
-            )
+            _require(out["state"] not in {"matched", "different", "incomplete", "nondeterministic"})
     elif model == "Artifact":
         _require(out["artifact_sha256"] == sha256(canonical(out["manifest"])))
     elif model == "Budget":

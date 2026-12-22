@@ -6,7 +6,7 @@ import copy
 from collections.abc import Callable, Iterator, MutableMapping
 from typing import Any
 
-from ..contract import canonical, validate
+from ..contract import CATALOG, canonical, validate
 from ..tables import TableStore
 
 # 2026-01-01T00:00:00Z: a fixed default so runs are reproducible.
@@ -28,6 +28,7 @@ _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "activity": {
         "failed": (
             "user_error", "infrastructure", "lease_expired", "oom", "timeout", "import_error", "output_too_large",
+            "conflict", "read_limit",
         )
     },
     "child": {"failed": (), "timed_out": (), "denied": (), "unknown": ()},
@@ -45,10 +46,17 @@ class Fault(Exception):
     - effect: ``failed`` (``not_sent``, ``conflict``), ``denied`` as a read,
       and ``unknown`` or ``timed_out``, an ambiguous outcome that needs
       resolution
+    - read and effect: ``failed`` also with each reason in the operation's
+      ``refusals`` in the catalog, such as ``case_changed``. A read that is
+      refused with one of these or with ``conflict`` is not retried, and a
+      ``ctx.read`` ends its step with the same code
+    - effect: ``Fault("failed", "case_merged", merged_into=9)`` names the case
+      that the refused one was merged into. The failed item of a map has it
     - approval: ``denied``, ``timed_out``
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,
-      ``oom``, ``timeout``, ``import_error``, ``output_too_large``)
+      ``oom``, ``timeout``, ``import_error``, ``output_too_large``,
+      ``read_limit``, ``conflict`` and the ``refusals`` of the reads it declares)
     - child workflow, without a code: ``failed`` (however the child ended,
       also cancelled or partial), ``timed_out`` (the step's own deadline),
       ``denied``, ``unknown`` (the child needs resolution)
@@ -61,22 +69,38 @@ class Fault(Exception):
     # False for a ctx.read that the case's attempt did not come to.
     asked = True
 
-    def __init__(self, status: str = "failed", code: str | None = None):
+    def __init__(self, status: str = "failed", code: str | None = None, *, merged_into: int | None = None):
         super().__init__(status if code is None else f"{status}:{code}")
         self.status = status
         self.code = code
+        self.merged_into = merged_into
 
-    def result(self, kind: str) -> dict[str, Any]:
-        """The fault as a ``kind`` step reports it; refuses one that step cannot have"""
-        codes = _FAULTS[kind].get(self.status)
+    def result(self, kind: str, *operations: str) -> dict[str, Any]:
+        """The fault as a ``kind`` step reports it; refuses one that step cannot have
+
+        A read, an effect, and an activity for its reads, also take the
+        reasons for which their operations refuse, as the catalog lists them.
+        """
+        faults = dict(_FAULTS[kind])
+        for operation in operations:
+            refusals = CATALOG["operations"][operation].get("refusals", ())
+            faults["failed"] += tuple(r for r in refusals if r not in faults["failed"])
+        codes = faults.get(self.status)
         if codes == () and self.code is None:
             return {"status": self.status}
         code = self.code or (codes[0] if codes else None)
         if code not in (codes or ()):
-            allowed = "; ".join(f"{s} ({', '.join(c)})" if c else s for s, c in _FAULTS[kind].items())
+            allowed = "; ".join(f"{s} ({', '.join(c)})" if c else s for s, c in faults.items())
             article = "an" if kind[0] in "ae" else "a"
-            raise ValueError(f"{self} is not a fault of {article} {kind} step; use {allowed}")
-        return {"status": self.status, "code": code}
+            what = f"{article} {kind} step" + (f" with {', '.join(operations)}" if operations else "")
+            raise ValueError(f"{self} is not a fault of {what}; use {allowed}")
+        if self.merged_into is None:
+            return {"status": self.status, "code": code}
+        if kind != "effect" or (self.status, code) != ("failed", "case_merged"):
+            raise ValueError(f"{self}: only an effect that fails with case_merged has merged_into")
+        if type(self.merged_into) is not int or not 0 < self.merged_into < 1 << 53:
+            raise ValueError(f"{self}: merged_into is the number of a case, not {self.merged_into!r}")
+        return {"status": self.status, "code": code, "value": {"merged_into": self.merged_into}}
 
 
 class Events:
@@ -223,8 +247,8 @@ class Fakes:
       ``callable(inputs) -> value``. Unset activities run your real code.
     - ``children[alias]``: the output of a child workflow (``w.subflow``), or
       ``callable(inputs) -> output``. Raise :class:`Fault` for a child that
-      did not complete. A child never runs locally: the regional build runs
-      the real one in the JSON suite.
+      did not complete. Without a fake, the child runs if the project has it
+      (``project(..., children=[DIR])``), with these same fakes.
     - ``signals``, ``events``: see :class:`Signals` and :class:`Events`.
     - ``tables[alias][key] = value``: seed records; read them after the run.
     - ``table_faults[step_id] = Fault(...)``: fail that table step.

@@ -113,41 +113,48 @@ def validate(name: str, value: Any, at: str = "") -> None:
 # one that this version does not list: the rest of the answer is still good.
 REASON = re.compile(r"[A-Za-z][A-Za-z_]{0,63}")
 _OPEN_CODES = frozenset(f"#/$defs/{name}" for name in ("reason", "output_omitted"))
+# In a reply, a value of any other closed list that this version does not know.
+_LATER_VALUE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 
-# An unknown field in one of these refuses the reply: what a reviewer grants
-# with a release is never shown with something missing, and the digest of a
-# manifest covers all of it.
+# An unknown field or value in one of these refuses the reply: what a reviewer
+# grants with a release is never shown with something missing or not understood,
+# and the digest of a manifest covers all of it.
 _NEVER_PROJECTED = frozenset({"Policy", "Capabilities", "BindingDetail", "Manifest"})
 
 
-def project(name: str, value: Any) -> tuple[Any, list[str]]:
+def project(name: str, value: Any, *, later_values: bool = True) -> tuple[Any, list[str]]:
     """Check a reply, setting aside the object fields that this contract does not know
 
     A released SDK then keeps working with a service that has more optional
-    fields. Everything else is checked as validate does. Returns the known part
+    fields. With later_values, a value that a closed list of this contract does
+    not have stays as it is, as text: a caller shows it, and never takes it for
+    one it knows. Everything else is checked as validate does. Returns the known part
     and the sorted paths of the other fields: "*" stands for a map key or an
     index, and a path never holds a value. The given value is not changed: give
     that one to the caller, who then sees every field that the service sent.
 
     Only for replies: a request, a record or a file with an unknown field must
-    fail, or its author would believe that the field took effect.
+    fail, or its author would believe that the field took effect. The same goes
+    for a value that is not in its list.
     """
+    ref = {"$ref": "#/$defs/" + name}
     try:
         validate(name, value)
         return value, []
     except ValueError:
         dropped: set[str] = set()
         try:
-            known = _prune({"$ref": "#/$defs/" + name}, value, "", dropped)
+            known = _prune(ref, value, "", dropped, later_values)
+            _check(known)
+            _shape(ref, known, name, later_values)
         except (KeyError, ValueError):
-            dropped.clear()
-        if not dropped:
+            known = None
+        if known is None:
             raise
-    validate(name, known)
     return known, sorted(dropped)
 
 
-def _prune(s, value, path, dropped):
+def _prune(s, value, path, dropped, later):
     # Only removes. The caller checks what is left. Raises ValueError when the
     # value cannot match whatever is removed.
     if "$ref" in s:
@@ -155,9 +162,9 @@ def _prune(s, value, path, dropped):
         if name in _NEVER_PROJECTED:
             _shape(DEFS[name], value, path)
             return value
-        return _prune(DEFS[name], value, path, dropped)
+        return _prune(DEFS[name], value, path, dropped, later)
     if "oneOf" in s:
-        return _prune_one_of(s["oneOf"], value, path, dropped)
+        return _prune_one_of(s["oneOf"], value, path, dropped, later)
     if isinstance(value, dict):
         props, extra = s.get("properties", {}), s.get("additionalProperties", {})
         for key in s.get("required", ()):
@@ -167,18 +174,18 @@ def _prune(s, value, path, dropped):
         out = {}
         for key, child in value.items():
             if key in props:
-                out[key] = _prune(props[key], child, f"{path}/{key}", dropped)
+                out[key] = _prune(props[key], child, f"{path}/{key}", dropped, later)
             elif extra is False:
                 dropped.add(f"{path}/{key if re.fullmatch('[A-Za-z0-9_.-]{1,64}', key) else '?'}")
             else:
-                out[key] = _prune(extra, child, path + "/*", dropped)
+                out[key] = _prune(extra, child, path + "/*", dropped, later)
         return out
     if isinstance(value, list) and "items" in s:
-        return [_prune(s["items"], item, path + "/*", dropped) for item in value]
+        return [_prune(s["items"], item, path + "/*", dropped, later) for item in value]
     return value
 
 
-def _prune_one_of(variants, value, path, dropped):
+def _prune_one_of(variants, value, path, dropped, later):
     # As sent, or else pruned for it: exactly one alternative must match.
     # With two, nothing says which one the sender meant.
     strict = sum(_accepts(variant, value) for variant in variants)
@@ -190,8 +197,8 @@ def _prune_one_of(variants, value, path, dropped):
     for variant in variants:
         mine: set[str] = set()
         try:
-            known = _prune(variant, value, path, mine)
-            _shape(variant, known, path)
+            known = _prune(variant, value, path, mine, later)
+            _shape(variant, known, path, later)
         except ValueError:
             continue
         found.append((known, mine))
@@ -209,19 +216,21 @@ def _accepts(schema, value):
     return True
 
 
-def _shape(s, value, path):
+def _shape(s, value, path, later=False):
     # Only the pinned schema vocabulary is interpreted here. Never resolve remote
     # references or interpret a project schema. Compilation belongs to workflow-tool.
     if "$ref" in s:
         if s["$ref"] in _OPEN_CODES and isinstance(value, str) and REASON.fullmatch(value):
             return
-        s = {**DEFS[s["$ref"].split("/")[-1]], **{k: v for k, v in s.items() if k != "$ref"}}
+        name = s["$ref"].split("/")[-1]
+        later = later and name not in _NEVER_PROJECTED
+        s = {**DEFS[name], **{k: v for k, v in s.items() if k != "$ref"}}
     kind = s.get("type")
     if "oneOf" in s:
         matches = 0
         for variant in s["oneOf"]:
             try:
-                _shape(variant, value, path)
+                _shape(variant, value, path, later)
             except ValueError:
                 continue
             matches += 1
@@ -231,7 +240,7 @@ def _shape(s, value, path):
         if type(value) is type(s["const"]) and value == s["const"]:
             return
     elif "enum" in s:
-        if value in s["enum"]:
+        if value in s["enum"] or later and isinstance(value, str) and _LATER_VALUE.fullmatch(value):
             return
     elif kind == "object" and isinstance(value, dict):
         if not s.get("minProperties", 0) <= len(value) <= s.get("maxProperties", math.inf):
@@ -241,17 +250,17 @@ def _shape(s, value, path):
                 raise ValueError(f"missing {path}/{key}")
         for key, child in value.items():
             if "propertyNames" in s:
-                _shape(s["propertyNames"], key, path)
+                _shape(s["propertyNames"], key, path, later)
             props = s.get("properties", {})
             sub = props.get(key, s.get("additionalProperties", {}))
             if sub is False:
                 raise ValueError(f"unexpected field in {path}")
-            _shape(sub, child, path + "/" + (key if key in props else "*"))
+            _shape(sub, child, path + "/" + (key if key in props else "*"), later)
         return
     elif kind == "array" and isinstance(value, list):
         if s.get("minItems", 0) <= len(value) <= s.get("maxItems", math.inf):
             for index, item in enumerate(value):
-                _shape(s["items"], item, f"{path}/{index}")
+                _shape(s["items"], item, f"{path}/{index}", later)
             if s.get("uniqueItems") and len({canonical(v) for v in value}) != len(value):
                 raise ValueError(f"duplicate item in {path}")
             return

@@ -99,7 +99,7 @@ def _matches(path, pattern):
     return match(0, 0)
 
 
-def collect(root: Path, *, locked: bool) -> tuple[dict, dict[str, bytes]]:
+def collect(root: Path, *, locked: bool, check_suite: bool = True) -> tuple[dict, dict[str, bytes]]:
     """Collect only declared project files using directory-relative no-follow opens"""
     files: dict[str, bytes] = {}
     seen = set()
@@ -173,7 +173,8 @@ def collect(root: Path, *, locked: bool) -> tuple[dict, dict[str, bytes]]:
         raise ValueError("missing " + ", ".join(sorted(required - files.keys())))
     if len(files) - len(required) + 2 > LIMITS["source_files"]:
         raise ValueError("too many source files")
-    validate("Suite", loads(files[suite]))
+    if check_suite:
+        validate("Suite", loads(files[suite]))
     return doc, dict(sorted(files.items()))
 
 

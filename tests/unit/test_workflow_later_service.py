@@ -41,7 +41,7 @@ def test_unknown_field_of_an_answer_reaches_the_caller(sdk, send):
     send.return_value = 200, canonical(later)
     assert sdk.list_revocations() == later
     # The rest of the answer is still checked.
-    page["items"][0]["selector"] = "other"
+    page["items"][0]["selector"] = "not a code"
     send.return_value = 200, canonical(_later(page, ("items", 0)))
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.list_revocations()
@@ -167,10 +167,43 @@ def test_unknown_reason_does_not_refuse_an_answer(sdk, send):
         send.return_value = 200, canonical({**status, "reason": bad})
         with pytest.raises(WorkflowsError, match="invalid_response"):
             sdk.get_activation_status(workflow="triage")
-    # A state is not only an explanation: callers decide by it.
-    send.return_value = 200, canonical({**status, "state": "later"})
-    with pytest.raises(WorkflowsError, match="invalid_response"):
-        sdk.get_activation_status(workflow="triage")
+
+
+def test_later_value_of_a_list_is_shown_as_text(cli_sdk, sdk, send):
+    status = {"workflow": "triage", "state": "a_later_state"}
+    send.return_value = 200, canonical(status)
+    assert sdk.get_activation_status(workflow="triage") == status
+    replay = {"replay_id": ID, "state": "a_later_state", "revision": "2"}
+    for body in (replay, {**replay, "comparison": {"state": "a_later_state", "added": [], "changed": [], "removed": []}}):
+        send.return_value = 200, canonical(body)
+        assert sdk.get_replay(replay_id=ID) == body
+    health = {
+        "workflow": "triage", "active": "0", "waiting": "0", "pending_keys": "0", "queued_events": "0", "lag_ms": 0,
+        "starts_last_hour": "0", "events_last_hour": "0", "failures_last_hour": "0",
+        "refusals_last_hour": {"a_later_limit": "2"}, "thresholds": {}, "state": "alerting", "alerts": ["a_later_alert"],
+    }
+    send.return_value = 200, canonical(health)
+    result = invoke("health", "get", "triage")
+    assert result.exit_code == 0 and json.loads(result.stdout) == health
+
+
+def test_later_error_code_keeps_what_the_service_says(cli_sdk, sdk, send):
+    """The status gives the code: callers decide by it. The sentence and the reason stay"""
+    error = {"error_code": "a_later_code", "retryable": True, "reason_code": "A_LATER_REASON", "field": "limit",
+             "message": "The limit is 5."}
+    send.return_value = 409, canonical(error)
+    with pytest.raises(WorkflowsError) as failure:
+        sdk.list_revocations()
+    e = failure.value
+    assert (e.error_code, e.reason_code, e.field, e.message, e.retryable) == (
+        "conflict", "A_LATER_REASON", "limit", "The limit is 5.", False)
+    assert "The limit is 5." in invoke("policy", "revocations").output
+
+
+def test_later_value_in_a_request_is_refused(sdk, send):
+    with pytest.raises(ValueError):
+        sdk.list_revocations(selector="a_later_selector")
+    assert send.call_count == 0
 
 
 def test_signal_request_holds_known_fields_only(sdk, send):

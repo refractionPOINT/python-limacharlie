@@ -137,7 +137,6 @@ def test_publish_refuses_bad_target_or_digest(directory, sdk, send, monkeypatch)
         ("queued", {"package_sha256": ID}, "unexpected_package"),
         ("completed", {"artifact_sha256": ID}, "unexpected_package"),
         ("completed", {"package_sha256": package}, "unexpected_artifact"),
-        ("verified", {"package_sha256": package, "artifact_sha256": ID}, "invalid_response"),
     ]:
         send.side_effect = [
             (200, canonical(upload)),
@@ -145,6 +144,14 @@ def test_publish_refuses_bad_target_or_digest(directory, sdk, send, monkeypatch)
         ]
         with pytest.raises(WorkflowsError, match=error):
             sdk.publish(directory, idempotency_key="upload", wait=0)
+    # A state of a later service neither fails nor completes the build.
+    monkeypatch.setattr("limacharlie.sdk._workflow_packages.time.sleep", lambda seconds: None)
+    build = {"build_id": "one", "state": "a_later_state", "revision": "3", "package_sha256": package}
+    done = {**build, "state": "completed", "artifact_sha256": ID}
+    send.side_effect = [(200, canonical(upload)), (202, canonical(build))]
+    assert sdk.publish(directory, idempotency_key="upload", wait=0)["state"] == "a_later_state"
+    send.side_effect = [(200, canonical(upload)), (202, canonical(build)), (200, canonical(done))]
+    assert sdk.publish(directory, idempotency_key="upload", wait=60)["state"] == "completed"
 
 
 @pytest.mark.parametrize("decision,reviewer", [("approve", "apikey:other"), ("deny", "user:other")])

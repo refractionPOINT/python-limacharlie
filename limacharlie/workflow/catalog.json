@@ -219,52 +219,246 @@
     "adapter.disable@1": {
       "adapter": "lc",
       "approval": false,
+      "description": "Stop an adapter (cloud sensor) from collecting by disabling its record.",
       "inputs": "AdapterInput",
       "kind": "effect",
       "outputs": "AdapterResult",
+      "permissions": [
+        "cloudsensor.get.mtd",
+        "cloudsensor.set.mtd"
+      ],
       "receipt": "none",
       "version": "1"
     },
     "adapter.enable@1": {
       "adapter": "lc",
       "approval": false,
+      "description": "Start an adapter (cloud sensor) collecting again by enabling its record.",
       "inputs": "AdapterInput",
       "kind": "effect",
       "outputs": "AdapterResult",
+      "permissions": [
+        "cloudsensor.get.mtd",
+        "cloudsensor.set.mtd"
+      ],
+      "receipt": "none",
+      "version": "1"
+    },
+    "adapter.list@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "List one page of adapters (cloud sensors) and whether each is enabled. No last-seen time: sensor.list@1 has it for the sensors of the hostname the adapter reports.",
+      "inputs": "AdapterListInput",
+      "kind": "read",
+      "outputs": "AdapterPage",
+      "permissions": [
+        "cloudsensor.get.mtd"
+      ],
       "receipt": "none",
       "version": "1"
     },
     "cases.create@1": {
       "adapter": "cases",
       "approval": false,
+      "description": "Open a case, or return the case that already holds the detection.",
       "inputs": "CaseInput",
       "kind": "effect",
       "lookup": "cases.receipt@1",
       "outputs": "CaseCreateResult",
+      "permissions": [
+        "ext.request"
+      ],
       "receipt": "atomic",
+      "version": "1"
+    },
+    "cases.get@1": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "Read a case: status, severity, classification, assignees, summary, conclusion, tags and version. found: false when there is no such case. A merged case names merged_into, unless none survives.",
+      "inputs": "CaseRef",
+      "kind": "read",
+      "outputs": "CaseView",
+      "permissions": [
+        "investigation.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied"
+      ],
+      "version": "1"
+    },
+    "cases.link@1": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "Link a detection to a case. A detection can be in several cases; one already in this case is linked with changed: false.",
+      "inputs": "CaseLinkInput",
+      "kind": "effect",
+      "outputs": "CaseLinkResult",
+      "permissions": [
+        "insight.det.get",
+        "investigation.get",
+        "investigation.set"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "case_merged",
+        "case_not_found",
+        "destination_busy",
+        "detection_not_found",
+        "invalid_request"
+      ],
+      "version": "1"
+    },
+    "cases.note@1": {
+      "adapter": "cases",
+      "approval": false,
+      "approval_args": [
+        "public"
+      ],
+      "description": "Add a note to a case, once. A public note, which a customer reads, needs an approval by default.",
+      "inputs": "CaseNoteInput",
+      "kind": "effect",
+      "lookup": "cases.note_receipt@1",
+      "outputs": "CaseNoteResult",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "atomic",
+      "refusals": [
+        "case_not_found",
+        "destination_busy",
+        "gateway_refused",
+        "invalid_request",
+        "operation_conflict",
+        "request_refused",
+        "tenant_inactive"
+      ],
+      "version": "1"
+    },
+    "cases.note_receipt@1": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "Read the receipt of a case note by its operation key.",
+      "inputs": "CaseLookup",
+      "kind": "read",
+      "outputs": "CaseNoteLookupResult",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "none",
+      "version": "1"
+    },
+    "cases.notes@1": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "Read one page of a case's notes, newest first, private notes included; pass the cursor back for the next. Long notes make a page shorter. note_id reads that note alone.",
+      "inputs": "CaseNotesInput",
+      "kind": "read",
+      "outputs": "CaseNotesPage",
+      "permissions": [
+        "investigation.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "invalid_request"
+      ],
       "version": "1"
     },
     "cases.receipt@1": {
       "adapter": "cases",
       "approval": false,
+      "description": "Read the receipt of a case creation by its operation key.",
       "inputs": "CaseLookup",
       "kind": "read",
       "outputs": "CaseLookupResult",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "none",
+      "version": "1"
+    },
+    "cases.update@1": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "Change a case status, severity, assignees, classification, summary, conclusion or tags (the whole list), or reopen it, only if the case is still at the version that was read.",
+      "inputs": "CaseUpdateInput",
+      "kind": "effect",
+      "outputs": "CaseUpdateResult",
+      "permissions": [
+        "investigation.get",
+        "investigation.set"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "case_changed",
+        "case_merged",
+        "case_not_found",
+        "destination_busy",
+        "invalid_request",
+        "invalid_transition"
+      ],
+      "version": "1"
+    },
+    "detection.get@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Read a detection by its ID.",
+      "inputs": "DetectionRef",
+      "kind": "read",
+      "outputs": "Detection",
+      "permissions": [
+        "insight.det.get"
+      ],
       "receipt": "none",
       "version": "1"
     },
     "entity.resolve@1": {
       "adapter": "lc",
       "approval": false,
+      "description": "Resolve a hostname or sensor ID to one host entity, with how sure the match is.",
       "inputs": "EntityInput",
       "kind": "read",
       "outputs": "EntityResult",
+      "permissions": [
+        "cloudsec.get"
+      ],
+      "receipt": "none",
+      "version": "1"
+    },
+    "event.around@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Read the sensor's events from before to after a detection (each side up to 10 minutes). found: false when the detection is gone or names no sensor; reason says which.",
+      "inputs": "EventAroundInput",
+      "kind": "read",
+      "outputs": "EventWindow",
+      "permissions": [
+        "insight.det.get",
+        "insight.evt.get"
+      ],
+      "receipt": "none",
+      "version": "1"
+    },
+    "ioc.prevalence@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Count hosts that saw an indicator in 4 separate windows (0-1, 1-7, 7-30, 30-365 days ago); do not add them up. seen: any window has a host. Hashes, domains and IPs match in any case.",
+      "inputs": "IocInput",
+      "kind": "read",
+      "outputs": "IocPrevalence",
+      "permissions": [
+        "insight.evt.get"
+      ],
       "receipt": "none",
       "version": "1"
     },
     "jira.inspect@1": {
       "adapter": "jira",
       "approval": false,
+      "description": "Compare a case with its linked Jira issue and plan the next sync step.",
       "inputs": "TicketLink",
       "kind": "read",
       "outputs": "TicketPlan",
@@ -274,42 +468,93 @@
     "jira.sync@1": {
       "adapter": "jira",
       "approval": true,
+      "description": "Copy a case's status or comment to its linked Jira issue, once.",
       "inputs": "TicketSync",
       "kind": "effect",
       "outputs": "TicketReceipt",
       "receipt": "none",
       "version": "1"
     },
+    "lookup.get@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Read one entry of a lookup.",
+      "inputs": "LookupInput",
+      "kind": "read",
+      "outputs": "LookupResult",
+      "permissions": [
+        "lookup.get",
+        "lookup.get.mtd"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "lookup_too_large",
+        "lookup_value_too_large"
+      ],
+      "version": "1"
+    },
     "mail.action@1": {
       "adapter": "lc",
       "approval": false,
+      "description": "Read the outcome of a quarantine action.",
       "inputs": "MailActionInput",
       "kind": "read",
       "outputs": "MailObservation",
+      "permissions": [
+        "mailsec.get"
+      ],
       "receipt": "none",
       "version": "1"
     },
     "mail.message@1": {
       "adapter": "lc",
       "approval": false,
+      "description": "Read an email's verdict and mailbox, without its content.",
       "inputs": "MailInput",
       "kind": "read",
       "outputs": "MailMessage",
+      "permissions": [
+        "mailsec.get"
+      ],
       "receipt": "none",
       "version": "1"
     },
     "mail.quarantine@1": {
       "adapter": "lc",
       "approval": true,
+      "description": "Move an email to quarantine under the organization's mail policy.",
       "inputs": "MailQuarantineInput",
       "kind": "effect",
       "outputs": "MailDispatch",
+      "permissions": [
+        "mailsec.act"
+      ],
       "receipt": "none",
+      "version": "1"
+    },
+    "notify.person@1": {
+      "adapter": "feedback",
+      "approval": false,
+      "description": "Send a fixed notice with a link to this run to a feedback channel. The message holds no text of the author: the details are on the run page.",
+      "inputs": "NotifyInput",
+      "kind": "effect",
+      "outputs": "NotifyResult",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "destination_busy",
+        "invalid_request",
+        "request_refused"
+      ],
       "version": "1"
     },
     "okta.suspend@1": {
       "adapter": "okta",
       "approval": true,
+      "description": "Suspend an active Okta user, if the user has not changed since it was read.",
       "inputs": "OktaSuspendInput",
       "kind": "effect",
       "outputs": "OktaDispatch",
@@ -319,6 +564,7 @@
     "okta.user@1": {
       "adapter": "okta",
       "approval": false,
+      "description": "Read an Okta user's status and revision.",
       "inputs": "OktaUserInput",
       "kind": "read",
       "outputs": "OktaUser",
@@ -328,28 +574,161 @@
     "quota.sensor_plan@1": {
       "adapter": "lc",
       "approval": false,
+      "description": "Compare sensor usage with the quota and plan a raise.",
       "inputs": "QuotaPlanInput",
       "kind": "read",
       "outputs": "QuotaPlanResult",
+      "permissions": [
+        "sensor.list"
+      ],
       "receipt": "none",
       "version": "1"
     },
     "quota.sensor_raise@1": {
       "adapter": "lc",
       "approval": true,
+      "description": "Raise the sensor quota to the planned value.",
       "inputs": "QuotaRaiseInput",
       "kind": "effect",
       "outputs": "QuotaRaiseResult",
+      "permissions": [
+        "billing.ctrl",
+        "sensor.list"
+      ],
+      "receipt": "none",
+      "version": "1"
+    },
+    "search.query@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Run a search over a time window, only when it costs nothing; a search that would be billed is refused before it starts.",
+      "inputs": "SearchInput",
+      "kind": "read",
+      "outputs": "SearchResult",
+      "permissions": [
+        "insight.evt.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "search_not_free"
+      ],
+      "version": "1"
+    },
+    "sensor.count@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Count the sensors a selector matches, up to at_most. more: true means at least that many match: the count is not exact then.",
+      "inputs": "SensorCountInput",
+      "kind": "read",
+      "outputs": "SensorCount",
+      "permissions": [
+        "sensor.list"
+      ],
       "receipt": "none",
       "version": "1"
     },
     "sensor.get@1": {
       "adapter": "lc",
       "approval": false,
+      "description": "Read a sensor's hostname.",
       "inputs": "SensorInput",
       "kind": "read",
       "outputs": "SensorOutput",
+      "permissions": [
+        "sensor.get"
+      ],
       "receipt": "none",
+      "version": "1"
+    },
+    "sensor.get@2": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Read a sensor: hostname, platform, online state, tags, isolation and last_seen_ms, when it last connected (not its last event). A sensor not in the organization is found: false.",
+      "inputs": "SensorRef",
+      "kind": "read",
+      "outputs": "SensorRecord",
+      "permissions": [
+        "sensor.get"
+      ],
+      "receipt": "none",
+      "version": "1"
+    },
+    "sensor.isolate@1": {
+      "adapter": "lc",
+      "approval": true,
+      "description": "Isolate a sensor from the network. An offline sensor applies it when it reconnects.",
+      "inputs": "SensorRef",
+      "kind": "effect",
+      "outputs": "SensorIsolation",
+      "permissions": [
+        "sensor.get",
+        "sensor.task"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "destination_busy",
+        "invalid_request",
+        "sensor_not_found"
+      ],
+      "version": "1"
+    },
+    "sensor.list@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "List one page (up to 100) of the sensors a selector matches, with last_seen_ms, when each last connected (not its last event); pass the cursor back for the next page.",
+      "inputs": "SensorListInput",
+      "kind": "read",
+      "outputs": "SensorPage",
+      "permissions": [
+        "sensor.list"
+      ],
+      "receipt": "none",
+      "version": "1"
+    },
+    "sensor.rejoin@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Return an isolated sensor to the network. An offline sensor applies it when it reconnects.",
+      "inputs": "SensorRef",
+      "kind": "effect",
+      "outputs": "SensorIsolation",
+      "permissions": [
+        "sensor.get",
+        "sensor.task"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "destination_busy",
+        "invalid_request",
+        "sensor_not_found"
+      ],
+      "version": "1"
+    },
+    "sensor.tag@1": {
+      "adapter": "lc",
+      "approval": false,
+      "approval_args": [
+        "add",
+        "remove"
+      ],
+      "description": "Add or remove tags on a sensor. Tags starting with acl: or lc: need an approval by default.",
+      "inputs": "SensorTagInput",
+      "kind": "effect",
+      "outputs": "SensorTags",
+      "permissions": [
+        "sensor.get",
+        "sensor.tag"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "destination_busy",
+        "invalid_request",
+        "sensor_not_found",
+        "unauthorized_acl_tag"
+      ],
       "version": "1"
     }
   },

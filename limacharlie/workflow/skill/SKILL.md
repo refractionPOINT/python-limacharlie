@@ -13,7 +13,8 @@ isolated sandbox. This skill matches the SDK it ships with; reinstall it after
 upgrading (`limacharlie workflow skill install`).
 
 Read `reference.md` (next to this file) for every Flow primitive with its exact
-arguments, and `examples/` for a complete project with tests.
+arguments, `operations.md` for what a flow can read and change on the platform, and
+`examples/` for a complete project with tests.
 
 ## Project layout
 
@@ -29,7 +30,8 @@ my-flow/
   pyproject.toml, pylock.toml, workflow.lock   # pinned dependencies (commit them)
 ```
 
-Start with `limacharlie workflow init NAME --template activity@1`, then
+Start with `limacharlie workflow init NAME --template activity@1` (`limacharlie
+workflow template list` shows more, also those of the service), then
 `limacharlie workflow lock --project NAME`. After changing schemas or aliases run
 `limacharlie workflow stubs --project NAME --out NAME/workflow_types.pyi` for
 typed `Inputs`, `Config` and `ProjectFlow` hints.
@@ -64,6 +66,8 @@ The compiler accepts only this, and refuses anything else with a located error:
   rebinding a name inside a branch that was bound before it, no `return` inside
   a branch body (return after the `if`). A name bound inside a branch does not
   exist after it. Iterate with `w.map`; compute in an activity.
+- `w.run_id` and `w.org` are the IDs of this run and its organization, to name the run
+  in what it writes. In tests `w.org` is all zeros and `run.run_id` has the other.
 - The body of a `w.map`, `w.spawn` or `w.group` sees only its own input,
   `config` and `trigger`, not the names of the function that calls it.
 - Everything awaited except `w.value`, `w.intent` and `w.on_cancel`.
@@ -123,10 +127,13 @@ def test_low_priority_waits_then_scores():
   effect fake returns the operation's **full** result and must match its
   request (`limacharlie workflow schema SensorOutput` prints a shape); the
   flow sees only the declared `projection`.
-- A child workflow (`w.subflow`) never runs locally. Fake it by alias:
-  `fakes.children["enrich"] = {...}`. A JSON suite case that calls a child
-  without a `subflow` observation is reported as `not decided locally`, and
-  the command does not succeed: the regional build runs the real child.
+- A child workflow (`w.subflow`) runs when its project is given:
+  `project(".", children=["../enrich"])`, or `workflow test --child ../enrich`
+  for the JSON suite. It must build the package that the lock pins, and uses the
+  same fakes. Or fake it by alias: `fakes.children["enrich"] = {...}`. A JSON
+  suite case with neither its project nor a `subflow` observation is reported as
+  `not decided locally`, and the command does not succeed: the regional build
+  runs the real child.
 - Raise `Fault(status, code)` from a fake to fail that step, for example
   `Fault("failed", "not_sent")` or `Fault("denied")`. A failed step ends the
   run: check `run.state` and `run.step(id).reason`. A step that reads a
@@ -173,7 +180,10 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),
-`dr_rules`, `allow_manual`, `operations`, `connections`. Live controls
+`dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
+`cases.create@1` (`ext-cases/create_case`), `cases.note@1` (`ext-cases/add_case_note`) and
+`notify.person@1` (`ext-feedback/send_notification`): without it the policy is refused
+with `GRANT_EXCEEDED`. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
 `max_events_per_source_hour`, `queue`, `source_orgs`, `keep_releases`,
 `owner`, `monitor`) change without a new release.

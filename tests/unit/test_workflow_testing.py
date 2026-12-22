@@ -1,6 +1,6 @@
 """The local test loop: pytest plugin, fakes and the stdio callback protocol.
 
-The flows are the projects in fixtures/workflows (scoring, respond, enrich and layout),
+The flows are the projects in fixtures/workflows (scoring, respond, enrich, its child owner, and layout),
 compiled by the real compiler. CI has no native tool, so the tool side is
 workflow_standin.py, which speaks the same protocol. With LC_TEST_WORKFLOW_TOOL
 set, every scenario also runs through the real tool.
@@ -21,14 +21,14 @@ from unittest.mock import Mock
 import pytest
 
 from limacharlie.workflow import Toolchain, WorkflowProject, skills, toolchain
-from limacharlie.workflow.contract import CATALOG, canonical, loads, sha256
+from limacharlie.workflow.contract import CATALOG, SCHEMA, canonical, loads, sha256, validate
 from limacharlie.workflow.testing import (
     Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
 from limacharlie.workflow.testing import plugin
 from limacharlie.workflow.testing.fakes import _FAULTS
 from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, SuiteCase, suite_case, suite_refs
-from limacharlie.workflow.testing.run import _Session, suite_of
+from limacharlie.workflow.testing.run import Run, _projected, _Session, _wrong_request, suite_of
 from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
 
 STANDIN = Path(__file__).with_name("workflow_standin.py")
@@ -102,6 +102,18 @@ def raising(*fault):
         raise Fault(*fault)
 
     return fake
+
+
+@pytest.fixture
+def owner(tool):
+    return project(PROJECTS / "owner", package=package("owner"))
+
+
+@pytest.fixture
+def family(tool, owner):
+    """enrich with its real child"""
+    yield project(PROJECTS / "enrich", package=package("enrich"), children=[owner])
+    sys.modules.pop("workflow_loop_enrich", None)
 
 
 def scoring_fakes(mode=None):
@@ -561,6 +573,132 @@ def test_a_run_says_that_a_signal_came_too_early(respond, monkeypatch):
     assert run.detail in repr(run)
 
 
+def test_a_case_names_the_run_that_the_flow_reads(layout, enrich):
+    run = layout.run(inputs=TARGET)
+    assert run.output == {"site": 7, "run": run.run_id} and run.run_id == sha256(b"local/run")
+    case = run.to_case("loop/promoted")["case"]
+    assert case["run"] == {"run_id": run.run_id, "org": "00000000-0000-0000-0000-000000000000"}
+    assert {"kind": "output", "equals": run.output} in case["expect"]["assertions"]
+    assert replayed(layout, run)["passed"]
+    # A case that does not name its run has an ID of its own.
+    del case["run"]
+    report = CaseSession(layout, "loop/promoted", case=case).run()
+    assert report["output"]["run"] == sha256(b"loop/promoted") and report["issues"] == ["assertion_output"]
+    # A flow that does not read them needs no name.
+    fakes = Fakes()
+    fakes.children["host-owner"] = {"owner": "x"}
+    assert "run" not in enrich.run(inputs=TARGET, fakes=fakes).to_case("loop/promoted")["case"]
+
+
+def test_a_run_builds_with_its_own_case(tool, monkeypatch):
+    """The JSON suite may be out of date while the flow is rewritten: only its own cases need it"""
+    built, asked = package("respond"), []
+
+    def build(self, out=None, *, suite=None):
+        asked.append(suite)
+        return {"ok": True, "diagnostics": [], "package": built}
+
+    monkeypatch.setattr(WorkflowProject, "build", build)
+    here = project(PROJECTS / "respond")
+    for _ in range(2):
+        assert here.run(inputs=TARGET, fakes=respond_fakes()).state == "completed"
+    (suite,) = asked
+    (case,) = suite["suites"][0]["cases"]
+    assert (suite["suites"][0]["id"], case["id"], case["inputs"]) == ("local", "run", TARGET)
+    # The saved suite's cases, and what is published, still take the saved one.
+    assert suite_refs(here) and here.package == built
+    assert asked == [suite, None]
+    # A project that is compiled already runs as it is.
+    asked.clear()
+    here = project(PROJECTS / "respond")
+    assert here.build() and here.run(inputs=TARGET, fakes=respond_fakes()).state == "completed"
+    assert asked == [None]
+
+
+def test_a_run_that_does_not_fit_the_flow_is_not_a_compile_error(tool, monkeypatch):
+    span = {"path": "tests/workflow.json", "file_sha256": "0" * 64, "start_byte": 0, "end_byte": 1}
+    wrong = {"code": "invalid_suite", "severity": "error", "message": "the inputs do not fit event.json", "span": span,
+             "pointer": "/suites/0/cases/0/inputs"}
+    diagnostics = [wrong]
+    monkeypatch.setattr(
+        WorkflowProject, "build", lambda self, out=None, *, suite=None: {"ok": False, "diagnostics": diagnostics}
+    )
+    with pytest.raises(WorkflowTestError, match="the run does not fit the workflow:") as refused:
+        project(PROJECTS / "respond").run(inputs={}, fakes=respond_fakes())
+    assert "the inputs do not fit event.json" in str(refused.value) and "workflow.json" not in str(refused.value)
+    diagnostics = [wrong, {"code": "invalid_plan", "severity": "error", "message": "no"}]
+    with pytest.raises(WorkflowTestError, match="workflow does not compile:"):
+        project(PROJECTS / "respond").run(inputs={}, fakes=respond_fakes())
+
+
+def test_a_refused_effect_names_the_case_it_was_merged_into():
+    refused = Fault("failed", "case_merged", merged_into=9)
+    result = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}
+    assert refused.result("effect", "cases.update@1") == result
+    validate("Result", result)
+    assert Fault("failed", "case_merged").result("effect", "cases.update@1") == {"status": "failed", "code": "case_merged"}
+    for fault in (Fault("failed", "conflict", merged_into=9), Fault("denied", merged_into=9)):
+        with pytest.raises(ValueError, match="only an effect that fails with case_merged has merged_into"):
+            fault.result("effect", "cases.update@1")
+    for number in (0, -1, True, 1.0, "9", 1 << 53):
+        with pytest.raises(ValueError, match="merged_into is the number of a case"):
+            Fault("failed", "case_merged", merged_into=number).result("effect", "cases.update@1")
+
+
+def test_a_merged_case_goes_through_a_run_and_its_case(respond):
+    message = {
+        "call": "effect", "at": {"step_id": "apply", "path": [], "attempt": 1}, "now_ms": Fakes().clock_ms,
+        "alias": "cases", "op": "cases.update@1", "request": {"operation": "cases.update@1"},
+    }
+    fakes = Fakes()
+    fakes.effects["cases.update@1"] = Mock(side_effect=Fault("failed", "case_merged", merged_into=9))
+    session = _Session(respond, fakes, fakes.clock_ms)
+    fault = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}
+    assert session(message) == {"fault": fault}
+    (observed,) = Run._observed(SimpleNamespace(_start_ms=fakes.clock_ms), session.calls[0])
+    assert observed["result"] == fault
+    base = CaseSession(respond, "loop/approved").case
+    replay = CaseSession(respond, "loop/approved", case={**base, "observations": [observed]})
+    assert replay(message) == {"fault": fault, "offset_ms": 0}
+
+
+def test_a_case_changes_records_while_the_run_goes_on(scoring):
+    base = CaseSession(scoring, "loop/batch").case
+    start = base["clock_ms"]
+    changes = [
+        {"kind": "table_change", "offset_ms": 2000, "op": "scores", "key": "a"},
+        {"kind": "table_change", "offset_ms": 1000, "op": "scores", "key": "a", "value": {"value": {"score": 2}}},
+        {"kind": "table_change", "offset_ms": 1000, "op": "scores", "key": "b",
+         "value": {"value": {"score": 3}, "expires_at_ms": start + 1500}},
+        {"kind": "table_change", "offset_ms": 9000, "op": "scores", "key": "late", "value": {"value": {"score": 9}}},
+    ]
+    tables = {"scores": {"a": {"value": {"score": 1}}}}
+    session = CaseSession(scoring, "loop/batch", case={**base, "tables": tables, "observations": changes})
+    at = {"step_id": "read", "path": [], "attempt": 1}
+
+    def scores(offset_ms):
+        keys = [{"table": "scores", "key": key} for key in ("a", "b", "late")]
+        reply = session({"call": "table_read", "at": at, "now_ms": start + offset_ms, "keys": keys})
+        return [row.get("value", {}).get("score") for row in reply["result"]]
+
+    assert scores(999) == [1, None, None]
+    assert scores(1000) == [2, 3, None]
+    assert scores(1500) == [2, None, None]
+    assert scores(2000) == [None, None, None]
+    assert session.used == {0, 1, 2}
+
+
+def test_a_record_does_not_change_after_the_run_ended(scoring):
+    base = CaseSession(scoring, "loop/batch").case
+    late = {"kind": "table_change", "offset_ms": 2_000_000, "op": "entity_scores", "key": "s9",
+            "value": {"value": {"score": 9}}}
+    observations = [*base["observations"], late]
+    with pytest.raises(
+        WorkflowTestError, match="the change of 'entity_scores' key 's9' at offset_ms 2000000 comes after the run ended"
+    ):
+        CaseSession(scoring, "loop/batch", case={**base, "observations": observations}).run()
+
+
 @pytest.mark.parametrize("name", ["targets", "mode", "Limits"])
 def test_a_config_field_that_no_profile_can_hold_is_named(respond, name):
     with pytest.raises(WorkflowTestError, match=f"config field '{name}' has the name of a policy setting"):
@@ -593,6 +731,18 @@ def test_a_child_is_faked_by_alias(enrich):
     case = run.to_case("loop/promoted")["case"]
     assert case["trigger"] == {"kind": "dr", "rule": "r1"}
     assert [(o["kind"], o["op"], o["request"]) for o in case["observations"]] == [("subflow", "host-owner", TARGET)]
+
+
+def test_a_path_into_a_child_that_did_not_run_here(enrich):
+    fakes = Fakes()
+    fakes.children["host-owner"] = {"owner": "it"}
+    run = enrich.run(inputs=TARGET, fakes=fakes)
+    path = [{"scope": "lookup", "key": "host-owner"}]
+    for ask in (run.ran, run.step):
+        with pytest.raises(KeyError, match="the child 'host-owner' of step 'lookup' did not run here: it is faked"):
+            ask("own", path=path)
+        with pytest.raises(KeyError, match="step 'lookup' calls the child 'host-owner', not 'owner'"):
+            ask("own", path=[{"scope": "lookup", "key": "owner"}])
 
 
 @pytest.mark.parametrize("status,state,reason", [
@@ -649,7 +799,7 @@ def test_schemas_may_be_anywhere_in_the_project(layout):
     outputs = {alias: a["outputs"] for alias, a in layout.manifest["activities"].items()}
     assert outputs == {"owner": "owner.json", "site": "models/out/site.json"}
     run = layout.run(inputs={"name": "a1"})
-    assert run.state == "completed" and run.output == {"site": 7}, run
+    assert run.state == "completed" and run.output == {"site": 7, "run": run.run_id}, run
     assert CaseSession(layout, "loop/runs").run()["passed"]
     # The schema found there is really applied.
     for alias, path in outputs.items():
@@ -680,6 +830,74 @@ def test_a_suite_case_that_needs_the_real_child_is_not_decided(enrich):
         suite_case(enrich, "loop/real-child")
     with pytest.raises(NotDecidedLocally, match="not_decided_locally"):
         CaseSession(enrich, "loop/real-child").run()
+
+
+IN_CHILD = [{"scope": "lookup", "key": "host-owner"}]
+
+
+def family_fakes():
+    fakes = Fakes()
+    fakes.signals.at(1000, "go", {"team": "it"})
+    fakes.reads["entity"] = lambda args: {**OWNER, "input": args}
+    return fakes
+
+
+def test_a_suite_case_runs_the_real_child(family, enrich):
+    """Its activity has the alias, step ID and module name of the parent's: each project runs its own."""
+    for ref in suite_refs(family):
+        report = suite_case(family, ref)
+        assert report["passed"], report
+    steps = [(s["at"]["path"], s["at"]["step_id"]) for s in report["steps"]]
+    assert (IN_CHILD, "label") in steps and ([], "label") in steps
+    # The parent alone still says that it cannot decide.
+    with pytest.raises(NotDecidedLocally):
+        suite_case(enrich, "loop/real-child")
+
+
+def test_a_run_with_the_real_child(family):
+    fakes = family_fakes()
+    run = family.run(inputs=TARGET, fakes=fakes)
+    assert run.state == "completed" and run.output == {"owner": "team-it-eh_abc", "rule": ""}, run
+    assert run.step("lookup").output == {"owner": "it", "site": "eh_abc"}
+    assert run.step("label", path=IN_CHILD).output == {"owner": "it", "site": "eh_abc"}
+    assert run.step("label", path=[]).output == {"owner": "team-it-eh_abc"}
+    assert run.ran("go") and run.ran("keep", path=IN_CHILD)
+    with pytest.raises(KeyError, match="the flow has no step 'keep' at"):
+        run.ran("keep", path=[])
+    assert fakes.store.live(fakes.now_ms)["owners"]["a1"]["value"] == {"owner": "it"}
+    # The case of this run has the answers for the steps of the child, and no fake for the call.
+    case = run.to_case("loop/promoted")["case"]
+    assert [(o["kind"], o["at"]["path"]) for o in case["observations"]] == [("signal", IN_CHILD), ("read", IN_CHILD)]
+    assert CaseSession(family, "loop/promoted", case=case).run()["passed"]
+
+
+def test_a_fake_wins_over_the_real_child(family):
+    fakes = Fakes()
+    fakes.children["host-owner"] = {"owner": "ops"}
+    run = family.run(inputs=TARGET, fakes=fakes)
+    assert run.output["owner"] == "team-ops" and not run.ran("go")
+
+
+def test_a_step_of_the_real_child_fails_as_its_own(family):
+    fakes = family_fakes()
+    fakes.reads["entity"] = lambda args: {**OWNER, "input": args, "entity_id": 7}
+    with pytest.raises(WorkflowTestError, match="fakes.reads\\['entity'\\] is not a"):
+        family.run(inputs=TARGET, fakes=fakes)
+    fakes = family_fakes()
+    fakes.reads["entity"] = raising("denied")
+    run = family.run(inputs=TARGET, fakes=fakes)
+    assert run.state == "failed" and run.step("lookup").reason == "child_outcome", run
+    assert run.step("label", path=IN_CHILD).state == "failed" and not run.ran("label", path=[])
+
+
+def test_only_the_pinned_child_is_run(family, owner, respond):
+    pinned = sha256(canonical(owner.manifest))
+    for other in (respond, project(PROJECTS / "layout", package=package("layout"))):
+        parent = project(PROJECTS / "enrich", package=package("enrich"), children=[owner, other])
+        with pytest.raises(WorkflowTestError, match=f"nothing here pins .enrich pins host-owner = {pinned}"):
+            parent.children
+    with pytest.raises(WorkflowTestError, match="there are no children"):
+        project(PROJECTS / "respond", package=package("respond"), children=[owner]).children
 
 
 def test_a_child_observation_with_other_inputs_is_refused(enrich):
@@ -1145,12 +1363,29 @@ def test_skill_example_is_locked_to_this_sdk():
 
 if NATIVE:
 
-    @pytest.mark.parametrize("name", ["respond", "scoring", "enrich", "layout"])
+    @pytest.mark.parametrize("name", ["respond", "scoring", "owner", "enrich", "layout"])
     def test_native_loop_packages_are_current(tmp_path, monkeypatch, name):
         native_install(tmp_path, monkeypatch)
         built = WorkflowProject(PROJECTS / name).build()
         assert built["ok"], built["diagnostics"]
         assert built["package"] == package(name)
+
+    def test_native_run_while_the_suite_is_out_of_date(tmp_path, monkeypatch):
+        native_install(tmp_path, monkeypatch)
+        root = tmp_path / "respond"
+        shutil.copytree(PROJECTS / "respond", root)
+        suite = root / "tests/workflow.json"
+        saved = suite.read_text()
+        for stale in ("", '{"format":"limacharlie.workflow-tests","version":3,"suites":[]}', saved.replace("wait", "gone")):
+            suite.write_text(stale)
+            here = project(root)
+            assert here.run(inputs=TARGET, fakes=respond_fakes()).state == "completed"
+            assert here.run(inputs=TARGET, fakes=respond_fakes()).to_case("loop/again")
+            with pytest.raises((WorkflowTestError, ValueError), match="does not compile|invalid Workflows JSON|suites must hold"):
+                here.build()
+        with pytest.raises(WorkflowTestError, match="the run does not fit the workflow:\n.*the inputs do not fit") as refused:
+            project(root).run(inputs={}, fakes=respond_fakes())
+        assert "workflow.json" not in str(refused.value)
 
     def test_native_skill_example(tmp_path, monkeypatch):
         """The example the skill ships compiles and its own tests and suite pass."""
@@ -1394,3 +1629,137 @@ async def outer(w, event):
             run.step("answer")
         with pytest.raises(KeyError, match="no step 'each' at"):
             run.ran("each", path=[*spawn, {"scope": "both", "key": ""}])
+
+
+def test_a_field_that_an_answer_leaves_out_is_absent(monkeypatch):
+    def shape(required, **properties):
+        return {"type": "object", "additionalProperties": False, "required": required, "properties": properties}
+
+    text = {"type": "string"}
+    monkeypatch.setitem(SCHEMA["$defs"], "Owner", shape(["name"], name=text, mail=text))
+    monkeypatch.setitem(SCHEMA["$defs"], "Found", shape(
+        ["found", "by"], found={"type": "boolean"}, note=text, by={"$ref": "#/$defs/Owner"}, last={"$ref": "#/$defs/Owner"}))
+    pointers = ["/found", "/note", "/by/name", "/by/mail", "/last/name"]
+    full = {"found": True, "note": "n", "by": {"name": "a", "mail": "m"}, "last": {"name": "b"}}
+    assert _projected(full, pointers, "Found") == full
+    # Below an object that is left out, a required field is absent too.
+    assert _projected({"found": False, "by": {"name": "a"}}, pointers, "Found") == {"found": False, "by": {"name": "a"}}
+    for wrong, pointer in [({"by": {"name": "a"}}, "/found"), ({"found": True, "by": {}}, "/by/name"), (full, "/other")]:
+        with pytest.raises(LookupError):
+            _projected(wrong, [pointer], "Found")
+
+
+def test_a_fault_takes_the_codes_with_which_the_operation_refuses():
+    fault = Fault("failed", "case_changed")
+    assert fault.result("effect", "cases.update@1") == {"status": "failed", "code": "case_changed"}
+    for kind, *operations in [
+        ("effect", "cases.create@1"), ("read", "cases.get@1"), ("activity", "cases.get@1"), ("activity",), ("approval",),
+    ]:
+        with pytest.raises(ValueError, match="is not a fault of"):
+            fault.result(kind, *operations)
+    assert Fault("failed", "access_denied").result("activity", "cases.get@1", "lookup.get@1")["code"] == "access_denied"
+
+
+NO_CASE = {
+    "case_number": 7, "found": False, "assignees": [], "summary": "", "detections_count": 0, "merged": False,
+    "conclusion": "", "tags": [],
+}
+NOTE = {
+    "id": "n1", "public": False, "type": "general", "author": "ana", "at": "2026-01-01T00:00:00Z", "text": "x",
+    "edited": False, "redacted": False,
+}
+
+
+@pytest.fixture
+def reading(scoring, monkeypatch):
+    """Run the workflow with other code in its activity, which may read cases"""
+
+    def run(code, **reads):
+        def score(ctx, inputs):
+            tries.append(None)
+            code(ctx)
+            return {"mode": "live", "owner": "", "score": 1}
+
+        with scoring.importable():
+            import workflow_loop_scoring
+
+        monkeypatch.setattr(workflow_loop_scoring, "score", score)
+        fakes, tries = scoring_fakes(), []
+        fakes.reads.update(reads)
+        got = scoring.run(inputs=START, fakes=fakes)
+        assert len(tries) == got.step("score").attempts
+        return got
+
+    return run
+
+
+def test_a_read_of_an_activity_leaves_out_what_the_answer_lacks(scoring, reading):
+    seen = []
+    run = reading(lambda ctx: seen.append(ctx.read("case", {"case_number": 7}, key="case")), case=NO_CASE)
+    assert run.state == "completed" and seen == [{"case_number": 7, "found": False, "tags": []}]
+    assert replayed(scoring, run)["passed"]
+    assert seen[1:] == seen[:1]
+
+
+@pytest.mark.parametrize("code, attempts", [("access_denied", 1), ("conflict", 1), ("not_sent", 3)])
+def test_a_refused_read_ends_the_step_with_its_code(scoring, reading, code, attempts):
+    def read(ctx):
+        # The code cannot catch it either.
+        try:
+            ctx.read("case", {"case_number": 7}, key="case")
+        except Exception:
+            pytest.fail("the activity saw the refusal")
+
+    run = reading(read, case=raising("failed", code))
+    reason = code if attempts == 1 else "infrastructure"
+    assert run.state == "failed" and (run.step("score").reason, run.step("score").attempts) == (reason, attempts)
+    assert replayed(scoring, run)["passed"]
+
+
+def test_all_reads_of_a_step_have_one_budget(scoring, reading):
+    # Each page is within its own limit, and the budget is for all of them.
+    page = {"found": True, "notes": [{**NOTE, "text": "x" * 8000}] * 7, "cursor": "next"}
+    size = len(canonical({"notes": page["notes"], "cursor": "next"}))
+    fit = (256 << 10) // size
+
+    def pages(count):
+        def read(ctx):
+            for number in range(count):
+                # The same key again costs nothing.
+                for _ in range(2):
+                    ctx.read("notes", {"case_number": 7, "page_size": 50}, key=f"page-{number}")
+        return read
+
+    assert reading(pages(fit), notes=page).state == "completed"
+    run = reading(pages(fit + 1), notes=page)
+    assert run.state == "failed" and (run.step("score").reason, run.step("score").attempts) == ("read_limit", 1)
+    assert f"gave this step {size * (fit + 1)} bytes together" in repr(run)
+    assert replayed(scoring, run)["passed"]
+    with pytest.raises(WorkflowTestError, match=r"fakes.reads\['notes'\] is \d+ bytes, over the limit of 65536"):
+        reading(pages(1), notes={**page, "notes": page["notes"] * 2})
+
+
+def test_one_note_or_a_page(reading):
+    page = {"found": True, "notes": [NOTE], "cursor": ""}
+    alone = {"case_number": 7, "note_id": "n1"}
+    assert reading(lambda ctx: ctx.read("notes", alone, key="note"), notes=page).state == "completed"
+    for more in ({"cursor": "next"}, {"page_size": 5}):
+        with pytest.raises(WorkflowTestError, match="pass note_id alone"):
+            reading(lambda ctx, more=more: ctx.read("notes", {**alone, **more}, key="note"), notes=page)
+
+
+def test_a_search_ends_after_it_starts():
+    # As the service: it refuses an empty or a reversed window.
+    for end, why in ((999, "start_ms must be before end_ms"), (1000, "start_ms must be before end_ms"), (1001, None)):
+        assert _wrong_request("search.query@1", {"query": "*", "start_ms": 1000, "end_ms": end}) == why
+
+
+def test_a_faked_activity_fails_as_its_reads_can(scoring):
+    for code in ("access_denied", "conflict", "read_limit"):
+        fakes = scoring_fakes()
+        fakes.activities["score"] = raising("failed", code)
+        run = scoring.run(inputs=START, fakes=fakes)
+        assert (run.state, run.step("score").reason, run.step("score").attempts) == ("failed", code, 1)
+    fakes.activities["score"] = raising("failed", "case_changed")
+    with pytest.raises(WorkflowTestError, match="is not a fault of an activity step with cases.get@1, cases.notes@1, entity"):
+        scoring.run(inputs=START, fakes=fakes)

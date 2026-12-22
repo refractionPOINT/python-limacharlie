@@ -2,6 +2,74 @@
 
 ## Unreleased
 
+### Workflows: templates of the service, real child workflows in local tests, and answers of a later service
+
+- `workflow template list` and `workflow init --template` have all the templates
+  of the service, not only the two that are built in. This needs an organization
+  and `workflow.get`. Without credentials, and with `template list --offline`,
+  you get the built-in ones as before. With credentials that lack `workflow.get`,
+  `template list` now fails: use `--offline`.
+- `workflow test --child DIR`, and `project(..., children=[DIR])` in pytest, run
+  the real child workflow for a `w.subflow` that no fake answers. The child must
+  build the package that the parent's lock pins.
+- An answer with a value that this version does not know in a fixed list, such as
+  a new alert or trigger kind, is no longer refused: the value is passed on as
+  text. A release's policy and bindings are still refused, and so is every
+  unknown value in what you send.
+- `workflow init` removes the folder it made when the template does not fit this
+  version. Before, a half-made project was left.
+- An error with a code that this version does not know keeps the service's
+  sentence, reason and field.
+- New operations for flows: sensors (`sensor.get@2`, `sensor.list@1`,
+  `sensor.count@1`, `sensor.isolate@1`, `sensor.rejoin@1`, `sensor.tag@1`), cases
+  (`cases.get@1`, `cases.update@1`, `cases.notes@1`, `cases.note@1`,
+  `cases.note_receipt@1`, `cases.link@1`), `detection.get@1`, `event.around@1`,
+  `search.query@1`, `lookup.get@1`, `ioc.prevalence@1`, `notify.person@1` and
+  `adapter.list@1`. `operations.md` of the authoring skill lists all operations with
+  their fields, the permissions of the key and the reasons for which they refuse.
+  A result can have longer names and tags than a flow may write: the service limits
+  what it stores in characters, and an input has a limit in bytes.
+- In a workflow test, `Fault("failed", code)` takes the codes with which the
+  operation refuses (`refusals` in the catalog), and an optional field that a
+  read does not return is absent for the flow and for `ctx.read`, as in a real run.
+- In a workflow test, a `ctx.read` that is refused with such a code or with
+  `conflict` ends its step with that code, without a retry. So does `read_limit`,
+  when `ctx.read` gives one step more than 256 KiB. A `cases.notes@1` request with
+  `note_id` and a page is refused, as in a real run.
+- `w.run_id` and `w.org` name the run in what a flow writes, so no step may have the
+  ID `run`. A test has fixed ones (`run.run_id`). A JSON suite case may name them in
+  `run`, and `run.to_case` does so when the flow reads them.
+- In a workflow test, `Fault("failed", "case_merged", merged_into=9)` names the case
+  into which the case of a refused effect was merged. A failed map item then has it.
+- `project(...).run()` in a test no longer needs a JSON suite that fits the flow: it
+  builds with the run's own case. `workflow test`, `build` and `publish` still need one.
+  In the SDK: `WorkflowProject.build(suite=...)`.
+- A JSON suite case can have a `table_change`: something else than the run changes or
+  deletes a record at a given time.
+- A policy with `cases.create@1` needs the extension grant `ext-cases/create_case`.
+  The service now refuses one without it (`GRANT_EXCEEDED`), and the start of a run
+  under it. Before, the step failed.
+- `policy preview-revocation --selector table --value GUID` shows which releases use a
+  `workflow_table` record.
+- New optional fields, absent when they are not known or not visible to the caller:
+  - a readable name next to the ID of a user: `author_label`, `reviewer_label`,
+    `started_by_label` and `actor_label`. It is for display only, and API keys have
+    none.
+  - runs: `parent_run_id`, `started_by` and `rule`. Replays: `waiting_since_ms`,
+    `reason` and `waited_ms`, for one that waits for a free sandbox. Approvals:
+    `approvers`.
+  - build reports: how many cases `passed`, `failed` and were `not_decided`, and the
+    `expected_state` of a case. `workflow graph`: the `description` of a step, which
+    is the first docstring line of its function.
+  - review targets: `constant_tags` and `dynamic_tags`, the sensor tags that the
+    workflow writes. `fleet status`: `rebuild_required` and `rebuild_by_ms`.
+  - schedules: `cron` and `timezone`. A revocation preview: `released_ms` and
+    `revision`.
+  - a map item that is refused with `case_merged`: `merged_into`.
+- `run io --step-id` refuses an answer about another step, and values that do not
+  name their step. An answer that only says why there are no values may leave the
+  step out.
+
 ### Emergency stop script
 
 - `scripts/org_emergency_stop.py` puts the Windows, macOS and Linux sensors of many

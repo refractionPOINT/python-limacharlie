@@ -113,16 +113,27 @@ not establish trust.
 
 ### The project
 
+`template list` shows the templates that `init --template` takes. Two are
+built in and need no account: `decision@1`, the default, and `activity@1`,
+which separates an ordinary Python decision helper from its activity entry
+point. With an organization and its credentials the list also has the templates
+of the service (`"source": "service"`), with what each is for and what it needs.
+Reading them needs `workflow.get`. `template list --offline` never contacts the
+service. A template of the service becomes a project like any other: `init`
+leaves its lock out, and `workflow lock` locks it with your toolchain.
+
+```bash
+limacharlie workflow template list
+limacharlie workflow init sample --template NAME
+```
+
 Use `--template-sha256` with a digest from `template list` to check the
-starter files before creation. The default project includes an async
+template's files before creation. The default project includes an async
 `@workflow` function, closed JSON schemas and a version 3 suite with both
 branch outcomes. The compiler parses source without importing it. Use
 literal step IDs and aliases and the named operations on `Flow`. Generate
 `ProjectFlow`, `Inputs`, `Config` and `Outputs` hints with `stubs` after
 editing schemas or aliases. The compiler checks the supported syntax.
-
-Use `init sample --template activity@1` to separate an ordinary Python
-decision helper from its activity entry point.
 
 ### Test locally with pytest
 
@@ -154,13 +165,25 @@ def test_low_priority_waits_then_scores():
 - `--case SUITE/CASE` runs one JSON suite case, `--no-suite` only pytest,
   `--junit FILE` writes a report. Options after `--` go to pytest, and a test
   path there runs only that path. The pytest report is printed on stderr; stdout carries the result.
-- A child workflow (`w.subflow`) never runs locally. In pytest, answer the
+- A child workflow (`w.subflow`) runs when you give its project:
+  `workflow test --child ../enrich`, or `project(".", children=["../enrich"])`
+  in pytest. Repeat it for more children, also for the children of a child. The
+  child must build exactly the package that the parent's lock pins, and any other is
+  refused: a test with another version would prove nothing. If the parent or a
+  child locks wheels, put the wheels of all of them in one directory and add
+  `-- --workflow-wheels-dir /path/to/wheels`. In pytest a child can also have a
+  directory of its own: `children=[project("../enrich", wheels_dir=...)]`. The child gets its config
+  from `workflow.test-children.json`, as in the regional build, and its reads,
+  effects and tables use the same fakes as the parent, by the same names. Its
+  steps are in the run too: `run.step("score")`, or with
+  `path=[{"scope": "<w.subflow step>", "key": "<alias>"}]`.
+- To test only the parent, answer the
   call with `fakes.children["alias"] = output`, a callable, or a raised
   `Fault("failed")` to test what the parent does when the child fails. In a
   JSON suite case, answer it with an observation of kind `subflow`. A fake in a
   case also wins in the regional build, which checks the call's inputs and the
   fake output against the schemas of the pinned child.
-- A suite case that calls a child without a fake is reported as `not decided
+- A suite case that calls a child with neither a fake nor its project is reported as `not decided
   locally`: neither passed nor failed. The command then exits 4 and its JSON result
   has `"not_decided_locally": true` when nothing else failed (pytest itself
   exits 10). A JUnit report has no such state: it shows the case as a failure
@@ -187,6 +210,9 @@ def test_low_priority_waits_then_scores():
   "suite/case")` turns a test into a version 3 suite case for the build gate,
   and checks it with the tool. A run that replaced an activity's code with a
   fake is refused, because the build runs the real code.
+- `project(".").run(...)` does not read the JSON suite, so it works while the suite
+  is still behind the flow. Everything else does: `workflow test`, `build` and
+  `publish` refuse a suite that does not fit the flow.
 - A read or effect fake returns the operation's full result, as `workflow
   schema` shows it. The flow and its activities see only the declared
   projection. Raise `Fault(status, code)` from a fake to fail its step, or set
@@ -203,7 +229,8 @@ Compile errors are shown as `flow.py:12:9: error[await_required]: ...`
 with the source line, a caret under the span and a hint, in human output.
 JSON output keeps the same diagnostics with byte spans.
 `limacharlie workflow graph [--project .] [--package FILE] --format mermaid|json`
-renders the compiled plan offline, for example into a pull request.
+renders the compiled plan offline, for example into a pull request. In the JSON, a step
+that runs a function of yours has its `description`: the first line of the docstring.
 `limacharlie workflow skill install [--dir .claude/skills]` installs an AI
 agent skill for writing, testing and shipping flows, versioned with this
 SDK.
@@ -289,6 +316,10 @@ one sync YAML document with two enabled version 3 records under `hives`.
   preserves nested values, including false and zero. The renderer supplies
   these fields and the version. Omit `--policy-file` to grant nothing.
   Add `"require_review": true` to the grants to require a second identity.
+  An operation that writes through an extension also needs a grant in `extensions`:
+  `ext-cases/create_case` for `cases.create@1`, `ext-cases/add_case_note` for
+  `cases.note@1` and `ext-feedback/send_notification` for `notify.person@1`. Without
+  it the policy is refused with `GRANT_EXCEEDED`.
 
 In Python, `limacharlie.workflow` exports `package_sha256` and
 `profile_sha256`. The SDK renderer returns a dictionary for `Configs.push`.
@@ -417,12 +448,17 @@ engine. Until then, runs in progress wait, up to their own deadline.
 
 The service can be newer than your version. An answer may then have a field
 that your version does not know: the JSON output and the SDK show it as it was
-sent, without a check. Everything else is checked as before. Two answers are
-refused instead, with `invalid_response`: a release whose policy or bindings
-have such a field, because a person approves them, and a package manifest.
-Upgrade to read them. An unknown field never decides the exit status, the end of
+sent, without a check. It may also have a value that your version does not know
+in a field with a fixed list of values, for example a new kind of alert or
+trigger. You then see that value as text, so a script that compares a state or a
+kind needs a branch for a value that it does not know. Everything else is checked
+as before. Two answers are refused instead, with `invalid_response`: a release
+whose policy or bindings have such a field or value, because a person approves
+them, and a package manifest. Upgrade to read them. For an error code that your
+version does not know you get the code of the HTTP status, with the sentence and
+the reason as they were sent. An unknown field never decides the exit status, the end of
 a `--wait` or whether pages agree. Requests, records and project files with an
-unknown field are always refused, so if you copy part of an answer into a
+unknown field or value are always refused, so if you copy part of an answer into a
 request (for example the `at` of a job), copy only the fields that you know.
 
 ### Optional release review
@@ -664,6 +700,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
 - Live `connection check`, `reads preview`, `reads open` and `reads sample`
   require explicit `--consent`. A draft session is bound to a candidate,
   approved release and operator. Respect approved aliases and projections.
+  A preview shows at most 16 KiB; a larger answer, such as a long list of sensors, is
+  refused with a message that says so.
   Close the session with its current revision. Offline tests never open one.
 - `webhook sign NAME --secret-file KEY --delivery-id ID --file INPUT
   [--key K] [--delay 15m] [--flush]` signs exact object bytes locally for
@@ -716,6 +754,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   To stop it, disable the record: every later use is refused, also in runs that
   have started. A release frozen with an earlier version of the record, such as
   another secret or host, cannot use it any more and is not listed.
+- `--selector table --value GUID` shows in the same way what uses a `workflow_table`
+  record.
 - `policy revocations` lists the revocations in force, the latest change first,
   with who revoked, when and why. `--selector` and `--value` narrow it; `--value`
   needs `--selector`. `policy clear` takes the `revocation_id` and

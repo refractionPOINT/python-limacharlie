@@ -1,0 +1,32 @@
+format = 1
+name = "owner"
+entry = "flow:owner"
+include = ["*.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/owned.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["subflow"]
+
+[tables]
+owners = "write"
+
+[connections.lc]
+adapter = "lc@1"
+operations = ["entity.resolve@1"]
+
+[reads.entity]
+operation = "entity.resolve@1"
+binding = "lc"
+projection = ["/entity_id"]
+max_calls = 1
+
+[activities.label]
+entry = "workflow_loop_enrich:label"
+inputs = "schemas/ask.json"
+outputs = "schemas/owned.json"
+class = "small"
+timeout_seconds = 20
+reads = ["entity"]

@@ -7,4 +7,4 @@ from limacharlie.workflow import Flow, workflow
 async def locate(w: Flow, event: dict) -> dict:
     owner = await w.activity("owner", "owner", event)
     site = await w.activity("site", "site", owner)
-    return site
+    return {"site": site["site"], "run": w.run_id}

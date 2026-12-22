@@ -9,6 +9,7 @@ back over stdio to this process and answered here: activities run in-process
 
 from __future__ import annotations
 
+import base64
 import copy
 import importlib
 import json
@@ -19,17 +20,21 @@ import stat
 import sys
 import traceback
 import unicodedata
+from collections.abc import Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from ..contract import CATALOG, LIMITS, canonical, loads, validate
+from ..contract import CATALOG, LIMITS, SCHEMA, canonical, loads, sha256, validate
 from ..diagnostics import render as render_diagnostics
+from ..files import CHILD_CONFIGS
 from ..tables import TableInvalid
-from .fakes import DEFAULT_CLOCK_MS, Fakes, Fault
+from .fakes import Fakes, Fault
 
 LOCAL_SUITE = "local"
 LOCAL_CASE = "run"
+# The w.org of a local run.
+_LOCAL_ORG = "00000000-0000-0000-0000-000000000000"
 # The states of a report whose run stopped before its end.
 UNSETTLED = ("", "incomplete")
 # The state of a report that reached a child workflow nothing answers for.
@@ -46,10 +51,11 @@ class WorkflowTestError(AssertionError):
 
 
 class NotDecidedLocally(WorkflowTestError):
-    """A suite case calls a child workflow, which only the regional build runs.
+    """A suite case calls a child workflow that is not here.
 
     Neither a pass nor a failure: the case says nothing until the build, or
-    until it fakes the child call with a ``subflow`` observation.
+    until the project gets the child's project (``children``), or until the
+    case fakes the call with a ``subflow`` observation.
     """
 
 
@@ -59,6 +65,7 @@ class UnfakedCall(WorkflowTestError):
     def __init__(self, kind: str, name: str, step_id: str):
         super().__init__(
             f"step {step_id!r}: {kind} {name!r} has no fake; set fakes.{_registry(kind)}[{name!r}]"
+            + (", or run the real one with project(..., children=[DIR])" if kind == "child" else "")
         )
         self.kind = kind
         self.name = name
@@ -93,6 +100,8 @@ def _is_test_outcome(exc: BaseException) -> bool:
 # What one attempt of an activity may ask of the platform, whatever max_calls says.
 _MAX_CALLS = 65
 _MAX_READ_CALLS = 16
+# What all ctx.read results of a step may have together, over its attempts.
+_READ_BUDGET = 256 << 10
 _LOG_LEVELS = ("debug", "info", "warning", "error")
 # A field that is named, as whole words, for a secret. "author" is an ordinary name.
 _LOG_SECRET = re.compile(
@@ -206,6 +215,8 @@ class Run:
         self.logs = session.logs
         self.effects = session.effects
         self.intents = [s["intent"] for s in self.steps if s.get("intent") is not None]
+        # What the flow reads as w.run_id. Its w.org is all zeros.
+        self.run_id = sha256(f"{LOCAL_SUITE}/{LOCAL_CASE}".encode())
         self._project = project
         self._case = case
         self._start_ms = session.start_ms
@@ -228,8 +239,9 @@ class Run:
             path: Where a step of a ``w.map`` body ran, such as
                 ``[{"scope": "map step ID", "key": "item key"}]``. In a
                 ``w.spawn`` the key is ``""``, and in a ``w.group`` also the
-                scope is ``"<step ID>_child"``. Without it, the last one that
-                ran, anywhere.
+                scope is ``"<step ID>_child"``. In a child workflow that
+                really ran, the scope is the ``w.subflow`` step and the key the
+                child's alias. Without it, the last one that ran, anywhere.
 
         Raises:
             KeyError: The step did not run (:meth:`ran` tells), the run ended
@@ -265,11 +277,13 @@ class Run:
             isinstance(path, list) and all(isinstance(p, dict) and p.keys() == {"scope", "key"} for p in path)
         ):
             raise ValueError('path is a list such as [{"scope": "map step ID", "key": "item key"}]')
-        nodes = self._project.steps.get(step_id)
-        if nodes is None:
+        flow, scopes = (None, []) if path is None else _owner(self._project, path)
+        flows = [self._project, *self._project.children.values()]
+        nodes = [n for flow in flows for n in flow.steps.get(step_id, [])]
+        if not nodes:
             raise KeyError(f"the flow has no step {step_id!r}")
-        if path is not None:
-            nodes = [n for n in nodes if n.get("scope", []) == [p["scope"] for p in path]]
+        if flow is not None:
+            nodes = [n for n in flow.steps.get(step_id, []) if n.get("scope", []) == scopes]
             if not nodes:
                 raise KeyError(f"the flow has no step {step_id!r} at {path}")
         # What a step runs has it in its path. A w.group is a spawn and its join.
@@ -304,7 +318,8 @@ class Run:
 
         A faked child stays faked in the case: the regional build checks its
         output against the pinned child but does not run it. Keep a case
-        without the fake, which runs the real child there.
+        without the fake, which runs the real child there. A child that really
+        ran is not faked in the case, which has the answers for its steps too.
         """
         suite_id, sep, case_id = ref.partition("/")
         if not sep:
@@ -330,6 +345,9 @@ class Run:
             assertions.append({"kind": "output", "equals": self.output})
         assertions.append({"kind": "intent_count", "equals": len(self.intents)})
         case["expect"] = {"state": self.state, "assertions": assertions}
+        if self._project._reads_run():
+            # Without a name the case would be another run than this one.
+            case["run"] = {"run_id": self.run_id, "org": _LOCAL_ORG}
         validate("Case", case)
         self._project._check_case(suite_id, case)
         return {"suite_id": suite_id, "case": case}
@@ -340,6 +358,8 @@ class Run:
         if kind == "events" or kind == "read" and "key" in call:
             # Events come from the case; ctx.read entries from their activity.
             return []
+        if call.get("missing"):
+            return []  # a child that really ran: its own steps have their answers
         fault = call.get("fault")
         result = {"status": "ok", "value": call["result"]} if fault is None else fault
         o = {"at": call["at"], "offset_ms": call.get("offset_ms", max(0, call["now_ms"] - self._start_ms))}
@@ -428,11 +448,35 @@ def _mismatch(schema: dict[str, Any], value: Any, at: str = "") -> str | None:
     return None
 
 
-def _projected(value: Any, pointers: list[str]) -> dict[str, Any]:
-    """Keep only a read's declared projection, which is all a flow or activity ever sees"""
+def _left_out(value: Any, parts: list[str], model: str) -> bool:
+    """Whether an answer has nothing at a place that its model does not require"""
+    shape: dict[str, Any] = {"$ref": f"#/$defs/{model}"}
+    optional = False
+    for part in parts:
+        while "$ref" in shape:
+            shape = SCHEMA["$defs"][shape["$ref"].split("/")[-1]]
+        if part not in shape.get("properties", {}):
+            return False
+        optional = optional or part not in shape.get("required", ())
+        if part not in value:
+            return optional
+        shape, value = shape["properties"][part], value[part]
+        if not isinstance(value, dict):
+            return False
+    return False
+
+
+def _projected(value: Any, pointers: list[str], model: str) -> dict[str, Any]:
+    """Keep only a read's declared projection, which is all a flow or activity ever sees.
+
+    A field that the operation may leave out, and this answer has not, is absent
+    there too, never null.
+    """
     out: dict[str, Any] = {}
     for pointer in pointers:
         parts = [p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/")[1:]]
+        if _left_out(value, parts, model):
+            continue
         target = out
         for part in parts[:-1]:
             target = target.setdefault(part, {})
@@ -443,6 +487,42 @@ def _projected(value: Any, pointers: list[str]) -> dict[str, Any]:
 def _key(value: Any) -> bytes:
     """Compare as JSON: 1 equals 1.0 and never True"""
     return canonical(value)
+
+
+def _owner(project: "Project", path: list[dict[str, Any]]) -> tuple["Project", list[str]]:
+    """The project whose flow has a step at ``path``, and the scopes inside that flow.
+
+    The steps of a child run have the step that calls it in their path, with the
+    child's alias as the key.
+
+    Raises:
+        KeyError: The flow calls no such child there, or the child did not run here.
+    """
+    root, scopes = project, []
+    for part in path:
+        nodes = [n for n in project.steps.get(part["scope"], []) if n.get("scope", []) == scopes]
+        if nodes and nodes[0].get("use") == "subflow":
+            alias, called = part["key"], nodes[0]["with"]["child"]["literal"]
+            if alias != called:
+                raise KeyError(f"step {part['scope']!r} calls the child {called!r}, not {alias!r}")
+            if project._pin(alias) not in root.children:
+                raise KeyError(
+                    f"the child {alias!r} of step {part['scope']!r} did not run here: it is faked, "
+                    "or its project was not given"
+                )
+            project, scopes = root.children[project._pin(alias)], []
+        else:
+            scopes.append(part["scope"])
+    return project, scopes
+
+
+def _wrong_request(operation: str, args: dict[str, Any]) -> str | None:
+    """Say what an operation refuses in arguments that fit its schema, or None"""
+    if operation == "cases.notes@1" and "note_id" in args and ("cursor" in args or "page_size" in args):
+        return "pass note_id alone to read that note, or page through the notes without it"
+    if operation == "search.query@1" and args["start_ms"] >= args["end_ms"]:
+        return "start_ms must be before end_ms"
+    return None
 
 
 class _Session:
@@ -462,6 +542,8 @@ class _Session:
         self.notes: list[str] = []
         # Reads of one activity step by key: its retries reuse them.
         self._reads: dict[bytes, dict[str, dict[str, Any]]] = {}
+        # How many bytes these reads gave the step.
+        self._read_bytes: dict[bytes, int] = {}
         # What each key of a step asked for, also when the read failed: (alias, args).
         self._asked: dict[bytes, dict[str, tuple[str, bytes]]] = {}
 
@@ -485,8 +567,15 @@ class _Session:
         return max(0, message["now_ms"] - self.start_ms)
 
     def _failed(self, fault: Fault, kind: str, message: dict[str, Any]) -> dict[str, Any]:
+        operations = []
+        if kind in ("read", "effect"):
+            operations = [message["op"]]
+        elif kind == "activity":
+            capabilities = _owner(self.project, message["at"]["path"])[0].manifest
+            reads = capabilities["activities"][message["alias"]]["reads"]
+            operations = sorted({capabilities["capabilities"]["reads"][alias]["operation"] for alias in reads})
         try:
-            reply: dict[str, Any] = {"fault": fault.result(kind)}
+            reply: dict[str, Any] = {"fault": fault.result(kind, *operations)}
         except ValueError as exc:
             raise WorkflowTestError(f"step {message['at']['step_id']!r}: {exc}") from None
         if fault.status == "timed_out":
@@ -554,9 +643,9 @@ class _Session:
         return {"result": value in (True, "approve", "approved")}
 
     def _signal(self, message):
-        path = [part["scope"] for part in message["at"]["path"]]
+        project, scopes = _owner(self.project, message["at"]["path"])
         # A step ID can occur in several scopes, each with its own timeout.
-        node = next(n for n in self.project.steps[message["at"]["step_id"]] if n.get("scope", []) == path)
+        node = next(n for n in project.steps[message["at"]["step_id"]] if n.get("scope", []) == scopes)
         name, opened = message["name"], self._offset(message)
         taken = self.fakes.signals.take(name, opened, opened + node["timeout_seconds"] * 1000)
         if taken is None:
@@ -571,6 +660,10 @@ class _Session:
         return {"result": value, **({} if offset is None else {"offset_ms": offset})}
 
     def _subflow(self, message):
+        if message["name"] not in self.fakes.children:
+            caller, _ = _owner(self.project, message["at"]["path"])
+            if caller._pin(message["name"]) in self.project.children:
+                return {"missing": True}  # the tool runs the child it was given
         try:
             value = self._fake("child", message["name"], message["input"], message)
         except Fault as fault:
@@ -606,7 +699,8 @@ class _Session:
         """Answer ``ctx.read`` under the platform's rules: declared, keyed, bounded and projected"""
         at = message["at"]
         step_id = at["step_id"]
-        activity = self.project.manifest["activities"][message["alias"]]
+        project, _ = _owner(self.project, at["path"])
+        activity = project.manifest["activities"][message["alias"]]
 
         def refuse(why):
             return _Stop(error=WorkflowTestError(f"step {step_id!r}: ctx.read({alias!r}): {why}"))
@@ -615,7 +709,7 @@ class _Session:
             raise refuse("list the alias in the activity's reads")
         if not isinstance(key, str) or not 0 < len(key.encode()) <= 128:
             raise refuse("key is a string of 1 to 128 bytes")
-        read = self.project.manifest["capabilities"]["reads"][alias]
+        read = project.manifest["capabilities"]["reads"][alias]
         operation = CATALOG["operations"][read["operation"]]
         slot = _key([step_id, at["path"]])
         done = self._reads.setdefault(slot, {})
@@ -623,6 +717,8 @@ class _Session:
             validate(operation["inputs"], args)
         except ValueError as exc:
             raise refuse(f"the arguments are not a {operation['inputs']}: {exc}") from None
+        if wrong := _wrong_request(read["operation"], args):
+            raise refuse(wrong)
         # A key is one request over all attempts of the step, and counts once.
         asked = self._asked.setdefault(slot, {})
         new = key not in asked
@@ -634,29 +730,48 @@ class _Session:
             asked[key] = alias, _key(args)
         elif asked[key] != (alias, _key(args)):
             raise refuse(f"key {key!r} was already used for another read of this step")
+
+        def project_answer(value):
+            try:
+                return _projected(value, read["projection"], operation["outputs"])
+            except LookupError as exc:
+                raise refuse(f"the projection names a field the value lacks: {exc}") from None
+
         if key not in done:
             try:
                 value, offset = self._brokered(message, alias, args, key, read["operation"])
-                self._conforms(f"fakes.reads[{alias!r}]", operation["outputs"], value, step_id)
+                what = f"fakes.reads[{alias!r}]"
+                self._conforms(what, operation["outputs"], value, step_id)
+                size = len(canonical(value))
+                if size > LIMITS["result_bytes"]:
+                    raise WorkflowTestError(
+                        f"step {step_id!r}: {what} is {size} bytes, over the limit of {LIMITS['result_bytes']}"
+                    )
             except Fault as fault:
                 if new and not fault.asked:
                     del asked[key]
-                result = fault.result("read")
-                # The platform ends the attempt: the activity never sees it.
+                result = fault.result("read", read["operation"])
+                # The platform ends the attempt: the activity never sees it. A
+                # refusal ends the step, because a retry gets the same answer.
                 code = "user_error" if result["status"] == "denied" else "infrastructure"
+                if result["code"] == "conflict" or result["code"] in operation.get("refusals", ()):
+                    code = result["code"]
                 raise _Stop(fault={"status": "failed", "code": code}, offset_ms=fault.offset_ms) from None
             except WorkflowTestError as exc:
                 raise _Stop(error=exc) from None
+            given = self._read_bytes.get(slot, 0) + len(canonical(project_answer(value)))
+            if given > _READ_BUDGET:
+                why = f"ctx.read gave this step {given} bytes together, over the limit of {_READ_BUDGET}"
+                self.failures.append((step_id, why))
+                raise _Stop(fault={"status": "failed", "code": "read_limit"}, offset_ms=offset)
+            self._read_bytes[slot] = given
             done[key] = {
                 "call": "read", "at": at, "now_ms": message["now_ms"], "alias": alias, "op": read["operation"],
                 "key": key, "request": copy.deepcopy(args), "result": copy.deepcopy(value), "offset_ms": offset,
             }
             self.calls.append(copy.deepcopy(done[key]))
         message.setdefault("reads", {})[key] = done[key]
-        try:
-            return copy.deepcopy(_projected(done[key]["result"], read["projection"]))
-        except LookupError as exc:
-            raise refuse(f"the projection names a field the value lacks: {exc}") from None
+        return copy.deepcopy(project_answer(done[key]["result"]))
 
     def _activity(self, message):
         alias = message["alias"]
@@ -681,8 +796,9 @@ class _Session:
     def _check_output(self, message, what, value):
         """Refuse a value the activity's own output schema refuses, naming the field"""
         self._check_reserved(message, what, value)
-        path = self.project.manifest["activities"][message["alias"]]["outputs"]
-        wrong = _mismatch(self.project.schema(path), loads(canonical(value)))
+        project, _ = _owner(self.project, message["at"]["path"])
+        path = project.manifest["activities"][message["alias"]]["outputs"]
+        wrong = _mismatch(project.schema(path), loads(canonical(value)))
         if wrong is not None:
             raise WorkflowTestError(f"step {message['at']['step_id']!r}: {what} does not match {path}: {wrong}")
 
@@ -697,7 +813,8 @@ class _Session:
         """Run the activity's own code in this process"""
         self._check_reserved(message, f"the input of activity {message['alias']!r}", message["input"])
         record = self.calls[-1]
-        module_name, _, function = self.project.activity_entry(message["alias"]).partition(":")
+        project, _ = _owner(self.project, message["at"]["path"])
+        module_name, _, function = project.activity_entry(message["alias"]).partition(":")
         # As the sandbox: whatever the code raises fails the attempt, even SystemExit.
         code = "import_error"
 
@@ -707,7 +824,7 @@ class _Session:
             return max([self._offset(message), offset_ms, *(r["offset_ms"] for r in reads)])
 
         try:
-            with self.project.importable():
+            with project.importable():
                 fn = getattr(importlib.import_module(module_name), function)
                 code = "user_error"
                 output = fn(ActivityContext(self, message), copy.deepcopy(message["input"]))
@@ -793,14 +910,20 @@ class Project:
         wheels_dir: str | Path | None = None,
         tool=None,
         package: dict[str, Any] | None = None,
+        children: Iterable["str | Path | Project"] = (),
     ):
         self.root = Path(directory).resolve()
         self._wheels = wheels_dir
         self._tool = tool
         self._built: dict[str, Any] | None = None
+        # The package of a local run, with the run's own case for a suite.
+        self._local: dict[str, Any] | None = None
         self._schemas: dict[str, dict[str, Any]] = {}
         self._blobs: dict[str, bytes] | None = None
         self._steps: dict[str, list[dict[str, Any]]] | None = None
+        self._given = list(children)
+        self._children: dict[str, Project] | None = None
+        self._files: dict[str, str] = {}
         if package is not None:
             # A prebuilt Bundle (for example from `workflow build --out`).
             validate("Bundle", package)
@@ -836,11 +959,35 @@ class Project:
 
     @property
     def package(self) -> dict[str, Any]:
+        """The package of the project as saved, with its JSON suite"""
         return self.build()["package"]
+
+    def _build_for(self, suite: dict[str, Any]) -> None:
+        """Compile once for local runs, with the first one's case in place of the saved suite.
+
+        The JSON suite may be out of date while the flow is being rewritten:
+        only the cases of that suite need it, not a run from code.
+        """
+        if self._built is not None or self._local is not None:
+            return
+        result = self._project().build(suite=suite)
+        if not result["ok"]:
+            diagnostics = result["diagnostics"]
+            if diagnostics and all(d["code"] == "invalid_suite" for d in diagnostics):
+                # The flow compiles. The case is in no file, so no place there is right.
+                shown = [{k: v for k, v in d.items() if k not in ("span", "pointer")} for d in diagnostics]
+                raise WorkflowTestError("the run does not fit the workflow:\n" + render_diagnostics(shown, self.root))
+            raise WorkflowTestError("workflow does not compile:\n" + render_diagnostics(diagnostics, self.root))
+        self._local = result
+
+    @property
+    def _running(self) -> dict[str, Any]:
+        """The package that runs here: the project's, or the one compiled for local runs"""
+        return (self._built or self._local or self.build())["package"]
 
     @property
     def manifest(self) -> dict[str, Any]:
-        return self.package["manifest"]
+        return self._running["manifest"]
 
     def schema(self, path: str) -> dict[str, Any]:
         """A schema of the project, as packaged, from any path that workflow.toml names"""
@@ -857,12 +1004,71 @@ class Project:
                 self._steps.setdefault(node["id"], []).append(node)
         return self._steps
 
+    @property
+    def children(self) -> dict[str, "Project"]:
+        """The given projects of child workflows, also of children of children, by package digest"""
+        if self._children is None:
+            self._children, self._files = self._link()
+        return self._children
+
+    def _linked(self) -> dict[str, Any]:
+        """What a request to the tool needs to run the children. Empty without any"""
+        return {"files": self._files} if self.children else {}
+
+    def _pin(self, alias: str) -> str:
+        return self.manifest["capabilities"]["children"][alias]
+
+    def _link(self) -> tuple[dict[str, "Project"], dict[str, str]]:
+        """Match the given projects to the packages that the locks pin. Any other package is refused:
+        a test with it would say nothing about the version that runs"""
+        given = {}
+        if self._given and self._local is None:
+            self.build()
+        for child in self._given:
+            if not isinstance(child, Project):
+                child = Project(child, wheels_dir=self._wheels, tool=self._tool)
+            # A lock pins the child as saved, with its own suite.
+            given[sha256(canonical(child.package["manifest"]))] = child
+        linked: dict[str, Project] = {}
+        files: dict[str, bytes] = {}
+        pins = []
+
+        def add(parent):
+            for alias, digest in sorted(parent.manifest["capabilities"]["children"].items()):
+                pins.append(f"{parent.manifest['name']} pins {alias} = {digest}")
+                if digest not in given:
+                    continue
+                config = canonical(parent.schema(CHILD_CONFIGS)[alias])
+                if files.setdefault(f"{digest}.config.json", config) != config:
+                    raise WorkflowTestError(
+                        f"two children pin the package {digest} with different configs in {CHILD_CONFIGS}: "
+                        "a local run takes one config for a package. Fake one of the two"
+                    )
+                if digest not in linked:
+                    linked[digest] = given[digest]
+                    files[f"{digest}.bundle.json"] = canonical(given[digest].package)
+                    add(given[digest])
+
+        add(self)
+        for digest, child in given.items():
+            if digest not in linked:
+                raise WorkflowTestError(
+                    f"the child project {child.root} builds the package {digest}, which nothing here pins "
+                    f"({'; '.join(pins) or 'there are no children'}). If it is the version you want, set its digest "
+                    "under [children] in workflow.toml and run limacharlie workflow lock"
+                )
+        return linked, {name: base64.b64encode(raw).decode() for name, raw in files.items()}
+
     def _json(self, blob: dict[str, Any]) -> Any:
         from ..project import unpack
 
         if self._blobs is None:
-            self._blobs = unpack(self.package)[0]
+            self._blobs = unpack(self._running)[0]
         return loads(self._blobs[blob["sha256"]])
+
+    def _reads_run(self) -> bool:
+        """Whether the flow, or a child that can run here, reads ``w.run_id`` or ``w.org``"""
+        return any(b'"ref":"run"' in canonical(p._json(p.manifest["plan"])) for p in (self, *self.children.values()))
 
     def activity_entry(self, alias: str) -> str:
         activities = self.manifest.get("activities", {})
@@ -910,7 +1116,7 @@ class Project:
 
         try:
             response = self._tool.session(
-                "simulate", answer, timeout=timeout, package=self.package, suite=suite, case=case
+                "simulate", answer, timeout=timeout, package=self._running, suite=suite, case=case, **self._linked()
             )
         except ValueError as exc:
             if raised:
@@ -931,7 +1137,9 @@ class Project:
     def _check_case(self, suite_id: str, case: dict[str, Any]) -> None:
         """Refuse a promoted case the build would refuse or that does not give the run's outcome"""
         ref = f"{suite_id}/{case['id']}"
-        response = self._tool.run("simulate", package=self.package, suite=suite_of(suite_id, case), case=ref)
+        response = self._tool.run(
+            "simulate", package=self._running, suite=suite_of(suite_id, case), case=ref, **self._linked()
+        )
         codes = {d["code"] for d in response["diagnostics"]}
         if "invalid_suite" in codes:
             raise ValueError(
@@ -979,10 +1187,6 @@ class Project:
             WorkflowTestError: The project does not compile or the tool failed.
         """
         fakes = fakes or Fakes()
-        manifest = self.manifest
-        entry = manifest.get("entry", "")
-        if workflow is not None and workflow not in (manifest.get("name"), entry.partition(":")[2]):
-            raise WorkflowTestError(f"this project's flow is {entry!r}, not {workflow!r}")
         # The same rules that a profile is saved with, so a field that no
         # profile can hold fails here and not at the first deployment.
         from ...sdk.workflows import check_config
@@ -1002,10 +1206,6 @@ class Project:
             start += shift
             for e in events:
                 e["offset_ms"] = max(0, e["offset_ms"] - shift)
-        declared = manifest["capabilities"]["tables"]
-        unknown = sorted(set(fakes.store.tables) - set(declared))
-        if unknown:
-            raise WorkflowTestError(f"tables {unknown} are not declared under [tables] in workflow.toml")
         fakes.now_ms = start
         tables_seed = fakes.tables.live()
         observations = []
@@ -1025,9 +1225,19 @@ class Project:
             "observations": observations,
             "expect": {"state": "completed", "assertions": []},
         }
+        suite = suite_of(LOCAL_SUITE, case)
+        self._build_for(suite)
+        manifest = self.manifest
+        entry = manifest.get("entry", "")
+        if workflow is not None and workflow not in (manifest.get("name"), entry.partition(":")[2]):
+            raise WorkflowTestError(f"this project's flow is {entry!r}, not {workflow!r}")
+        declared = manifest["capabilities"]["tables"]
+        unknown = sorted(set(fakes.store.tables) - set(declared))
+        if unknown:
+            raise WorkflowTestError(f"tables {unknown} are not declared under [tables] in workflow.toml")
         session = _Session(self, fakes, start)
         session.events = events
-        response = self._simulate(session, suite_of(LOCAL_SUITE, case), f"{LOCAL_SUITE}/{LOCAL_CASE}", timeout)
+        response = self._simulate(session, suite, f"{LOCAL_SUITE}/{LOCAL_CASE}", timeout)
         fakes.now_ms = max(fakes.now_ms, response["reports"][0]["clock_ms"])
         run = Run(self, response, session, case, tables_seed)
         for step_id, tb in session.failures:
@@ -1041,16 +1251,25 @@ def project(
     wheels_dir: str | Path | None = None,
     tool=None,
     package: dict[str, Any] | None = None,
+    children: Iterable["str | Path | Project"] = (),
 ) -> Project:
     """Open a workflow project for local runs; it compiles on first use.
 
     Args:
         directory: Project root (activities are imported from here).
-        wheels_dir: Directory with the project's locked wheels.
+        wheels_dir: Directory with the project's locked wheels, and with those
+            of every child given as a directory.
         tool: A Toolchain; defaults to the installed workflow-tool.
         package: Use this prebuilt Bundle instead of compiling.
+        children: The projects of child workflows (``w.subflow``), also of
+            children of children. Each must build a package that the lock pins.
+            Give ``project(DIR, wheels_dir=...)`` for a child with wheels in a
+            directory of their own.
+            A call that ``fakes.children`` does not answer then runs the real
+            child, with the config of ``workflow.test-children.json``. Its
+            steps take their answers from the same fakes, by the same names.
     """
-    return Project(directory, wheels_dir=wheels_dir, tool=tool, package=package)
+    return Project(directory, wheels_dir=wheels_dir, tool=tool, package=package, children=children)
 
 
 def write_case(suite_path: str | Path, run: Run, ref: str, *, name: str | None = None) -> dict[str, Any]:

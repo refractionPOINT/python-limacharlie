@@ -7,8 +7,9 @@ To load it in a plain pytest run, pass ``-p limacharlie.workflow.testing.plugin`
 - With ``--workflow-suite``, every case of the project's JSON suite (the
   build gate) also runs as a test item, offline, with activities in-process.
   Everything else in a case is answered by its own observations and seeds.
-  A case that calls a child workflow it does not fake is reported as "not
-  decided locally": not passed, not failed, and never a green run. It does not
+  A case that calls a child workflow it does not fake runs the child whose
+  project is given with ``--workflow-child``. Without one it is reported as
+  "not decided locally": not passed, not failed, and never a green run. It does not
   stop a run with ``-x``, except under pytest-xdist, which counts failed
   reports itself, as ``--stepwise`` does. When nothing else is wrong, the exit
   status is ``NOT_DECIDED_EXIT``.
@@ -74,7 +75,13 @@ def pytest_configure(config):
 def pytest_addoption(parser):
     group = parser.getgroup("limacharlie-workflow")
     group.addoption("--workflow-project", default=None, help="Workflow project directory (default: rootdir).")
-    group.addoption("--workflow-wheels-dir", default=None, help="Directory with the project's locked wheels.")
+    group.addoption("--workflow-wheels-dir", default=None, help="Directory with the locked wheels of the project and its children.")
+    group.addoption(
+        "--workflow-child",
+        action="append",
+        default=[],
+        help="Project directory of a child workflow, which then really runs. Repeatable.",
+    )
     group.addoption(
         "--workflow-suite",
         action="store_true",
@@ -91,7 +98,11 @@ def pytest_addoption(parser):
 def _project(config) -> Project:
     if _PROJECT not in config.stash:
         directory = config.getoption("--workflow-project") or str(config.rootpath)
-        config.stash[_PROJECT] = Project(directory, wheels_dir=config.getoption("--workflow-wheels-dir"))
+        config.stash[_PROJECT] = Project(
+            directory,
+            wheels_dir=config.getoption("--workflow-wheels-dir"),
+            children=config.getoption("--workflow-child"),
+        )
     return config.stash[_PROJECT]
 
 
@@ -153,6 +164,7 @@ def pytest_terminal_summary(terminalreporter):
     for report in reports:
         terminalreporter.line(report.nodeid)
         terminalreporter.line(report.longreprtext)
+    terminalreporter.line("To run a child here, give its project: --child DIR (in plain pytest --workflow-child DIR).")
 
 
 def suite_case(project: Project, ref: str) -> dict[str, Any]:
@@ -163,7 +175,7 @@ def suite_case(project: Project, ref: str) -> dict[str, Any]:
     in this process and everything else answered from its own observations.
     """
     package = project.package
-    response = project._tool.run("test", package=package, case=ref)
+    response = project._tool.run("test", package=package, case=ref, **project._linked())
     reports = response.get("reports") or []
     # A settled report may still be refused: a wrong final state or a failed
     # assertion, or an observation no step used.
@@ -211,6 +223,13 @@ class CaseSession(_Session):
         for step_id, tb in self.failures:
             print(f"activity at step {step_id!r} raised:\n{tb}")
         report = dict(response["reports"][0])
+        self._change_tables(report["clock_ms"])
+        for i, o in enumerate(self.case["observations"]):
+            if o["kind"] == "table_change" and i not in self.used:
+                raise WorkflowTestError(
+                    f"suite case {self.ref}: the change of {o['op']!r} key {o['key']!r} at offset_ms "
+                    f"{o['offset_ms']} comes after the run ended"
+                )
         self.snapshots[b""] = self._snapshot(report["clock_ms"])
         issues = ["assertion_table" for a in tables if not self._table_holds(a)]
         if len(self.used) != len(self.case["observations"]):
@@ -282,7 +301,23 @@ class CaseSession(_Session):
         # Not an error here: the tool ends the case as not decided.
         return {"missing": True}
 
+    def _change_tables(self, now_ms):
+        """Make the case's own changes to records, those of someone else than the run, up to a time"""
+        due = [
+            (o["offset_ms"], i, o) for i, o in enumerate(self.case["observations"])
+            if o["kind"] == "table_change" and i not in self.used and self.start_ms + o["offset_ms"] <= now_ms
+        ]
+        for _, i, o in sorted(due, key=lambda d: d[:2]):
+            self.used.add(i)
+            self.fakes.tables[o["op"]]
+            if "value" in o:
+                row = o["value"]
+                self.fakes.store.seed(o["op"], o["key"], row["value"], expires_at_ms=row.get("expires_at_ms"))
+            else:
+                self.fakes.store.rows[o["op"]].pop(o["key"], None)
+
     def _table(self, message, run):
+        self._change_tables(message["now_ms"])
         o = self._find("table_fault", message["at"], message["call"])
         if o is not None:
             return self._reply(o)
@@ -350,7 +385,8 @@ def pytest_collection_modifyitems(session, config, items):
     project = _project(config)
     try:
         refs = suite_refs(project)
-    except WorkflowTestError as exc:
+        project._linked()
+    except (WorkflowTestError, ValueError, OSError) as exc:
         raise pytest.UsageError(str(exc)) from None
     if only is not None:
         if only not in refs:

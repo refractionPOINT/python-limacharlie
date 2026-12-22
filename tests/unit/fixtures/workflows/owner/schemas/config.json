@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"team":{"type":"string"}},"required":["team"],"type":"object"}

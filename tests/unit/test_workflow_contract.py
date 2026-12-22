@@ -16,15 +16,16 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "661c4443f7091fede6dd2aa8056767ca20cf55d50fc2b62e739ea8ced3f022d3",
+        "schema": "605ce3aa618935650e885ccbb805fa1ecd84b5cb96f2b9e4891af7ad0160821e",
         "routes": "ad634e7a3b03a6c62e92d19dae68ff75414c3ab68b1f411bb95267142f2e92e7",
         "vectors": "1cb4db38146afe79957ec7b92a6bc7762dddf76278254dd823d85a2e48149e27",
-        "catalog": "9c8d10ebc64a17a8414bcf36498412d6143e2f9d6331b76e35f7ff9399ff080c",
+        "catalog": "689de5d09e79cc29e99b3fee1ca9b0904a9ff6a8b8550f228a7734748e6c4072",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
     assert generator["models"]() == Path(models.__file__).read_text()
     assert generator["methods"]() == Path(inspect.getfile(WorkflowRoutes)).read_text()
+    assert generator["operations"]() == (DIR / "skill" / "operations.md").read_text()
     for private in ("start_dr_run", "check_policy_write", "get_upload_targets"):
         assert private not in c.ROUTES
         assert not hasattr(WorkflowRoutes, private)
@@ -37,19 +38,86 @@ def test_contract_provenance():
 
 @pytest.mark.parametrize("case", VECTORS["reply"], ids=lambda case: case["name"])
 def test_replies_of_a_later_service(case):
+    # The vectors are the rules of the gateway, which passes no value on that it does not know.
     model, text = case["model"], case["text"]
     if "projected" not in case:
         with pytest.raises(ValueError):
-            c.project(model, c.loads(text))
+            c.project(model, c.loads(text), later_values=False)
         return
     sent = c.loads(text)
-    known, dropped = c.project(model, sent)
+    known, dropped = c.project(model, sent, later_values=False)
     assert known == case["projected"] and dropped == case["dropped"]
     assert sent == c.loads(text), "the reply was changed in place"
     c.validate(model, known)
     if dropped:
         with pytest.raises(ValueError):
             c.validate(model, sent)
+
+
+TEXTS = ("x", "a" * 64, "1", "YQ==", "a" * 32, "00000000-0000-4000-8000-000000000000", "2026-12-01T00:00:00Z",
+         "00o" + "a" * 17, "00u" + "a" * 17, "abc")
+GRANTED = {"Policy", "Capabilities", "BindingDetail", "Manifest"}
+
+
+def _least(s):
+    """The smallest value of a schema"""
+    if "$ref" in s:
+        return _least(c.DEFS[s["$ref"].split("/")[-1]])
+    if "oneOf" in s:
+        return _least(s["oneOf"][0])
+    if "const" in s or "enum" in s:
+        return s.get("const", s.get("enum", [None])[0])
+    kind = s.get("type")
+    if kind == "object":
+        return {key: _least(s["properties"][key]) for key in s.get("required", ())}
+    if kind == "array":
+        return [_least(s["items"]) for _ in range(s.get("minItems", 0))]
+    if kind == "string":
+        return next(x for x in TEXTS if c._accepts(s, x))
+    return {"integer": s.get("minimum"), "number": 0, "boolean": True}.get(kind)
+
+
+def _with_later_values(s, inside=()):
+    """Per closed list below a schema: its place, and the smallest value that holds LATER there"""
+    if "$ref" in s:
+        name = s["$ref"].split("/")[-1]
+        if name not in inside:
+            yield from (((name, *at), v) for at, v in _with_later_values(c.DEFS[name], (*inside, name)))
+    elif "oneOf" in s:
+        for variant in s["oneOf"]:
+            yield from _with_later_values(variant, inside)
+    elif "enum" in s:
+        yield (), LATER
+    elif s.get("type") == "array":
+        yield from (((*at, "[]"), [v]) for at, v in _with_later_values(s["items"], inside))
+    elif s.get("type") == "object":
+        least = _least(s)
+        for key, sub in s.get("properties", {}).items():
+            yield from (((key, *at), {**least, key: v}) for at, v in _with_later_values(sub, inside))
+        if isinstance(extra := s.get("additionalProperties"), dict):
+            key = _least(s.get("propertyNames", {"type": "string"}))
+            yield from ((("*", *at), {**least, key: v}) for at, v in _with_later_values(extra, inside))
+            if "enum" in s.get("propertyNames", {}):
+                yield ("<key>",), {**least, LATER: _least(extra)}
+
+
+LATER = "a_later_value2"
+
+
+@pytest.mark.parametrize("model", sorted({route["response"] for route in c.ROUTES.values()}))
+def test_later_value_of_every_closed_list(model):
+    """A reply passes it on as text. What a caller sends, and what a reviewer grants, has known values only"""
+    for at, reply in _with_later_values({"$ref": f"#/$defs/{model}"}):
+        with pytest.raises(ValueError):
+            c.project(model, reply, later_values=False)
+        if GRANTED & set(at):
+            with pytest.raises(ValueError):
+                c.project(model, reply)
+            continue
+        assert c.project(model, reply) == (reply, []), at
+        later = json.loads(json.dumps(reply).replace(LATER, "not a code"))
+        with pytest.raises(ValueError):
+            c.project(model, later)
 
 
 def test_nested_alternatives_are_projected():
@@ -132,9 +200,18 @@ def test_numeric_underflow():
         assert c.loads(number) == expected
 
 
+def described(name):
+    """An operation without what it says for a reader and what it can refuse"""
+    operation = dict(c.CATALOG["operations"][name])
+    assert operation.pop("description")
+    # Only an operation on a third party's service needs no permission of the organization.
+    assert operation.pop("permissions", None) or operation["adapter"] in ("okta", "jira")
+    operation.pop("refusals", None)
+    return operation
+
+
 def test_host_lookup_contract():
-    descriptor = c.CATALOG["operations"]["entity.resolve@1"]
-    assert descriptor == {
+    assert described("entity.resolve@1") == {
         "inputs": "EntityInput", "outputs": "EntityResult", "adapter": "lc", "kind": "read",
         "version": "1", "receipt": "none", "approval": False,
     }
@@ -306,14 +383,14 @@ PROVIDER_SAMPLES = {
 
 def test_provider_catalog():
     for name, (adapter, kind, inputs, outputs) in PROVIDER_OPERATIONS.items():
-        assert c.CATALOG["operations"][name] == {
+        assert described(name) == {
             "inputs": inputs, "outputs": outputs, "adapter": adapter, "kind": kind,
             "version": "1", "receipt": "none", "approval": kind == "effect",
         }
-    # Every new definition is exercised below; nothing else changed adapter.
+    # Every new definition is exercised below.
     names = {n for spec in PROVIDER_OPERATIONS.values() for n in spec[2:]}
     assert names == set(PROVIDER_SAMPLES)
-    assert {v["adapter"] for v in c.CATALOG["operations"].values()} == {"lc", "cases", "okta", "jira"}
+    assert {v["adapter"] for v in c.CATALOG["operations"].values()} == {"lc", "cases", "okta", "jira", "feedback"}
 
 
 @pytest.mark.parametrize("name", sorted(PROVIDER_SAMPLES))

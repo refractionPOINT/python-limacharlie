@@ -127,7 +127,8 @@ host = await w.read("host", "sensor", args={"sid": event["sid"]}, timeout_s=10,
                     retry={"max_attempts": 3, "backoff_s": 2})
 ```
 
-Reads take no `on`. A failed read fails the step; branch on data, not on
+`operations.md` lists the operations, their fields and why they refuse. Reads take no `on`.
+A failed read fails the step; branch on data, not on
 exceptions.
 
 ## Effects and approvals
@@ -141,7 +142,11 @@ receipt = await w.effect("do_open", i, approval=ok, timeout_s=10)
 
 `operation_key` makes the effect idempotent. Approval-gated operations
 (`quota.sensor_raise@1`, `mail.quarantine@1`, `okta.suspend@1`,
-`jira.sync@1`) need `approval=`. A denied or late approval ends the run
+`jira.sync@1`, `sensor.isolate@1`) need `approval=`. So do `cases.note@1` with a `public`
+note and `sensor.tag@1` with a tag that starts with `acl:` or `lc:`, or when these are
+computed. LimaCharlie stores tags in lower case: adding `Vip` gives `vip` in the result,
+and a fake that answers with `Vip` is refused. The `target` of an effect on a sensor, a case or a channel equals the `sid`,
+`case_number` or `channel` in its `args`. A denied or late approval ends the run
 (`blocked` or `timed_out`). The approver is a user or an org API key with
 `workflow.approve` that neither started the run nor gave it input. A user's
 API keys count as that user; an org API key is its own person. `w.on_cancel("undo", intent)` registers a
@@ -197,7 +202,8 @@ def activity(ctx, inputs):
 - `items` is a list of at most 256. More fail the run with `too_many_items`: split
   the list in an activity, or start a run per part. An empty one gives `[]`, but
   fails with `"quorum"`. `key_pointer` names a text field of 1 to 128 bytes that differs in
-  every item, or is `""` when the items are texts. Two items with the same key
+  every item, or is `""` when the items are texts. A list whose schema says that the
+  key is not text is refused by the build. Two items with the same key
   fail the run before the map starts (`run.detail` names the item): remove
   duplicates in an activity first. `concurrency` is 1 to 16. It, `mode`,
   `quorum` and `key_pointer` are literals.
@@ -208,8 +214,9 @@ def activity(ctx, inputs):
   outcome is unknown, ends the run in every mode (`blocked`, `needs_resolution`).
 - An item that failed has a `reason` and no `value`:
   `{"state": "failed", "reason": "user_error"}`. The state can also be
-  `"timed_out"`: compare it with `"completed"`. With `"settled"` or `"quorum"`,
-  make `value` and `reason` optional in the schema of the activity that takes the
+  `"timed_out"`: compare it with `"completed"`. With the reason `case_merged` it also has
+  `merged_into`, the number of the surviving case, when that is known. With `"settled"` or `"quorum"`,
+  make `value`, `reason` and `merged_into` optional in the schema of the activity that takes the
   list, and read `value` only from completed items:
 
 ```python
@@ -252,7 +259,12 @@ c = await w.subflow("enrich", "enrichment", inputs=event, timeout_s=600)
 Children of `subflow` are declared in `workflow.toml` `children` and pinned by
 release.
 
-Locally a child never runs. In pytest set `fakes.children["enrichment"]`; in a
+Locally a child runs when its project is given: `project(".", children=["../enrich"])`
+in pytest, `workflow test --child ../enrich` for the JSON suite too. The project must build
+the package that the lock pins. The child gets its config from
+`workflow.test-children.json` and uses the same fakes as the parent.
+
+To fake it, set `fakes.children["enrichment"]` in pytest; in a
 JSON suite case add an observation that answers the call:
 
 ```json
@@ -265,8 +277,8 @@ JSON suite case add an observation that answers the call:
 accept any inputs. The fake wins everywhere, also in the regional build, which
 checks it and the call's inputs against the schemas of the pinned child.
 
-Without a fake the regional build runs the real child, and a local run reports
-the case as `not decided locally`: neither passed nor failed, and
+Without a fake the regional build runs the real child. A local run without the
+child's project reports the case as `not decided locally`: neither passed nor failed, and
 `workflow test` does not succeed. Fake a child to test what the parent does
 when it fails. Keep at least one case with the real child: only that proves
 they fit together.
@@ -377,15 +389,16 @@ and compare with `""`.
 
 | Name | Use |
 |---|---|
-| `project(path=".", *, package=None, wheels_dir=None)` | Build once, then `.run(...)` |
+| `project(path=".", *, package=None, wheels_dir=None, children=())` | Build once, then `.run(...)`. `children`: the projects of child workflows, which then really run |
 | `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1)` | One offline run |
 | `Fakes(clock_ms=...)` | `reads`, `effects`, `approvals`, `activities`, `children`, `signals`, `events`, `tables`, `table_faults` |
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
 | `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal` |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
-| `Fault(status, code)` | Raise from a fake to fail that step |
+| `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
 | `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run. Also a signal that came before its step waited |
+| `run.run_id` | What the flow read as `w.run_id`. `w.org` is all zeros |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
 | `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
@@ -396,10 +409,10 @@ What each step can report (the first code is the default):
 
 | Step | `Fault` |
 |---|---|
-| read | `failed` (`unknown`, `not_sent`, `conflict`), `denied` (`denied`, `authorization_revoked`), `timed_out` |
-| effect | `failed` (`not_sent`, `conflict`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
+| read | `failed` (`unknown`, `not_sent`, `conflict`, or a code of the operation's `refusals` in the catalog), `denied` (`denied`, `authorization_revoked`), `timed_out` |
+| effect | `failed` (`not_sent`, `conflict`, or one of the operation's `refusals`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
-| activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`) |
+| activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`, `read_limit`, `conflict`, or one of the `refusals` of the reads it declares) |
 | child (`w.subflow`) | `failed`, `timed_out`, `denied`, `unknown`, without a code. `failed` is any child that did not complete, also cancelled or partial |
 | table step | `failed` (`table_invalid`, `reference_invalid`), `denied` |
 
@@ -428,10 +441,21 @@ output and the intents. Add `{"kind": "table", "pointer":
 "/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
 cancels a run with activities runs only in the regional build.
 
-A case cannot say that another run changed a record in the middle of this one:
-`tables` holds only what is there at the start. Test that with `Project.run`, where a
-fake may change `fakes.tables[alias][key]` between the read and the write, and
-assert the result there instead of promoting the run.
+When the flow reads `w.run_id` or `w.org`, the case names them:
+`"run": {"run_id": "<64 hex digits>", "org": "<UUID>"}`. A case without `run` has the
+SHA-256 of `suite/case` as its `run_id` and an all-zero `org`.
+
+`Project.run` does not read the JSON suite, so it works while you change the flow
+before the suite. The suite must fit again for `limacharlie workflow test` and `build`.
+
+`tables` holds the records that are there at the start. To say that something else
+changes one in the middle of the run, add a `table_change` by hand:
+`{"kind": "table_change", "offset_ms": 2000, "op": "entity_scores", "key": "ws1",
+"value": {"value": {"score": 9}}}`. `op` is the alias, `value` may also have
+`expires_at_ms`, and without `value` the record is deleted. A table step at or after
+`offset_ms` sees it, and so do the `table` assertions. One after the end of the run, or of a
+table that `workflow.toml` does not declare, is refused. In `Project.run`, a fake may change `fakes.tables[alias][key]`
+between the read and the write; `to_case` does not record that change.
 
 A case can also be written by hand. Activities run their real code, `tables`
 seeds records, and `observations` answers reads, effects, approvals, signals and
@@ -481,7 +505,9 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 - A failure: `"result": {"status": "failed", "code": "not_sent"}`, without `value`
   (the `Fault` table has the codes).
 - A failed `ctx.read` is such a `read`. It ends the attempt: the step fails with
-  `infrastructure`, or `user_error` when the read was denied.
+  `infrastructure`, or `user_error` when the read was denied. A read that is refused
+  with `conflict` or one of the operation's `refusals` fails it with that code, and it
+  is not retried. So does `read_limit`: `ctx.read` gave the step more than 256 KiB.
 - On a retry, a `ctx.read` that succeeded on an earlier attempt is reused: give it
   once, at that attempt. One that failed needs a new `read` at the next `attempt`.
 - An activity that raises needs no observation: its step fails with `user_error`.
@@ -505,7 +531,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `unknown_operation`, `invalid_arguments` | Check the call against this reference. |
 | `invalid_timeout`, `timeout_required` | `timeout_s=60`, a positive integer literal. |
 | `invalid_retry` | `retry={"max_attempts": N, "backoff_s": B}` on a read or activity; only an activity takes `"on"`. |
-| `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config` and `trigger` are taken. |
+| `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config`, `trigger` and `run` are taken. |
 | `flow_rebinding`, `branch_rebinding_unsupported` | Bind a new name. |
 | `branch_return_unsupported`, `return_after_branch_required`, `unreachable`, `missing_return` | Return once, after the `if`. |
 | `invalid_module` | Only imports and `async def name(w, inputs)` in a flow module. A docstring may come first. No constant, class or plain helper. |
@@ -525,7 +551,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
 | `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. The message names the case and the step. |
-| `not_decided_locally` | The case calls a child workflow. Fake the call, or let the regional build run it. |
+| `not_decided_locally` | The case calls a child workflow. Give its project (`--child`), fake the call, or let the regional build run it. |
 
 ## CLI quick reference
 

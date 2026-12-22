@@ -7,6 +7,9 @@
           "$ref": "#/$defs/s",
           "maxLength": 1024
         },
+        "author_label": {
+          "$ref": "#/$defs/person_label"
+        },
         "intent_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -113,6 +116,35 @@
       ],
       "type": "object"
     },
+    "AdapterItem": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "$ref": "#/$defs/b"
+        },
+        "name": {
+          "$ref": "#/$defs/adapter_name_read"
+        }
+      },
+      "required": [
+        "name",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "AdapterListInput": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/list_cursor"
+        },
+        "limit": {
+          "$ref": "#/$defs/sensor_page"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "AdapterOperation": {
       "additionalProperties": false,
       "properties": {
@@ -122,7 +154,16 @@
         "approval": {
           "$ref": "#/$defs/b"
         },
+        "approval_args": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "array"
+        },
         "confirmation": {
+          "$ref": "#/$defs/s"
+        },
+        "description": {
           "$ref": "#/$defs/s"
         },
         "inputs": {
@@ -140,11 +181,23 @@
         "outputs": {
           "$ref": "#/$defs/s"
         },
+        "permissions": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "array"
+        },
         "receipt": {
           "enum": [
             "atomic",
             "none"
           ]
+        },
+        "refusals": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "array"
         },
         "version": {
           "$ref": "#/$defs/s"
@@ -158,6 +211,26 @@
         "outputs",
         "approval",
         "receipt"
+      ],
+      "type": "object"
+    },
+    "AdapterPage": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/list_cursor"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/AdapterItem"
+          },
+          "maxItems": 100,
+          "type": "array"
+        }
+      },
+      "required": [
+        "items",
+        "cursor"
       ],
       "type": "object"
     },
@@ -218,6 +291,12 @@
       "properties": {
         "approval_id": {
           "$ref": "#/$defs/hash"
+        },
+        "approvers": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "array"
         },
         "arguments_sha256": {
           "$ref": "#/$defs/hash"
@@ -552,12 +631,21 @@
         "cursor": {
           "$ref": "#/$defs/s"
         },
+        "failed": {
+          "$ref": "#/$defs/u"
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/CaseReport"
           },
           "maxItems": 100,
           "type": "array"
+        },
+        "not_decided": {
+          "$ref": "#/$defs/u"
+        },
+        "passed": {
+          "$ref": "#/$defs/u"
         },
         "revision": {
           "$ref": "#/$defs/dec"
@@ -849,6 +937,9 @@
           "minItems": 0,
           "type": "array"
         },
+        "run": {
+          "$ref": "#/$defs/RunEnv"
+        },
         "seed": {
           "$ref": "#/$defs/u"
         },
@@ -938,6 +1029,42 @@
       ],
       "type": "object"
     },
+    "CaseLinkInput": {
+      "additionalProperties": false,
+      "properties": {
+        "case_number": {
+          "$ref": "#/$defs/case_number"
+        },
+        "detection_id": {
+          "$ref": "#/$defs/detection_id"
+        }
+      },
+      "required": [
+        "case_number",
+        "detection_id"
+      ],
+      "type": "object"
+    },
+    "CaseLinkResult": {
+      "additionalProperties": false,
+      "properties": {
+        "case_number": {
+          "$ref": "#/$defs/case_number"
+        },
+        "changed": {
+          "$ref": "#/$defs/b"
+        },
+        "linked": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "case_number",
+        "linked",
+        "changed"
+      ],
+      "type": "object"
+    },
     "CaseLookup": {
       "additionalProperties": false,
       "properties": {
@@ -966,6 +1093,204 @@
       "required": [
         "receipt",
         "resource_state"
+      ],
+      "type": "object"
+    },
+    "CaseNoteInput": {
+      "additionalProperties": false,
+      "properties": {
+        "case_number": {
+          "$ref": "#/$defs/case_number"
+        },
+        "content": {
+          "$ref": "#/$defs/note_text"
+        },
+        "note_type": {
+          "$ref": "#/$defs/note_type"
+        },
+        "public": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "case_number",
+        "content"
+      ],
+      "type": "object"
+    },
+    "CaseNoteItem": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/case_time"
+        },
+        "author": {
+          "$ref": "#/$defs/case_actor_read"
+        },
+        "edited": {
+          "$ref": "#/$defs/b"
+        },
+        "edited_at": {
+          "$ref": "#/$defs/case_time"
+        },
+        "edited_by": {
+          "$ref": "#/$defs/case_actor_read"
+        },
+        "id": {
+          "$ref": "#/$defs/case_event_id"
+        },
+        "public": {
+          "$ref": "#/$defs/b"
+        },
+        "redacted": {
+          "$ref": "#/$defs/b"
+        },
+        "text": {
+          "$ref": "#/$defs/note_text"
+        },
+        "type": {
+          "$ref": "#/$defs/note_type"
+        },
+        "workflow": {
+          "$ref": "#/$defs/WorkflowSource"
+        }
+      },
+      "required": [
+        "id",
+        "public",
+        "type",
+        "author",
+        "at",
+        "text",
+        "edited",
+        "redacted"
+      ],
+      "type": "object"
+    },
+    "CaseNoteLookupResult": {
+      "additionalProperties": false,
+      "properties": {
+        "receipt": {
+          "$ref": "#/$defs/CaseNoteReceipt"
+        },
+        "resource_state": {
+          "enum": [
+            "present",
+            "deleted"
+          ]
+        }
+      },
+      "required": [
+        "receipt",
+        "resource_state"
+      ],
+      "type": "object"
+    },
+    "CaseNoteReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {
+          "$ref": "#/$defs/s"
+        },
+        "case_number": {
+          "$ref": "#/$defs/u"
+        },
+        "committed_at": {
+          "$ref": "#/$defs/s"
+        },
+        "event_id": {
+          "$ref": "#/$defs/s"
+        },
+        "operation_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "outcome": {
+          "const": "created"
+        },
+        "request_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "version": {
+          "$ref": "#/$defs/one"
+        }
+      },
+      "required": [
+        "version",
+        "operation_id",
+        "request_sha256",
+        "case_id",
+        "case_number",
+        "event_id",
+        "outcome",
+        "committed_at"
+      ],
+      "type": "object"
+    },
+    "CaseNoteResult": {
+      "additionalProperties": false,
+      "properties": {
+        "receipt": {
+          "$ref": "#/$defs/CaseNoteReceipt"
+        },
+        "replayed": {
+          "$ref": "#/$defs/b"
+        },
+        "resource_state": {
+          "enum": [
+            "present",
+            "deleted"
+          ]
+        }
+      },
+      "required": [
+        "receipt",
+        "resource_state",
+        "replayed"
+      ],
+      "type": "object"
+    },
+    "CaseNotesInput": {
+      "additionalProperties": false,
+      "properties": {
+        "case_number": {
+          "$ref": "#/$defs/case_number"
+        },
+        "cursor": {
+          "$ref": "#/$defs/note_cursor"
+        },
+        "note_id": {
+          "$ref": "#/$defs/case_event_id"
+        },
+        "page_size": {
+          "$ref": "#/$defs/notes_page"
+        }
+      },
+      "required": [
+        "case_number"
+      ],
+      "type": "object"
+    },
+    "CaseNotesPage": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/note_cursor"
+        },
+        "found": {
+          "$ref": "#/$defs/b"
+        },
+        "notes": {
+          "items": {
+            "$ref": "#/$defs/CaseNoteItem"
+          },
+          "maxItems": 50,
+          "type": "array"
+        }
+      },
+      "required": [
+        "found",
+        "notes",
+        "cursor"
       ],
       "type": "object"
     },
@@ -1008,6 +1333,18 @@
       ],
       "type": "object"
     },
+    "CaseRef": {
+      "additionalProperties": false,
+      "properties": {
+        "case_number": {
+          "$ref": "#/$defs/case_number"
+        }
+      },
+      "required": [
+        "case_number"
+      ],
+      "type": "object"
+    },
     "CaseReport": {
       "additionalProperties": false,
       "properties": {
@@ -1016,6 +1353,9 @@
         },
         "clock_ms": {
           "$ref": "#/$defs/u"
+        },
+        "expected_state": {
+          "$ref": "#/$defs/s"
         },
         "first_failure": {
           "$ref": "#/$defs/Occurrence"
@@ -1095,6 +1435,138 @@
       },
       "required": [
         "kind"
+      ],
+      "type": "object"
+    },
+    "CaseUpdateInput": {
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "$ref": "#/$defs/assignee"
+          },
+          "maxItems": 16,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "case_number": {
+          "$ref": "#/$defs/case_number"
+        },
+        "classification": {
+          "$ref": "#/$defs/case_classification"
+        },
+        "conclusion": {
+          "$ref": "#/$defs/case_text"
+        },
+        "expected_last_updated_at": {
+          "$ref": "#/$defs/case_time"
+        },
+        "reopen": {
+          "$ref": "#/$defs/b"
+        },
+        "severity": {
+          "$ref": "#/$defs/case_severity"
+        },
+        "status": {
+          "$ref": "#/$defs/case_status"
+        },
+        "summary": {
+          "$ref": "#/$defs/case_text"
+        },
+        "tags": {
+          "items": {
+            "$ref": "#/$defs/case_tag"
+          },
+          "maxItems": 50,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "case_number",
+        "expected_last_updated_at"
+      ],
+      "type": "object"
+    },
+    "CaseUpdateResult": {
+      "additionalProperties": false,
+      "properties": {
+        "case_number": {
+          "$ref": "#/$defs/case_number"
+        },
+        "changed": {
+          "$ref": "#/$defs/b"
+        },
+        "last_updated_at": {
+          "$ref": "#/$defs/case_time"
+        }
+      },
+      "required": [
+        "case_number",
+        "last_updated_at",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "CaseView": {
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "$ref": "#/$defs/assignee_read"
+          },
+          "type": "array"
+        },
+        "case_number": {
+          "$ref": "#/$defs/case_number"
+        },
+        "classification": {
+          "$ref": "#/$defs/case_classification"
+        },
+        "conclusion": {
+          "$ref": "#/$defs/s"
+        },
+        "detections_count": {
+          "$ref": "#/$defs/u"
+        },
+        "found": {
+          "$ref": "#/$defs/b"
+        },
+        "last_updated_at": {
+          "$ref": "#/$defs/case_time"
+        },
+        "merged": {
+          "$ref": "#/$defs/b"
+        },
+        "merged_into": {
+          "$ref": "#/$defs/case_number"
+        },
+        "severity": {
+          "$ref": "#/$defs/case_severity"
+        },
+        "status": {
+          "$ref": "#/$defs/case_status"
+        },
+        "summary": {
+          "$ref": "#/$defs/s"
+        },
+        "tags": {
+          "items": {
+            "$ref": "#/$defs/case_tag_read"
+          },
+          "maxItems": 50,
+          "type": "array"
+        }
+      },
+      "required": [
+        "case_number",
+        "found",
+        "assignees",
+        "summary",
+        "detections_count",
+        "merged",
+        "conclusion",
+        "tags"
       ],
       "type": "object"
     },
@@ -1603,6 +2075,62 @@
       ],
       "type": "object"
     },
+    "Detection": {
+      "additionalProperties": false,
+      "properties": {
+        "cat": {
+          "$ref": "#/$defs/s"
+        },
+        "detect_mtd": {
+          "$ref": "#/$defs/obj"
+        },
+        "detection_id": {
+          "$ref": "#/$defs/detection_id"
+        },
+        "found": {
+          "$ref": "#/$defs/b"
+        },
+        "priority": {
+          "$ref": "#/$defs/u"
+        },
+        "routing": {
+          "$ref": "#/$defs/obj"
+        },
+        "sid": {
+          "$ref": "#/$defs/s"
+        },
+        "source": {
+          "$ref": "#/$defs/s"
+        },
+        "ts_ms": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "detection_id",
+        "found",
+        "cat",
+        "source",
+        "sid",
+        "priority",
+        "ts_ms",
+        "routing",
+        "detect_mtd"
+      ],
+      "type": "object"
+    },
+    "DetectionRef": {
+      "additionalProperties": false,
+      "properties": {
+        "detection_id": {
+          "$ref": "#/$defs/detection_id"
+        }
+      },
+      "required": [
+        "detection_id"
+      ],
+      "type": "object"
+    },
     "Diagnostic": {
       "additionalProperties": false,
       "properties": {
@@ -1842,6 +2370,27 @@
       ],
       "type": "object"
     },
+    "EventAroundInput": {
+      "additionalProperties": false,
+      "properties": {
+        "after_s": {
+          "$ref": "#/$defs/window_s"
+        },
+        "before_s": {
+          "$ref": "#/$defs/window_s"
+        },
+        "detection_id": {
+          "$ref": "#/$defs/detection_id"
+        },
+        "limit": {
+          "$ref": "#/$defs/around_limit"
+        }
+      },
+      "required": [
+        "detection_id"
+      ],
+      "type": "object"
+    },
     "EventPage": {
       "additionalProperties": false,
       "properties": {
@@ -1857,6 +2406,47 @@
       },
       "required": [
         "items"
+      ],
+      "type": "object"
+    },
+    "EventWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "end_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "found": {
+          "$ref": "#/$defs/b"
+        },
+        "partial": {
+          "$ref": "#/$defs/b"
+        },
+        "reason": {
+          "enum": [
+            "detection_not_found",
+            "detection_has_no_sensor"
+          ]
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/obj"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        },
+        "start_ms": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "found",
+        "start_ms",
+        "end_ms",
+        "rows",
+        "partial"
       ],
       "type": "object"
     },
@@ -2082,6 +2672,9 @@
         "author": {
           "$ref": "#/$defs/s"
         },
+        "author_label": {
+          "$ref": "#/$defs/person_label"
+        },
         "blocking_child": {
           "$ref": "#/$defs/id"
         },
@@ -2102,6 +2695,12 @@
         },
         "reason": {
           "$ref": "#/$defs/reason"
+        },
+        "rebuild_by_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "rebuild_required": {
+          "$ref": "#/$defs/b"
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
@@ -2970,6 +3569,50 @@
       ],
       "type": "object"
     },
+    "IocInput": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/ioc_name"
+        },
+        "type": {
+          "$ref": "#/$defs/ioc_type"
+        }
+      },
+      "required": [
+        "type",
+        "name"
+      ],
+      "type": "object"
+    },
+    "IocPrevalence": {
+      "additionalProperties": false,
+      "properties": {
+        "hosts_0_1d": {
+          "$ref": "#/$defs/hit_count"
+        },
+        "hosts_1_7d": {
+          "$ref": "#/$defs/hit_count"
+        },
+        "hosts_30_365d": {
+          "$ref": "#/$defs/hit_count"
+        },
+        "hosts_7_30d": {
+          "$ref": "#/$defs/hit_count"
+        },
+        "seen": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "seen",
+        "hosts_0_1d",
+        "hosts_1_7d",
+        "hosts_7_30d",
+        "hosts_30_365d"
+      ],
+      "type": "object"
+    },
     "Issue": {
       "additionalProperties": false,
       "properties": {
@@ -3443,6 +4086,9 @@
           },
           "type": "array"
         },
+        "description": {
+          "$ref": "#/$defs/step_description"
+        },
         "scope": {
           "items": {
             "$ref": "#/$defs/id"
@@ -3518,6 +4164,38 @@
         "adapters",
         "children",
         "dependency_spec_sha256"
+      ],
+      "type": "object"
+    },
+    "LookupInput": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/lookup_key"
+        },
+        "lookup": {
+          "$ref": "#/$defs/lookup_name"
+        }
+      },
+      "required": [
+        "lookup",
+        "key"
+      ],
+      "type": "object"
+    },
+    "LookupResult": {
+      "additionalProperties": false,
+      "properties": {
+        "found": {
+          "$ref": "#/$defs/b"
+        },
+        "value": {
+          "$ref": "#/$defs/obj"
+        }
+      },
+      "required": [
+        "found",
+        "value"
       ],
       "type": "object"
     },
@@ -4726,6 +5404,33 @@
         }
       ]
     },
+    "NotifyInput": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/lookup_name"
+        },
+        "step": {
+          "$ref": "#/$defs/step_slug"
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "type": "object"
+    },
+    "NotifyResult": {
+      "additionalProperties": false,
+      "properties": {
+        "notification_id": {
+          "$ref": "#/$defs/notification_id"
+        }
+      },
+      "required": [
+        "notification_id"
+      ],
+      "type": "object"
+    },
     "Obligation": {
       "additionalProperties": false,
       "properties": {
@@ -4799,7 +5504,8 @@
             "fault",
             "event",
             "table_fault",
-            "table"
+            "table",
+            "table_change"
           ]
         },
         "offset_ms": {
@@ -5447,6 +6153,9 @@
           "$ref": "#/$defs/s",
           "maxLength": 1024
         },
+        "author_label": {
+          "$ref": "#/$defs/person_label"
+        },
         "dry_run": {
           "$ref": "#/$defs/b"
         },
@@ -5564,7 +6273,8 @@
             "workflow",
             "artifact",
             "bindings",
-            "connection"
+            "connection",
+            "table"
           ]
         },
         "value": {
@@ -6260,6 +6970,9 @@
         "author": {
           "$ref": "#/$defs/s"
         },
+        "author_label": {
+          "$ref": "#/$defs/person_label"
+        },
         "bindings_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -6354,6 +7067,9 @@
         "author": {
           "$ref": "#/$defs/s"
         },
+        "author_label": {
+          "$ref": "#/$defs/person_label"
+        },
         "bindings": {
           "items": {
             "$ref": "#/$defs/BindingDetail"
@@ -6421,6 +7137,9 @@
         "reviewer": {
           "$ref": "#/$defs/s"
         },
+        "reviewer_label": {
+          "$ref": "#/$defs/person_label"
+        },
         "revoked": {
           "$ref": "#/$defs/b"
         }
@@ -6436,6 +7155,9 @@
       "properties": {
         "author": {
           "$ref": "#/$defs/s"
+        },
+        "author_label": {
+          "$ref": "#/$defs/person_label"
         },
         "deselected_ms": {
           "$ref": "#/$defs/u"
@@ -6465,6 +7187,9 @@
         },
         "reviewer": {
           "$ref": "#/$defs/s"
+        },
+        "reviewer_label": {
+          "$ref": "#/$defs/person_label"
         },
         "selected_ms": {
           "$ref": "#/$defs/u"
@@ -6534,6 +7259,9 @@
           "$ref": "#/$defs/s",
           "maxLength": 1024
         },
+        "author_label": {
+          "$ref": "#/$defs/person_label"
+        },
         "bindings_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -6580,6 +7308,9 @@
           "$ref": "#/$defs/s",
           "maxLength": 1024
         },
+        "reviewer_label": {
+          "$ref": "#/$defs/person_label"
+        },
         "revision": {
           "$ref": "#/$defs/dec"
         },
@@ -6611,6 +7342,9 @@
         "comparison": {
           "$ref": "#/$defs/Comparison"
         },
+        "reason": {
+          "$ref": "#/$defs/replay_reason"
+        },
         "replay_id": {
           "$ref": "#/$defs/s"
         },
@@ -6619,6 +7353,12 @@
         },
         "state": {
           "$ref": "#/$defs/s"
+        },
+        "waited_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "waiting_since_ms": {
+          "$ref": "#/$defs/u"
         }
       },
       "required": [
@@ -6715,6 +7455,9 @@
           "$ref": "#/$defs/u"
         },
         "detail": {
+          "$ref": "#/$defs/s"
+        },
+        "expected_state": {
           "$ref": "#/$defs/s"
         },
         "issues": {
@@ -6815,6 +7558,9 @@
         "reviewer": {
           "$ref": "#/$defs/s"
         },
+        "reviewer_label": {
+          "$ref": "#/$defs/person_label"
+        },
         "revision": {
           "$ref": "#/$defs/dec"
         }
@@ -6834,7 +7580,21 @@
           "$ref": "#/$defs/s",
           "maxLength": 1024
         },
+        "author_label": {
+          "$ref": "#/$defs/person_label"
+        },
         "can_review": {
+          "$ref": "#/$defs/b"
+        },
+        "constant_tags": {
+          "items": {
+            "$ref": "#/$defs/sensor_tag"
+          },
+          "maxItems": 64,
+          "minItems": 0,
+          "type": "array"
+        },
+        "dynamic_tags": {
           "$ref": "#/$defs/b"
         },
         "package_sha256": {
@@ -6857,6 +7617,9 @@
         "reviewer": {
           "$ref": "#/$defs/s",
           "maxLength": 1024
+        },
+        "reviewer_label": {
+          "$ref": "#/$defs/person_label"
         },
         "revision": {
           "$ref": "#/$defs/dec"
@@ -6882,6 +7645,9 @@
       "properties": {
         "actor": {
           "$ref": "#/$defs/s"
+        },
+        "actor_label": {
+          "$ref": "#/$defs/person_label"
         },
         "changed_ms": {
           "$ref": "#/$defs/u"
@@ -6926,6 +7692,12 @@
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "released_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "revision": {
+          "$ref": "#/$defs/dec"
         },
         "via_child": {
           "$ref": "#/$defs/s"
@@ -7002,7 +7774,8 @@
             "workflow",
             "artifact",
             "bindings",
-            "connection"
+            "connection",
+            "table"
           ]
         },
         "value": {
@@ -7122,6 +7895,9 @@
         "not_before_ms": {
           "$ref": "#/$defs/u"
         },
+        "parent_run_id": {
+          "$ref": "#/$defs/hash"
+        },
         "pending_approvals": {
           "items": {
             "$ref": "#/$defs/PendingApproval"
@@ -7139,11 +7915,20 @@
         "revision": {
           "$ref": "#/$defs/dec"
         },
+        "rule": {
+          "$ref": "#/$defs/s"
+        },
         "run_id": {
           "$ref": "#/$defs/s"
         },
         "source_oid": {
           "$ref": "#/$defs/oid"
+        },
+        "started_by": {
+          "$ref": "#/$defs/s"
+        },
+        "started_by_label": {
+          "$ref": "#/$defs/person_label"
         },
         "started_ms": {
           "$ref": "#/$defs/epoch"
@@ -7176,6 +7961,22 @@
         "created_ms",
         "deadline_ms",
         "trigger"
+      ],
+      "type": "object"
+    },
+    "RunEnv": {
+      "additionalProperties": false,
+      "properties": {
+        "org": {
+          "$ref": "#/$defs/oid"
+        },
+        "run_id": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "run_id",
+        "org"
       ],
       "type": "object"
     },
@@ -7385,6 +8186,9 @@
     "ScheduleStatus": {
       "additionalProperties": false,
       "properties": {
+        "cron": {
+          "$ref": "#/$defs/s"
+        },
         "next_ms": {
           "$ref": "#/$defs/u"
         },
@@ -7392,6 +8196,9 @@
           "$ref": "#/$defs/hash"
         },
         "state": {
+          "$ref": "#/$defs/s"
+        },
+        "timezone": {
           "$ref": "#/$defs/s"
         },
         "workflow": {
@@ -7443,6 +8250,32 @@
       ],
       "type": "object"
     },
+    "SearchInput": {
+      "additionalProperties": false,
+      "properties": {
+        "end_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "limit": {
+          "$ref": "#/$defs/search_limit"
+        },
+        "query": {
+          "$ref": "#/$defs/search_query"
+        },
+        "start_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "stream": {
+          "$ref": "#/$defs/search_stream"
+        }
+      },
+      "required": [
+        "query",
+        "start_ms",
+        "end_ms"
+      ],
+      "type": "object"
+    },
     "SearchRecordsRequest": {
       "additionalProperties": false,
       "properties": {
@@ -7464,6 +8297,30 @@
       ],
       "type": "object"
     },
+    "SearchResult": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/u"
+        },
+        "partial": {
+          "$ref": "#/$defs/b"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/obj"
+          },
+          "maxItems": 100,
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows",
+        "count",
+        "partial"
+      ],
+      "type": "object"
+    },
     "SeedRecord": {
       "additionalProperties": false,
       "properties": {
@@ -7479,6 +8336,40 @@
       ],
       "type": "object"
     },
+    "SensorCount": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/u"
+        },
+        "more": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "count",
+        "more"
+      ],
+      "type": "object"
+    },
+    "SensorCountInput": {
+      "additionalProperties": false,
+      "properties": {
+        "at_most": {
+          "$ref": "#/$defs/sensor_at_most"
+        },
+        "online_only": {
+          "$ref": "#/$defs/b"
+        },
+        "selector": {
+          "$ref": "#/$defs/sensor_selector"
+        }
+      },
+      "required": [
+        "selector"
+      ],
+      "type": "object"
+    },
     "SensorInput": {
       "additionalProperties": false,
       "properties": {
@@ -7488,6 +8379,51 @@
       },
       "required": [
         "sid"
+      ],
+      "type": "object"
+    },
+    "SensorIsolation": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "$ref": "#/$defs/b"
+        },
+        "isolated": {
+          "$ref": "#/$defs/b"
+        },
+        "requested": {
+          "$ref": "#/$defs/b"
+        },
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        }
+      },
+      "required": [
+        "sid",
+        "requested",
+        "isolated",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "SensorListInput": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/list_cursor"
+        },
+        "limit": {
+          "$ref": "#/$defs/sensor_page"
+        },
+        "online_only": {
+          "$ref": "#/$defs/b"
+        },
+        "selector": {
+          "$ref": "#/$defs/sensor_selector"
+        }
+      },
+      "required": [
+        "selector"
       ],
       "type": "object"
     },
@@ -7504,6 +8440,177 @@
       "required": [
         "sid",
         "hostname"
+      ],
+      "type": "object"
+    },
+    "SensorPage": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/list_cursor"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/SensorSummary"
+          },
+          "maxItems": 100,
+          "type": "array"
+        }
+      },
+      "required": [
+        "items",
+        "cursor"
+      ],
+      "type": "object"
+    },
+    "SensorRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "architecture": {
+          "$ref": "#/$defs/sensor_kind_name"
+        },
+        "found": {
+          "$ref": "#/$defs/b"
+        },
+        "hostname": {
+          "$ref": "#/$defs/sensor_name_read"
+        },
+        "isolated": {
+          "$ref": "#/$defs/b"
+        },
+        "isolation_requested": {
+          "$ref": "#/$defs/b"
+        },
+        "last_seen_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "online": {
+          "$ref": "#/$defs/b"
+        },
+        "platform": {
+          "$ref": "#/$defs/sensor_kind_name"
+        },
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        },
+        "tags": {
+          "items": {
+            "$ref": "#/$defs/sensor_tag_read"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "tags_complete": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "sid",
+        "found",
+        "hostname",
+        "platform",
+        "architecture",
+        "online",
+        "last_seen_ms",
+        "tags",
+        "tags_complete",
+        "isolated",
+        "isolation_requested"
+      ],
+      "type": "object"
+    },
+    "SensorRef": {
+      "additionalProperties": false,
+      "properties": {
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        }
+      },
+      "required": [
+        "sid"
+      ],
+      "type": "object"
+    },
+    "SensorSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "hostname": {
+          "$ref": "#/$defs/sensor_name_read"
+        },
+        "last_seen_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "online": {
+          "$ref": "#/$defs/b"
+        },
+        "platform": {
+          "$ref": "#/$defs/sensor_kind_name"
+        },
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        }
+      },
+      "required": [
+        "sid",
+        "hostname",
+        "platform",
+        "online",
+        "last_seen_ms"
+      ],
+      "type": "object"
+    },
+    "SensorTagInput": {
+      "additionalProperties": false,
+      "properties": {
+        "add": {
+          "items": {
+            "$ref": "#/$defs/sensor_tag"
+          },
+          "maxItems": 16,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "remove": {
+          "items": {
+            "$ref": "#/$defs/sensor_tag"
+          },
+          "maxItems": 16,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        },
+        "ttl_s": {
+          "$ref": "#/$defs/tag_ttl"
+        }
+      },
+      "required": [
+        "sid"
+      ],
+      "type": "object"
+    },
+    "SensorTags": {
+      "additionalProperties": false,
+      "properties": {
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        },
+        "tags": {
+          "items": {
+            "$ref": "#/$defs/sensor_tag_read"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "tags_complete": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "sid",
+        "tags",
+        "tags_complete"
       ],
       "type": "object"
     },
@@ -8765,6 +9872,22 @@
       ],
       "type": "object"
     },
+    "WorkflowSource": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/run_ref"
+        },
+        "workflow": {
+          "$ref": "#/$defs/step_slug"
+        }
+      },
+      "required": [
+        "workflow",
+        "run_id"
+      ],
+      "type": "object"
+    },
     "WorkflowTable": {
       "additionalProperties": false,
       "properties": {
@@ -8812,6 +9935,32 @@
       "type": "string",
       "x-maxBytes": 1024
     },
+    "adapter_name_read": {
+      "maxLength": 1450,
+      "minLength": 1,
+      "pattern": "^([^\\x00-\\x1f\\x7f]*[^.\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*|[.]{3,})$",
+      "type": "string",
+      "x-maxBytes": 1450
+    },
+    "around_limit": {
+      "maximum": 200,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "assignee": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 256
+    },
+    "assignee_read": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 1024
+    },
     "attempt": {
       "maximum": 4,
       "minimum": 1,
@@ -8825,6 +9974,48 @@
       "minimum": 1,
       "type": "integer"
     },
+    "case_actor": {
+      "maxLength": 256,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string",
+      "x-maxBytes": 256
+    },
+    "case_actor_read": {
+      "maxLength": 256,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string",
+      "x-maxBytes": 1024
+    },
+    "case_classification": {
+      "enum": [
+        "pending",
+        "true_positive",
+        "false_positive"
+      ],
+      "type": "string"
+    },
+    "case_event_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 256
+    },
+    "case_number": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "case_severity": {
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ],
+      "type": "string"
+    },
     "case_status": {
       "enum": [
         "new",
@@ -8833,6 +10024,33 @@
         "closed"
       ],
       "type": "string"
+    },
+    "case_tag": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 128
+    },
+    "case_tag_read": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 512
+    },
+    "case_text": {
+      "maxLength": 8192,
+      "pattern": "^[^\\x00]*$",
+      "type": "string",
+      "x-maxBytes": 8192
+    },
+    "case_time": {
+      "maxLength": 35,
+      "minLength": 1,
+      "pattern": "^[0-9T:.+\\-]{19,35}Z?$",
+      "type": "string",
+      "x-maxBytes": 35
     },
     "cooldown": {
       "maximum": 2592000,
@@ -8851,6 +10069,13 @@
       "maximum": 604800,
       "minimum": 0,
       "type": "integer"
+    },
+    "detection_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+      "type": "string",
+      "x-maxBytes": 128
     },
     "entity_confidence": {
       "enum": [
@@ -8911,12 +10136,37 @@
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
     },
+    "hit_count": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer"
+    },
     "host_entity_id": {
       "pattern": "^(eh_[a-z2-7]{1,37})?$",
       "type": "string"
     },
     "id": {
       "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "type": "string"
+    },
+    "ioc_name": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 1024
+    },
+    "ioc_type": {
+      "enum": [
+        "domain",
+        "ip",
+        "file_hash",
+        "file_path",
+        "file_name",
+        "user",
+        "service_name",
+        "package_name"
+      ],
       "type": "string"
     },
     "json": {},
@@ -8960,6 +10210,26 @@
       "maximum": 2592000,
       "minimum": 1,
       "type": "integer"
+    },
+    "list_cursor": {
+      "maxLength": 2048,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string",
+      "x-maxBytes": 2048
+    },
+    "lookup_key": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 1024
+    },
+    "lookup_name": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f/]+$",
+      "type": "string",
+      "x-maxBytes": 256
     },
     "mail_action": {
       "pattern": "^[0-9a-f]{32}$",
@@ -9029,6 +10299,44 @@
       "minimum": 1,
       "type": "integer"
     },
+    "note_cursor": {
+      "maxLength": 2048,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string",
+      "x-maxBytes": 2048
+    },
+    "note_text": {
+      "maxLength": 8192,
+      "minLength": 1,
+      "pattern": "^[^\\x00]+$",
+      "type": "string",
+      "x-maxBytes": 8192
+    },
+    "note_type": {
+      "enum": [
+        "general",
+        "analysis",
+        "remediation",
+        "recommendation",
+        "escalation",
+        "handoff",
+        "to_stakeholder",
+        "from_stakeholder"
+      ],
+      "type": "string"
+    },
+    "notes_page": {
+      "maximum": 50,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "notification_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 256
+    },
     "number": {
       "type": "number"
     },
@@ -9088,6 +10396,13 @@
       "maxLength": 256,
       "minLength": 1,
       "pattern": "^[^/\\\\\\u0000]+(/[^/\\\\\\u0000]+)*$",
+      "type": "string",
+      "x-maxBytes": 256
+    },
+    "person_label": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
       "type": "string",
       "x-maxBytes": 256
     },
@@ -9187,10 +10502,23 @@
       "type": "string",
       "x-maxBytes": 256
     },
+    "replay_reason": {
+      "enum": [
+        "no_sandbox"
+      ],
+      "type": "string"
+    },
     "retry_backoff": {
       "maximum": 60,
       "minimum": 1,
       "type": "integer"
+    },
+    "run_ref": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string",
+      "x-maxBytes": 128
     },
     "runkey": {
       "maxLength": 256,
@@ -9202,10 +10530,87 @@
     "s": {
       "type": "string"
     },
+    "search_limit": {
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "search_query": {
+      "maxLength": 8192,
+      "minLength": 1,
+      "pattern": "^[^\\x00]+$",
+      "type": "string",
+      "x-maxBytes": 8192
+    },
+    "search_stream": {
+      "enum": [
+        "event",
+        "detect",
+        "audit"
+      ],
+      "type": "string"
+    },
+    "sensor_at_most": {
+      "maximum": 2000,
+      "minimum": 1,
+      "type": "integer"
+    },
     "sensor_count": {
       "maximum": 2147483647,
       "minimum": 0,
       "type": "integer"
+    },
+    "sensor_id": {
+      "maxLength": 36,
+      "minLength": 1,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "type": "string",
+      "x-maxBytes": 36
+    },
+    "sensor_kind_name": {
+      "maxLength": 40,
+      "minLength": 1,
+      "pattern": "^[a-z0-9_]{1,40}$",
+      "type": "string",
+      "x-maxBytes": 40
+    },
+    "sensor_name": {
+      "maxLength": 256,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string",
+      "x-maxBytes": 256
+    },
+    "sensor_name_read": {
+      "maxLength": 256,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string",
+      "x-maxBytes": 1024
+    },
+    "sensor_page": {
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "sensor_selector": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 4096
+    },
+    "sensor_tag": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f,]+$",
+      "type": "string",
+      "x-maxBytes": 128
+    },
+    "sensor_tag_read": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f,]+$",
+      "type": "string",
+      "x-maxBytes": 512
     },
     "source_count": {
       "maximum": 32,
@@ -9222,6 +10627,20 @@
       "minimum": 1,
       "type": "integer"
     },
+    "step_description": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 200
+    },
+    "step_slug": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "type": "string",
+      "x-maxBytes": 64
+    },
     "table_records": {
       "maximum": 10000,
       "minimum": 1,
@@ -9230,6 +10649,11 @@
     "table_ttl": {
       "maximum": 31536000,
       "minimum": 0,
+      "type": "integer"
+    },
+    "tag_ttl": {
+      "maximum": 31536000,
+      "minimum": 1,
       "type": "integer"
     },
     "three": {
@@ -9270,6 +10694,11 @@
     "volume_n": {
       "maximum": 1000000,
       "minimum": 1,
+      "type": "integer"
+    },
+    "window_s": {
+      "maximum": 600,
+      "minimum": 0,
       "type": "integer"
     }
   },
