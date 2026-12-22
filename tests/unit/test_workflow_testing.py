@@ -520,6 +520,12 @@ def test_a_config_field_that_no_profile_can_hold_is_named(respond, name):
         respond.run(inputs=TARGET, config={name: 1}, fakes=respond_fakes())
 
 
+@pytest.mark.parametrize("config,why", [({"api_key": "x"}, "credential"), ({"a": {"b": None}}, "null")])
+def test_a_config_value_that_no_profile_can_hold_is_refused(respond, config, why):
+    with pytest.raises(WorkflowTestError, match=why):
+        respond.run(inputs=TARGET, config=config, fakes=respond_fakes())
+
+
 @pytest.mark.parametrize("queue", [lambda s, v: s.__setitem__("go", v), lambda s, v: s.at(5, "go", v)])
 def test_a_faked_signal_is_json(respond, queue):
     fakes = respond_fakes()

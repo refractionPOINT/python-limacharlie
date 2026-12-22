@@ -317,7 +317,10 @@ def check_child_configs(children, files):
     raw = files.get(CHILD_CONFIGS)
     if not children and raw is None:
         return
-    configs = loads(raw) if raw is not None else {}
+    try:
+        configs = loads(raw) if raw is not None else {}
+    except ValueError as error:
+        raise ValueError(f"{CHILD_CONFIGS} is not JSON: {error}") from None
     if (
         not isinstance(configs, dict)
         or configs.keys() != children.keys()

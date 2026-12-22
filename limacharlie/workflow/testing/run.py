@@ -956,7 +956,9 @@ class Project:
                 (at most 7 days), or ``flush`` to start at once. Events in
                 ``fakes.events`` queue up while a keyed run is held; a flush
                 event starts it at once. ``rule`` is for kind ``dr`` only.
-            config: Profile config for this run. Defaults to ``{}``.
+            config: Profile config for this run. Defaults to ``{}``. The rules
+                of a saved profile apply: no field with the name of a policy
+                setting, no null, and nothing that looks like a credential.
             fakes: The outside world. Defaults to empty fakes.
             seed: Activity random seed.
             timeout: Wall-clock bound on the whole run.
