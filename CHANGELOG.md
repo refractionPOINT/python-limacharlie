@@ -10,6 +10,9 @@
 - `Project.run` refuses a `config` that no profile can hold, with the field that
   has to be renamed, for example `targets` or `mode`. Before, tests passed and
   the first save of the workflow record failed. That error names the field too.
+- `workflow lock` refuses a parent whose `workflow.test-children.json` is missing,
+  not listed in `include`, or does not match `[children]`, and shows the content
+  that it needs. Before, only the regional build refused it, with `invalid_package`.
 
 ### Workflows: later services keep working, and lists say why
 

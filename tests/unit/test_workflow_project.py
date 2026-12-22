@@ -423,6 +423,31 @@ def test_tampering_never_rewrites_lock(project):
             unpack(bundle)
 
 
+def test_lock_names_a_missing_fixture_config_of_a_child(project):
+    root, name = project.root, "workflow.test-children.json"
+    manifest = (root / "workflow.toml").read_text()
+    include = next(line for line in manifest.splitlines() if line.startswith("include = ["))
+    listed = manifest.replace(include, include.replace("[", f'["{name}", ', 1), 1)
+    pin = f'\n[children]\n"host-owner" = "{"a" * 64}"\n'
+    before = (root / "workflow.lock").read_bytes()
+    refused = f'{name} must have one config object.* write {{"host-owner":{{}}}} .* list the file in include'
+
+    (root / "workflow.toml").write_text(manifest + pin)
+    with pytest.raises(ValueError, match=refused):
+        project.lock()
+    (root / name).write_text('{"host-owner": {}}')
+    with pytest.raises(ValueError, match=refused):
+        project.lock()
+    (root / "workflow.toml").write_text(listed + pin)
+    for wrong in ("{}", '{"host-owner": 1}', '{"host-owner": {}, "other": {}}', "[]"):
+        (root / name).write_text(wrong)
+        with pytest.raises(ValueError, match=refused):
+            project.lock()
+    assert (root / "workflow.lock").read_bytes() == before
+    (root / name).write_text('{"host-owner": {}}')
+    assert project.lock()["children"] == {"host-owner": "a" * 64}
+
+
 def test_wheels(project, tmp_path):
     project.wheels = tmp_path / "store"
     project.wheels.mkdir()

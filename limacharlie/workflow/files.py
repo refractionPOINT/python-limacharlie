@@ -36,6 +36,7 @@ EXCLUDED = {
     "wheels",
 }
 SPECIAL = {"workflow.toml", "pyproject.toml", "workflow.lock", "pylock.toml"}
+CHILD_CONFIGS = "workflow.test-children.json"
 
 
 def check_path(name: str) -> None:
@@ -309,6 +310,24 @@ def wheels(pylock: bytes, project: bytes, target: str, directory: Path | None) -
                 raise ValueError("locked wheel size or digest mismatch")
             result[spec["name"]] = data
     return result
+
+
+def check_child_configs(children, files):
+    """The service builds a parent only with one fixture config for each locked child"""
+    raw = files.get(CHILD_CONFIGS)
+    if not children and raw is None:
+        return
+    configs = loads(raw) if raw is not None else {}
+    if (
+        not isinstance(configs, dict)
+        or configs.keys() != children.keys()
+        or not all(isinstance(config, dict) for config in configs.values())
+    ):
+        example = canonical({name: {} for name in sorted(children)}).decode()
+        raise ValueError(
+            f"{CHILD_CONFIGS} must have one config object for each child in [children], and nothing else: "
+            f"write {example} with the config each child needs in tests, and list the file in include"
+        )
 
 
 def lock_bytes(doc, files, pins, relock="limacharlie workflow lock"):

@@ -270,8 +270,9 @@ they fit together.
 
 A parent always needs its locked children published first, and
 `workflow.test-children.json` in its project source with a fixture config per
-child alias, even when every case fakes them. Without both the build refuses
-the package.
+child alias, even when every case fakes them. `workflow lock` says so when the
+file is missing or does not match `[children]`. The build refuses the package
+when a child is not published.
 
 ## Keyed starts and `collect`
 
