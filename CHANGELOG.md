@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Emergency stop script
+
+- `scripts/org_emergency_stop.py` puts the Windows, macOS and Linux sensors of many
+  organizations to sleep, and later restores their versions and tags. It is a
+  standalone script in the repository, not a CLI command and not in the package. It
+  is a dry run by default, and needs a typed confirmation to act. It needs
+  `org.get`, `module.update`, `sensor.list` and `sensor.tag`. See
+  `doc/emergency-stop.md`.
+
 ### Workflows: why a replay differs, where your code failed, and health of the last day
 
 - `run replay` and `replays get`: for a `different` replay, `divergence` says how
