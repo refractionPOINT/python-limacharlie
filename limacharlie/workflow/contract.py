@@ -112,7 +112,7 @@ def validate(name: str, value: Any, at: str = "") -> None:
 # These codes explain a reply, and no request has one. A later service may send
 # one that this version does not list: the rest of the answer is still good.
 REASON = re.compile(r"[A-Za-z][A-Za-z_]{0,63}")
-_OPEN_CODES = frozenset(f"#/$defs/{name}" for name in ("reason", "gap_kind", "gap_reason", "output_omitted"))
+_OPEN_CODES = frozenset(f"#/$defs/{name}" for name in ("reason", "output_omitted"))
 
 # An unknown field in one of these refuses the reply: what a reviewer grants
 # with a release is never shown with something missing, and the digest of a

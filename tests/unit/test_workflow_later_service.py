@@ -8,7 +8,9 @@ import pytest
 from limacharlie.commands import workflow
 from limacharlie.sdk.workflows import WorkflowsError
 from limacharlie.workflow.contract import canonical, loads
-from tests.unit.test_sdk_workflows import FUTURE, ID, OID, _release, sdk, send  # noqa: F401
+from tests.unit.test_sdk_workflows import (  # noqa: F401
+    DONE, FUTURE, ID, OID, QUEUED, TARGET, _release, sdk, send,
+)
 from tests.unit.test_workflow_wave2 import invoke
 
 
@@ -73,6 +75,24 @@ def test_new_filters_are_sent(cli_sdk, send, args, request_fields):
     assert request_fields.items() <= loads(send.call_args.args[2]).items()
 
 
+def test_io_of_another_step_of_the_job(cli_sdk, send):
+    reply = {
+        "run_id": ID, "job_id": ID, "step_id": "enrich", "path": [{"scope": "each_host", "key": "h1"}],
+        "available": True, "input": {"host": "h1"}, "input_truncated": False, "output_truncated": False,
+    }
+    send.return_value = 200, canonical(reply)
+    result = invoke("run", "io", "--run-id", ID, "--job-id", ID, "--step-id", "enrich")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == reply
+    assert loads(send.call_args.args[2])["step_id"] == "enrich"
+    # A gap says why in lowercase, as the contract has it.
+    replay = {"replay_id": ID, "state": "incomplete", "revision": "2", "created_ms": 1, "expires_at_ms": FUTURE,
+              "comparison": {"state": "incomplete", "added": [], "changed": [], "removed": [],
+                             "missing": [{"kind": "run", "reason": "NOT_A_GAP_REASON"}]}}
+    send.return_value = 200, canonical(replay)
+    assert invoke("replays", "get", "--replay-id", ID).exit_code == 1
+
+
 def test_unknown_field_shows_in_json_output(cli_sdk, send):
     side = {"state": "completed", "branch": "then", "new_field": [1]}
     replay = {
@@ -83,6 +103,40 @@ def test_unknown_field_shows_in_json_output(cli_sdk, send):
     send.return_value = 200, canonical(replay)
     result = invoke("replays", "get", "--replay-id", ID)
     assert json.loads(result.stdout) == replay
+
+
+LATER_FAILURE = {"ok": False, "blockers": ["x"], "reason": "wait_timeout"}
+
+
+def test_unknown_field_never_decides_the_exit_status(cli_sdk, send):
+    # Fields with a name that means a failure in other documents.
+    for args, reply, code in (
+        (["replays", "get", "--replay-id", ID], {"replay_id": ID, "state": "evaluating", "revision": "2"}, 0),
+        (["replays", "get", "--replay-id", ID], {"replay_id": ID, "state": "failed", "revision": "2"}, 4),
+        (["replays", "list"], {"items": []}, 0),
+        (["records", "list", "--table", "t"], {"table": "t", "items": []}, 0),
+        (["fleet", "status"], {"items": []}, 0),
+        (["builds", "get", "--build-id", ID, "--wait", "1"], DONE, 0),
+        (["builds", "get", "--build-id", ID, "--wait", "1"], {**QUEUED, "state": "failed"}, 4),
+        (["builds", "get", "--build-id", ID], QUEUED, 0),
+    ):
+        send.return_value = 200, canonical({**reply, **LATER_FAILURE})
+        result = invoke(*args)
+        assert result.exit_code == code, (args, reply, result.output)
+        assert "The time is up" not in result.output
+        assert json.loads(result.stdout)["blockers"] == ["x"]
+
+
+def test_unknown_field_that_differs_between_usage_pages(sdk, send):
+    totals = {k: "1" for k in ("run_count", "provider_calls", "cpu_ms", "memory_mib_ms", "storage_bytes",
+                               "egress_bytes", "ai_tokens", "cost_micros")}
+    rows = [{"source_oid": oid, "run_count": "1", "event_count": "1"} for oid in (OID, TARGET)]
+    pages = [
+        {**totals, "sources": rows[:1], "cursor": "c1", "page_ms": 1},
+        {**totals, "sources": rows[1:], "page_ms": 2},
+    ]
+    send.side_effect = [(200, canonical(page)) for page in pages]
+    assert sdk.usage_by_source("2026-12") == {**totals, "sources": rows, "page_ms": 2}
 
 
 def test_expired_rows_go_from_a_later_answer_too(sdk, send):

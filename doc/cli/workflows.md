@@ -413,8 +413,10 @@ that your version does not know: the JSON output and the SDK show it as it was
 sent, without a check. Everything else is checked as before. Two answers are
 refused instead, with `invalid_response`: a release whose policy or bindings
 have such a field, because a person approves them, and a package manifest.
-Upgrade to read them. Requests, records and project files with an unknown field
-are always refused.
+Upgrade to read them. An unknown field never decides the exit status, the end of
+a `--wait` or whether pages agree. Requests, records and project files with an
+unknown field are always refused, so if you copy part of an answer into a
+request (for example the `at` of a job), copy only the fields that you know.
 
 ### Optional release review
 

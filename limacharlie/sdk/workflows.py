@@ -883,12 +883,16 @@ class Workflows(Packages):
         if workflow is not None:
             query["workflow"] = workflow
         totals: dict[str, Any] | None = None
+        first: dict[str, Any] | None = None
         sources: list[dict[str, Any]] = []
         for page in self.pages("run_usage", max_pages=max_pages, **query):
             rows = page.get("sources", [])
             month = {k: v for k, v in page.items() if k not in ("sources", "cursor")}
-            if totals is not None and month != totals:
+            # A field that only a later service knows may differ between pages.
+            known = {k: v for k, v in month.items() if k in DEFS["Usage"]["properties"]}
+            if first is not None and known != first:
                 raise WorkflowsError("invalid_response")
+            first = known
             if sources and rows and rows[0]["source_oid"] <= sources[-1]["source_oid"]:
                 raise WorkflowsError("invalid_response")
             totals = month

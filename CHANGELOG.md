@@ -58,6 +58,10 @@
   checked as before (required fields, types, limits, repeated keys). A release
   whose policy or bindings have an unknown field is still refused, because a
   person approves them. Requests, stored records and project files stay strict.
+- A field that this version does not know never decides anything:
+  not the exit status, the end of a `--wait` or whether pages agree. A request
+  that has one is refused, so if you copy part of an answer into a request (for
+  example the `at` of a job), copy only the fields that you know.
 - A reason code that this version does not know no longer refuses the whole
   answer. The same goes for the codes that say why a replay is incomplete.
 - A refusal names the fields that this version does not know in
