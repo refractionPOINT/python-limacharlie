@@ -5,6 +5,10 @@
 - [Installation, Quick Start & First Steps](getting-started.md)
 - [Authentication](authentication.md) — API keys, OAuth, environments, credential resolution
 
+## Scripts
+
+- [Emergency stop](emergency-stop.md) — Turn the endpoint sensors of many organizations off, and back on
+
 ## CLI Reference
 
 - [CLI Overview](cli/README.md) — Command pattern, global options, output formats, filtering, discovery
