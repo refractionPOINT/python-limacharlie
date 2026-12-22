@@ -120,6 +120,15 @@ Read an email's verdict and mailbox, without its content.
 - result: `mailbox_id`, `msg_uuid`, `provider`, `updated_at`, `verdict`
 - permissions of the key: `mailsec.get`
 
+### `mail.message@2`
+
+Read an email's verdict and mailbox, without its content. found: false when the organization has no such email, or has it no longer.
+
+- args: `msg_uuid`
+- result: `found`, `mailbox_id`?, `msg_uuid`, `provider`?, `updated_at`?, `verdict`?
+- permissions of the key: `mailsec.get`
+- can refuse with: `access_denied`
+
 ### `okta.user@1`
 
 Read an Okta user's status and revision.

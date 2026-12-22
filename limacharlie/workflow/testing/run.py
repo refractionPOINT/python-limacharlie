@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from ..contract import CATALOG, LIMITS, SCHEMA, canonical, loads, sha256, validate
+from ..contract import CATALOG, LIMITS, MAX_SAFE, SCHEMA, canonical, loads, sha256, validate
 from ..diagnostics import render as render_diagnostics
 from ..files import CHILD_CONFIGS
 from ..tables import TableInvalid
@@ -82,6 +82,15 @@ def _registry(kind: str) -> str:
 def _sandbox_json(output: Any) -> Any:
     """An activity's output as the sandbox sends it: a tuple is a list, an OrderedDict a dict"""
     return json.loads(json.dumps(output, allow_nan=False))
+
+
+def _inexact(value: Any) -> bool:
+    """Whether JSON holds a number past 2^53-1, which not every reader gets as it was sent"""
+    if isinstance(value, dict):
+        return any(map(_inexact, value.values()))
+    if isinstance(value, list):
+        return any(map(_inexact, value))
+    return type(value) in (int, float) and abs(value) > MAX_SAFE
 
 
 def _has_object_id(value: Any) -> bool:
@@ -668,20 +677,28 @@ class _Session:
         if offset is None:
             return {"result": value}
         if offset < opened:
-            self._check_kept(message, name, offset)
+            self._check_kept(name, offset, self.fakes.signals.waiting(self._signal_names(), offset))
         self._signals_taken.append((offset, opened))
         return {"result": value, "offset_ms": offset}
 
-    def _check_kept(self, message, name, offset):
-        """Refuse a signal that came when the run already kept as many as it can"""
+    def check_left(self, clock_ms: int) -> None:
+        """Refuse a signal that no step took, when the run had no place for it before it ended at ``clock_ms``"""
+        names = self._signal_names()
+        for offset, name in self.fakes.signals.left(names):
+            if offset < clock_ms - self.start_ms:
+                self._check_kept(name, offset, self.fakes.signals.waiting(names, offset) - 1)
+
+    def _signal_names(self):
         flows = [self.project, *self.project.children.values()]
         nodes = [n for flow in flows for steps in flow.steps.values() for n in steps if n["use"] == "signal"]
-        names = {n["with"]["name"]["literal"] for n in nodes}
-        kept = self.fakes.signals.waiting(names, offset)
+        return {n["with"]["name"]["literal"] for n in nodes}
+
+    def _check_kept(self, name, offset, kept):
+        """Refuse a signal that came when the run already kept as many as it can: ``kept`` not taken, and the taken"""
         kept += sum(came <= offset < opened for came, opened in self._signals_taken)
         if kept >= LIMITS["early_signals"]:
             raise WorkflowTestError(
-                f"step {message['at']['step_id']!r}: signal {name!r} came at {offset} ms, when the run already kept "
+                f"signal {name!r} came at {offset} ms, when the run already kept "
                 f"{kept} signals for steps that did not wait yet. A run keeps at most {LIMITS['early_signals']}, and "
                 "refuses the next one (TOO_MANY_WAITING). Send it later, once a step took one of the others"
             )
@@ -712,7 +729,7 @@ class _Session:
             return self._failed(fault, "reference", message)
         if value is not None:
             raise WorkflowTestError(
-                f"step {step_id!r}: fakes.references[{step_id!r}] is None, or Fault(\"failed\", \"reference_in_use\")"
+                f"step {step_id!r}: fakes.references[{step_id!r}] must be None, or Fault(\"failed\", \"reference_in_use\")"
             )
         return {"result": None}
 
@@ -765,6 +782,19 @@ class _Session:
         def refuse(why):
             return _Stop(error=WorkflowTestError(f"step {step_id!r}: ctx.read({alias!r}): {why}"))
 
+        # First of all, as the platform: it sends canonical JSON, so 1.0 is 1 from here on.
+        try:
+            args = _sandbox_json(args)
+            if _inexact(args):
+                self.failures.append((
+                    step_id,
+                    f"A number that activity `{message['alias']}` passed to ctx.read in step `{step_id}` is too large "
+                    "to send exactly; send it as text.",
+                ))
+                raise _Stop(fault={"status": "failed", "code": "number_too_large"})
+            args = loads(canonical(args))
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise refuse(f"the arguments are not JSON: {exc}") from None
         if alias not in activity["reads"]:
             raise refuse("list the alias in the activity's reads")
         if not isinstance(key, str) or not 0 < len(key.encode()) <= 128:
@@ -1312,7 +1342,9 @@ class Project:
         session = _Session(self, fakes, start)
         session.events = events
         response = self._simulate(session, suite, f"{LOCAL_SUITE}/{LOCAL_CASE}", timeout)
-        fakes.now_ms = max(fakes.now_ms, response["reports"][0]["clock_ms"])
+        ended = response["reports"][0]["clock_ms"]
+        session.check_left(ended)
+        fakes.now_ms = max(fakes.now_ms, ended)
         run = Run(self, response, session, case, tables_seed)
         for step_id, tb in session.failures:
             print(f"activity at step {step_id!r} raised:\n{tb}", file=sys.stderr)

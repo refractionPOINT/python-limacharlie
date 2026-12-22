@@ -250,7 +250,8 @@ class Feedback:
 
         Args:
             name: Channel name to change.
-            output_name: Another Tailored Output with the channel credentials.
+            output_name: Another Tailored Output with the channel credentials. An
+                empty text removes it, which only a web channel can be without.
             allow_workflow_text: Whether the channel also accepts messages whose
                 text a workflow wrote (``notify.person@2``).
 
@@ -258,7 +259,8 @@ class Feedback:
             Hive set response.
 
         Raises:
-            ValueError: No such channel, or nothing to change.
+            ValueError: No such channel, nothing to change, or no output for a
+                channel that needs one.
         """
         if output_name is None and allow_workflow_text is None:
             raise ValueError("nothing to change: give output_name or allow_workflow_text")
@@ -266,8 +268,12 @@ class Feedback:
         channel = next((ch for ch in record.data.get("channels", []) if ch.get("name") == name), None)
         if channel is None:
             raise ValueError(f"channel {name!r} not found")
-        if output_name is not None:
+        if output_name:
             channel["output_name"] = output_name
+        elif output_name is not None:
+            if channel.get("channel_type") != "web":
+                raise ValueError(f"channel {name!r} needs an output")
+            channel.pop("output_name", None)
         if allow_workflow_text is not None:
             channel["allow_workflow_text"] = allow_workflow_text
         return self._set_config(record)

@@ -1725,6 +1725,37 @@ def test_all_reads_of_a_step_have_one_budget(scoring, reading):
         reading(pages(1), notes={**page, "notes": page["notes"] * 2})
 
 
+@pytest.mark.parametrize("args", [
+    {"case_number": 9007199254740992},
+    {"case_number": 7, "more": [{"ids": (1, -9007199254740992)}]},  # nested, and before any other check
+    {"case_number": 1e300},
+    {"case_number": 10**400},
+])
+def test_a_number_that_json_cannot_carry_ends_the_step(scoring, reading, args):
+    run = reading(lambda ctx: ctx.read("case", args, key="case"), case=NO_CASE)
+    step = run.step("score")
+    assert (run.state, step.reason, step.attempts) == ("failed", "number_too_large", 1)
+    assert run.failures == [("score", (
+        "A number that activity `score` passed to ctx.read in step `score` is too large to send exactly; "
+        "send it as text."
+    ))]
+    assert not any(call["call"] == "read" and call.get("alias") == "case" for call in run.calls)
+    assert replayed(scoring, run)["passed"]
+
+
+def test_arguments_of_ctx_read_are_canonical(scoring, reading):
+    asked = []
+
+    def case(request):
+        asked.append(request["case_number"])
+        return {**NO_CASE, "case_number": request["case_number"]}
+
+    run = reading(lambda ctx: ctx.read("case", {"case_number": 9007199254740991.0}, key="case"), case=case)
+    assert run.state == "completed" and asked == [9007199254740991] and type(asked[0]) is int
+    with pytest.raises(WorkflowTestError, match="the arguments are not JSON"):
+        reading(lambda ctx: ctx.read("case", {"case_number": object()}, key="case"), case=case)
+
+
 def test_one_note_or_a_page(reading):
     page = {"found": True, "notes": [NOTE], "cursor": ""}
     alone = {"case_number": 7, "note_id": "n1"}

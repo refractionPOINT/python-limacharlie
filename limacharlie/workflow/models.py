@@ -1300,6 +1300,15 @@ MailQuarantineInput = TypedDict("MailQuarantineInput", {
     'reason': 'str',
 })
 
+MailRecord = TypedDict("MailRecord", {
+    'found': 'bool',
+    'mailbox_id': NotRequired['str'],
+    'msg_uuid': 'str',
+    'provider': NotRequired["Literal['m365', 'gworkspace', 'imap']"],
+    'updated_at': NotRequired['str'],
+    'verdict': NotRequired["Literal['malicious', 'suspicious', 'graymail', 'benign', 'unknown', 'error']"],
+})
+
 Manifest = TypedDict("Manifest", {
     'activities': 'dict[str, Activity]',
     'adapters': 'dict[str, Tool]',

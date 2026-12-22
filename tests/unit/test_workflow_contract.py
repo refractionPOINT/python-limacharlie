@@ -16,10 +16,10 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "2e09e95c91563724187970690d5e3b665fe4724bb7e5a2af4cd1c7231ad74d36",
+        "schema": "33869e37c0fbedf64995a8ddc8c7079a99f3052389590b4ecc908b796963e22d",
         "routes": "09a4b404fc46763cb1c98bc41d6446b641edee67eac7b9ccaaf35cc25766866e",
         "vectors": "1cb4db38146afe79957ec7b92a6bc7762dddf76278254dd823d85a2e48149e27",
-        "catalog": "2cc5d51b9d0647f7047b9e2013303a9f5b2aac849b2e92dc174d0d4ea39c3b7c",
+        "catalog": "fd3ce21e216a6d49b96717e2a1e44cb02323ef1772f65fa89d20c7e36a4eae18",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -266,6 +266,7 @@ PROVIDER_OPERATIONS = {
     "quota.sensor_plan@1": ("lc", "read", "QuotaPlanInput", "QuotaPlanResult"),
     "quota.sensor_raise@1": ("lc", "effect", "QuotaRaiseInput", "QuotaRaiseResult"),
     "mail.message@1": ("lc", "read", "MailInput", "MailMessage"),
+    "mail.message@2": ("lc", "read", "MailInput", "MailRecord"),
     "mail.quarantine@1": ("lc", "effect", "MailQuarantineInput", "MailDispatch"),
     "mail.action@1": ("lc", "read", "MailActionInput", "MailObservation"),
     "okta.user@1": ("okta", "read", "OktaUserInput", "OktaUser"),
@@ -318,6 +319,10 @@ PROVIDER_SAMPLES = {
          "updated_at": "2026-12-18T10:11:12Z", "verdict": "malicious"},
         [{"provider": "exchange"}, {"verdict": "clean"}, {"mailbox_id": ""},
          {"mailbox_id": "a\tb"}, {"updated_at": "2026-12-18"}, {"raw": ""}],
+    ),
+    "MailRecord": (
+        {"msg_uuid": MAIL_ID, "found": False},
+        [{"found": None}, {"found": "no"}, {"provider": "exchange"}, {"verdict": "clean"}, {"raw": ""}],
     ),
     "MailQuarantineInput": (
         QUARANTINE,
