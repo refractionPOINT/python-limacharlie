@@ -198,7 +198,7 @@ class Run:
         reports = response["reports"]
         self.report = reports[0]
         self.state = self.report["state"]
-        self.detail = self.report.get("detail", "")
+        self.detail = "\n".join(filter(None, [self.report.get("detail", ""), *session.notes]))
         self.output = self.report.get("output")
         self.steps = self.report["steps"]
         self.calls = session.calls
@@ -458,6 +458,8 @@ class _Session:
         self.logs: list[dict[str, Any]] = []
         self.effects: list[dict[str, Any]] = []
         self.unfaked: UnfakedCall | None = None
+        # What a real run would have refused, for Run.detail.
+        self.notes: list[str] = []
         # Reads of one activity step by key: its retries reuse them.
         self._reads: dict[bytes, dict[str, dict[str, Any]]] = {}
         # What each key of a step asked for, also when the read failed: (alias, args).
@@ -555,11 +557,17 @@ class _Session:
         path = [part["scope"] for part in message["at"]["path"]]
         # A step ID can occur in several scopes, each with its own timeout.
         node = next(n for n in self.project.steps[message["at"]["step_id"]] if n.get("scope", []) == path)
-        taken = self.fakes.signals.take(message["name"], self._offset(message) + node["timeout_seconds"] * 1000)
+        name, opened = message["name"], self._offset(message)
+        taken = self.fakes.signals.take(name, opened, opened + node["timeout_seconds"] * 1000)
         if taken is None:
+            for at in self.fakes.signals.early(name, opened):
+                self.notes.append(
+                    f"step {message['at']['step_id']!r} timed out: signal {name!r} came at {at} ms, before the step "
+                    f"waited for it ({opened} ms). A real run refuses such a signal."
+                )
             return self._failed(Fault("timed_out"), "signal", message)
         offset, value = taken
-        value = self._wire("signals", message["name"], value, message)
+        value = self._wire("signals", name, value, message)
         return {"result": value, **({} if offset is None else {"offset_ms": offset})}
 
     def _subflow(self, message):

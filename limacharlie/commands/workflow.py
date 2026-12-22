@@ -792,6 +792,14 @@ _USAGE_HELP = {
     "limit": "Read one page of at most this many sources (1-100, default 100). "
     "Needs --by source.",
 }
+_SIGNAL_HELP = {
+    "at": "Default: read from the run, with --job-id and --expected-revision.",
+    "expected_revision": "Decimal revision of the job. Default: read from the run.",
+    "idempotency_key": "Default: a new key, printed on stderr before the signal is sent.",
+    "job_id": "The waiting job. Default: the only one that waits. Needed for one item of a map.",
+    "name": "Required. The name that the flow waits for: w.signal(step, NAME).",
+    "value": "Required. The answer that the flow gets.",
+}
 _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
     "release": "Release ownership of the key after this step.",
@@ -815,6 +823,22 @@ def parse_duration(text) -> int:
     if not 0 <= seconds <= 604800:
         raise ValueError("delay must be between 0 and 7 days")
     return seconds
+
+
+def _complete_signal(ctx, data, step):
+    """Read from the run what a signal needs beyond its name and value"""
+    derived = {"job_id", "at", "expected_revision"}
+    if missing := derived - data.keys():
+        if "at" in data or "expected_revision" in data:
+            raise ValueError("give --job-id, --at-file and --expected-revision together, or let them be read from the run")
+        validate("hash", data.get("run_id"))
+        found = _get_workflows(ctx).waiting_signal(data["run_id"], step_id=step, job_id=data.get("job_id"))
+        data.update({k: found[k] for k in missing})
+        click.echo(f"Waiting step: {data['at']['step_id']}, job {data['job_id']}", err=True)
+    elif step is not None:
+        raise ValueError("--step is for finding the job: leave out --job-id, --at-file and --expected-revision")
+    if "idempotency_key" not in data:
+        data["idempotency_key"] = _new_key()
 
 
 def _all_pages(pages):
@@ -902,6 +926,8 @@ def _remote(op, path):
             hint = _REVOCATIONS_HELP.get(key, hint)
         elif op == "list_jobs":
             hint = _JOB_HELP.get(key, hint)
+        elif op == "signal_run":
+            hint = _SIGNAL_HELP.get(key, hint)
         hint = hint.strip()
         option = "--" + key.replace("_", "-")
         if key == "delay_seconds":
@@ -931,16 +957,19 @@ def _remote(op, path):
         params.append(
             click.Option(["--wait"], type=click.IntRange(1, 3600), help="Maximum wait in seconds.")
         )
+    if op == "signal_run":
+        params.append(click.Option(["--step"], help="The waiting step. Needed when several steps wait at once."))
     if op == "list_jobs":
         params.append(click.Option(["--all", "all_pages"], is_flag=True, help="Follow every page."))
     params.append(
         click.Option(["--out"], required=private_slots, help="Write a private JSON response file.")
     )
 
-    def remote(ctx, file, out, wait=None, name=None, all_pages=False, **values):
+    def remote(ctx, file, out, wait=None, all_pages=False, step=None, **values):
         data = _doc(file) if file else {}
         if not isinstance(data, dict):
             raise ValueError("expected a request object")
+        name = values.pop("name", None) if positional else None
         if name is not None:
             if values.get("workflow") not in (None, name):
                 raise ValueError("workflow given twice")
@@ -958,6 +987,8 @@ def _remote(op, path):
                 data[key] = _doc(value) if key in json_fields else value
         if op == "run_usage" and "by" not in data and {"cursor", "limit"} & data.keys():
             raise ValueError("--cursor and --limit need --by source")
+        if op == "signal_run":
+            _complete_signal(ctx, data, step)
         validate(route["request"], data)
         service = _get_workflows(ctx)
         if op == "run_usage" and "by" in data and not {"cursor", "limit"} & data.keys():
@@ -1033,6 +1064,13 @@ for _operation, _path in [
             f"stable --idempotency-key. {_RECORDED} Without a recording the answer is not_found. "
             "While the state is evaluating, use replays get."
         )
+    elif _operation == "signal_run":
+        _explain = (
+            "Needs workflow.run.get and workflow.exec. Supply --run-id, --name and --value-file. The job, its step "
+            "and its revision are read from the run. Use --step or --job-id when several steps wait. A signal is "
+            "refused before its step waits: send it when run jobs --state signal shows the step. After an uncertain "
+            "outcome run the same command with the printed --idempotency-key."
+        )
     elif _operation == "preview_revocation":
         _explain = (
             "Needs workflow.revoke. Changes nothing. Shows the releases that a revocation of --selector and "
@@ -1080,14 +1118,17 @@ def _record_value(pairs, value_file):
     return value
 
 
-def _records_change(ctx, op, idempotency_key):
+def _new_key():
+    """An idempotency key, shown before anything is sent so that it is known whatever happens next"""
     import uuid
 
-    key = idempotency_key
-    if key is None:
-        # Shown before anything is sent, so it is known whatever happens next.
-        key = uuid.uuid4().hex
-        click.echo(f"Idempotency key: {key}", err=True)
+    key = uuid.uuid4().hex
+    click.echo(f"Idempotency key: {key}", err=True)
+    return key
+
+
+def _records_change(ctx, op, idempotency_key):
+    key = _new_key() if idempotency_key is None else idempotency_key
     result = _get_workflows(ctx).change_records(ops=[op], idempotency_key=key)
     return {**result, "idempotency_key": key}
 

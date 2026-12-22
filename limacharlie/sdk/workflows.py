@@ -890,6 +890,54 @@ class Workflows(Packages):
             sources.extend(rows)
         return {**(totals or {}), "sources": sources}
 
+    def waiting_signal(
+        self, run_id: str, *, step_id: str | None = None, job_id: str | None = None
+    ) -> dict[str, Any]:
+        """Find the step of a run that waits for a signal, with workflow.run.get.
+
+        The result completes a signal_run call::
+
+            service.signal_run(
+                run_id=run_id, name="answer", value={"ok": True},
+                idempotency_key=key, **service.waiting_signal(run_id),
+            )
+
+        After an uncertain outcome, do both again with the same key. If the
+        signal arrived and the run waits again, the service refuses the key
+        for that other wait, so the signal cannot arrive twice.
+
+        Args:
+            run_id: The run.
+            step_id: Only this step. Needed when several steps wait at once.
+            job_id: Only this job, for one item of a ``w.map``.
+
+        Returns:
+            dict: ``job_id``, ``at`` and ``expected_revision``.
+
+        Raises:
+            ValueError: No step waits, or more than one does.
+            WorkflowsError: Access refused, or an incomplete listing.
+        """
+        waiting = [
+            job
+            for page in self.pages("list_jobs", max_pages=1000, run_id=run_id, state="signal", limit=100)
+            for job in page["items"]
+            if step_id in (None, job["at"]["step_id"]) and job_id in (None, job["job_id"])
+        ]
+        what = "no step of this run waits" if step_id is job_id is None else "that step does not wait"
+        _require(
+            bool(waiting),
+            f"{what} for a signal now. A signal is refused before its wait opens and after it ends: see run jobs",
+        )
+        steps = sorted({job["at"]["step_id"] for job in waiting})
+        _require(
+            len(waiting) == 1,
+            f"{len(waiting)} jobs wait for a signal (steps: {', '.join(steps)}). "
+            + ("Choose a step" if len(steps) > 1 else "Choose a job ID from run jobs --state signal"),
+        )
+        job = waiting[0]
+        return {"job_id": job["job_id"], "at": job["at"], "expected_revision": job["revision"]}
+
     def rollback_policy(
         self,
         workflow: str,
