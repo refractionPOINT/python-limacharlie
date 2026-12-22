@@ -46,9 +46,9 @@ from .contract import CATALOG, canonical, loads, sha256, validate
 COMPILER = {
     "version": "1.0.0",
     "blob": {
-        "sha256": "d68160ebd88b63a575d4a5438686a6f200fd4296bda5dfb4dce5720dce301182",
+        "sha256": "9f4615a6cfe5e85eaa828e674c3efac9c08d297bc3436826cca59966955fe48d",
         "media_type": "text/x-python",
-        "size": 65400,
+        "size": 66029,
     },
 }
 MAX_REQUEST = 48 << 20

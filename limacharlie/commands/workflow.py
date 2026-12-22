@@ -54,7 +54,7 @@ class _Page(dict):
 
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
-    rows, children, errors = [], [], []
+    rows, children, errors, answers = [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         path = [f"{p['scope']}[{p['key']}]" if isinstance(p, dict) else p for p in at["path"]]
@@ -70,17 +70,46 @@ def _output_steps(ctx, page):
             **({"child_run_id": ", ".join(ids)} if ids else {}),
         })
         children += [(step, i) for i in ids]
+        answers += [
+            (step, f"{f['pointer'] or 'the whole answer'} ({'required' if f['required'] else 'optional'})")
+            for f in item.get("answer_fields", ())
+        ]
         if count := (item.get("branches") or {}).get("error"):
             errors.append((step, count))
     command_output(ctx, rows)
     for column, title, values in (
         ("state", "Failed, then took the error route (times)", errors),
         ("child_run_id", "Child runs (limacharlie workflow run jobs --run-id ID)", children),
+        ("reason", "To enter with run reconcile --outcome applied (--answer-file)", answers),
     ):
         if values and not ctx.obj.quiet and column in (output._fields or [column]):
             click.echo(f"\n{title}:")
             for step, value in values:
                 click.echo(f"  {output.escape_control_chars(step)}  {value}")
+
+
+def _approval_lines(result):
+    """One line per approval on a sensor or of a child run: whose sensor it is, and which run to decide it with"""
+    if "approval_id" in result:
+        listed = [result]
+    else:
+        runs = result["items"] if isinstance(result.get("items"), list) else [result]
+        listed = [a for run in runs for a in run.get("pending_approvals") or []]
+    lines = []
+    for approval in listed:
+        said = []
+        if sensor := approval.get("target_sensor"):
+            # A sensor chooses its own name: beside its ID, never in place of it.
+            name = output.escape_control_chars(sensor.get("hostname") or "host name unknown")
+            said.append(f"{approval['operation']} on sensor {sensor['sid']} ({name})")
+        # get_approval is asked with the run's own ID already.
+        if approval is not result and "run_id" in approval:
+            said.append(f"of a child run, decide it with --run-id {approval['run_id']}")
+        if said:
+            lines.append(f"Approval {approval['approval_id']}: {', '.join(said)}")
+    if any(run.get("more_approvals") for run in ([] if "approval_id" in result else runs)):
+        lines.append("More approvals may wait than are listed (more_approvals).")
+    return lines
 
 
 def _counts(counts):
@@ -416,7 +445,8 @@ def _explain_diagnostics(ctx, result, root):
 
     if (ctx.obj.output_format or detect_output_format()) != "table":
         return
-    if isinstance(result, dict) and not result.get("ok", True) and result.get("diagnostics"):
+    # Also of a build that passed: it can have warnings.
+    if isinstance(result, dict) and result.get("diagnostics"):
         if not ctx.obj.quiet:
             click.echo(render_diagnostics(result["diagnostics"], root), err=True)
 
@@ -449,7 +479,8 @@ def test(ctx, project, package, case, junit, no_suite, children, pytest_args):
     pytest, for example: workflow test -- -k keyed --cov=. A suite case that
     calls a child workflow without faking it runs the project given with
     --child. Without one it is reported as "not decided locally" and the
-    command does not succeed: the regional build runs the real child. Local
+    command does not succeed: the regional build runs the real child. A suite
+    that starts more activities than a build may start fails too. Local
     reports never confer release authority.
     """
     if package is not None:
@@ -887,6 +918,17 @@ _ANSWER_HELP = {
     "name": _SIGNAL_HELP["name"],
     "value": _SIGNAL_HELP["value"],
 }
+_RECONCILE_HELP = {
+    "answer": "What the action answered, as far as the flow reads it: the fields in the job's answer_fields. "
+    "With --outcome applied only.",
+    "at": "Required. The step of the job, as run jobs shows it (at).",
+    "effect_id": "Required. The action, as run jobs shows it.",
+    "evidence_ref": "Required. Where you found out: a ticket or a record. No credentials or contents.",
+    "expected_revision": "Required. Decimal revision of the job, as run jobs shows it.",
+    "note": "A note for the run's history (1-512 characters). With --outcome applied or not_applied only.",
+    "outcome": "Required. applied: it happened, and the run goes on. not_applied: it did not, and the step fails. "
+    "lookup: take the answer that came late. release_reservation: only free what the job holds.",
+}
 _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
     "release": "Release ownership of the key after this step.",
@@ -1051,6 +1093,8 @@ def _remote(op, path):
             hint = _SIGNAL_HELP.get(key, hint)
         elif op == "answer":
             hint = _ANSWER_HELP.get(key, hint)
+        elif op == "reconcile_run":
+            hint = _RECONCILE_HELP.get(key, hint)
         elif op == "list_runs":
             hint = _RUNS_HELP.get(key, hint)
         elif op == "list_health":
@@ -1081,7 +1125,7 @@ def _remote(op, path):
             names = [option + "-file", key]
             if key == "inputs":
                 names.insert(1, "--input-file")
-            params.append(click.Option(names, help=hint + " JSON file."))
+            params.append(click.Option(names, help=hint + (" JSON file, or - for stdin." if key == "answer" else " JSON file.")))
     if waitable:
         params.append(
             click.Option(["--wait"], type=click.IntRange(1, 3600), help="Maximum wait in seconds.")
@@ -1138,6 +1182,9 @@ def _remote(op, path):
             if op in {"signal_run", "answer"} and result.get("kept"):
                 result = _Page(result)
                 result.more = f"Kept: no step waits for {data['name']} yet. The run's next wait for it takes the value."
+            if op in {"get_approval", "get_run", "list_runs"} and (lines := _approval_lines(result)):
+                result = _Page(result)
+                result.more = "\n".join(lines)
             if op in {
                 "list_jobs", "list_events", "get_run_graph", "preview_revocation", "list_revocations", "list_replays"
             }:

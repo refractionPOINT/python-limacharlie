@@ -8,7 +8,7 @@ or check for it.
 
 ### `adapter.list@1`
 
-List one page of adapters (cloud sensors) and whether each is enabled. No last-seen time: sensor.list@1 has it for the sensors of the hostname the adapter reports.
+List one page of adapters (cloud sensors) and whether each is enabled. No last-seen time: sensor.list@2 has it for the sensors of the hostname the adapter reports.
 
 - args: `cursor`?, `limit`?
 - result: `cursor`, `items`
@@ -179,11 +179,20 @@ Read a sensor: hostname, platform, online state, tags, isolation and last_seen_m
 
 ### `sensor.list@1`
 
-List one page (up to 100) of the sensors a selector matches, with last_seen_ms, when each last connected (not its last event); pass the cursor back for the next page.
+Read the sensors a selector matches, looking at limit (up to 100) sensors of the organization at a time: a page can be empty although more match. Use sensor.list@2, whose pages hold matches.
 
 - args: `cursor`?, `limit`?, `online_only`?, `selector`
 - result: `cursor`, `items`
 - permissions of the key: `sensor.list`
+
+### `sensor.list@2`
+
+List one page (up to 100) of the sensors a selector matches; pass the cursor back for the next. last_seen_ms is the last connection, not the last event. truncated: over 20,000 match.
+
+- args: `cursor`?, `limit`?, `online_only`?, `selector`
+- result: `cursor`, `items`, `truncated`
+- permissions of the key: `sensor.get`, `sensor.list`
+- can refuse with: `invalid_request`
 
 ## Effects
 
@@ -210,7 +219,7 @@ Restart a cloud adapter: its host lets go of it and a host takes it again; never
 - args: `name`
 - result: `name`, `restarted_at_ms`
 - permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
-- can refuse with: `access_denied`, `adapter_changing`, `adapter_disabled`, `adapter_not_found`, `adapter_runs_once`, `destination_busy`, `gateway_refused`, `just_started`
+- can refuse with: `access_denied`, `adapter_changing`, `adapter_disabled`, `adapter_not_found`, `adapter_runs_once`, `destination_busy`, `gateway_refused`, `just_started`, `not_applied`
 
 ### `cases.create@1`
 

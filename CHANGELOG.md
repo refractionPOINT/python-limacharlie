@@ -16,6 +16,15 @@ before you use them.
   handler took over. New optional fields: `handled_failures` of a run and of a step in the
   graph, `failure` of an event, and `handled_failures_last_hour`, `handled_failures_last_day`
   and `failure_alert_configured` of the health numbers.
+- When nobody knows whether an action happened, the answer of a person now moves the run.
+  `workflow run reconcile --outcome not_applied` fails the step, and its `except Failed` takes
+  over. `--outcome applied` goes on, with the fields that the flow reads in `--answer-file` (or
+  `answer` in `Workflows.reconcile_run`). `answer_fields` of the job lists them, and `workflow run
+  jobs` shows them. `--note` adds a note. `finding` of a job and an event, and `findings` of a run,
+  say who found what. The permissions are the same as before.
+- In a workflow test, `Applied({...})` as the fake of an effect is an action that a person says was
+  applied, and `Fault("failed", "not_applied")` one that was not. A fake can also fail with the
+  reasons `send_window_passed`, `destination_busy`, `gateway_refused` and `request_refused`.
 - `workflow init` writes `deployment/grants.json`, a start for the policy that also says which
   feedback channel hears about a failed run. `workflow render` refuses its placeholders.
 
@@ -59,6 +68,18 @@ before you use the new steps.
   `decided_by`, `denied_at` and `reference_kinds` of jobs and events; `http_calls` and
   `can_deny` of a review target; `fields_withheld` of an approval; `withheld` of a
   release history page.
+- `run approval`, `run get` and `run list` say on which sensor an action waits for approval: the
+  sensor's ID and its host name, or "host name unknown" (`target_sensor`). An approval of a child
+  run has the `run_id` with which to decide it, and `more_approvals` says that a run may wait for more.
+- A review target lists for each outside call also its fixed `headers`, its `query` and the
+  `token_host`, or in `code_chooses` what the code of an activity chooses.
+- `sensor.list@2` returns pages that hold only sensors that match, and says with `truncated`
+  that more match than it can page. A build warns about `sensor.list@1`, whose pages can be empty
+  although sensors match, and human output shows the warnings of a build that passed.
+- A value of `params` of an HTTP call may not have `/` or `\` in it. Write a fixed slash as `%2F` in
+  the path.
+- `workflow test` counts the activities that the whole JSON suite starts. More than the 64
+  that a regional build may start fail the run, and more than half give a warning.
 - `workflow init` that fails leaves no empty parent folders behind, and names a
   template of the service that has no `workflow.toml`.
 

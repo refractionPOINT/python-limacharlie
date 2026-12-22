@@ -23,9 +23,11 @@ from limacharlie.sdk.feedback import Feedback
 from limacharlie.sdk.hive import Hive, HiveRecord, RestartOutcomeUnknown
 from limacharlie.sdk.organization import Organization
 from limacharlie.sdk.workflows import WorkflowsError, answer_headers, answer_signed_bytes
+from limacharlie import workflow
 from limacharlie.workflow import WorkflowProject, graph
-from limacharlie.workflow.contract import canonical, loads, validate
+from limacharlie.workflow.contract import CATALOG, canonical, loads, validate
 from limacharlie.workflow.files import collect
+from limacharlie.workflow.skills import skill_files
 from limacharlie.workflow.stubs import generate
 from limacharlie.workflow.toolchain import write_file
 from limacharlie.workflow.testing import Fakes, Fault, WorkflowTestError, project
@@ -212,6 +214,8 @@ def test_a_request_that_the_code_cannot_make(args, why):
     {"path": "/a/{id}", "params": {"id": ""}},
     {"path": "/a/{id}", "params": {"id": ".."}},
     {"path": "/a/{id}", "params": {"id": "x/../y"}},
+    {"path": "/a/{id}", "params": {"id": "7/delete"}},
+    {"path": "/a/{id}", "params": {"id": "7\\delete"}},
     {"path": "/a/{id}", "params": {"id": "x\\.."}},
     {"path": "/a/{id}", "params": {"id": "a\nb"}},
     {"path": "/a/{x}{y}", "params": {"x": ".", "y": "."}},
@@ -227,7 +231,7 @@ def test_a_value_that_makes_no_request(args):
 
 def test_a_request_that_can_go_out():
     args = {
-        "path": "/v2/{org}/users/{id}..{to}", "params": {"org": "a b", "id": "x/y..z", "to": "v2;b"}, "query": {"q": "日"},
+        "path": "/v2/{org}%2Fx/users/{id}..{to}", "params": {"org": "a b", "id": "x:y..z", "to": "v2;b"}, "query": {"q": "日/"},
         "headers": {"X-Trace": "1", "X-Idempotency-Id": "2"},
     }
     assert wrong_template(args) is None and wrong_values(args) is None
@@ -426,9 +430,71 @@ def test_new_response_fields():
         "sent_bytes": 23, "received_bytes": 11, "duration_ms": 5, "operation_id": ID,
     }
     validate("OutsideCall", call)
-    validate("HttpEndpoint", {"connection": "tracker", "host": "example.com", "method": "GET", "path": "/v2", "activity": "look"})
+    endpoint = {"connection": "tracker", "host": "example.com", "method": "GET", "path": "/v2", "token_host": "id.example.com"}
+    validate("HttpEndpoint", {**endpoint, "activity": "look", "code_chooses": ["headers", "query"]})
+    validate("HttpEndpoint", {**endpoint, "headers": {"X-Trace": "1"}, "query": [{"name": "empty", "value": ""}, {"name": "filled"}]})
     with pytest.raises(ValueError):
         validate("HttpEndpoint", {"connection": "tracker", "host": "example.com", "method": "TRACE", "path": "/v2"})
+
+
+def test_the_exceptions_are_those_that_the_catalog_lists():
+    """A flow may catch exactly these, and each goes on in the handler that the catalog names."""
+    exported = {n for n in workflow.__all__ if isinstance(getattr(workflow, n), type) and issubclass(getattr(workflow, n), Exception)}
+    assert exported == CATALOG["handlers"].keys()
+    guide = skill_files()["reference.md"].decode()
+    for name, branch in CATALOG["handlers"].items():
+        assert f"except {name}:" in guide and f'"{branch}"' in guide
+
+
+SENSOR = "11111111-2222-4333-8444-555555555555"
+WAITING = {"approval_id": ID, "operation": "sensor.isolate@1", "expires_at_ms": 2**53 - 1}
+RUN = {
+    "run_id": ID, "workflow": "contain", "state": "awaiting_approval", "revision": "1", "artifact_sha256": ID, "release_sha256": ID,
+    "bindings_sha256": ID, "created_ms": 1, "deadline_ms": 2, "trigger": "manual",
+}
+
+
+def test_cli_names_the_sensor_of_an_approval(cli_sdk, send):  # noqa: F811
+    def say(answer, *args, flags=("--output", "json")):
+        send.side_effect = [(200, canonical(answer))]
+        result = CliRunner(mix_stderr=False).invoke(cli, [*flags, "workflow", "run", *args])
+        assert result.exit_code == 0, result.stderr
+        if flags[0] == "--output":
+            assert loads(result.stdout) == answer
+        return result.stderr
+
+    detail = {
+        **WAITING, "intent_sha256": ID, "binding": "lc", "target_ref": ID, "arguments_sha256": ID, "fields": {}, "quorum": 1, "votes": 0,
+    }
+    ask = ("approval", "--run-id", ID, "--approval-id", ID)
+    assert say(detail, *ask) == ""
+    detail["target_sensor"] = {"sid": SENSOR}
+    line = f"Approval {ID}: sensor.isolate@1 on sensor {SENSOR} "
+    assert say(detail, *ask) == line + "(host name unknown)\n"
+    # A sensor chooses its own name.
+    detail["target_sensor"]["hostname"] = "ws1\x1b[2K\nApproval"
+    said = say(detail, *ask)
+    assert said.startswith(line + "(ws1") and "\x1b" not in said and said.count("\n") == 1
+    assert say(detail, *ask, flags=("--quiet",)) == ""
+
+    child = {**WAITING, "run_id": OTHER_RUN, "target_sensor": {"sid": SENSOR, "hostname": "ws1"}}
+    run = {**RUN, "pending_approvals": [WAITING, child], "more_approvals": True}
+    said = say(run, "get", "--run-id", ID)
+    assert said == (
+        f"{line}(ws1), of a child run, decide it with --run-id {OTHER_RUN}\n"
+        "More approvals may wait than are listed (more_approvals).\n"
+    )
+    assert say({"items": [RUN, run]}, "list") == said
+    assert say({"items": [RUN]}, "list") == ""
+
+
+def test_cli_shows_the_warnings_of_a_build_that_passed(tool, monkeypatch, tmp_path):  # noqa: F811
+    warning = {"code": "superseded_operation", "severity": "warning", "message": "pages can be empty", "hint": "Use another."}
+    built = {"ok": True, "diagnostics": [warning]}
+    monkeypatch.setattr(WorkflowProject, "build", lambda self, out=None: built)
+    for flags, shown in ((("--output", "table"), True), (("--output", "json"), False), (("--output", "table", "--quiet"), False)):
+        result = CliRunner(mix_stderr=False).invoke(cli, [*flags, "workflow", "build", "--project", str(tmp_path), "--out", str(tmp_path / "p")])
+        assert result.exit_code == 0 and ("warning[superseded_operation]: pages can be empty" in result.stderr) is shown, result.stderr
 
 
 # ---- cloud adapters ----

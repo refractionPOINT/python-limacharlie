@@ -1626,24 +1626,28 @@ class WorkflowRoutes:
 
     def reconcile_run(self,
         *,
+        answer: Any | None = None,
         at: m.Occurrence,
         effect_id: str,
         evidence_ref: str,
         expected_revision: str,
         idempotency_key: str,
         job_id: str,
+        note: str | None = None,
         outcome: Literal['applied', 'not_applied', 'lookup', 'release_reservation'],
         run_id: str,
     ) -> m.Receipt:
         """Reconcile run with workflow.run.get, workflow.approve, workflow.exec.
 
         Args:
+            answer: Answer.
             at: Step ID, ordered scope path and one-based attempt.
             effect_id: Effect id.
             evidence_ref: Evidence ref.
             expected_revision: Decimal revision observed before this operation. Refresh on conflict.
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
             job_id: Job id.
+            note: Note.
             outcome: Outcome.
             run_id: Run id.
 
@@ -1655,12 +1659,14 @@ class WorkflowRoutes:
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
         return self._invoke("reconcile_run", {
+            **({"answer": answer} if answer is not None else {}),
             "at": at,
             "effect_id": effect_id,
             "evidence_ref": evidence_ref,
             "expected_revision": expected_revision,
             "idempotency_key": idempotency_key,
             "job_id": job_id,
+            **({"note": note} if note is not None else {}),
             "outcome": outcome,
             "run_id": run_id,
         })

@@ -11,18 +11,24 @@ from ..tables import TableStore
 
 # 2026-01-01T00:00:00Z: a fixed default so runs are reproducible.
 DEFAULT_CLOCK_MS = 1767225600000
+# The largest answer that reconcile_run takes from a person.
+MAX_ENTERED = 64 << 10
 
 _ADAPTER_FAULTS = {
     "failed": ("unknown", "not_sent", "conflict"),
     "denied": ("denied", "authorization_revoked"),
     "timed_out": ("deadline",),
 }
+# Reasons that the engine itself gives a read or an effect, whatever the operation. In all of them nothing was done.
+_REFUSED = ("send_window_passed", "destination_busy", "gateway_refused", "request_refused")
 # What each step can report when it fails. The first code is the default.
 # A child workflow that did not complete has no code.
 _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
-    "read": _ADAPTER_FAULTS,
+    "read": {**_ADAPTER_FAULTS, "failed": ("unknown", "not_sent", "conflict", *_REFUSED)},
     # An effect never fails with an unknown outcome: that needs resolution.
-    "effect": {**_ADAPTER_FAULTS, "failed": ("not_sent", "conflict"), "unknown": ("outcome_unknown",)},
+    "effect": {
+        **_ADAPTER_FAULTS, "failed": ("not_sent", "conflict", *_REFUSED, "not_applied"), "unknown": ("outcome_unknown",),
+    },
     "approval": {"denied": _ADAPTER_FAULTS["denied"], "timed_out": ("deadline",)},
     "signal": {"timed_out": ("deadline",)},
     "reference": {"failed": ("reference_in_use",)},
@@ -45,9 +51,14 @@ class Fault(Exception):
 
     - read: ``failed`` (``unknown``, ``not_sent``, ``conflict``), ``denied``
       (``denied``, ``authorization_revoked``), ``timed_out``
-    - effect: ``failed`` (``not_sent``, ``conflict``), ``denied`` as a read,
-      and ``unknown`` or ``timed_out``, an ambiguous outcome that needs
-      resolution
+    - effect: ``failed`` (``not_sent``, ``conflict``, and ``not_applied``: the
+      action went out and had no effect, which a person can also say of an
+      unknown outcome), ``denied`` as a read, and ``unknown`` or
+      ``timed_out``, an ambiguous outcome that needs resolution. For
+      an action that a person says was applied, see :class:`Applied`
+    - read and effect: ``failed`` also with ``send_window_passed``,
+      ``destination_busy``, ``gateway_refused`` and ``request_refused``: the
+      platform did not get the request through, and nothing was done
     - read and effect: ``failed`` also with each reason in the operation's
       ``refusals`` in the catalog, such as ``case_changed``. A read that is
       refused with one of these or with ``conflict`` is not retried, and a
@@ -141,6 +152,33 @@ class Fault(Exception):
             raise ValueError(f"{self}: a response has one of json, text and omitted")
         if size > LIMITS["http_result_bytes"]:
             raise ValueError(f"{self}: the response is {size} bytes, over the limit of {LIMITS['http_result_bytes']}")
+
+
+class Applied(Fault):
+    """An effect whose outcome was unknown until a person said that it was applied.
+
+    ``fakes.effects["http.send@1"] = Applied({"json": {"id": "7"}})``: the run
+    goes on, and the step's answer has only the fields that the person
+    entered. The run refuses the fake when one is missing that the flow reads.
+    ``Applied()`` is one where nothing was entered. For an action with a
+    callback the value is the callback's.
+    """
+
+    def __init__(self, value: Any = None):
+        super().__init__("ok")
+        self.value = {} if value is None else value
+
+    def result(self, kind: str, *operations: str) -> dict[str, Any]:
+        """What the ``kind`` step reports; refuses any step but an effect"""
+        if kind != "effect":
+            raise ValueError(f"a person says only of an effect that it was applied, not of a step of kind {kind}")
+        try:
+            size = len(canonical(self.value))
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ValueError(f"the answer in Applied is not JSON: {exc}") from None
+        if size > MAX_ENTERED:
+            raise ValueError(f"the answer in Applied is {size} bytes, over the limit of {MAX_ENTERED}")
+        return {"status": "ok", "by_person": True, "value": copy.deepcopy(self.value)}
 
 
 class Events:

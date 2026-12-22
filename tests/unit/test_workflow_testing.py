@@ -1337,6 +1337,65 @@ def test_plugin_reports_undecided_cases_apart(tmp_path, monkeypatch):
     assert result["pytest_exit_code"] == 1 and "not_decided_locally" not in result, done.stderr
 
 
+def test_the_suite_counts_the_activities_it_starts(tmp_path, monkeypatch):
+    """As the regional build: too many fail the run, and more than half give a warning."""
+    home = tmp_path / "home"
+    monkeypatch.setattr(toolchain, "_HOME", home / ".limacharlie.d" / "workflow-tool")
+    install_standin(tmp_path)
+    root = tmp_path / "proj"
+    shutil.copytree(PROJECTS / "scoring", root, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    shutil.copyfile(PROJECTS / "scoring.json", root / "bundle.json")
+    (root / "conftest.py").write_text(
+        "import json, os\n"
+        "from limacharlie.workflow.testing import plugin, Project\n\n\n"
+        "def pytest_configure(config):\n"
+        "    if os.environ['LIMIT']:\n"
+        "        plugin.LIMITS = {**plugin.LIMITS, 'suite_activities': int(os.environ['LIMIT'])}\n"
+        "    bundle = json.load(open(str(config.rootpath / 'bundle.json')))\n"
+        "    config.stash[plugin._PROJECT] = Project(str(config.rootpath), package=bundle)\n"
+    )
+
+    def run(limit, *args):
+        env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(Path(__file__).parents[2]),
+               "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "LIMIT": str(limit)}
+        cli = [sys.executable, "-m", "limacharlie", "--output", "json", "workflow", "test", "--project", str(root)]
+        done = subprocess.run([*cli, *args], env=env, capture_output=True, text=True, timeout=300)
+        return json.loads(done.stdout), done.stderr
+
+    # Two of the three cases start one activity each.
+    result, said = run(1)
+    assert not result["ok"] and result["pytest_exit_code"] == 1 and "3 passed" in said, said
+    assert "error[budget_exceeded]: The suite starts 2 activities, and a build may start 1." in said, said
+    for limit in (2, 3):
+        result, said = run(limit)
+        assert result["ok"] and f"warning[budget_exceeded]: The suite starts 2 activities: a build may start {limit}" in said, said
+    for limit in (4, ""):
+        result, said = run(limit)
+        assert result["ok"] and "budget_exceeded" not in said, said
+    # One case says nothing of the suite.
+    result, said = run(0, "--case", "loop/batch")
+    assert result["ok"] and "budget_exceeded" not in said, said
+
+
+def test_a_fault_takes_every_outcome_that_the_catalog_lists():
+    """For each operation: its own refusals and what every read or effect can end with, and nothing else."""
+    every = {code for o in CATALOG["operations"].values() for code in o.get("refusals", ())}
+    seen = set()
+    for name, operation in CATALOG["operations"].items():
+        kind, refusals = operation["kind"], set(operation.get("refusals", ()))
+        common = set(_FAULTS[kind]["failed"])
+        for code in refusals | common:
+            assert Fault("failed", code).result(kind, name) == {"status": "failed", "code": code}, name
+        for code in every - refusals - common:
+            with pytest.raises(ValueError, match="is not a fault of"):
+                Fault("failed", code).result(kind, name)
+        if kind == "read":
+            for code in refusals:
+                assert Fault("failed", code).result("activity", name)["code"] == code, name
+        seen.add(kind)
+    assert seen == {"read", "effect"}
+
+
 def test_skill_example_is_locked_to_this_sdk():
     """The shipped example must be re-locked whenever the compiler or catalog pin moves."""
     files = skills.skill_files()

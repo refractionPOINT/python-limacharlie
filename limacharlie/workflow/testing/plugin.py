@@ -13,6 +13,9 @@ To load it in a plain pytest run, pass ``-p limacharlie.workflow.testing.plugin`
   stop a run with ``-x``, except under pytest-xdist, which counts failed
   reports itself, as ``--stepwise`` does. When nothing else is wrong, the exit
   status is ``NOT_DECIDED_EXIT``.
+- A run of the suite counts the activities that its cases start. More than a
+  regional build may start fail the run, and more than half of them give a
+  warning, because a test build runs the suite twice.
 """
 
 from __future__ import annotations
@@ -23,26 +26,34 @@ from typing import Any
 
 import pytest
 
-from ..contract import canonical, loads
+from ..contract import LIMITS, canonical, loads
 from ..diagnostics import render as render_diagnostics
 from .fakes import Fakes, Fault
 from .run import NOT_DECIDED, UNSETTLED, NotDecidedLocally, Project, WorkflowTestError, _pointer, _Session, suite_of
 
 _PROJECT = pytest.StashKey[Project]()
+_SUITE = pytest.StashKey["_Suite"]()
 # pytest's own statuses are 0 to 5.
 NOT_DECIDED_EXIT = 10
 _OUTCOME = "not decided locally"
 
 
-class _Undecided:
-    """Counts the undecided cases of one session apart from its failures.
+class _Suite:
+    """What the suite cases of one session add up to.
 
-    Their reports stay failed, so no other reporter shows them as passed.
+    Undecided cases are counted apart from the failures. Their reports stay
+    failed, so no other reporter shows them as passed. The activities that the
+    cases started come with their reports, also from a pytest-xdist worker.
     """
 
     def __init__(self):
         self.count = 0
         self.session = None
+        self.activities: dict[str, int] = {}
+
+    @property
+    def started(self) -> int:
+        return sum(self.activities.values())
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_sessionstart(self, session):
@@ -50,6 +61,8 @@ class _Undecided:
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_logreport(self, report):
+        if hasattr(report, "workflow_activities"):
+            self.activities[report.nodeid] = report.workflow_activities
         if _undecided(report) and self.session is not None:
             self.count += 1
             # The session counts this report next. Undone in advance, it never
@@ -60,6 +73,8 @@ class _Undecided:
     def pytest_sessionfinish(self, session):
         # Outermost: other plugins, and --max-warnings, fail the session here.
         yield
+        if self.started > LIMITS["suite_activities"] and session.exitstatus == pytest.ExitCode.OK:
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
         if self.count and session.exitstatus == pytest.ExitCode.OK:
             session.exitstatus = NOT_DECIDED_EXIT
 
@@ -69,7 +84,8 @@ def _undecided(report) -> bool:
 
 
 def pytest_configure(config):
-    config.pluginmanager.register(_Undecided())
+    config.stash[_SUITE] = _Suite()
+    config.pluginmanager.register(config.stash[_SUITE])
 
 
 def pytest_addoption(parser):
@@ -147,6 +163,9 @@ def pytest_runtest_makereport(item, call):
     outcome = yield
     if isinstance(item, SuiteCase) and call.excinfo is not None and call.excinfo.errisinstance(NotDecidedLocally):
         outcome.get_result().workflow_not_decided = True
+    # One case never says how many the whole suite starts.
+    if isinstance(item, SuiteCase) and call.when == "call" and item.config.getoption("--workflow-case") is None:
+        outcome.get_result().workflow_activities = _project(item.config)._activities.get(item.ref, 0)
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -156,8 +175,28 @@ def pytest_report_teststatus(report):
     return None
 
 
-def pytest_terminal_summary(terminalreporter):
+def _activity_limit(started: int) -> str | None:
+    """What to say about the activities that a suite starts, as the regional build counts them"""
+    limit = LIMITS["suite_activities"]
+    if started > limit:
+        return (
+            f"error[budget_exceeded]: The suite starts {started} activities, and a build may start {limit}. "
+            "Keep the cases that prove the flow, and test the rest of the code with pytest."
+        )
+    if started > limit // 2:
+        return (
+            f"warning[budget_exceeded]: The suite starts {started} activities: a build may start {limit}, and a test "
+            f"build with a config runs the suite twice, so it may start {limit // 2} for each run. "
+            "Keep the cases that prove the flow, and test the rest of the code with pytest."
+        )
+    return None
+
+
+def pytest_terminal_summary(terminalreporter, config):
     _note_untried(terminalreporter)
+    if text := _activity_limit(config.stash[_SUITE].started):
+        terminalreporter.section("workflow suite", yellow=True)
+        terminalreporter.line(text)
     reports = terminalreporter.stats.get(_OUTCOME, [])
     if not reports:
         return
@@ -214,6 +253,7 @@ class CaseSession(_Session):
         super().__init__(project, Fakes(clock_ms=self.case["clock_ms"]), self.case["clock_ms"])
         self.ref = ref
         self.used: set[int] = set()
+        project._activities[ref] = 0
         # Whether the case ends the attempt that runs with a fault.
         self.lost = False
         self.snapshots: dict[bytes, dict[str, Any]] = {}
@@ -280,7 +320,7 @@ class CaseSession(_Session):
 
     def _reply(self, o):
         result = o["result"]
-        if result["status"] == "ok":
+        if result["status"] == "ok" and not result.get("by_person"):
             return {"result": result.get("value"), "offset_ms": o["offset_ms"]}
         return {"fault": result, "offset_ms": o["offset_ms"]}
 
@@ -371,6 +411,8 @@ class CaseSession(_Session):
         return o["result"]["value"], o["offset_ms"]
 
     def _activity(self, message):
+        # Every attempt counts, also a child's and one that the case ends with a fault.
+        self.project._activities[self.ref] += 1
         at = message["at"]
         fault = self._find("fault", at, "python")
         reads = any(

@@ -97,7 +97,7 @@ class Observations:
                 continue
             self.left.remove(o)
             status = o["result"]["status"]
-            body = {"result": o["result"].get("value")} if status == "ok" else {"fault": o["result"]}
+            body = {"result": o["result"].get("value")} if status == "ok" and not o["result"].get("by_person") else {"fault": o["result"]}
             return {**body, "offset_ms": o["offset_ms"]}
         if kind == "activity":
             raise Stop("isolated_runtime_unavailable")
@@ -214,6 +214,8 @@ class Interp:
                 when, reply = deadline, {"fault": {"status": "timed_out", "code": "deadline"}}
             self.now = max(self.now, when)
             fault = reply.get("fault")
+            if fault is not None and fault.get("by_person"):
+                reply, fault = {**reply, "result": fault.get("value")}, None
             if fault is not None and n["use"] == "effect" and fault["status"] == "timed_out":
                 # Nobody knows whether an effect without an answer was carried out.
                 fault = {"status": "unknown", "code": "outcome_unknown"}

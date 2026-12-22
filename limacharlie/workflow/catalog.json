@@ -22,6 +22,11 @@
       "timeout_seconds": 120
     }
   },
+  "handlers": {
+    "Denied": "denied",
+    "Failed": "error",
+    "NoAnswer": "timed_out"
+  },
   "limits": {
     "activity_log_bytes": 16384,
     "assertions": 100,
@@ -65,6 +70,7 @@
     "source_files": 2048,
     "source_map_bytes": 2097152,
     "static_operations": 512,
+    "suite_activities": 64,
     "suite_bytes": 8388608,
     "suites": 20,
     "table_ops": 32,
@@ -303,7 +309,7 @@
     "adapter.list@1": {
       "adapter": "lc",
       "approval": false,
-      "description": "List one page of adapters (cloud sensors) and whether each is enabled. No last-seen time: sensor.list@1 has it for the sensors of the hostname the adapter reports.",
+      "description": "List one page of adapters (cloud sensors) and whether each is enabled. No last-seen time: sensor.list@2 has it for the sensors of the hostname the adapter reports.",
       "inputs": "AdapterListInput",
       "kind": "read",
       "outputs": "AdapterPage",
@@ -333,7 +339,8 @@
         "adapter_runs_once",
         "destination_busy",
         "gateway_refused",
-        "just_started"
+        "just_started",
+        "not_applied"
       ],
       "version": "1"
     },
@@ -851,7 +858,7 @@
     "sensor.list@1": {
       "adapter": "lc",
       "approval": false,
-      "description": "List one page (up to 100) of the sensors a selector matches, with last_seen_ms, when each last connected (not its last event); pass the cursor back for the next page.",
+      "description": "Read the sensors a selector matches, looking at limit (up to 100) sensors of the organization at a time: a page can be empty although more match. Use sensor.list@2, whose pages hold matches.",
       "inputs": "SensorListInput",
       "kind": "read",
       "outputs": "SensorPage",
@@ -859,6 +866,23 @@
         "sensor.list"
       ],
       "receipt": "none",
+      "version": "1"
+    },
+    "sensor.list@2": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "List one page (up to 100) of the sensors a selector matches; pass the cursor back for the next. last_seen_ms is the last connection, not the last event. truncated: over 20,000 match.",
+      "inputs": "SensorListInput",
+      "kind": "read",
+      "outputs": "SensorPage2",
+      "permissions": [
+        "sensor.get",
+        "sensor.list"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "invalid_request"
+      ],
       "version": "1"
     },
     "sensor.rejoin@1": {

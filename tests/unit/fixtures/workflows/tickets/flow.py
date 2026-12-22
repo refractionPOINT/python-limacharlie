@@ -17,7 +17,7 @@ async def open_ticket(w: Flow, event: dict) -> dict:
         operation_key=event["id"],
     )
     try:
-        await w.effect("send_ticket", ticket, timeout_s=60)
+        sent = await w.effect("send_ticket", ticket, timeout_s=60)
     except Failed as failure:
         page = w.intent(
             "describe_page",
@@ -32,4 +32,4 @@ async def open_ticket(w: Flow, event: dict) -> dict:
         except Failed:
             raise
         return {"tracked_in": "pager", "why": failure.reason, "status": failure.status}
-    return {"tracked_in": "tickets", "why": "", "status": 0}
+    return {"tracked_in": "tickets", "why": "", "status": sent.status}

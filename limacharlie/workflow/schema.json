@@ -358,6 +358,26 @@
       ],
       "type": "object"
     },
+    "AnswerField": {
+      "additionalProperties": false,
+      "properties": {
+        "pointer": {
+          "$ref": "#/$defs/s"
+        },
+        "required": {
+          "$ref": "#/$defs/b"
+        },
+        "schema": {
+          "$ref": "#/$defs/json"
+        }
+      },
+      "required": [
+        "pointer",
+        "required",
+        "schema"
+      ],
+      "type": "object"
+    },
     "AnswerRequest": {
       "additionalProperties": false,
       "properties": {
@@ -486,6 +506,9 @@
         },
         "target_ref": {
           "$ref": "#/$defs/hash"
+        },
+        "target_sensor": {
+          "$ref": "#/$defs/TargetSensor"
         },
         "votes": {
           "$ref": "#/$defs/u"
@@ -1787,6 +1810,12 @@
           },
           "type": "object"
         },
+        "handlers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "object"
+        },
         "limits": {
           "additionalProperties": {
             "$ref": "#/$defs/u"
@@ -2621,6 +2650,9 @@
         "failure": {
           "$ref": "#/$defs/s"
         },
+        "finding": {
+          "$ref": "#/$defs/Finding"
+        },
         "job_id": {
           "$ref": "#/$defs/s"
         },
@@ -2939,6 +2971,63 @@
       "required": [
         "path",
         "blob"
+      ],
+      "type": "object"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "properties": {
+        "at_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "by": {
+          "$ref": "#/$defs/s"
+        },
+        "by_label": {
+          "$ref": "#/$defs/person_label"
+        },
+        "contradicted": {
+          "$ref": "#/$defs/b"
+        },
+        "evidence_ref": {
+          "$ref": "#/$defs/key"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "note": {
+          "$ref": "#/$defs/finding_note"
+        },
+        "outcome": {
+          "enum": [
+            "applied",
+            "not_applied"
+          ]
+        }
+      },
+      "required": [
+        "outcome",
+        "at_ms",
+        "evidence_ref"
+      ],
+      "type": "object"
+    },
+    "Findings": {
+      "additionalProperties": false,
+      "properties": {
+        "contradicted": {
+          "$ref": "#/$defs/u"
+        },
+        "count": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "count"
       ],
       "type": "object"
     },
@@ -3856,8 +3945,25 @@
         "activity": {
           "$ref": "#/$defs/id"
         },
+        "code_chooses": {
+          "items": {
+            "enum": [
+              "headers",
+              "query"
+            ]
+          },
+          "maxItems": 2,
+          "minItems": 0,
+          "type": "array"
+        },
         "connection": {
           "$ref": "#/$defs/s"
+        },
+        "headers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "object"
         },
         "host": {
           "$ref": "#/$defs/s"
@@ -3873,6 +3979,17 @@
         },
         "path": {
           "$ref": "#/$defs/http_path"
+        },
+        "query": {
+          "items": {
+            "$ref": "#/$defs/HttpQuery"
+          },
+          "maxItems": 32,
+          "minItems": 0,
+          "type": "array"
+        },
+        "token_host": {
+          "$ref": "#/$defs/s"
         }
       },
       "required": [
@@ -3926,6 +4043,21 @@
       },
       "required": [
         "path"
+      ],
+      "type": "object"
+    },
+    "HttpQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/s"
+        },
+        "value": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -4134,6 +4266,12 @@
     "Job": {
       "additionalProperties": false,
       "properties": {
+        "answer_fields": {
+          "items": {
+            "$ref": "#/$defs/AnswerField"
+          },
+          "type": "array"
+        },
         "approval_id": {
           "$ref": "#/$defs/hash"
         },
@@ -4175,6 +4313,9 @@
         },
         "failure": {
           "$ref": "#/$defs/JobFailure"
+        },
+        "finding": {
+          "$ref": "#/$defs/Finding"
         },
         "held_reservation": {
           "enum": [
@@ -6687,8 +6828,14 @@
         "operation": {
           "$ref": "#/$defs/s"
         },
+        "run_id": {
+          "$ref": "#/$defs/hash"
+        },
         "target_label": {
           "$ref": "#/$defs/s"
+        },
+        "target_sensor": {
+          "$ref": "#/$defs/TargetSensor"
         }
       },
       "required": [
@@ -7573,6 +7720,9 @@
     "ReconcileRunRequest": {
       "additionalProperties": false,
       "properties": {
+        "answer": {
+          "$ref": "#/$defs/json"
+        },
         "at": {
           "$ref": "#/$defs/Occurrence"
         },
@@ -7590,6 +7740,9 @@
         },
         "job_id": {
           "$ref": "#/$defs/hash"
+        },
+        "note": {
+          "$ref": "#/$defs/finding_note"
         },
         "outcome": {
           "enum": [
@@ -8389,6 +8542,9 @@
     "Result": {
       "additionalProperties": false,
       "properties": {
+        "by_person": {
+          "$ref": "#/$defs/b"
+        },
         "code": {
           "$ref": "#/$defs/s"
         },
@@ -8790,11 +8946,17 @@
         "failed_step": {
           "$ref": "#/$defs/id"
         },
+        "findings": {
+          "$ref": "#/$defs/Findings"
+        },
         "handled_failures": {
           "$ref": "#/$defs/HandledFailures"
         },
         "key": {
           "$ref": "#/$defs/runkey"
+        },
+        "more_approvals": {
+          "$ref": "#/$defs/b"
         },
         "not_before_ms": {
           "$ref": "#/$defs/u"
@@ -9380,6 +9542,30 @@
       "required": [
         "items",
         "cursor"
+      ],
+      "type": "object"
+    },
+    "SensorPage2": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/list_cursor"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/SensorSummary"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "truncated": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "items",
+        "cursor",
+        "truncated"
       ],
       "type": "object"
     },
@@ -10135,6 +10321,21 @@
       "required": [
         "oid",
         "api_key"
+      ],
+      "type": "object"
+    },
+    "TargetSensor": {
+      "additionalProperties": false,
+      "properties": {
+        "hostname": {
+          "$ref": "#/$defs/s"
+        },
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        }
+      },
+      "required": [
+        "sid"
       ],
       "type": "object"
     },
@@ -11068,6 +11269,13 @@
       "type": "string",
       "x-maxBytes": 256
     },
+    "finding_note": {
+      "maxLength": 512,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 2048
+    },
     "frame_function": {
       "maxLength": 128,
       "minLength": 1,
@@ -11113,7 +11321,7 @@
     "http_path": {
       "maxLength": 1024,
       "minLength": 1,
-      "pattern": "^/[^\\x00-\\x20\\x7f?#\\\\]*$",
+      "pattern": "^/[!\"$->@-\\[\\]-~]*$",
       "type": "string",
       "x-maxBytes": 1024
     },

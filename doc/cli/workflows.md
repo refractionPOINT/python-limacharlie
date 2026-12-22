@@ -189,6 +189,10 @@ def test_low_priority_waits_then_scores():
   exits 10). A JUnit report has no such state: it shows the case as a failure
   that says so. The regional build runs the real child for that case. Keep at
   least one such case: only it proves that parent and child fit together.
+- A regional build starts at most 64 activities for the whole suite. Every attempt
+  counts, also those of children, and a test build with a config runs the suite twice.
+  `workflow test` counts them and says so: more than 64 fail the run, more than 32
+  give a warning. It does not count with `--case`. Test the rest of the code with pytest.
 - A parent always needs its locked children published first, and
   `workflow.test-children.json` in its project source, even when every case
   fakes them (see "Publish once and apply"). `workflow package test` can run the suite of an
@@ -227,7 +231,8 @@ def test_low_priority_waits_then_scores():
 
 Compile errors are shown as `flow.py:12:9: error[await_required]: ...`
 with the source line, a caret under the span and a hint, in human output.
-JSON output keeps the same diagnostics with byte spans.
+JSON output keeps the same diagnostics with byte spans. A build that passes can have
+warnings, which are shown the same way.
 `limacharlie workflow graph [--project .] [--package FILE] --format mermaid|json`
 renders the compiled plan offline, for example into a pull request. In the JSON, a step
 that runs a function of yours has its `description`: the first line of the docstring.
@@ -488,8 +493,11 @@ Use the release ID from activation status. Check the target's author,
 package and `can_review`, then use the exact proof and revision returned.
 `can_deny` says whether you may deny or revoke it: a person who last changed a revocation of
 the release may still deny it, but not approve it. `http_calls` lists each call to an outside service
-that the release can make: the connection, host, method and path, and the activity when its
-code asks.
+that the release can make: the connection, host, method and path, and the `token_host` to which
+an OAuth connection sends its refresh token. A call of a step also has its fixed `headers` and its
+`query`, where an entry without a `value` is filled by the run. A call that the code of an activity
+makes has the `activity`, and `code_chooses` names what the code chooses by itself. An empty
+list says that the release makes no such call. When `http_calls` is absent, they were not recorded.
 
 ```bash
 limacharlie workflow review target --release-sha256 "$RELEASE"
@@ -598,7 +606,12 @@ which state that run is in, why, and which of its steps failed. `run list` and
 `run get` have the `failed_step` of a run with its `attempts`, and when it
 started and ended. `run list --from-ms A --until-ms B` lists the runs created
 from A until just before B. In `run list`, a caller with `workflow.approve` also sees
-the `pending_approvals` of each run. `run approval` lists in `failed_inputs`
+the `pending_approvals` of each run. One with a `run_id` belongs to a child run: read and
+decide it with that ID. `more_approvals` says that the list may not hold all of them. For an action
+on a sensor, `target_sensor` has the `sid` and the `hostname` that the sensor had when the approval was
+asked for. `run approval`, `run get` and `run list` also print both on stderr, with "host name
+unknown" when it could not be read. A sensor chooses its own name and two can have the same one, so
+decide by the ID. `run approval` lists in `failed_inputs`
 the steps that ended without a value, and whether the action is computed from
 them, so that a reviewer knows what is missing. `inputs_checked` says that the
 service looked. All these fields are absent when they are not known.
@@ -613,6 +626,38 @@ page without one is the last. If a later page fails, `--all` prints what it
 read, then the error and the `--cursor` to resume from on stderr, and exits 4.
 In Python use
 `service.pages("list_jobs", run_id=run_id, state="failed")`.
+
+### Say what happened when nobody knows
+
+An action whose answer never came leaves its job in `needs_resolution` with the reason
+`outcome_unknown`. It is never sent again. Look at the destination, then say what you found:
+
+```bash
+limacharlie workflow run jobs --run-id "$RUN_ID" --state needs_resolution
+limacharlie workflow run reconcile --run-id "$RUN_ID" --job-id "$JOB_ID" --at-file at.json \
+  --effect-id "$EFFECT_ID" --expected-revision "$REVISION" --idempotency-key "$KEY" \
+  --outcome applied --answer-file - --evidence-ref SEC-42 --note "Found the ticket" < answer.json
+```
+
+- `--outcome not_applied`: it did not happen. The step ends as `failed` with the reason `not_applied`,
+  and an `except Failed` around it takes over. Without one the run fails.
+- `--outcome applied`: it happened, and the run goes on. When the flow reads the answer later, enter
+  it with `--answer-file`: a JSON object in the shape of the action's result, such as
+  `{"json": {"id": "7"}}`, or the callback's value for an action with a callback. The job's
+  `answer_fields` lists what the flow reads: the `pointer` of each field, whether it is `required`, and
+  its `schema`. The pointer `""` means the whole answer. Without `answer_fields`, `applied` needs none.
+- `--note` is for either one, and the run's history shows it.
+
+`run reconcile` takes the values from the job, as `run jobs --output json` shows them. The command never
+prints the answer, and the history has only the names of its fields: `finding` of the job and the event
+says who found what, when and with which `evidence_ref`. `contradicted` there means that the
+destination answered later and said otherwise, and `findings` of the run counts both.
+
+`REQUEST_INVALID` on `answer` names a field that is missing or does not fit, and nothing changed.
+`STATE_CHANGED` on `effect_id` names the run that sent the action: settle it there. A run that waits for that
+action, and reads a field that nobody entered, then has the reason `answer_needed`: send `applied` with the
+answer for its own job. `STATE_CHANGED` on `outcome` means that the destination's own answer says it was
+applied: send `applied`.
 
 ### Keyed starts
 

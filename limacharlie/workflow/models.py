@@ -100,6 +100,12 @@ AddReviewRequest = TypedDict("AddReviewRequest", {
     'release_sha256': 'str',
 })
 
+AnswerField = TypedDict("AnswerField", {
+    'pointer': 'str',
+    'required': 'bool',
+    'schema': 'Any',
+})
+
 AnswerRequest = TypedDict("AnswerRequest", {
     'idempotency_key': 'str',
     'kind': 'str',
@@ -136,6 +142,7 @@ ApprovalDetail = TypedDict("ApprovalDetail", {
     'quorum': 'int',
     'target_label': NotRequired['str'],
     'target_ref': 'str',
+    'target_sensor': NotRequired['TargetSensor'],
     'votes': 'int',
 })
 
@@ -472,6 +479,7 @@ CaseView = TypedDict("CaseView", {
 Catalog = TypedDict("Catalog", {
     'capture_selectors': 'list[str]',
     'classes': 'dict[str, Class]',
+    'handlers': NotRequired['dict[str, str]'],
     'limits': 'dict[str, int]',
     'nodes': 'dict[str, Operation]',
     'operations': 'dict[str, AdapterOperation]',
@@ -700,6 +708,7 @@ Event = TypedDict("Event", {
     'detail': NotRequired['str'],
     'detail_code': NotRequired['str'],
     'failure': NotRequired['str'],
+    'finding': NotRequired['Finding'],
     'job_id': 'str',
     'reason': NotRequired['str'],
     'seq': 'str',
@@ -788,6 +797,22 @@ Fence = TypedDict("Fence", {
 File = TypedDict("File", {
     'blob': 'Blob',
     'path': 'str',
+})
+
+Finding = TypedDict("Finding", {
+    'at_ms': 'int',
+    'by': NotRequired['str'],
+    'by_label': NotRequired['str'],
+    'contradicted': NotRequired['bool'],
+    'evidence_ref': 'str',
+    'fields': NotRequired['list[str]'],
+    'note': NotRequired['str'],
+    'outcome': "Literal['applied', 'not_applied']",
+})
+
+Findings = TypedDict("Findings", {
+    'contradicted': NotRequired['int'],
+    'count': 'int',
 })
 
 FleetActivation = TypedDict("FleetActivation", {
@@ -1042,10 +1067,14 @@ HealthThresholds = TypedDict("HealthThresholds", {
 
 HttpEndpoint = TypedDict("HttpEndpoint", {
     'activity': NotRequired['str'],
+    'code_chooses': NotRequired["list[Literal['headers', 'query']]"],
     'connection': 'str',
+    'headers': NotRequired['dict[str, str]'],
     'host': 'str',
     'method': "Literal['GET', 'POST', 'PUT', 'PATCH', 'DELETE']",
     'path': 'str',
+    'query': NotRequired['list[HttpQuery]'],
+    'token_host': NotRequired['str'],
 })
 
 HttpGetInput = TypedDict("HttpGetInput", {
@@ -1053,6 +1082,11 @@ HttpGetInput = TypedDict("HttpGetInput", {
     'params': NotRequired['dict[str, str]'],
     'path': 'str',
     'query': NotRequired['dict[str, str]'],
+})
+
+HttpQuery = TypedDict("HttpQuery", {
+    'name': 'str',
+    'value': NotRequired['str'],
 })
 
 HttpResponse = TypedDict("HttpResponse", {
@@ -1106,6 +1140,7 @@ Issue = TypedDict("Issue", {
 })
 
 Job = TypedDict("Job", {
+    'answer_fields': NotRequired['list[AnswerField]'],
     'approval_id': NotRequired['str'],
     'at': 'Occurrence',
     'blocking_child': NotRequired['BlockingChild'],
@@ -1120,6 +1155,7 @@ Job = TypedDict("Job", {
     'due_ms': NotRequired['int'],
     'effect_id': NotRequired['str'],
     'failure': NotRequired['JobFailure'],
+    'finding': NotRequired['Finding'],
     'held_reservation': NotRequired["Literal['sensor_quota', 'ticket_pair']"],
     'intent_sha256': NotRequired['str'],
     'job_id': 'str',
@@ -1848,7 +1884,9 @@ PendingApproval = TypedDict("PendingApproval", {
     'approval_id': 'str',
     'expires_at_ms': 'int',
     'operation': 'str',
+    'run_id': NotRequired['str'],
     'target_label': NotRequired['str'],
+    'target_sensor': NotRequired['TargetSensor'],
 })
 
 Plan = TypedDict("Plan", {
@@ -2075,12 +2113,14 @@ RecentRun = TypedDict("RecentRun", {
 })
 
 ReconcileRunRequest = TypedDict("ReconcileRunRequest", {
+    'answer': NotRequired['Any'],
     'at': 'Occurrence',
     'effect_id': 'str',
     'evidence_ref': 'str',
     'expected_revision': 'str',
     'idempotency_key': 'str',
     'job_id': 'str',
+    'note': NotRequired['str'],
     'outcome': "Literal['applied', 'not_applied', 'lookup', 'release_reservation']",
     'run_id': 'str',
 })
@@ -2288,6 +2328,7 @@ Report = TypedDict("Report", {
 })
 
 Result = TypedDict("Result", {
+    'by_person': NotRequired['bool'],
     'code': NotRequired['str'],
     'status': 'str',
     'value': NotRequired['Any'],
@@ -2390,8 +2431,10 @@ Run = TypedDict("Run", {
     'deadline_ms': 'int',
     'ended_ms': NotRequired['int'],
     'failed_step': NotRequired['str'],
+    'findings': NotRequired['Findings'],
     'handled_failures': NotRequired['HandledFailures'],
     'key': NotRequired['str'],
+    'more_approvals': NotRequired['bool'],
     'not_before_ms': NotRequired['int'],
     'parent_run_id': NotRequired['str'],
     'pending_approvals': NotRequired['list[PendingApproval]'],
@@ -2559,6 +2602,12 @@ SensorOutput = TypedDict("SensorOutput", {
 SensorPage = TypedDict("SensorPage", {
     'cursor': 'str',
     'items': 'list[SensorSummary]',
+})
+
+SensorPage2 = TypedDict("SensorPage2", {
+    'cursor': 'str',
+    'items': 'list[SensorSummary]',
+    'truncated': 'bool',
 })
 
 SensorRecord = TypedDict("SensorRecord", {
@@ -2767,6 +2816,11 @@ TableKey = TypedDict("TableKey", {
 Target = TypedDict("Target", {
     'api_key': 'str',
     'oid': 'str',
+})
+
+TargetSensor = TypedDict("TargetSensor", {
+    'hostname': NotRequired['str'],
+    'sid': 'str',
 })
 
 TestPackageRequest = TypedDict("TestPackageRequest", {

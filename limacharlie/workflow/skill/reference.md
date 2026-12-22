@@ -247,8 +247,9 @@ sent = await w.effect("send_close", i)
 - `method`, `path`, the names and values of `headers`, and the names in `params` and
   `query` are literals. Data fills only the values of `params` and `query`, and the body
   (`json` or `text`, not both). A value of `params` becomes one part of the path. When it is
-  empty, or makes a part with `.` or `..` in it (alone, between slashes or before a `;`), the
-  step fails with `invalid_request`, and nothing is sent.
+  empty, has a `/` or `\` in it, or makes the part `.` or `..` (alone or before a `;`), the
+  step fails with `invalid_request`, and nothing is sent. Write a fixed slash as `%2F` in the
+  path: `/projects/{group}%2F{name}`. The path is ASCII: percent-encode other characters.
 - An activity that uses `ctx.read` with `http.get@1` declares the paths it may ask, sorted, in
   `[reads.x]`: `paths = ["/v2/users/{id}"]`. It passes one of them as `path`, with its `params`.
 - The answer has `status` and the body in `json` or `text`, or in `omitted` why there is none.
@@ -544,6 +545,7 @@ and compare with `""`.
 | `fakes.references[step_id] = Fault("failed", "reference_in_use")` | Another run holds the reference. Without a fake it is bound |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
 | `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case, and `Fault("failed", "http_refused", response={...})` what a service answered |
+| `fakes.effects[op] = Applied({"json": {"id": "7"}})` | Nobody knew the outcome until a person said that it was applied. The step's answer has only the fields that they entered, and the run refuses the fake when the flow reads another one |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
 | `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run |
 | `run.run_id` | What the flow read as `w.run_id`. `w.org` is all zeros |
@@ -558,8 +560,8 @@ What each step can report (the first code is the default):
 
 | Step | `Fault` |
 |---|---|
-| read | `failed` (`unknown`, `not_sent`, `conflict`, or a code of the operation's `refusals` in the catalog), `denied` (`denied`, `authorization_revoked`), `timed_out` |
-| effect | `failed` (`not_sent`, `conflict`, or one of the operation's `refusals`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
+| read | `failed` (`unknown`, `not_sent`, `conflict`, `send_window_passed`, `destination_busy`, `gateway_refused`, `request_refused`, or a code of the operation's `refusals` in the catalog), `denied` (`denied`, `authorization_revoked`), `timed_out` |
+| effect | `failed` (`not_sent`, `conflict`, `not_applied` when a person or a check found that it did not happen, the four other codes of a read that say why nothing was sent, or one of the operation's `refusals`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
 | `w.reference` | `failed` (`reference_in_use`) |
 | `w.claim` | `failed` (`budget_exceeded`) |
@@ -599,6 +601,12 @@ SHA-256 of `suite/case` as its `run_id` and an all-zero `org`.
 
 `Project.run` does not read the JSON suite, so it works while you change the flow
 before the suite. The suite must fit again for `limacharlie workflow test` and `build`.
+
+A regional build starts at most 64 activities for the whole suite (`suite_activities` in the
+catalog). Every attempt counts, also those of children, and a test build with a config runs the
+suite twice. `limacharlie workflow test` counts them: more than 64 fail the run
+(`budget_exceeded`), more than 32 give a warning. Keep the cases that prove the flow in the
+suite, and test the rest of the code with pytest.
 
 `tables` holds the records that are there at the start. To say that something else
 changes one in the middle of the run, add a `table_change` by hand:
@@ -715,6 +723,8 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
 | `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. The message names the case and the step. |
+| `budget_exceeded` | The suite starts more activities than a build may start. Test some of the code with pytest instead. |
+| `superseded_operation` | A warning: `sensor.list@1` can return empty pages although sensors match. Use `sensor.list@2`. |
 | `not_decided_locally` | The case calls a child workflow. Give its project (`--child`), fake the call, or let the regional build run it. |
 
 ## CLI quick reference
