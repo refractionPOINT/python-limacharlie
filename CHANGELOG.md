@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Workflow tests: late signals, and config names that no profile can hold
+
+- In a workflow test, a faked signal that comes after the deadline of a wait no
+  longer disappears with that wait. It answers the next wait for the same name,
+  as in a real run.
+- `Project.run` refuses a `config` that no profile can hold, with the field that
+  has to be renamed, for example `targets` or `mode`. Before, tests passed and
+  the first save of the workflow record failed. That error names the field too.
+- `workflow lock` refuses a parent whose `workflow.test-children.json` is missing,
+  not listed in `include`, or does not match `[children]`, and shows the content
+  that it needs. Before, only the regional build refused it, with `invalid_package`.
+
 ### Workflows: later services keep working, and lists say why
 
 - An answer with a field that this version does not know is read without that

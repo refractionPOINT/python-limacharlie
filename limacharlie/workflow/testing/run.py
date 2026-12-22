@@ -552,7 +552,10 @@ class _Session:
         return {"result": value in (True, "approve", "approved")}
 
     def _signal(self, message):
-        taken = self.fakes.signals.take(message["name"])
+        path = [part["scope"] for part in message["at"]["path"]]
+        # A step ID can occur in several scopes, each with its own timeout.
+        node = next(n for n in self.project.steps[message["at"]["step_id"]] if n.get("scope", []) == path)
+        taken = self.fakes.signals.take(message["name"], self._offset(message) + node["timeout_seconds"] * 1000)
         if taken is None:
             return self._failed(Fault("timed_out"), "signal", message)
         offset, value = taken
@@ -970,6 +973,14 @@ class Project:
         entry = manifest.get("entry", "")
         if workflow is not None and workflow not in (manifest.get("name"), entry.partition(":")[2]):
             raise WorkflowTestError(f"this project's flow is {entry!r}, not {workflow!r}")
+        # The same rules that a profile is saved with, so a field that no
+        # profile can hold fails here and not at the first deployment.
+        from ...sdk.workflows import check_config
+
+        try:
+            check_config(config or {})
+        except ValueError as exc:
+            raise WorkflowTestError(str(exc)) from None
         case_trigger, delay_ms = _start(trigger or {}, fakes.clock_ms)
         start = fakes.clock_ms
         events = [dict(e) for e in fakes.events.items]

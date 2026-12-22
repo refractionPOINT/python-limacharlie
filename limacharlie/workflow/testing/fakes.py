@@ -104,7 +104,8 @@ class Signals:
     """Signals delivered to ``w.signal`` waits: ``signals[name] = value`` or ``signals.at(...)``.
 
     A wait with no matching fake times out at its deadline, which is how a
-    test exercises the timeout branch.
+    test exercises the timeout branch. A signal that comes after the deadline
+    of a wait does not reach that wait. It answers the next wait for the name.
     """
 
     def __init__(self) -> None:
@@ -120,9 +121,13 @@ class Signals:
         self._queue.setdefault(name, []).append((offset_ms, copy.deepcopy(value)))
         return self
 
-    def take(self, name: str) -> tuple[int | None, Any] | None:
+    def take(self, name: str, deadline_ms: int | None = None) -> tuple[int | None, Any] | None:
+        """The next signal, or None when none comes before ``deadline_ms`` after the run starts"""
         queue = self._queue.get(name)
         if not queue:
+            return None
+        offset = queue[0][0]
+        if deadline_ms is not None and offset is not None and offset >= deadline_ms:
             return None
         return queue.pop(0)
 

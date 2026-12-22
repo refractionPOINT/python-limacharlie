@@ -300,7 +300,10 @@ def _config(value, *, library=False, sensitive=False, root=True):
         if library:
             _require(not _retired_document(value, root), "retired workflow document")
         for key, child in value.items():
-            _require(library or _lower(key) not in _RESERVED, "policy field in config")
+            _require(
+                library or _lower(key) not in _RESERVED,
+                f"config field {key!r} has the name of a policy setting, so no profile can hold it: rename it",
+            )
             _check_string(key)
             protected, terminal = _field(key, child)
             present = _config(
@@ -320,6 +323,19 @@ def _config(value, *, library=False, sensitive=False, root=True):
     else:
         nonempty = True
     return nonempty
+
+
+def check_config(config: dict[str, Any]) -> None:
+    """Refuse a profile config that a workflow record cannot hold.
+
+    Args:
+        config: The ``config`` of a profile.
+
+    Raises:
+        ValueError: A field has the name of a policy setting, or a value looks
+            like a credential.
+    """
+    _config(config)
 
 
 def _library(name, data):

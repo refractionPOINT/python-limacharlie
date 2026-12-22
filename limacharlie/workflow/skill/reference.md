@@ -270,8 +270,9 @@ they fit together.
 
 A parent always needs its locked children published first, and
 `workflow.test-children.json` in its project source with a fixture config per
-child alias, even when every case fakes them. Without both the build refuses
-the package.
+child alias, even when every case fakes them. `workflow lock` says so when the
+file is missing or does not match `[children]`. The build refuses the package
+when a child is not published.
 
 ## Keyed starts and `collect`
 
@@ -399,7 +400,7 @@ What each step can report (the first code is the default):
 | child (`w.subflow`) | `failed`, `timed_out`, `denied`, `unknown`, without a code. `failed` is any child that did not complete, also cancelled or partial |
 | table step | `failed` (`table_invalid`, `reference_invalid`), `denied` |
 
-A signal with no fake times out. `on: ["lost"]` retries `infrastructure` and
+A signal with no fake, or one that comes after the deadline, times out. `on: ["lost"]` retries `infrastructure` and
 `lease_expired`; `"exception"` retries `user_error`. The `reason` of a step is
 that code, except `authorization_revoked` for a denied read or effect (a denied
 approval has `denied`). It is `user_error` for an activity that raises, `deadline`
