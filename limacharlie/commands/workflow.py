@@ -795,7 +795,7 @@ _USAGE_HELP = {
 _SIGNAL_HELP = {
     "at": "Default: read from the run, with --job-id and --expected-revision.",
     "expected_revision": "Decimal revision of the job. Default: read from the run.",
-    "idempotency_key": "Default: a new key, printed on stderr before the signal is sent.",
+    "idempotency_key": "Default: a new key, printed on stderr with the rest of the request before it is sent.",
     "job_id": "The waiting job. Default: the only one that waits. Needed for one item of a map.",
     "name": "Required. The name that the flow waits for: w.signal(step, NAME).",
     "value": "Required. The answer that the flow gets.",
@@ -827,18 +827,33 @@ def parse_duration(text) -> int:
 
 def _complete_signal(ctx, data, step):
     """Read from the run what a signal needs beyond its name and value"""
+    import uuid
+
     derived = {"job_id", "at", "expected_revision"}
+    if "run_id" not in data:
+        raise ValueError("--run-id is required")
     if missing := derived - data.keys():
         if "at" in data or "expected_revision" in data:
             raise ValueError("give --job-id, --at-file and --expected-revision together, or let them be read from the run")
-        validate("hash", data.get("run_id"))
-        found = _get_workflows(ctx).waiting_signal(data["run_id"], step_id=step, job_id=data.get("job_id"))
+        try:
+            found = _get_workflows(ctx).waiting_signal(data["run_id"], step_id=step, job_id=data.get("job_id"))
+        except ValueError as exc:
+            if "idempotency_key" in data:
+                raise ValueError(f"{exc}. If you sent this signal before, it may have arrived: see run events") from None
+            raise
         data.update({k: found[k] for k in missing})
-        click.echo(f"Waiting step: {data['at']['step_id']}, job {data['job_id']}", err=True)
     elif step is not None:
         raise ValueError("--step is for finding the job: leave out --job-id, --at-file and --expected-revision")
-    if "idempotency_key" not in data:
-        data["idempotency_key"] = _new_key()
+    if missing or "idempotency_key" not in data:
+        data.setdefault("idempotency_key", uuid.uuid4().hex)
+        # Shown before anything is sent. Only this exact request gets the first receipt again:
+        # a new look at the run could find another wait.
+        again = {k: data[k] for k in (*derived, "idempotency_key")}
+        click.echo(
+            f"Sending to the step {data['at']['step_id']}. To send it again, give this with --file "
+            "in place of --step, --job-id and --idempotency-key:", err=True,
+        )
+        click.echo(canonical(again).decode(), err=True)
 
 
 def _all_pages(pages):
@@ -1069,7 +1084,8 @@ for _operation, _path in [
             "Needs workflow.run.get and workflow.exec. Supply --run-id, --name and --value-file. The job, its step "
             "and its revision are read from the run. Use --step or --job-id when several steps wait. A signal is "
             "refused before its step waits: send it when run jobs --state signal shows the step. After an uncertain "
-            "outcome run the same command with the printed --idempotency-key."
+            "outcome repeat it with --run-id, --name, --value-file and --file with the JSON that it printed on "
+            "stderr: the same request gets the first receipt."
         )
     elif _operation == "preview_revocation":
         _explain = (
@@ -1118,17 +1134,14 @@ def _record_value(pairs, value_file):
     return value
 
 
-def _new_key():
-    """An idempotency key, shown before anything is sent so that it is known whatever happens next"""
+def _records_change(ctx, op, idempotency_key):
     import uuid
 
-    key = uuid.uuid4().hex
-    click.echo(f"Idempotency key: {key}", err=True)
-    return key
-
-
-def _records_change(ctx, op, idempotency_key):
-    key = _new_key() if idempotency_key is None else idempotency_key
+    key = idempotency_key
+    if key is None:
+        # Shown before anything is sent, so it is known whatever happens next.
+        key = uuid.uuid4().hex
+        click.echo(f"Idempotency key: {key}", err=True)
     result = _get_workflows(ctx).change_records(ops=[op], idempotency_key=key)
     return {**result, "idempotency_key": key}
 

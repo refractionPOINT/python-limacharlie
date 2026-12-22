@@ -902,9 +902,9 @@ class Workflows(Packages):
                 idempotency_key=key, **service.waiting_signal(run_id),
             )
 
-        After an uncertain outcome, do both again with the same key. If the
-        signal arrived and the run waits again, the service refuses the key
-        for that other wait, so the signal cannot arrive twice.
+        Keep the result. After an uncertain outcome send the same request
+        again, with the same key: the service answers with the first receipt.
+        Another call of this method could find the next wait of the run.
 
         Args:
             run_id: The run.
@@ -924,7 +924,8 @@ class Workflows(Packages):
             for job in page["items"]
             if step_id in (None, job["at"]["step_id"]) and job_id in (None, job["job_id"])
         ]
-        what = "no step of this run waits" if step_id is job_id is None else "that step does not wait"
+        named = "job" if job_id is not None else "step"
+        what = "no step of this run waits" if step_id is job_id is None else f"that {named} does not wait"
         _require(
             bool(waiting),
             f"{what} for a signal now. A signal is refused before its wait opens and after it ends: see run jobs",

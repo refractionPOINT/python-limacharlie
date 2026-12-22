@@ -22,8 +22,9 @@
 ### Workflows: `run signal` finds the waiting step
 
 - `run signal` needs only `--run-id`, `--name` and `--value-file`. It reads the job,
-  the step and the revision from the run, and prints the step, the job and a new
-  idempotency key on stderr before it sends the signal. `--step` or `--job-id` chooses when several
+  the step and the revision from the run. Before it sends the signal it prints them on
+  stderr with a new idempotency key: with `--file` and that line, the same command
+  repeats the exact request. `--step` or `--job-id` chooses when several
   steps wait. When nothing waits it says so and sends nothing.
 - SDK: `Workflows.waiting_signal(run_id)` returns those three fields for
   `signal_run`.

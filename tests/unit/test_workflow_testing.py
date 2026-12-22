@@ -544,6 +544,8 @@ def test_a_signal_before_its_wait_is_refused():
     assert wait_at(20_000) == {"result": {"n": 3}, "offset_ms": 20_000}
     assert not session.notes
     assert wait_at(20_001)["fault"]["status"] == "timed_out"
+    # Refused once, so a later wait does not name it again.
+    assert wait_at(90_000)["fault"]["status"] == "timed_out"
     assert session.notes == [
         "step 'wait' timed out: signal 'go' came at 5000 ms, before the step waited for it (20001 ms). "
         "A real run refuses such a signal."

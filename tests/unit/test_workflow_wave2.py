@@ -455,19 +455,26 @@ def signal(cli_sdk, send, tmp_path):
     return run
 
 
-def test_cli_signal_reads_the_job_from_the_run(signal, send):
+def test_cli_signal_reads_the_job_from_the_run(signal, send, tmp_path):
     result, sent = signal([{"items": [], "cursor": "c1"}, {"items": [WAIT]}])
     assert result.exit_code == 0 and loads(result.stdout) == RECEIPT
     assert [r.get("state") for r in sent] == ["signal", "signal", None]
-    step, key = result.stderr.splitlines()
-    assert step == f"Waiting step: enrich, job {OLD}"
-    # The key is known before the signal is sent.
+    head, line = result.stderr.splitlines()
+    again = loads(line.encode())
+    assert head.startswith("Sending to the step enrich") and again.keys() == {
+        "job_id", "at", "expected_revision", "idempotency_key"
+    }
     assert f"/runs/{ID}/" in str(send.call_args.args) and sent[-1] == {
         "job_id": OLD, "at": WAIT["at"], "expected_revision": "7", "name": "go", "value": {"ok": True},
-        "idempotency_key": key.removeprefix("Idempotency key: "),
+        "idempotency_key": again["idempotency_key"],
     }
+    # The printed request is the exact retry: it does not look at the run again.
+    retry = tmp_path / "again.json"
+    retry.write_text(line)
+    result, repeated = signal([], "--file", str(retry))
+    assert result.exit_code == 0 and result.stderr == "" and repeated == sent[-1:]
     result, sent = signal([{"items": [WAIT]}], "--idempotency-key", "mine")
-    assert result.exit_code == 0 and "Idempotency" not in result.stderr and sent[-1]["idempotency_key"] == "mine"
+    assert result.exit_code == 0 and '"mine"' in result.stderr and sent[-1]["idempotency_key"] == "mine"
 
 
 def test_cli_signal_chooses_between_waits(signal):
@@ -488,10 +495,17 @@ def test_cli_signal_chooses_between_waits(signal):
 @pytest.mark.parametrize("jobs, args, message", [
     ([], (), "no step of this run waits for a signal now"),
     ([WAIT], ("--step", "other"), "that step does not wait for a signal now"),
+    ([WAIT], ("--job-id", OLDER), "that job does not wait for a signal now"),
+    ([], ("--idempotency-key", "k"), "If you sent this signal before, it may have arrived"),
 ])
 def test_cli_signal_without_a_wait_sends_nothing(signal, jobs, args, message):
     result, sent = signal([{"items": jobs}], *args)
     assert result.exit_code == 4 and message in result.stderr and len(sent) == 1
+
+
+def test_cli_signal_names_a_missing_run(cli_sdk, send):
+    result = invoke("run", "signal", "--name", "go")
+    assert result.exit_code == 4 and "--run-id is required" in result.output and not send.called
 
 
 def test_cli_signal_with_every_option_reads_nothing(signal, tmp_path):

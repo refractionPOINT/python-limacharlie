@@ -134,9 +134,12 @@ class Signals:
         queue[:] = [s for s in queue if s is not first]
         return first
 
-    def early(self, name: str, opened_ms: int) -> list[int]:
-        """When each signal came that no wait took before ``opened_ms``"""
-        return [at for at, _ in self._queue.get(name, []) if at is not None and at < opened_ms]
+    def drop_early(self, name: str, opened_ms: int) -> list[int]:
+        """Remove the signals that came before ``opened_ms`` and that no wait took. Return when they came"""
+        queue = self._queue.get(name, [])
+        early = [at for at, _ in queue if at is not None and at < opened_ms]
+        queue[:] = [s for s in queue if s[0] is None or s[0] >= opened_ms]
+        return early
 
 
 class TableView(MutableMapping):

@@ -560,7 +560,7 @@ class _Session:
         name, opened = message["name"], self._offset(message)
         taken = self.fakes.signals.take(name, opened, opened + node["timeout_seconds"] * 1000)
         if taken is None:
-            for at in self.fakes.signals.early(name, opened):
+            for at in self.fakes.signals.drop_early(name, opened):
                 self.notes.append(
                     f"step {message['at']['step_id']!r} timed out: signal {name!r} came at {at} ms, before the step "
                     f"waited for it ({opened} ms). A real run refuses such a signal."
