@@ -463,6 +463,17 @@ def test_a_restart_without_a_clear_answer(adapters, error, refused):
         assert "Do not send it again" in raised.value.suggestion
 
 
+@pytest.mark.parametrize("reply", [{}, None, {"name": "b"}])
+def test_an_unreadable_answer_about_an_adapter(adapters, reply):
+    # The client gives {} for a 200 whose body is empty or is not JSON.
+    hive, asked = adapters(reply)
+    with pytest.raises(RestartOutcomeUnknown):
+        hive.restart("a")
+    assert len(asked) == 1
+    with pytest.raises(ApiError, match="cannot be read"):
+        hive.get_lease("a")
+
+
 def test_cli_cloud_adapter_lease_and_restart(adapters):
     adapters(LEASE)
     result = CliRunner().invoke(cli, ["--output", "json", "cloud-adapter", "lease", "--key", "a/b"])

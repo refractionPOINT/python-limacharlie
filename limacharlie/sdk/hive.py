@@ -561,7 +561,10 @@ class Hive:
             PermissionDeniedError: The caller lacks the permission.
             ApiError: No such record, or a hive without leases.
         """
-        return self.client.request("GET", self._record_action(record_name, "lease"))
+        lease = self.client.request("GET", self._record_action(record_name, "lease"))
+        if not isinstance(lease, dict) or lease.get("name") != record_name:
+            raise ApiError(f"The answer about the lease of {record_name!r} cannot be read.")
+        return lease
 
     def restart(self, record_name: str) -> dict[str, Any]:
         """Restart a cloud adapter that stays enabled. For the hive ``cloud_sensor`` only.
@@ -586,7 +589,7 @@ class Hive:
                 compare the holder in :meth:`get_lease` with the one before.
         """
         try:
-            return self.client.request(
+            reply = self.client.request(
                 "POST", self._record_action(record_name, "restart"),
                 retry_quota_errors=False, retry_gateway_timeout=False,
             )
@@ -594,6 +597,9 @@ class Hive:
             if _restart_not_sent(exc):
                 raise
             raise RestartOutcomeUnknown(getattr(exc, "status_code", None)) from exc
+        if not isinstance(reply, dict) or reply.get("name") != record_name:
+            raise RestartOutcomeUnknown()  # an empty answer, or one about something else
+        return reply
 
     def _record_action(self, record_name: str, action: str) -> str:
         return f"hive/{self._hive_name}/{self._partition_key}/{urlescape(record_name, safe='')}/{action}"
