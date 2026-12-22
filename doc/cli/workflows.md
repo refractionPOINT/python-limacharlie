@@ -291,16 +291,31 @@ for downloads and optional diagnostic tests.
 
 ### Render offline
 
-From the parent of the locked project above, create a non-secret profile
-and a policy containing only the desired grants and controls.
+From the parent of the locked project above, create a non-secret profile.
+`workflow init` made `demo/deployment/grants.json`, a policy with the first
+grants and controls. It is not a part of the package.
+
+```json
+{
+  "allow_manual": true,
+  "identity": "hive://secret/change-me",
+  "extensions": ["ext-feedback/send_notification"],
+  "monitor": {"failures": true, "channel": "change-me"}
+}
+```
+
+With `monitor`, one message goes to a feedback channel when a run fails, is
+blocked or waits for a person. Without it nobody is told. Set `identity` to the
+secret with the workflow's API key and `channel` to one of your feedback
+channels, or delete the three fields. `render` refuses the placeholders.
 
 ```bash
 echo '{}' > profile.json
-echo '{"allow_manual": true}' > grants.json
+$EDITOR demo/deployment/grants.json
 limacharlie workflow package-sha256 --project demo
 limacharlie workflow profile-sha256 --file profile.json
 limacharlie workflow render decision --project demo --profile default \
-  --profile-file profile.json --policy-file grants.json --out deploy.yaml
+  --profile-file profile.json --policy-file demo/deployment/grants.json --out deploy.yaml
 ```
 
 These commands need no credentials or installed compiler. Provide the same
@@ -561,7 +576,12 @@ limacharlie workflow run jobs --run-id "$RUN_ID" --state failed --all
 
 `--state` looks in the whole run. A step whose denial or missing answer the flow caught
 (`except Denied:`, `except NoAnswer:`) is not such a job: `run graph` counts it under
-`branches`, as `denied` or `timed_out`. A job or event of a call to an outside
+`branches`, as `denied` or `timed_out`. Nor is a step that failed when the flow has an
+`except Failed:` for it. `run graph` counts it under `error` and has the reasons in
+`handled_failures`, `run events` has the reason in `failure`, and the run ends as `completed`
+with `handled_failures`: how many, and the step and reason of the first. `run list
+--handled-failures` finds these runs, and `health list` counts them apart from the failed
+ones. A job or event of a call to an outside
 service has the host, method, path, status and duration in `call`. A step that
 started a child run (`w.subflow`) has the ID of that run in `child_run_id`, and
 the table lists these IDs in full. Use the ID as the next `--run-id`, and

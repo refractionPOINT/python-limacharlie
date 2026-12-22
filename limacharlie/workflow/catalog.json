@@ -89,6 +89,11 @@
       ],
       "timeout": false
     },
+    "caught": {
+      "optional": [],
+      "required": [],
+      "timeout": false
+    },
     "claim": {
       "optional": [],
       "required": [
@@ -170,6 +175,13 @@
       "optional": [],
       "required": [],
       "timeout": true
+    },
+    "raise": {
+      "optional": [],
+      "required": [
+        "failure"
+      ],
+      "timeout": false
     },
     "read": {
       "optional": [],

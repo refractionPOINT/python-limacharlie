@@ -21,7 +21,7 @@ from limacharlie.workflow.files import check_path, collect
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "c4572d9dae519301ae838ff482d9eb92885ba39ce04eb971babe4bcd43f2559e"
+ARTIFACT = "0f42050d8389ed0e7bc2f815abd875e0909f6fc8d4ea5bb96656fac0faa00f9a"
 BUNDLE = loads(GOLDEN.read_bytes())
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 
@@ -504,7 +504,7 @@ def test_bad_paths(bad):
 def test_ambiguous_or_unsafe_source(project, tmp_path):
     root = project.root
     (root / ".env").write_text("private")
-    (root / "deployment").mkdir()
+    (root / "deployment").mkdir(exist_ok=True)
     (root / "deployment" / "secret.json").write_text("private")
     assert all(b"private" not in raw for raw in collect(root, locked=True)[1].values())
     malicious = root / "schemas" / "case.json"

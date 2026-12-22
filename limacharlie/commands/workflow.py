@@ -343,6 +343,9 @@ def templates(ctx, offline):
 def init(ctx, directory, template, template_sha256):
     """Create a new project from a template, with synthetic cases and editor stubs.
 
+    Its deployment/grants.json is a start for render --policy-file: set identity
+    and monitor.channel in it to hear about failed runs, or delete them.
+
     The built-in templates need no account. Any other comes from the service,
     which takes an organization, its credentials and workflow.get.
     """

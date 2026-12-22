@@ -184,14 +184,53 @@ receipt = await w.effect("do_it", i, approval=ok)
 
 - The `try` has exactly one awaited step. `except Denied:` is for `w.approval` only.
   `except NoAnswer:` is for `w.approval`, `w.signal`, `w.collect`, `w.subflow`, a `w.read` that
-  stays without an answer after its retries, and an effect with a callback. No `as`, `else` or
-  `finally`, and nothing else can be caught (`invalid_try`).
+  stays without an answer after its retries, and an effect with a callback. These two take no
+  `as`. There is no `else` or `finally` (`invalid_try`): steps after the `try` run on both paths,
+  and `w.on_cancel` is for a cancelled run.
 - The name that the step assigns has no value in a handler. After the `try` it has one only
   when every handler returns (`unanswered_name`, `handler_name`).
-- A failed step still ends the run: a service that refuses, an activity that raises. So do a
-  cancel, the deadline of the run and a permission that was taken away.
+- A step that fails still ends the run, unless you catch that too: see the next section.
 - In a test, `fakes.approvals["ask"] = False` is a denial and `Fault("timed_out")` no
   answer. `run.step("ask").branch` is then `"denied"` or `"timed_out"`.
+
+## When a step fails
+
+```python
+from limacharlie.workflow import Failed, Flow, workflow
+
+try:
+    await w.effect("open_ticket", ticket, timeout_s=60)
+except Failed as failure:
+    tell = w.intent("describe", "notify.person@2", connection="feedback", target="soc",
+                    args={"channel": "soc", "text": failure.detail}, operation_key=w.run_id)
+    await w.effect("tell_soc", tell, timeout_s=30)
+    raise
+```
+
+- `Failed` goes around one awaited `w.activity`, `w.read`, `w.effect`, `w.map`, `w.group`,
+  `w.join`, `w.subflow`, `w.reference`, `w.flags` or table step. `retry` runs first.
+- `raise` alone, as the last statement of the handler, ends the run as `failed` with the step and
+  the reason of the failure. Without it the run goes on, and ends as `completed` with
+  `handled_failures`.
+- `failure` has `step`, `reason` (a code), `status` (of HTTP, else 0), `detail` (one sentence
+  without foreign text, good for a message) and `attempts`. `failure.get("response", {})` is
+  what a service answered with `http_refused`, and `failure.get("merged_into", 0)` the case of
+  `case_merged`. To treat one reason in another way:
+  `if w.branch("gone", failure.reason == "sensor_not_found"):`.
+- **It catches what is over, and not what is uncertain.** An `http.send@1` that is refused (4xx) or
+  never left is caught. One that times out, loses its connection or gets a 5xx may have done what
+  you asked: no handler runs, and the run waits for a person.
+- Never caught: a denial, a cancel, the deadline of the run, a permission that was taken away, a
+  limit of the policy, and a mistake in the flow such as a missing field.
+- A read without `except NoAnswer` also comes here when it got no answer.
+- Give a second try of the same operation its own `operation_key` (`reused_key`).
+- After the `try`, the name has a value only when every handler returns. To go on with a default
+  value, put the `try` in a function that returns on both paths and call it with `w.group`.
+- In a test, `Fault("failed", "not_sent")` in a fake makes the step fail.
+  `run.handled("open_ticket")` is what the handler got, or None. `workflow test` names the
+  handlers that no test or case ran.
+- The policy's `monitor: {failures: true, channel: ...}` tells a channel about a run that failed.
+  It covers what no handler catches, so set both.
 
 ## Calls to another service
 
@@ -509,9 +548,10 @@ and compare with `""`.
 | `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run |
 | `run.run_id` | What the flow read as `w.run_id`. `w.org` is all zeros |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
-| `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"`, `"else"`, or `"denied"` and `"timed_out"` when an `except` took over), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
+| `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"`, `"else"`, or `"denied"`, `"timed_out"` and `"error"` when an `except` took over), `.failure` (why it failed, when `except Failed` took over), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
 | `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
 | `run.step("check", path=[{"scope": "each", "key": "ws1"}])` | The step of one `w.map` item, also with `run.ran`. In a `w.spawn` the key is `""`, in a `w.group` the scope is `"<step ID>_child"` and the key `""`. A misspelled item key gives `False`. Without `path`, the last one that ran |
+| `run.handled(id)` | What an `except Failed` around the step got (`["reason"]`, `["status"]`, ...), or `None` when none took over |
 | `run.to_case(ref)`, `write_case(path, run, ref)` | Promote to the JSON suite |
 
 What each step can report (the first code is the default):
@@ -548,7 +588,8 @@ faked, must match its output schema and stay within 128 KiB.
 
 `run.to_case` records reads, effects, approvals, signals, references, claims, faked children, events, table seeds
 and faults, and checks the case with the tool. It asserts the final state, the
-output and the intents. Add `{"kind": "table", "pointer":
+output, the intents and each failure that a handler took over
+(`{"kind": "handled", "at": {...}, "equals": "not_sent"}`, with `null` for none). Add `{"kind": "table", "pointer":
 "/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
 cancels a run with activities runs only in the regional build.
 
@@ -651,7 +692,8 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config`, `trigger` and `run` are taken. |
 | `flow_rebinding`, `branch_rebinding_unsupported` | Bind a new name. |
 | `return_after_branch_required`, `unreachable`, `missing_return` | At least one side of an `if` goes on, and the flow returns at its end. |
-| `invalid_try` | One awaited step in `try:`, then `except Denied:` (an approval) or `except NoAnswer:`. |
+| `invalid_try` | One awaited step in `try:`, then `except Denied:` (an approval), `except NoAnswer:` or `except Failed:`. |
+| `reused_key` | An effect in an `except Failed` handler has the operation and the `operation_key` of the step that failed. Give it its own key. |
 | `unanswered_name`, `handler_name` | The step has no value in its handler. Return in every handler to use the name after the `try`. |
 | `invalid_sleep` | `await w.sleep("pause", seconds=30)`, 1 to 2592000. |
 | `invalid_reference`, `invalid_claim` | A literal kind, and a text of 1 to 256 bytes. |

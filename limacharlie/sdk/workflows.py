@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import unquote_plus, urlencode
 
 from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, validate
+from ..workflow.project import CHANNEL_PLACEHOLDER, IDENTITY_PLACEHOLDER
 from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
@@ -395,7 +396,8 @@ def render(
         dict: Version 3 sync document. Writing the enabled policy activates it.
 
     Raises:
-        ValueError: Invalid inputs or an attempt to override generated fields.
+        ValueError: Invalid inputs, an attempt to override generated fields, or
+            a policy that still has the placeholders of ``workflow init``.
         OSError: Project files could not be read.
     """
     validate("id", name)
@@ -413,6 +415,14 @@ def render(
         _require(
             isinstance(policy, dict) and not grant.keys() & policy.keys(),
             "expected policy grants and controls only",
+        )
+        monitor = policy.get("monitor")
+        _require(
+            policy.get("identity") != IDENTITY_PLACEHOLDER
+            and not (isinstance(monitor, dict) and monitor.get("channel") == CHANNEL_PLACEHOLDER),
+            "the policy still has the placeholders of workflow init: set identity to the secret with the "
+            "workflow's API key and monitor.channel to a feedback channel. To be told nothing when a run fails, "
+            "delete monitor, and what else you do not need of identity and extensions",
         )
         grant.update(policy)
     validate("Policy", grant)

@@ -48,7 +48,7 @@ The compiler accepts only this, and refuses anything else with a located error:
 - Statements: `x = await w.<op>("step_id", ...)`, `await w.<op>(...)`,
   `x = <expression>`, `if w.branch("step_id", <condition>): ... else: ...`
   (also `elif w.branch(...)`), `try:` around one awaited step with
-  `except Denied:` or `except NoAnswer:`, and `return <expression>` (not
+  `except Denied:`, `except NoAnswer:` or `except Failed as failure:`, and `return <expression>` (not
   `return await`).
 - Expressions: literals, names, `a["key"]` / `a.key` with **literal** keys
   (a list index is text too: `rows["0"]`),
@@ -86,6 +86,7 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Call another service | the operations `http.get@1` (a read) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
 | Wait | `await w.signal(...)`, `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
 | Go on when a person denies, or nobody answers | `try:` / `except Denied:` / `except NoAnswer:` |
+| Go on, or tell somebody, when a step fails | `try:` / `except Failed as failure:`, with `raise` at its end when the run should fail |
 | Let an outside system answer by its own name, such as a ticket number | `await w.reference("step", "ticket", ticket_id)` before the `w.signal` |
 | Let one run handle what belongs together | `group = await w.claim("step", key=...)`, then `group.joined` |
 | Fan out / sub-flows | `w.map`, `w.spawn` + `w.join`, `w.group`, `w.subflow`. `w.map` returns `[{"state": "completed", "value": ...}]` (a failed item has `reason` instead of `value`), the others the plain value |

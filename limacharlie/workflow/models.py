@@ -148,7 +148,7 @@ Artifact = TypedDict("Artifact", {
 Assertion = TypedDict("Assertion", {
     'at': NotRequired['Occurrence'],
     'equals': 'Any',
-    'kind': "Literal['step_state', 'reason', 'issue_codes', 'branch', 'output', 'intent', 'intent_count', 'receipt', 'deadline_ms', 'attempts', 'read_count', 'table', 'collected']",
+    'kind': "Literal['step_state', 'reason', 'issue_codes', 'branch', 'output', 'intent', 'intent_count', 'receipt', 'deadline_ms', 'attempts', 'read_count', 'table', 'collected', 'handled']",
     'pointer': NotRequired['str'],
 })
 
@@ -483,6 +483,16 @@ Catalog = TypedDict("Catalog", {
 CatalogRequest = TypedDict("CatalogRequest", {
 })
 
+CaughtFailure = TypedDict("CaughtFailure", {
+    'attempts': 'int',
+    'detail': 'str',
+    'merged_into': NotRequired['int'],
+    'reason': 'str',
+    'response': NotRequired['dict[str, Any]'],
+    'status': 'int',
+    'step': 'str',
+})
+
 ChangeRecordsRequest = TypedDict("ChangeRecordsRequest", {
     'idempotency_key': 'str',
     'ops': 'list[RecordOp]',
@@ -689,6 +699,7 @@ Event = TypedDict("Event", {
     'denied_run_id': NotRequired['str'],
     'detail': NotRequired['str'],
     'detail_code': NotRequired['str'],
+    'failure': NotRequired['str'],
     'job_id': 'str',
     'reason': NotRequired['str'],
     'seq': 'str',
@@ -758,6 +769,7 @@ FailedInput = TypedDict("FailedInput", {
     'feeds_action': 'bool',
     'fields': NotRequired['list[str]'],
     'items': NotRequired['int'],
+    'reason': NotRequired['str'],
     'step_id': 'str',
 })
 
@@ -927,6 +939,7 @@ GraphNode = TypedDict("GraphNode", {
     'branches': NotRequired['dict[str, int]'],
     'child_run_ids': NotRequired['list[str]'],
     'first_start_ms': NotRequired['int'],
+    'handled_failures': NotRequired['dict[str, int]'],
     'job_ids': 'list[str]',
     'last_end_ms': NotRequired['int'],
     'queued': NotRequired['int'],
@@ -939,6 +952,12 @@ GraphNode = TypedDict("GraphNode", {
     'values_available': 'bool',
 })
 
+HandledFailures = TypedDict("HandledFailures", {
+    'count': 'int',
+    'reason': 'str',
+    'step_id': 'str',
+})
+
 Health = TypedDict("Health", {
     'active': 'str',
     'alert_details': NotRequired['list[HealthAlert]'],
@@ -946,8 +965,11 @@ Health = TypedDict("Health", {
     'counted_since_ms': NotRequired['int'],
     'day_counted_since_ms': NotRequired['int'],
     'events_last_hour': 'str',
+    'failure_alert_configured': NotRequired['bool'],
     'failures_last_day': NotRequired['str'],
     'failures_last_hour': 'str',
+    'handled_failures_last_day': NotRequired['str'],
+    'handled_failures_last_hour': NotRequired['str'],
     'lag_ms': 'int',
     'monitor_configured': NotRequired['bool'],
     'oldest_pending_ms': NotRequired['int'],
@@ -983,6 +1005,7 @@ HealthEvent = TypedDict("HealthEvent", {
 HealthEventBody = TypedDict("HealthEventBody", {
     'count': NotRequired['int'],
     'event_id': 'str',
+    'failed_step': NotRequired['str'],
     'home_oid': NotRequired['str'],
     'key': NotRequired['str'],
     'limit': NotRequired["Literal['max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']"],
@@ -1007,7 +1030,7 @@ HealthPage = TypedDict("HealthPage", {
 
 HealthRouting = TypedDict("HealthRouting", {
     'event_time': 'int',
-    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused']",
+    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_failure_handled']",
     'oid': 'str',
 })
 
@@ -1219,6 +1242,7 @@ ListRevocationsRequest = TypedDict("ListRevocationsRequest", {
 ListRunsRequest = TypedDict("ListRunsRequest", {
     'cursor': NotRequired['str'],
     'from_ms': NotRequired['int'],
+    'handled_failures': NotRequired['bool'],
     'limit': NotRequired['int'],
     'release_sha256': NotRequired['str'],
     'source_oid': NotRequired['str'],
@@ -1661,7 +1685,30 @@ NodeSleep = TypedDict("NodeSleep", {
     'with': 'NodeSleepWith',
 })
 
-Node = NodePython | NodeValue | NodeBranch | NodeRead | NodeIntent | NodeApproval | NodeEffect | NodeSignal | NodeSleepUntil | NodeMap | NodeSpawn | NodeJoin | NodeSubflow | NodeOnCancel | NodeRestore | NodeReturn | NodeCollect | NodeTableRead | NodeTableWrite | NodeReference | NodeClaim | NodePick | NodeSleep
+NodeCaughtWith = TypedDict("NodeCaughtWith", {
+})
+
+NodeCaught = TypedDict("NodeCaught", {
+    'id': 'str',
+    'next': NotRequired['dict[str, str]'],
+    'scope': NotRequired['list[str]'],
+    'use': "Literal['caught']",
+    'with': 'NodeCaughtWith',
+})
+
+NodeRaiseWith = TypedDict("NodeRaiseWith", {
+    'failure': 'Value',
+})
+
+NodeRaise = TypedDict("NodeRaise", {
+    'id': 'str',
+    'next': NotRequired['dict[str, str]'],
+    'scope': NotRequired['list[str]'],
+    'use': "Literal['raise']",
+    'with': 'NodeRaiseWith',
+})
+
+Node = NodePython | NodeValue | NodeBranch | NodeRead | NodeIntent | NodeApproval | NodeEffect | NodeSignal | NodeSleepUntil | NodeMap | NodeSpawn | NodeJoin | NodeSubflow | NodeOnCancel | NodeRestore | NodeReturn | NodeCollect | NodeTableRead | NodeTableWrite | NodeReference | NodeClaim | NodePick | NodeSleep | NodeCaught | NodeRaise
 
 NotifyInput = TypedDict("NotifyInput", {
     'channel': 'str',
@@ -2343,6 +2390,7 @@ Run = TypedDict("Run", {
     'deadline_ms': 'int',
     'ended_ms': NotRequired['int'],
     'failed_step': NotRequired['str'],
+    'handled_failures': NotRequired['HandledFailures'],
     'key': NotRequired['str'],
     'not_before_ms': NotRequired['int'],
     'parent_run_id': NotRequired['str'],
@@ -2666,6 +2714,7 @@ Starter = TypedDict("Starter", {
 
 Step = TypedDict("Step", {
     'at': 'Occurrence',
+    'failure': NotRequired['str'],
     'reason': NotRequired['str'],
     'state': 'str',
 })
@@ -2685,6 +2734,7 @@ StepIO = TypedDict("StepIO", {
 
 StepSide = TypedDict("StepSide", {
     'branch': NotRequired['str'],
+    'failure': NotRequired['str'],
     'output': NotRequired['Any'],
     'output_omitted': NotRequired["Literal['too_large', 'not_selected']"],
     'reason': NotRequired['str'],
@@ -2811,6 +2861,7 @@ Trace = TypedDict("Trace", {
     'branch': NotRequired['str'],
     'clock_ms': 'int',
     'deadline_ms': 'int',
+    'failure': NotRequired['str'],
     'intent': NotRequired['Any'],
     'message': NotRequired['str'],
     'output': NotRequired['Any'],

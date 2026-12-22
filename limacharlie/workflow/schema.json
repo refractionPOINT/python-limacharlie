@@ -548,7 +548,8 @@
             "attempts",
             "read_count",
             "table",
-            "collected"
+            "collected",
+            "handled"
           ]
         },
         "pointer": {
@@ -1838,6 +1839,40 @@
       "required": [],
       "type": "object"
     },
+    "CaughtFailure": {
+      "additionalProperties": false,
+      "properties": {
+        "attempts": {
+          "$ref": "#/$defs/u"
+        },
+        "detail": {
+          "$ref": "#/$defs/failure_detail"
+        },
+        "merged_into": {
+          "$ref": "#/$defs/u"
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
+        },
+        "response": {
+          "$ref": "#/$defs/obj"
+        },
+        "status": {
+          "$ref": "#/$defs/u"
+        },
+        "step": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "step",
+        "reason",
+        "status",
+        "detail",
+        "attempts"
+      ],
+      "type": "object"
+    },
     "ChangeRecordsRequest": {
       "additionalProperties": false,
       "properties": {
@@ -2583,6 +2618,9 @@
         "detail_code": {
           "$ref": "#/$defs/s"
         },
+        "failure": {
+          "$ref": "#/$defs/s"
+        },
         "job_id": {
           "$ref": "#/$defs/s"
         },
@@ -2833,6 +2871,9 @@
         },
         "items": {
           "$ref": "#/$defs/u"
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
         },
         "step_id": {
           "$ref": "#/$defs/id"
@@ -3386,6 +3427,12 @@
         "first_start_ms": {
           "$ref": "#/$defs/u"
         },
+        "handled_failures": {
+          "additionalProperties": {
+            "$ref": "#/$defs/u"
+          },
+          "type": "object"
+        },
         "job_ids": {
           "items": {
             "$ref": "#/$defs/hash"
@@ -3439,6 +3486,26 @@
       ],
       "type": "object"
     },
+    "HandledFailures": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/u"
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
+        },
+        "step_id": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "count",
+        "step_id",
+        "reason"
+      ],
+      "type": "object"
+    },
     "Health": {
       "additionalProperties": false,
       "properties": {
@@ -3478,10 +3545,19 @@
         "events_last_hour": {
           "$ref": "#/$defs/dec"
         },
+        "failure_alert_configured": {
+          "$ref": "#/$defs/b"
+        },
         "failures_last_day": {
           "$ref": "#/$defs/dec"
         },
         "failures_last_hour": {
+          "$ref": "#/$defs/dec"
+        },
+        "handled_failures_last_day": {
+          "$ref": "#/$defs/dec"
+        },
+        "handled_failures_last_hour": {
           "$ref": "#/$defs/dec"
         },
         "lag_ms": {
@@ -3634,6 +3710,9 @@
         "event_id": {
           "$ref": "#/$defs/hash"
         },
+        "failed_step": {
+          "$ref": "#/$defs/id"
+        },
         "home_oid": {
           "$ref": "#/$defs/oid"
         },
@@ -3740,7 +3819,8 @@
             "workflow_events_dropped",
             "workflow_activation_changed",
             "workflow_monitor_alert",
-            "workflow_trigger_refused"
+            "workflow_trigger_refused",
+            "workflow_failure_handled"
           ]
         },
         "oid": {
@@ -4490,6 +4570,9 @@
         },
         "from_ms": {
           "$ref": "#/$defs/epoch"
+        },
+        "handled_failures": {
+          "$ref": "#/$defs/b"
         },
         "limit": {
           "$ref": "#/$defs/page"
@@ -6034,6 +6117,82 @@
               },
               "required": [
                 "seconds"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "use",
+            "with"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "next": {
+              "additionalProperties": {
+                "$ref": "#/$defs/id"
+              },
+              "type": "object"
+            },
+            "scope": {
+              "items": {
+                "$ref": "#/$defs/id"
+              },
+              "type": "array"
+            },
+            "use": {
+              "const": "caught"
+            },
+            "with": {
+              "additionalProperties": false,
+              "properties": {},
+              "required": [],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "use",
+            "with"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "next": {
+              "additionalProperties": {
+                "$ref": "#/$defs/id"
+              },
+              "type": "object"
+            },
+            "scope": {
+              "items": {
+                "$ref": "#/$defs/id"
+              },
+              "type": "array"
+            },
+            "use": {
+              "const": "raise"
+            },
+            "with": {
+              "additionalProperties": false,
+              "properties": {
+                "failure": {
+                  "$ref": "#/$defs/Value"
+                }
+              },
+              "required": [
+                "failure"
               ],
               "type": "object"
             }
@@ -8631,6 +8790,9 @@
         "failed_step": {
           "$ref": "#/$defs/id"
         },
+        "handled_failures": {
+          "$ref": "#/$defs/HandledFailures"
+        },
         "key": {
           "$ref": "#/$defs/runkey"
         },
@@ -9790,6 +9952,9 @@
         "at": {
           "$ref": "#/$defs/Occurrence"
         },
+        "failure": {
+          "$ref": "#/$defs/s"
+        },
         "reason": {
           "$ref": "#/$defs/s"
         },
@@ -9853,6 +10018,9 @@
       "additionalProperties": false,
       "properties": {
         "branch": {
+          "$ref": "#/$defs/s"
+        },
+        "failure": {
           "$ref": "#/$defs/s"
         },
         "output": {
@@ -10312,6 +10480,9 @@
         },
         "deadline_ms": {
           "$ref": "#/$defs/u"
+        },
+        "failure": {
+          "$ref": "#/$defs/s"
         },
         "intent": {
           "$ref": "#/$defs/json"
@@ -10890,6 +11061,12 @@
       "minLength": 1,
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
       "type": "string"
+    },
+    "failure_detail": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string",
+      "x-maxBytes": 256
     },
     "frame_function": {
       "maxLength": 128,

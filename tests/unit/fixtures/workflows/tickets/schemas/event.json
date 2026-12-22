@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"host":{"type":"string"},"id":{"type":"string"},"title":{"type":"string"}},"required":["id","host","title"],"type":"object"}

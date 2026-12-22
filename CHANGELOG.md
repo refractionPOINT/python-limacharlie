@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Workflows: go on after a failed step
+
+These need a workflow service of generation 4. Run `limacharlie workflow lock` in a project
+before you use them.
+
+- `except Failed as failure:` in a `try:` around one awaited step catches a step that failed
+  after its retries. The handler goes on another way, or tells somebody and ends the run as
+  failed with `raise`. It never catches an outcome that is not known, a denial or a cancel.
+- In a workflow test, `run.handled("open_ticket")` is what the handler got, and the suite
+  assertion `handled` checks its reason. `workflow test` names the handlers that nothing ran.
+- `workflow run list --handled-failures` lists the runs that ended without failing after a
+  handler took over. New optional fields: `handled_failures` of a run and of a step in the
+  graph, `failure` of an event, and `handled_failures_last_hour`, `handled_failures_last_day`
+  and `failure_alert_configured` of the health numbers.
+- `workflow init` writes `deployment/grants.json`, a start for the policy that also says which
+  feedback channel hears about a failed run. `workflow render` refuses its placeholders.
+
 ### Workflows: answers from outside, calls to other services, and flows that go on without an answer
 
 These need a workflow service of generation 3. Run `limacharlie workflow lock` in a project

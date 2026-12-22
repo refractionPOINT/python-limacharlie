@@ -1435,6 +1435,7 @@ class WorkflowRoutes:
         *,
         cursor: str | None = None,
         from_ms: int | None = None,
+        handled_failures: bool | None = None,
         limit: int | None = None,
         release_sha256: str | None = None,
         source_oid: str | None = None,
@@ -1447,6 +1448,7 @@ class WorkflowRoutes:
         Args:
             cursor: Opaque next page token for the unchanged query.
             from_ms: Only runs created at this time or later, in Unix milliseconds.
+            handled_failures: Handled failures.
             limit: Page size up to 100, or a decimal string for a monthly budget.
             release_sha256: Release sha256.
             source_oid: Source oid.
@@ -1464,6 +1466,7 @@ class WorkflowRoutes:
         return self._invoke("list_runs", {
             **({"cursor": cursor} if cursor is not None else {}),
             **({"from_ms": from_ms} if from_ms is not None else {}),
+            **({"handled_failures": handled_failures} if handled_failures is not None else {}),
             **({"limit": limit} if limit is not None else {}),
             **({"release_sha256": release_sha256} if release_sha256 is not None else {}),
             **({"source_oid": source_oid} if source_oid is not None else {}),

@@ -168,15 +168,34 @@ class Interp:
             n = nodes[node_id]
             if n["use"] == "return":
                 return "completed", self.value(n["with"]["value"])
+            if n["use"] == "raise":
+                return "failed", None
             state, branch = self.attempts(n)
             nxt = n.get("next", {})
-            if EDGES.get(state) in nxt:
-                branch = self.steps[-1]["branch"] = EDGES[state]
+            edge = EDGES.get(state, "error" if state == "failed" else None)
+            if edge in nxt:
+                last = self.steps[-1]
+                branch = last["branch"] = edge
+                if nodes[nxt[edge]]["use"] == "caught":
+                    self.caught = self.failure(last)
             elif state != "completed":
                 return state, None
             following = order[order.index(node_id) + 1 :]
             node_id = nxt.get(branch) if branch else nxt.get("next", following[0] if following else None)
         return "completed", self.value(self.plan["returns"])
+
+    def failure(self, last):
+        """What the handler of a failed step reads. The step keeps its state and its reason."""
+        code = last["failure"] = last["reason"]
+        step, said = last["at"]["step_id"], last["output"] or {}
+        detail = {
+            "http_refused": f"The destination refused step `{step}`: the service answered with status "
+                            f"{said.get('status')}; nothing was done.",
+            "not_sent": f"The request of step `{step}` could not be sent; nothing was done.",
+        }.get(code, f"The step `{step}` failed: {code}.")
+        answer = {"response": said} if code == "http_refused" else {}
+        return {"step": step, "reason": code, "status": said.get("status", 0), "detail": detail,
+                "attempts": last["at"]["attempt"], **answer}
 
     def attempts(self, n):
         attempt = 0
@@ -223,6 +242,8 @@ class Interp:
             taken = bool(self.value(w["condition"]))
             trace["branch"] = "then" if taken else "else"
             return {"result": taken}
+        if use == "caught":
+            return {"result": self.caught}
         if use == "intent":
             return {"result": {k: self.value(v) for k, v in w.items()}}
         if use == "pick":
@@ -313,6 +334,8 @@ class Interp:
             return same(pointer(report.get("output"), a.get("pointer", "")), a["equals"])
         if a["kind"] == "intent_count":
             return sum("intent" in s for s in self.steps) == a["equals"]
+        if a["kind"] == "handled":
+            return bool(at) and at[0].get("failure") == a["equals"]
         if a["kind"] in ("intent", "branch", "reason"):
             return bool(at) and same(at[0].get(a["kind"]), a["equals"])
         raise ValueError("unsupported assertion " + a["kind"])
