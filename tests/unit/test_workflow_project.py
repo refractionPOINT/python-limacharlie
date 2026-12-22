@@ -443,6 +443,9 @@ def test_lock_names_a_missing_fixture_config_of_a_child(project):
         (root / name).write_text(wrong)
         with pytest.raises(ValueError, match=refused):
             project.lock()
+    (root / name).write_text("{")
+    with pytest.raises(ValueError, match=f"{name} is not JSON: "):
+        project.lock()
     assert (root / "workflow.lock").read_bytes() == before
     (root / name).write_text('{"host-owner": {}}')
     assert project.lock()["children"] == {"host-owner": "a" * 64}
