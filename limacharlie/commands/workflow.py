@@ -44,6 +44,7 @@ class _Raw(str):
 class _Page(dict):
     """Items of a list, with what stderr says after them"""
 
+    failed = None  # whether the command failed. None: the document says so
     steps = False  # jobs or graph steps: a table has a row for each
     more = ""  # left out by --quiet
     problem = ""
@@ -85,7 +86,29 @@ def _counts(counts):
     return ", ".join(f"{k}: {counts[k]}" for k in sorted(counts, key=lambda k: k == "completed"))
 
 
-def _output(ctx, result, *, discovery=False):
+def _failed(document, model):
+    """Whether a document reports a failure. A reply may have fields that this version does not know:
+    they are shown, and never decide the exit status"""
+    names = {"ok", "state", "blockers"}
+    if model is not None:
+        names &= DEFS[model]["properties"].keys()
+    known = {k: document[k] for k in names if k in document}
+    return bool(
+        known.get("ok") is False
+        or known.get("state")
+        in {
+            "incomplete",
+            "nondeterministic",
+            "blocked",
+            "failed",
+            "timed_out",
+            "needs_resolution",
+        }
+        or known.get("blockers")
+    )
+
+
+def _output(ctx, result, *, discovery=False, model=None):
     if isinstance(result, _Raw):
         if not ctx.obj.quiet:
             click.echo(result, nl=False)
@@ -103,32 +126,21 @@ def _output(ctx, result, *, discovery=False):
         note(ctx, page.more)
     if page.problem:
         click.echo(page.problem, err=True)
-    if (
-        not discovery
-        and isinstance(result, dict)
-        and (
-            result.get("ok") is False
-            or result.get("state")
-            in {
-                "incomplete",
-                "nondeterministic",
-                "blocked",
-                "failed",
-                "timed_out",
-                "needs_resolution",
-            }
-            or result.get("blockers")
-        )
-    ):
+    failed = page.failed
+    if failed is None:
+        failed = isinstance(result, dict) and _failed(result, model)
+    if failed and not discovery:
         ctx.exit(4)
 
 
-def _command(fn, *, discovery=False):
+def _command(fn, *, discovery=False, model=None):
+    """Make a click callback. model names the contract's reply that fn returns as the service sent it"""
+
     @click.pass_context
     @functools.wraps(fn)
     def command(ctx, *args, **kwargs):
         try:
-            _output(ctx, fn(ctx, *args, **kwargs), discovery=discovery)
+            _output(ctx, fn(ctx, *args, **kwargs), discovery=discovery, model=model)
         except LimaCharlieError as exc:
             info = {"error": exc.raw_message, "status": exc.status_code}
             if isinstance(exc, WorkflowsError):
@@ -141,6 +153,8 @@ def _command(fn, *, discovery=False):
                     retryable=exc.retryable,
                     retry_after_ms=exc.retry_after_ms,
                 )
+                if exc.unknown_fields:
+                    info["unknown_fields"] = exc.unknown_fields
                 if exc.hint is not None:
                     info["hint"] = exc.hint
                 if exc.build_id is not None:
@@ -206,11 +220,11 @@ def _parent(path):
     return parent
 
 
-def _add(path, callback, params, help_text, *, discovery=False):
+def _add(path, callback, params, help_text, *, discovery=False, model=None):
     prefix, _, name = path.rpartition(" ")
     _parent(prefix).add_command(
         click.Command(
-            name, params=params, help=help_text, callback=_command(callback, discovery=discovery)
+            name, params=params, help=help_text, callback=_command(callback, discovery=discovery, model=model)
         )
     )
 
@@ -610,7 +624,7 @@ def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
         wheels_dir=wheels_dir,
         targets=list(target) or None,
         wait=wait,
-    ))
+    ), wait)
 
 
 @_parent("package").command("download")
@@ -779,6 +793,16 @@ _JOB_HELP = {
     "timed_out and needs_resolution, one at a time. If none has a job, look in subflow (its child run "
     "may need resolution) and cancelled.",
 }
+_RUNS_HELP = {
+    "from_ms": "Only runs created at this time or later, in Unix milliseconds.",
+    "until_ms": "Only runs created before this time, in Unix milliseconds.",
+}
+_HEALTH_HELP = {
+    "recent_runs": "Also show this many of the latest runs of each workflow (1-20).",
+}
+_STEP_HELP = {
+    "step_id": "Another step of the same job, instead of the job's current one.",
+}
 _PREVIEW_HELP = {
     "selector": "Required. What the revocation would name; connection shows what disabling that record stops.",
     "value": "Required. The organization ID, workflow name, SHA-256, or the GUID of the workflow_connection record.",
@@ -871,6 +895,7 @@ def _all_pages(pages):
         page = _Page(
             ok=False, error_code=exc.error_code, reason_code=exc.reason_code, items=items, cursor=cursor
         )
+        page.failed = True
         page.problem = f"The list is incomplete ({why}): resume with --cursor={shlex.quote(cursor)}"
         return page
     return _Page(items=items, **({"cursor": cursor} if cursor else {}))
@@ -895,10 +920,13 @@ def _refused_wait(ctx, exc):
     return _go_on(ctx, exc.build_id)
 
 
-def _waited(ctx, build):
+def _waited(ctx, build, wait):
     """A build, with how to go on when the wait ended before the build did"""
     page = _Page(build)
-    if build.get("ok") is False and build.get("reason") in ("wait_timeout", "unavailable"):
+    state = build.get("state")
+    ended = bool(wait) and state not in ("completed", "failed", "cancelled")
+    page.failed = ended or state in ("failed", "cancelled")
+    if ended:
         why = "The time is up." if build["reason"] == "wait_timeout" else "The service did not answer."
         page.problem = f"{why} {_go_on(ctx, build['build_id'])}"
     return page
@@ -943,6 +971,12 @@ def _remote(op, path):
             hint = _JOB_HELP.get(key, hint)
         elif op == "signal_run":
             hint = _SIGNAL_HELP.get(key, hint)
+        elif op == "list_runs":
+            hint = _RUNS_HELP.get(key, hint)
+        elif op == "list_health":
+            hint = _HEALTH_HELP.get(key, hint)
+        elif op == "get_step_io":
+            hint = _STEP_HELP.get(key, hint)
         hint = hint.strip()
         option = "--" + key.replace("_", "-")
         if key == "delay_seconds":
@@ -1028,7 +1062,7 @@ def _remote(op, path):
                     follow = "add --all, or repeat the command" if op == "list_jobs" else "repeat the command"
                     result.more = f"There is more: {follow} with --cursor={shlex.quote(result['cursor'])}"
         if wait:
-            result = _waited(ctx, _wait(service, result, wait, data.get("artifact_sha256")))
+            result = _waited(ctx, _wait(service, result, wait, data.get("artifact_sha256")), wait)
         if out:
             _write(out, canonical(dict(result)))
             if private_slots:
@@ -1039,7 +1073,7 @@ def _remote(op, path):
                 if k in result
             } | {"saved": True})
             if isinstance(result, _Page):
-                saved.more, saved.problem = result.more, result.problem
+                saved.failed, saved.more, saved.problem = result.failed, result.more, result.problem
             return saved
         if op in {"list_jobs", "get_run_graph"}:
             result.steps = True
@@ -1057,6 +1091,7 @@ def _remote(op, path):
             " A 202 receipt acknowledges submission only." if route["success_status"] == 202 else ""
         ),
         discovery=op in {"get_current_release", "get_activation_status"},
+        model=route["response"],
     )
 
 
@@ -1210,10 +1245,12 @@ _PERMS = "Needs workflow_policy.get and workflow_policy.set."
 _add(
     "records put", _records_put_merge("put"), _RECORD_OPTIONS + _VALUE_OPTIONS,
     "Replace one table record. Not a release: a flag flip is one write. " + _PERMS,
+    model="RecordChanges",
 )
 _add(
     "records merge", _records_put_merge("merge"), _RECORD_OPTIONS + _VALUE_OPTIONS,
     "Upsert columns into one record (shallow merge; creates it if absent). " + _PERMS,
+    model="RecordChanges",
 )
 _add(
     "records incr",
@@ -1225,13 +1262,15 @@ _add(
         click.Option(["--ttl-seconds"], type=int),
     ],
     "Add to a number column, creating the record when absent. " + _PERMS,
+    model="RecordChanges",
 )
-_add("records delete", _records_delete, _RECORD_OPTIONS, "Delete one record. " + _PERMS)
+_add("records delete", _records_delete, _RECORD_OPTIONS, "Delete one record. " + _PERMS, model="RecordChanges")
 _add(
     "records get",
     _records_get,
     [click.Option(["--table"], required=True), click.Option(["--key"], required=True)],
     "Read one live record with its etag. Needs workflow_policy.get.",
+    model="SharedRecord",
 )
 _add(
     "records list",
@@ -1242,6 +1281,7 @@ _add(
         click.Option(["--limit"], type=int, default=100),
     ],
     "Page the live records of one table. Needs workflow_policy.get.",
+    model="RecordPage",
 )
 
 
@@ -1313,7 +1353,9 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
         limit=limit,
     )
     if not all_pages:
-        return service.fleet_activations(**query)
+        page = _Page(service.fleet_activations(**query))
+        page.failed = False
+        return page
     return _all_pages(service.fleet_pages(**query))
 
 

@@ -32,6 +32,7 @@ from ._workflow_wire import (
     _response_limit,
     _secret_ref,
     _text,
+    _drop_expired,
     _verify,
     _webhook_key,
 )
@@ -576,8 +577,12 @@ class Workflows(Packages):
         )
         try:
             # A later service may send fields that this version does not know.
-            out, _ = project(route["response"], out)
-            _verify(operation, self.oid, request, out)
+            # They are not checked, and the caller still gets them.
+            known, _ = project(route["response"], out)
+            now_ms = time.time() * 1000
+            for reply in (out,) if known is out else (out, known):
+                _drop_expired(operation, reply, now_ms)
+            _verify(operation, self.oid, request, known)
         except ValueError:
             raise WorkflowsError(
                 "outcome_unknown" if route["mutation"] else "invalid_response"
@@ -878,12 +883,16 @@ class Workflows(Packages):
         if workflow is not None:
             query["workflow"] = workflow
         totals: dict[str, Any] | None = None
+        first: dict[str, Any] | None = None
         sources: list[dict[str, Any]] = []
         for page in self.pages("run_usage", max_pages=max_pages, **query):
             rows = page.get("sources", [])
             month = {k: v for k, v in page.items() if k not in ("sources", "cursor")}
-            if totals is not None and month != totals:
+            # A field that only a later service knows may differ between pages.
+            known = {k: v for k, v in month.items() if k in DEFS["Usage"]["properties"]}
+            if first is not None and known != first:
                 raise WorkflowsError("invalid_response")
+            first = known
             if sources and rows and rows[0]["source_oid"] <= sources[-1]["source_oid"]:
                 raise WorkflowsError("invalid_response")
             totals = month
@@ -937,7 +946,9 @@ class Workflows(Packages):
             + ("Choose a step" if len(steps) > 1 else "Choose a job ID from run jobs --state signal"),
         )
         job = waiting[0]
-        return {"job_id": job["job_id"], "at": job["at"], "expected_revision": job["revision"]}
+        # A request may hold known fields only.
+        at, _ = project("Occurrence", job["at"])
+        return {"job_id": job["job_id"], "at": at, "expected_revision": job["revision"]}
 
     def rollback_policy(
         self,
@@ -1121,8 +1132,8 @@ class Workflows(Packages):
                     _require(row.get("workflow") == workflow)
                     _require(not _FLEET_KNOWN & row.keys())
                     item.setdefault("workflow", "unknown")
-                item, _ = project("FleetActivation", item)
-                items.append({k: v for k, v in row.items() if k in item or k == "name"})
+                project("FleetActivation", item)
+                items.append(row)
                 _oid(row["oid"])
                 position = (row["oid"], row.get("workflow", ""))
                 _require(previous < position)
@@ -1130,7 +1141,7 @@ class Workflows(Packages):
                 _require(workflow is None or row["workflow"] == workflow)
                 _require(package_sha256 is None or unknown or row.get("package_sha256") == package_sha256)
                 _require(requested is None or row["oid"] in requested)
-            page = {"items": items}
+            page = {**{k: v for k, v in out.items() if k != "cursor"}, "items": items}
             following = out.get("cursor") or None
             if following is not None:
                 _require(_fleet_cursor(following))

@@ -1,12 +1,22 @@
 """Answers of a service that is newer than this SDK. Offline only."""
 
+import json
 from copy import deepcopy
 
 import pytest
 
+from limacharlie.commands import workflow
 from limacharlie.sdk.workflows import WorkflowsError
-from limacharlie.workflow.contract import canonical
-from tests.unit.test_sdk_workflows import ID, OID, _release, sdk, send  # noqa: F401
+from limacharlie.workflow.contract import canonical, loads
+from tests.unit.test_sdk_workflows import (  # noqa: F401
+    DONE, FUTURE, ID, OID, QUEUED, TARGET, _release, sdk, send,
+)
+from tests.unit.test_workflow_wave2 import invoke
+
+
+@pytest.fixture
+def cli_sdk(sdk, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
 
 
 def _later(value, *paths):
@@ -20,15 +30,16 @@ def _later(value, *paths):
     return out
 
 
-def test_unknown_field_of_an_answer_is_left_out(sdk, send):
+def test_unknown_field_of_an_answer_reaches_the_caller(sdk, send):
     page = {
         "items": [
             {"revocation_id": ID, "selector": "workflow", "value": "triage", "generation": "3",
              "actor": "user:u", "reason": "r", "changed_ms": 1},
         ]
     }
-    send.return_value = 200, canonical(_later(page, ("items", 0)))
-    assert sdk.list_revocations() == page
+    later = _later(page, ("items", 0))
+    send.return_value = 200, canonical(later)
+    assert sdk.list_revocations() == later
     # The rest of the answer is still checked.
     page["items"][0]["selector"] = "other"
     send.return_value = 200, canonical(_later(page, ("items", 0)))
@@ -36,7 +47,140 @@ def test_unknown_field_of_an_answer_is_left_out(sdk, send):
         sdk.list_revocations()
 
 
-def test_unknown_field_of_an_error_is_left_out(sdk, send):
+def test_replay_says_how_each_side_ended_the_step(cli_sdk, send):
+    at = {"step_id": "decide", "path": [], "attempt": 1}
+    replay = {
+        "replay_id": ID, "state": "different", "revision": "2", "created_ms": 1, "expires_at_ms": FUTURE,
+        "comparison": {
+            "state": "different", "added": [], "changed": [], "removed": [], "first_divergence": at,
+            "divergence": {
+                "recorded": {"state": "completed", "output": {"decision": "raise"}},
+                "candidate": {"state": "completed", "output": {"decision": "keep"}, "output_omitted": "not_selected"},
+            },
+            "missing": [{"at": {**at, "step_id": "write_log"}, "kind": "step", "field": "write_log", "reason": "after_divergence"},
+                        {"kind": "run", "reason": "a_later_reason"}],
+        },
+    }
+    send.return_value = 200, canonical(replay)
+    assert json.loads(invoke("replays", "get", "--replay-id", ID).stdout) == replay
+
+
+@pytest.mark.parametrize("args, request_fields", [
+    (["run", "list", "--from-ms", "5", "--until-ms", "9"], {"from_ms": 5, "until_ms": 9}),
+    (["health", "list", "--recent-runs", "3"], {"recent_runs": 3}),
+])
+def test_new_filters_are_sent(cli_sdk, send, args, request_fields):
+    send.return_value = 200, canonical({"items": []})
+    assert invoke(*args).exit_code == 0
+    assert request_fields.items() <= loads(send.call_args.args[2]).items()
+
+
+def test_io_of_another_step_of_the_job(cli_sdk, send):
+    reply = {
+        "run_id": ID, "job_id": ID, "step_id": "enrich", "path": [{"scope": "each_host", "key": "h1"}],
+        "available": True, "input": {"host": "h1"}, "input_truncated": False, "output_truncated": False,
+    }
+    send.return_value = 200, canonical(reply)
+    result = invoke("run", "io", "--run-id", ID, "--job-id", ID, "--step-id", "enrich")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == reply
+    assert loads(send.call_args.args[2])["step_id"] == "enrich"
+    # A gap says why in lowercase, as the contract has it.
+    replay = {"replay_id": ID, "state": "incomplete", "revision": "2", "created_ms": 1, "expires_at_ms": FUTURE,
+              "comparison": {"state": "incomplete", "added": [], "changed": [], "removed": [],
+                             "missing": [{"kind": "run", "reason": "NOT_A_GAP_REASON"}]}}
+    send.return_value = 200, canonical(replay)
+    assert invoke("replays", "get", "--replay-id", ID).exit_code == 1
+
+
+def test_health_says_until_when_an_old_release_runs(cli_sdk, send):
+    health = {
+        "workflow": "triage", "active": "0", "waiting": "0", "pending_keys": "0", "queued_events": "0", "lag_ms": 0,
+        "starts_last_hour": "0", "events_last_hour": "0", "failures_last_hour": "0", "refusals_last_hour": {},
+        "thresholds": {}, "state": "ok", "alerts": [], "rebuild_required": True, "rebuild_by_ms": FUTURE,
+    }
+    send.return_value = 200, canonical(health)
+    result = invoke("health", "get", "triage")
+    assert result.exit_code == 0 and json.loads(result.stdout) == health
+    send.return_value = 200, canonical({**health, "rebuild_by_ms": "soon"})
+    assert invoke("health", "get", "triage").exit_code != 0
+
+
+def test_unknown_field_shows_in_json_output(cli_sdk, send):
+    side = {"state": "completed", "branch": "then", "new_field": [1]}
+    replay = {
+        "replay_id": ID, "state": "different", "revision": "2", "created_ms": 1, "expires_at_ms": FUTURE,
+        "comparison": {"state": "different", "added": [], "changed": [], "removed": [],
+                       "divergence": {"recorded": side}, "new_field": {"decision": "raise"}},
+    }
+    send.return_value = 200, canonical(replay)
+    result = invoke("replays", "get", "--replay-id", ID)
+    assert json.loads(result.stdout) == replay
+
+
+LATER_FAILURE = {"ok": False, "blockers": ["x"], "reason": "wait_timeout"}
+
+
+def test_unknown_field_never_decides_the_exit_status(cli_sdk, send):
+    # Fields with a name that means a failure in other documents.
+    for args, reply, code in (
+        (["replays", "get", "--replay-id", ID], {"replay_id": ID, "state": "evaluating", "revision": "2"}, 0),
+        (["replays", "get", "--replay-id", ID], {"replay_id": ID, "state": "failed", "revision": "2"}, 4),
+        (["replays", "list"], {"items": []}, 0),
+        (["records", "list", "--table", "t"], {"table": "t", "items": []}, 0),
+        (["fleet", "status"], {"items": []}, 0),
+        (["builds", "get", "--build-id", ID, "--wait", "1"], DONE, 0),
+        (["builds", "get", "--build-id", ID, "--wait", "1"], {**QUEUED, "state": "failed"}, 4),
+        (["builds", "get", "--build-id", ID], QUEUED, 0),
+    ):
+        send.return_value = 200, canonical({**reply, **LATER_FAILURE})
+        result = invoke(*args)
+        assert result.exit_code == code, (args, reply, result.output)
+        assert "The time is up" not in result.output
+        assert json.loads(result.stdout)["blockers"] == ["x"]
+
+
+def test_unknown_field_that_differs_between_usage_pages(sdk, send):
+    totals = {k: "1" for k in ("run_count", "provider_calls", "cpu_ms", "memory_mib_ms", "storage_bytes",
+                               "egress_bytes", "ai_tokens", "cost_micros")}
+    rows = [{"source_oid": oid, "run_count": "1", "event_count": "1"} for oid in (OID, TARGET)]
+    pages = [
+        {**totals, "sources": rows[:1], "cursor": "c1", "page_ms": 1},
+        {**totals, "sources": rows[1:], "page_ms": 2},
+    ]
+    send.side_effect = [(200, canonical(page)) for page in pages]
+    assert sdk.usage_by_source("2026-12") == {**totals, "sources": rows, "page_ms": 2}
+
+
+def test_expired_rows_go_from_a_later_answer_too(sdk, send):
+    row = {"replay_id": ID, "run_id": ID, "workflow": "triage", "state": "matched", "created_ms": 1}
+    page = _later({"items": [{**row, "expires_at_ms": 2}, {**row, "expires_at_ms": FUTURE}]}, ("items", 1))
+    send.return_value = 200, canonical(page)
+    assert sdk.list_replays() == {**page, "items": page["items"][1:]}
+
+
+def test_unknown_reason_does_not_refuse_an_answer(sdk, send):
+    status = {"workflow": "triage", "state": "blocked", "reason": "A_LATER_REASON"}
+    send.return_value = 200, canonical(status)
+    assert sdk.get_activation_status(workflow="triage") == status
+    for bad in ("not a code", "", 7):
+        send.return_value = 200, canonical({**status, "reason": bad})
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            sdk.get_activation_status(workflow="triage")
+    # A state is not only an explanation: callers decide by it.
+    send.return_value = 200, canonical({**status, "state": "later"})
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.get_activation_status(workflow="triage")
+
+
+def test_signal_request_holds_known_fields_only(sdk, send):
+    at = {"step_id": "ask", "path": [{"scope": "each", "key": "a"}], "attempt": 1}
+    job = {"job_id": ID, "at": at, "state": "signal", "revision": "7", "due_ms": 1, "actionable": True}
+    send.return_value = 200, canonical(_later({"items": [job]}, ("items", 0), ("items", 0, "at"), ("items", 0, "at", "path", 0)))
+    assert sdk.waiting_signal(ID) == {"job_id": ID, "at": at, "expected_revision": "7"}
+
+
+def test_unknown_field_of_an_error_is_named(cli_sdk, sdk, send):
     error = {"error_code": "conflict", "retryable": False, "reason_code": "REVISION_CHANGED"}
     raised = []
     for body in (error, _later(error)):
@@ -44,10 +188,15 @@ def test_unknown_field_of_an_error_is_left_out(sdk, send):
         with pytest.raises(WorkflowsError) as failure:
             sdk.list_revocations()
         raised.append(vars(failure.value) | {"text": str(failure.value)})
+    # Never its value: an error shows nothing that this version cannot judge.
+    assert [r.pop("unknown_fields") for r in raised] == [[], ["new_field"]]
     assert raised[0] == raised[1] and "conflict" in raised[0]["text"]
+    assert json.loads(invoke("policy", "revocations").output)["unknown_fields"] == ["new_field"]
+    send.return_value = 409, canonical(error)
+    assert "unknown_fields" not in json.loads(invoke("policy", "revocations").output)
 
 
-def test_unknown_field_of_a_fleet_page_is_left_out(sdk, send):
+def test_unknown_field_of_a_fleet_page_reaches_the_caller(sdk, send):
     page = {
         "items": [
             {"oid": OID, "workflow": "score", "state": "blocked", "reason": "STALE_REFERENCES", "package_sha256": ID,
@@ -56,8 +205,9 @@ def test_unknown_field_of_a_fleet_page_is_left_out(sdk, send):
         ],
         "cursor": "c2",
     }
-    send.return_value = 200, canonical(_later(page, ("items", 0)))
-    assert sdk.fleet_activations(workflow="score") == page
+    later = _later(page, ("items", 0))
+    send.return_value = 200, canonical(later)
+    assert sdk.fleet_activations(workflow="score") == later
 
 
 @pytest.mark.parametrize("field", ["profile", "profile_sha256", "policy_sha256", "blocking_child"])
@@ -73,7 +223,7 @@ def test_unknown_field_of_a_policy_refuses_the_release(sdk, send):
     # field missing.
     release = _release()
     send.return_value = 200, canonical(_later(release))
-    assert sdk.get_release(release_sha256=release["release_sha256"]) == release
+    assert sdk.get_release(release_sha256=release["release_sha256"]) == _later(release)
     send.return_value = 200, canonical(_later(release, ("policy",)))
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.get_release(release_sha256=release["release_sha256"])
@@ -92,8 +242,9 @@ def test_unknown_field_of_a_binding_refuses_the_details(sdk, send):
         "config": {}, "tested": True, "gate": {"approved": False, "revoked": False},
         "bindings": [{"kind": "connection", "alias": "cases", "name": "cases-prod", "adapter": "cases@1"}],
     }
-    send.return_value = 200, canonical(_later(details, ("gate",)))
-    assert sdk.get_release_details(release_sha256=ID, expected_revision="1") == details
+    later = _later(details, ("gate",))
+    send.return_value = 200, canonical(later)
+    assert sdk.get_release_details(release_sha256=ID, expected_revision="1") == later
     send.return_value = 200, canonical(_later(details, ("bindings", 0)))
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.get_release_details(release_sha256=ID, expected_revision="1")

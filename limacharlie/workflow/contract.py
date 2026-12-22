@@ -109,6 +109,11 @@ def validate(name: str, value: Any, at: str = "") -> None:
         raise ValueError(explain(DEFS, name, value, _accepts, at) or f"invalid {name}") from None
 
 
+# These codes explain a reply, and no request has one. A later service may send
+# one that this version does not list: the rest of the answer is still good.
+REASON = re.compile(r"[A-Za-z][A-Za-z_]{0,63}")
+_OPEN_CODES = frozenset(f"#/$defs/{name}" for name in ("reason", "output_omitted"))
+
 # An unknown field in one of these refuses the reply: what a reviewer grants
 # with a release is never shown with something missing, and the digest of a
 # manifest covers all of it.
@@ -116,12 +121,13 @@ _NEVER_PROJECTED = frozenset({"Policy", "Capabilities", "BindingDetail", "Manife
 
 
 def project(name: str, value: Any) -> tuple[Any, list[str]]:
-    """Check a reply, leaving out the object fields that this contract does not know
+    """Check a reply, setting aside the object fields that this contract does not know
 
     A released SDK then keeps working with a service that has more optional
-    fields. Everything else is checked as validate does. Returns the reply and
-    the sorted paths of the fields left out: "*" stands for a map key or an
-    index, and a path never holds a value. The given value is not changed.
+    fields. Everything else is checked as validate does. Returns the known part
+    and the sorted paths of the other fields: "*" stands for a map key or an
+    index, and a path never holds a value. The given value is not changed: give
+    that one to the caller, who then sees every field that the service sent.
 
     Only for replies: a request, a record or a file with an unknown field must
     fail, or its author would believe that the field took effect.
@@ -207,6 +213,8 @@ def _shape(s, value, path):
     # Only the pinned schema vocabulary is interpreted here. Never resolve remote
     # references or interpret a project schema. Compilation belongs to workflow-tool.
     if "$ref" in s:
+        if s["$ref"] in _OPEN_CODES and isinstance(value, str) and REASON.fullmatch(value):
+            return
         s = {**DEFS[s["$ref"].split("/")[-1]], **{k: v for k, v in s.items() if k != "$ref"}}
     kind = s.get("type")
     if "oneOf" in s:

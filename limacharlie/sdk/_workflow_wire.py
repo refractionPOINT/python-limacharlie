@@ -395,14 +395,16 @@ def _authoring(out):
         )
 
 
-def _verify(op, oid, req, out):
-    model = ROUTES[op]["response"]
-    validate(model, out)
+def _drop_expired(op, out, now_ms):
     if op in ("search_records", "list_replays"):
         # A row may expire between the read and this check: it is gone, the
         # rest of the page is not.
-        now = time.time() * 1000
-        out["items"] = [r for r in out["items"] if r.get("expires_at_ms", now + 1) > now]
+        out["items"] = [r for r in out["items"] if r.get("expires_at_ms", now_ms + 1) > now_ms]
+
+
+def _verify(op, oid, req, out):
+    model = ROUTES[op]["response"]
+    validate(model, out)
     rows = out.get("items", [])
     if "items" in out:
         most = _PAGE_ROWS.get(model, 100)

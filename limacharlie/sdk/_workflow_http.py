@@ -12,13 +12,12 @@ from urllib.parse import urlsplit
 
 from .. import client as api
 from ..errors import ApiError, AuthenticationError, is_refusal, one_sentence, past_expiry
-from ..workflow.contract import loads, project
+from ..workflow.contract import REASON, loads, project
 
 
 # A refusal is an error of the contract. The service may know more reasons than
 # this version, and sends them and a sentence only to a client that asks.
 _DETAIL = "application/json; errors=detailed"
-_REASON = re.compile(r"[A-Za-z][A-Za-z_]{0,63}")
 _MISSING = re.compile(r"unauthorized: missing permission ([a-z][a-z0-9_.]{0,63})")
 # A refused record: the record store's codes for "this record is not valid".
 _INVALID = re.compile(r"lc_error_code:(?:INVALID|INVALID_RECORD)\b[ :-]*")
@@ -81,6 +80,8 @@ class WorkflowsError(ApiError):
         self.release_sha256: str | None = None
         # The build whose wait this refusal ended. It may still be running.
         self.build_id: str | None = None
+        # Fields of the answer that only a later version knows: names, never values.
+        self.unknown_fields: list[str] = []
         # What the CLI adds about the operation that failed.
         self.hint: str | None = None
         self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 422: 4, 429: 5}.get(
@@ -102,17 +103,17 @@ class WorkflowsError(ApiError):
 
 
 def _contract_error(data):
-    """Split the sentence and a reason that this version does not know from an Error
+    """Split the sentence, a reason and the names of the unknown fields from an Error
 
     Raises ValueError when the rest is not an Error of the contract.
     """
     data = dict(data)
     message = one_sentence(data.pop("message", None))
     reason = data.pop("reason_code", None)
-    if reason is not None and not (isinstance(reason, str) and _REASON.fullmatch(reason)):
+    if reason is not None and not (isinstance(reason, str) and REASON.fullmatch(reason)):
         raise ValueError("invalid reason_code")
-    data, _ = project("Error", data)
-    return data, reason, message
+    data, unknown = project("Error", data)
+    return data, reason, message, [path[1:] for path in unknown]
 
 
 def _error(op, status, data, mutation):
@@ -166,10 +167,10 @@ def _error(op, status, data, mutation):
             message = one_sentence(data.get("error"))
         data = {k: v for k, v in data.items() if k not in ("http_status", "error")}
     try:
-        data, reason, sentence = _contract_error(data)
+        data, reason, sentence, unknown = _contract_error(data)
         code = data["error_code"]
         if is_refusal(code, status):
-            return WorkflowsError(
+            failure = WorkflowsError(
                 code,
                 status,
                 reason=reason,
@@ -178,6 +179,8 @@ def _error(op, status, data, mutation):
                 retry_after_ms=data.get("retry_after_ms"),
                 message=message or sentence,
             )
+            failure.unknown_fields = unknown
+            return failure
     except ValueError:
         pass
     if status in (408, 500, 502, 503, 504) and mutation:

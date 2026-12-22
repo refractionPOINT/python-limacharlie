@@ -967,6 +967,8 @@ def _error_body(code, retryable=False, **more):
     (400, _error_body("invalid", message="a\x1b[31m\nb"), ("invalid", None, None, "a [31m b")),
     (413, _error_body("invalid", reason_code="REQUEST_INVALID", message="the request body must be at most 1 MiB"),
      ("invalid", "REQUEST_INVALID", None, "the request body must be at most 1 MiB")),
+    (503, _error_body("unavailable", True, reason_code="ENGINE_OLDER_THAN_PACKAGE", field="package_sha256"),
+     ("unavailable", "ENGINE_OLDER_THAN_PACKAGE", "package_sha256", None)),
     # Not an error of the contract: the code of the status, and none of the text.
     (403, _error_body("denied", reason_code="not a reason!", message="proxy text"), ("denied", None, None, None)),
     (403, _error_body("denied", debug="proxy text"), ("denied", None, None, None)),
