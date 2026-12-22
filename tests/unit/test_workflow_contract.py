@@ -37,19 +37,86 @@ def test_contract_provenance():
 
 @pytest.mark.parametrize("case", VECTORS["reply"], ids=lambda case: case["name"])
 def test_replies_of_a_later_service(case):
+    # The vectors are the rules of the gateway, which passes no value on that it does not know.
     model, text = case["model"], case["text"]
     if "projected" not in case:
         with pytest.raises(ValueError):
-            c.project(model, c.loads(text))
+            c.project(model, c.loads(text), later_values=False)
         return
     sent = c.loads(text)
-    known, dropped = c.project(model, sent)
+    known, dropped = c.project(model, sent, later_values=False)
     assert known == case["projected"] and dropped == case["dropped"]
     assert sent == c.loads(text), "the reply was changed in place"
     c.validate(model, known)
     if dropped:
         with pytest.raises(ValueError):
             c.validate(model, sent)
+
+
+TEXTS = ("x", "a" * 64, "1", "YQ==", "a" * 32, "00000000-0000-4000-8000-000000000000", "2026-12-01T00:00:00Z",
+         "00o" + "a" * 17, "00u" + "a" * 17, "abc")
+GRANTED = {"Policy", "Capabilities", "BindingDetail", "Manifest"}
+
+
+def _least(s):
+    """The smallest value of a schema"""
+    if "$ref" in s:
+        return _least(c.DEFS[s["$ref"].split("/")[-1]])
+    if "oneOf" in s:
+        return _least(s["oneOf"][0])
+    if "const" in s or "enum" in s:
+        return s.get("const", s.get("enum", [None])[0])
+    kind = s.get("type")
+    if kind == "object":
+        return {key: _least(s["properties"][key]) for key in s.get("required", ())}
+    if kind == "array":
+        return [_least(s["items"]) for _ in range(s.get("minItems", 0))]
+    if kind == "string":
+        return next(x for x in TEXTS if c._accepts(s, x))
+    return {"integer": s.get("minimum"), "number": 0, "boolean": True}.get(kind)
+
+
+def _with_later_values(s, inside=()):
+    """Per closed list below a schema: its place, and the smallest value that holds LATER there"""
+    if "$ref" in s:
+        name = s["$ref"].split("/")[-1]
+        if name not in inside:
+            yield from (((name, *at), v) for at, v in _with_later_values(c.DEFS[name], (*inside, name)))
+    elif "oneOf" in s:
+        for variant in s["oneOf"]:
+            yield from _with_later_values(variant, inside)
+    elif "enum" in s:
+        yield (), LATER
+    elif s.get("type") == "array":
+        yield from (((*at, "[]"), [v]) for at, v in _with_later_values(s["items"], inside))
+    elif s.get("type") == "object":
+        least = _least(s)
+        for key, sub in s.get("properties", {}).items():
+            yield from (((key, *at), {**least, key: v}) for at, v in _with_later_values(sub, inside))
+        if isinstance(extra := s.get("additionalProperties"), dict):
+            key = _least(s.get("propertyNames", {"type": "string"}))
+            yield from ((("*", *at), {**least, key: v}) for at, v in _with_later_values(extra, inside))
+            if "enum" in s.get("propertyNames", {}):
+                yield ("<key>",), {**least, LATER: _least(extra)}
+
+
+LATER = "a_later_value2"
+
+
+@pytest.mark.parametrize("model", sorted({route["response"] for route in c.ROUTES.values()}))
+def test_later_value_of_every_closed_list(model):
+    """A reply passes it on as text. What a caller sends, and what a reviewer grants, has known values only"""
+    for at, reply in _with_later_values({"$ref": f"#/$defs/{model}"}):
+        with pytest.raises(ValueError):
+            c.project(model, reply, later_values=False)
+        if GRANTED & set(at):
+            with pytest.raises(ValueError):
+                c.project(model, reply)
+            continue
+        assert c.project(model, reply) == (reply, []), at
+        later = json.loads(json.dumps(reply).replace(LATER, "not a code"))
+        with pytest.raises(ValueError):
+            c.project(model, later)
 
 
 def test_nested_alternatives_are_projected():

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from .. import client as api
 from ..errors import ApiError, AuthenticationError, is_refusal, one_sentence, past_expiry
-from ..workflow.contract import REASON, loads, project
+from ..workflow.contract import DEFS, REASON, loads, project
 
 
 # A refusal is an error of the contract. The service may know more reasons than
@@ -166,6 +166,7 @@ def _error(op, status, data, mutation):
         if data.get("error") not in (data.get("error_code"), data.get("reason_code")):
             message = one_sentence(data.get("error"))
         data = {k: v for k, v in data.items() if k not in ("http_status", "error")}
+    later = {}
     try:
         data, reason, sentence, unknown = _contract_error(data)
         code = data["error_code"]
@@ -181,6 +182,9 @@ def _error(op, status, data, mutation):
             )
             failure.unknown_fields = unknown
             return failure
+        if code not in DEFS["Error"]["properties"]["error_code"]["enum"]:
+            # A code of a later service: the status says what it means here.
+            later = {"reason": reason, "field": data.get("field"), "message": message or sentence}
     except ValueError:
         pass
     if status in (408, 500, 502, 503, 504) and mutation:
@@ -202,6 +206,7 @@ def _error(op, status, data, mutation):
             429: "budget_exceeded",
         }.get(status, "request_failed"),
         status,
+        **later,
     )
 
 

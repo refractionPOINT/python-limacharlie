@@ -29,7 +29,7 @@ from ..contract import CATALOG, LIMITS, SCHEMA, canonical, loads, sha256, valida
 from ..diagnostics import render as render_diagnostics
 from ..files import CHILD_CONFIGS
 from ..tables import TableInvalid
-from .fakes import DEFAULT_CLOCK_MS, Fakes, Fault
+from .fakes import Fakes, Fault
 
 LOCAL_SUITE = "local"
 LOCAL_CASE = "run"

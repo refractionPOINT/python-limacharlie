@@ -252,7 +252,12 @@ c = await w.subflow("enrich", "enrichment", inputs=event, timeout_s=600)
 Children of `subflow` are declared in `workflow.toml` `children` and pinned by
 release.
 
-Locally a child never runs. In pytest set `fakes.children["enrichment"]`; in a
+Locally a child runs when its project is given: `project(".", children=["../enrich"])`
+in pytest, `workflow test --child ../enrich` for the JSON suite too. The project must build
+the package that the lock pins. The child gets its config from
+`workflow.test-children.json` and uses the same fakes as the parent.
+
+To fake it, set `fakes.children["enrichment"]` in pytest; in a
 JSON suite case add an observation that answers the call:
 
 ```json
@@ -265,8 +270,8 @@ JSON suite case add an observation that answers the call:
 accept any inputs. The fake wins everywhere, also in the regional build, which
 checks it and the call's inputs against the schemas of the pinned child.
 
-Without a fake the regional build runs the real child, and a local run reports
-the case as `not decided locally`: neither passed nor failed, and
+Without a fake the regional build runs the real child. A local run without the
+child's project reports the case as `not decided locally`: neither passed nor failed, and
 `workflow test` does not succeed. Fake a child to test what the parent does
 when it fails. Keep at least one case with the real child: only that proves
 they fit together.
@@ -377,7 +382,7 @@ and compare with `""`.
 
 | Name | Use |
 |---|---|
-| `project(path=".", *, package=None, wheels_dir=None)` | Build once, then `.run(...)` |
+| `project(path=".", *, package=None, wheels_dir=None, children=())` | Build once, then `.run(...)`. `children`: the projects of child workflows, which then really run |
 | `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1)` | One offline run |
 | `Fakes(clock_ms=...)` | `reads`, `effects`, `approvals`, `activities`, `children`, `signals`, `events`, `tables`, `table_faults` |
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
@@ -396,8 +401,8 @@ What each step can report (the first code is the default):
 
 | Step | `Fault` |
 |---|---|
-| read | `failed` (`unknown`, `not_sent`, `conflict`), `denied` (`denied`, `authorization_revoked`), `timed_out` |
-| effect | `failed` (`not_sent`, `conflict`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
+| read | `failed` (`unknown`, `not_sent`, `conflict`, or a code of the operation's `refusals` in the catalog), `denied` (`denied`, `authorization_revoked`), `timed_out` |
+| effect | `failed` (`not_sent`, `conflict`, or one of the operation's `refusals`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
 | activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`) |
 | child (`w.subflow`) | `failed`, `timed_out`, `denied`, `unknown`, without a code. `failed` is any child that did not complete, also cancelled or partial |
@@ -525,7 +530,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
 | `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. The message names the case and the step. |
-| `not_decided_locally` | The case calls a child workflow. Fake the call, or let the regional build run it. |
+| `not_decided_locally` | The case calls a child workflow. Give its project (`--child`), fake the call, or let the regional build run it. |
 
 ## CLI quick reference
 

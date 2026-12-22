@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 
-from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, sha256, validate
+from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, project, sha256, validate
 from ..workflow.explain import plain_name
 from ..workflow.tables import valid_key
 from ._workflow_http import _object_path
@@ -404,7 +404,7 @@ def _drop_expired(op, out, now_ms):
 
 def _verify(op, oid, req, out):
     model = ROUTES[op]["response"]
-    validate(model, out)
+    project(model, out)
     rows = out.get("items", [])
     if "items" in out:
         most = _PAGE_ROWS.get(model, 100)
@@ -538,13 +538,13 @@ def _verify(op, oid, req, out):
         )
     elif model == "Replay":
         # Revisions are opaque. A comparison describes only a completed
-        # evaluation, and its own state must agree with the replay.
-        if out["state"] in {"matched", "different", "incomplete", "nondeterministic"}:
-            _require("comparison" in out and out["comparison"]["state"] == out["state"])
+        # evaluation, and its own state must agree with the replay. Of a state
+        # that this version does not know, only the second is sure.
+        if "comparison" in out:
+            _require(out["comparison"]["state"] == out["state"])
+            _require(out["state"] not in {"evaluating", "failed", "timed_out"})
         else:
-            _require(
-                out["state"] in {"evaluating", "failed", "timed_out"} and "comparison" not in out
-            )
+            _require(out["state"] not in {"matched", "different", "incomplete", "nondeterministic"})
     elif model == "Artifact":
         _require(out["artifact_sha256"] == sha256(canonical(out["manifest"])))
     elif model == "Budget":

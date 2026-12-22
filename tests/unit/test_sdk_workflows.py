@@ -1283,11 +1283,11 @@ def test_replay_create_and_get_are_consistent(sdk, send, state):
     [
         *[
             dict(_replay("matched"), state=s)
-            for s in ("evaluating", "failed", "timed_out", "different")
+            for s in ("evaluating", "failed", "timed_out", "different", "a_later_state")
         ],
         *[
             dict(_replay("evaluating"), state=s)
-            for s in ("matched", "different", "incomplete", "nondeterministic", "unknown")
+            for s in ("matched", "different", "incomplete", "nondeterministic")
         ],
     ],
 )

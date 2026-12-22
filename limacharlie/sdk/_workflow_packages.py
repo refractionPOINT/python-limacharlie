@@ -95,8 +95,7 @@ def _wait(service, receipt, seconds, expected=None, *, package_id=None):
                 return receipt
             if state in {"failed", "cancelled"}:
                 return {**receipt, "ok": False}
-            if state not in {"queued", "building"}:
-                raise WorkflowsError("invalid_response")
+            # Any other state, also one that this version does not know, may still change.
             if not seconds:
                 return receipt
             pause = pause or 1

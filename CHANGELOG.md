@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Workflows: templates of the service, real child workflows in local tests, and answers of a later service
+
+- `workflow template list` and `workflow init --template` have all the templates
+  of the service, not only the two that are built in. This needs an organization
+  and `workflow.get`. Without credentials, and with `template list --offline`,
+  you get the built-in ones as before. With credentials that lack `workflow.get`,
+  `template list` now fails: use `--offline`.
+- `workflow test --child DIR`, and `project(..., children=[DIR])` in pytest, run
+  the real child workflow for a `w.subflow` that no fake answers. The child must
+  build the package that the parent's lock pins.
+- An answer with a value that this version does not know in a fixed list, such as
+  a new alert or trigger kind, is no longer refused: the value is passed on as
+  text. A release's policy and bindings are still refused, and so is every
+  unknown value in what you send.
+- An error with a code that this version does not know keeps the service's
+  sentence, reason and field.
+- In a workflow test, `Fault("failed", code)` takes the codes with which the
+  operation refuses (`refusals` in the catalog), and an optional field that a
+  read does not return is absent for the flow, as in a real run.
+- `run io --step-id` refuses an answer that is about another step or does not
+  name its step.
+
 ### Workflows: why a replay differs, where your code failed, and health of the last day
 
 - `run replay` and `replays get`: for a `different` replay, `divergence` says how

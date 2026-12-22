@@ -29,7 +29,8 @@ my-flow/
   pyproject.toml, pylock.toml, workflow.lock   # pinned dependencies (commit them)
 ```
 
-Start with `limacharlie workflow init NAME --template activity@1`, then
+Start with `limacharlie workflow init NAME --template activity@1` (`limacharlie
+workflow template list` shows more, also those of the service), then
 `limacharlie workflow lock --project NAME`. After changing schemas or aliases run
 `limacharlie workflow stubs --project NAME --out NAME/workflow_types.pyi` for
 typed `Inputs`, `Config` and `ProjectFlow` hints.
@@ -123,10 +124,13 @@ def test_low_priority_waits_then_scores():
   effect fake returns the operation's **full** result and must match its
   request (`limacharlie workflow schema SensorOutput` prints a shape); the
   flow sees only the declared `projection`.
-- A child workflow (`w.subflow`) never runs locally. Fake it by alias:
-  `fakes.children["enrich"] = {...}`. A JSON suite case that calls a child
-  without a `subflow` observation is reported as `not decided locally`, and
-  the command does not succeed: the regional build runs the real child.
+- A child workflow (`w.subflow`) runs when its project is given:
+  `project(".", children=["../enrich"])`, or `workflow test --child ../enrich`
+  for the JSON suite. It must build the package that the lock pins, and uses the
+  same fakes. Or fake it by alias: `fakes.children["enrich"] = {...}`. A JSON
+  suite case with neither its project nor a `subflow` observation is reported as
+  `not decided locally`, and the command does not succeed: the regional build
+  runs the real child.
 - Raise `Fault(status, code)` from a fake to fail that step, for example
   `Fault("failed", "not_sent")` or `Fault("denied")`. A failed step ends the
   run: check `run.state` and `run.step(id).reason`. A step that reads a

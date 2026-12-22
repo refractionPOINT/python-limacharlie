@@ -113,16 +113,27 @@ not establish trust.
 
 ### The project
 
+`template list` shows the templates that `init --template` takes. Two are
+built in and need no account: `decision@1`, the default, and `activity@1`,
+which separates an ordinary Python decision helper from its activity entry
+point. With an organization and its credentials the list also has the templates
+of the service (`"source": "service"`), with what each is for and what it needs.
+Reading them needs `workflow.get`. `template list --offline` never contacts the
+service. A template of the service becomes a project like any other: `init`
+leaves its lock out, and `workflow lock` locks it with your toolchain.
+
+```bash
+limacharlie workflow template list
+limacharlie workflow init sample --template NAME
+```
+
 Use `--template-sha256` with a digest from `template list` to check the
-starter files before creation. The default project includes an async
+template's files before creation. The default project includes an async
 `@workflow` function, closed JSON schemas and a version 3 suite with both
 branch outcomes. The compiler parses source without importing it. Use
 literal step IDs and aliases and the named operations on `Flow`. Generate
 `ProjectFlow`, `Inputs`, `Config` and `Outputs` hints with `stubs` after
 editing schemas or aliases. The compiler checks the supported syntax.
-
-Use `init sample --template activity@1` to separate an ordinary Python
-decision helper from its activity entry point.
 
 ### Test locally with pytest
 
@@ -154,13 +165,22 @@ def test_low_priority_waits_then_scores():
 - `--case SUITE/CASE` runs one JSON suite case, `--no-suite` only pytest,
   `--junit FILE` writes a report. Options after `--` go to pytest, and a test
   path there runs only that path. The pytest report is printed on stderr; stdout carries the result.
-- A child workflow (`w.subflow`) never runs locally. In pytest, answer the
+- A child workflow (`w.subflow`) runs when you give its project:
+  `workflow test --child ../enrich`, or `project(".", children=["../enrich"])`
+  in pytest. Repeat it for more children, also for the children of a child. The
+  child must build exactly the package that the parent's lock pins, and any other is
+  refused: a test with another version would prove nothing. It gets its config
+  from `workflow.test-children.json`, as in the regional build, and its reads,
+  effects and tables use the same fakes as the parent, by the same names. Its
+  steps are in the run too: `run.step("score")`, or with
+  `path=[{"scope": "<w.subflow step>", "key": "<alias>"}]`.
+- To test only the parent, answer the
   call with `fakes.children["alias"] = output`, a callable, or a raised
   `Fault("failed")` to test what the parent does when the child fails. In a
   JSON suite case, answer it with an observation of kind `subflow`. A fake in a
   case also wins in the regional build, which checks the call's inputs and the
   fake output against the schemas of the pinned child.
-- A suite case that calls a child without a fake is reported as `not decided
+- A suite case that calls a child with neither a fake nor its project is reported as `not decided
   locally`: neither passed nor failed. The command then exits 4 and its JSON result
   has `"not_decided_locally": true` when nothing else failed (pytest itself
   exits 10). A JUnit report has no such state: it shows the case as a failure
@@ -417,12 +437,17 @@ engine. Until then, runs in progress wait, up to their own deadline.
 
 The service can be newer than your version. An answer may then have a field
 that your version does not know: the JSON output and the SDK show it as it was
-sent, without a check. Everything else is checked as before. Two answers are
-refused instead, with `invalid_response`: a release whose policy or bindings
-have such a field, because a person approves them, and a package manifest.
-Upgrade to read them. An unknown field never decides the exit status, the end of
+sent, without a check. It may also have a value that your version does not know
+in a field with a fixed list of values, for example a new kind of alert or
+trigger. You then see that value as text, so a script that compares a state or a
+kind needs a branch for a value that it does not know. Everything else is checked
+as before. Two answers are refused instead, with `invalid_response`: a release
+whose policy or bindings have such a field or value, because a person approves
+them, and a package manifest. Upgrade to read them. For an error code that your
+version does not know you get the code of the HTTP status, with the sentence and
+the reason as they were sent. An unknown field never decides the exit status, the end of
 a `--wait` or whether pages agree. Requests, records and project files with an
-unknown field are always refused, so if you copy part of an answer into a
+unknown field or value are always refused, so if you copy part of an answer into a
 request (for example the `at` of a job), copy only the fields that you know.
 
 ### Optional release review
