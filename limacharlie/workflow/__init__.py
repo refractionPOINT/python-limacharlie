@@ -38,7 +38,7 @@ from .models import (
 __all__ = [
     "workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain",
     "package_sha256", "profile_sha256", "ReadRetry", "Retry", "TableKey", "TableRecord",
-    "RecordOp", "RecordChanges", "TriggerEnv", "Denied", "NoAnswer", "ClaimResult", "HttpResponse",
+    "RecordOp", "RecordChanges", "TriggerEnv", "Denied", "NoAnswer", "Failed", "ClaimResult", "HttpResponse",
 ]
 
 # ``trigger`` is a reserved name in a flow, next to the input parameter and
@@ -119,6 +119,54 @@ class NoAnswer(Exception):
     still lost after its retries, but not that the destination refused it.
     Without a handler the run ends as ``timed_out``.
     """
+
+
+class Failed(Exception):
+    """The step in the ``try:`` of a flow is over and did not work, after its retries.
+
+    A flow catches it around one awaited ``w.activity``, ``w.read``, ``w.effect``,
+    ``w.map``, ``w.group``, ``w.join``, ``w.subflow``, ``w.reference``,
+    ``w.flags`` or table step::
+
+        try:
+            await w.effect("open_ticket", ticket, timeout_s=60)
+        except Failed as failure:
+            await w.effect("tell_soc", message, timeout_s=30)
+            raise
+
+    The handler is a path of the compiled plan: nothing is raised. A bare
+    ``raise`` as its last statement ends the run as ``failed``, with the step and
+    the reason of the failure. Without it the run goes on.
+
+    It never catches an outcome that is not known (a service that times out or
+    answers 500 to an ``http.send@1`` may have done what was asked), nor a denial,
+    a cancel, the deadline of the run, a permission that was taken away or a
+    limit of the policy. Around a read without ``except NoAnswer`` it also catches
+    a read that got no answer.
+    """
+
+    step: str
+    """The ID of the step that failed"""
+    reason: str
+    """A code, such as ``sensor_not_found`` or ``http_refused``"""
+    status: int
+    """The HTTP status, or 0 when there was no HTTP answer"""
+    detail: str
+    """One sentence for people. It has no text of a service or of the data"""
+    attempts: int
+    """How often the step was tried"""
+
+    @overload
+    def get(self, field: Literal["response"], default: dict[str, Any], /) -> dict[str, Any]: ...
+    @overload
+    def get(self, field: Literal["merged_into"], default: int, /) -> int: ...
+    def get(self, field: str, default: Any, /) -> Any:
+        """Read a field that not every failure has.
+
+        ``response`` is what the service answered (``http_refused`` only), and
+        ``merged_into`` the surviving case (``case_merged`` only).
+        """
+        raise NotImplementedError("a flow is compiled, not run")
 
 
 class ActivityContext(Protocol):

@@ -888,6 +888,7 @@ _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
     "release": "Release ownership of the key after this step.",
     "dry_run": "Run every check without changing anything.",
+    "handled_failures": "Only runs that ended without failing after an `except Failed` handler took over.",
 }
 
 

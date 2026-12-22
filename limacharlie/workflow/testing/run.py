@@ -190,6 +190,8 @@ class Step:
         self.at = trace["at"]
         self.state = trace["state"]
         self.reason = trace.get("reason")
+        # Why the step failed, when an ``except Failed`` took over.
+        self.failure = trace.get("failure")
         # A sentence about the reason, where the engine has one.
         self.message = trace.get("message")
         self.branch = trace.get("branch")
@@ -300,6 +302,27 @@ class Run:
             for at in started
         )
 
+    def handled(self, step_id: str, *, path: list | None = None) -> dict[str, Any] | None:
+        """What an ``except Failed`` around the step got, or None when none took over.
+
+        ``run.handled("open_ticket")["reason"] == "http_refused"``. It has ``step``,
+        ``reason``, ``status``, ``detail`` and ``attempts``, and ``response`` or
+        ``merged_into`` when the failure has one. A handler that ends in ``raise``
+        took over too: see ``run.state``. ``path`` is as in :meth:`step`.
+
+        Raises:
+            KeyError: The flow has no such step there.
+        """
+        self.ran(step_id, path=path)  # a misspelled ID does not pass as "none took over"
+        failed = [s for s in self.steps if s.get("failure") and self._is_at(s["at"], step_id, path)]
+        if not failed:
+            return None
+        at = failed[-1]["at"]
+        flow, scopes = _owner(self._project, at["path"])
+        node = next(n for n in flow.steps[step_id] if n.get("scope", []) == scopes)
+        caught = node["next"][failed[-1].get("branch", "error")]
+        return next((s["output"] for s in self.steps if self._is_at(s["at"], caught, at["path"])), None)
+
     @staticmethod
     def _is_at(at: dict[str, Any], step_id: str, path: list | None) -> bool:
         return at["step_id"] == step_id and path in (None, at["path"])
@@ -347,6 +370,9 @@ class Run:
             case["tables"] = self._tables_seed
         if self.output is not None:
             assertions.append({"kind": "output", "equals": self.output})
+        assertions.extend(
+            {"kind": "handled", "at": s["at"], "equals": s["failure"]} for s in self.steps if s.get("failure")
+        )
         assertions.append({"kind": "intent_count", "equals": len(self.intents)})
         case["expect"] = {"state": self.state, "assertions": assertions}
         if self._project._reads_run():
@@ -990,6 +1016,8 @@ class Project:
         self._schemas: dict[str, dict[str, Any]] = {}
         self._blobs: dict[str, bytes] | None = None
         self._steps: dict[str, list[dict[str, Any]]] | None = None
+        # The steps, by scope and ID, whose failure a handler took over. None before the first run.
+        self._handled: set[tuple[tuple[str, ...], str]] | None = None
         self._given = list(children)
         self._children: dict[str, Project] | None = None
         self._files: dict[str, str] = {}
@@ -1206,7 +1234,35 @@ class Project:
             raise WorkflowTestError(
                 f"case {case} did not run to its end:\n" + render_diagnostics(response["diagnostics"], self.root)
             )
+        self._note_handled(reports[0])
         return response
+
+    def _note_handled(self, report: dict[str, Any]) -> None:
+        """Keep which ``except Failed`` handlers ran, for :meth:`untried_handlers`"""
+        self._handled = self._handled or set()
+        self._handled |= {
+            (tuple(p["scope"] for p in s["at"]["path"]), s["at"]["step_id"]) for s in report["steps"] if s.get("failure")
+        }
+
+    def untried_handlers(self) -> list[str]:
+        """The steps of this flow with an ``except Failed`` that no run of this object reached.
+
+        A step in the body of a ``w.map`` has the map's ID before it: ``each/check``.
+        Empty before the first run.
+        """
+        if self._handled is None:
+            return []
+        out = []
+        for step_id, nodes in self.steps.items():
+            for n in nodes:
+                scope = tuple(n.get("scope", []))
+                targets = set(n.get("next", {}).values())
+                if any(
+                    c["id"] in targets and c["use"] == "caught" and tuple(c.get("scope", [])) == scope
+                    for found in self.steps.values() for c in found
+                ) and (scope, step_id) not in self._handled:
+                    out.append("/".join([*scope, step_id]))
+        return sorted(out)
 
     def _check_case(self, suite_id: str, case: dict[str, Any]) -> None:
         """Refuse a promoted case the build would refuse or that does not give the run's outcome"""

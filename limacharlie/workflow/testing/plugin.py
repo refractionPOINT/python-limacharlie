@@ -157,6 +157,7 @@ def pytest_report_teststatus(report):
 
 
 def pytest_terminal_summary(terminalreporter):
+    _note_untried(terminalreporter)
     reports = terminalreporter.stats.get(_OUTCOME, [])
     if not reports:
         return
@@ -165,6 +166,17 @@ def pytest_terminal_summary(terminalreporter):
         terminalreporter.line(report.nodeid)
         terminalreporter.line(report.longreprtext)
     terminalreporter.line("To run a child here, give its project: --child DIR (in plain pytest --workflow-child DIR).")
+
+
+def _note_untried(terminalreporter):
+    """Name the ``except Failed`` handlers that nothing here ran. A note: it fails nothing"""
+    config = terminalreporter.config
+    project = config.stash.get(_PROJECT, None)
+    if project is None or config.getoption("--workflow-case") or not (untried := project.untried_handlers()):
+        return
+    terminalreporter.section("workflow handlers that no case ran")
+    terminalreporter.line(f"No test or suite case here ran the `except Failed` of: {', '.join(untried)}")
+    terminalreporter.line('Make the step fail in one, with Fault("failed", ...) in its fake.')
 
 
 def suite_case(project: Project, ref: str) -> dict[str, Any]:
@@ -182,6 +194,7 @@ def suite_case(project: Project, ref: str) -> dict[str, Any]:
     if len(reports) == 1 and reports[0]["state"] == NOT_DECIDED:
         raise NotDecidedLocally(render_diagnostics(response["diagnostics"], project.root))
     if len(reports) == 1 and reports[0]["state"] not in UNSETTLED:
+        project._note_handled(reports[0])
         return reports[0]
     if any(d["code"] == "isolated_runtime_unavailable" for d in response["diagnostics"]):
         return CaseSession(project, ref).run()

@@ -2,7 +2,7 @@
 
 The model is the same one the console canvas draws: one node per step with
 its kind, scope and source location, edges labelled ``then``/``else`` for
-branches, ``denied`` and ``timed_out`` for the handlers of a ``try``, and one
+branches, ``denied``, ``timed_out`` and ``error`` for the handlers of a ``try``, and one
 container per ``map`` or ``spawn`` scope. Mermaid output (``flowchart TD``) renders in GitHub PRs.
 """
 
@@ -37,6 +37,8 @@ _SHAPES = {
     "return": ("((", "))"),
     "value": ("(", ")"),
     "pick": ("(", ")"),
+    "caught": ("(", ")"),
+    "raise": ("((", "))"),
 }
 
 
