@@ -119,8 +119,10 @@ If you lost the state file, set the version of each organization with
   `uninstall` is one. To remove sensors from the cloud, uninstall them before you
   stop, or wake them first.
 - **Endpoints can come back.** An endpoint that enrolls or gets a version tag after
-  the stop (from an installation key or a D&R rule, for example) runs again. Run
-  `stop` again with the same state file to catch these.
+  the stop (from an installation key or a D&R rule, for example) runs again. So
+  can one that got its tag in the minute before the stop, because the list of tags
+  can be that old. The dry run shows how many endpoints still run. Run `stop` again
+  with the same state file to catch them.
 - **It does not lock anybody out.** Anyone with `module.update` can wake the
   sensors. If you suspect stolen credentials, revoke them too.
 - **Automatic sensor upgrades pause.** If the organization upgrades automatically,

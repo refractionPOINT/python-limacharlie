@@ -26,6 +26,11 @@ script = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(script)
 
 
+class NoWait(threading.Event):
+    def wait(self, timeout=None):
+        return self.is_set()
+
+
 class Cloud:
     """Answers the API routes the script uses, and keeps what it changed."""
 
@@ -37,6 +42,7 @@ class Cloud:
         self.sensors = {A: {}, B: {}, C: {}}
         self.writes = []
         self.requests = 0
+        self.user_credentials = False
         self.errors = {}  # (verb, url) -> errors to raise, in order
         self.lock = threading.Lock()
 
@@ -62,6 +68,8 @@ class Cloud:
 
     def route(self, client, verb, url, params, query):
         head, _, tail = url.partition("/")
+        if url == "who" and self.user_credentials:
+            return {"user_perms": self.permissions}
         if url == "who":
             return {"orgs": [client.oid], "perms": self.permissions[client.oid]}
         if url == "user/orgs":
@@ -116,7 +124,7 @@ def cloud(monkeypatch, state_path):
 @pytest.fixture
 def run(monkeypatch, cloud, state_path):
     """Run the script at a terminal where the person types `answer`."""
-    monkeypatch.setattr(script.time, "sleep", lambda _: None)
+    monkeypatch.setattr(script, "INTERRUPTED", NoWait())
 
     def _run(*argv, answer=None, terminal=True):
         monkeypatch.setattr(script.sys.stdin, "isatty", lambda: terminal, raising=False)
@@ -131,7 +139,9 @@ def run(monkeypatch, cloud, state_path):
     return _run
 
 
-def test_dry_run_changes_nothing_and_names_what_is_wrong(run, cloud, state_path, capsys):
+@pytest.mark.parametrize("user_credentials", [False, True])
+def test_dry_run_changes_nothing_and_names_what_is_wrong(run, cloud, state_path, capsys, user_credentials):
+    cloud.user_credentials = user_credentials
     cloud.add(A, "a1", ["lc:stable"])
     cloud.add(A, "a2", ["lc:stable"], plat=ADAPTER, kind="feed")
     cloud.permissions[B].remove("module.update")
@@ -139,7 +149,8 @@ def test_dry_run_changes_nothing_and_names_what_is_wrong(run, cloud, state_path,
     out = capsys.readouterr().out
     assert "1 endpoint with tags that would keep it running" in out
     assert "1 other sensor (adapters, browsers): NOT stopped" in out
-    assert "missing permissions: module.update" in out
+    assert "org-b [" + B + "]: missing permissions: module.update" in out
+    assert "org-a [" + A + "]: missing" not in out
     assert cloud.writes == []
     assert not state_path.exists()
 
@@ -237,6 +248,33 @@ def test_a_second_stop_after_a_resume_records_the_new_version(run, cloud):
     run("stop", "--oid", A, "--execute", answer="STOP 1 ORG")
     run("resume", "--execute", answer="RESUME 1 ORG")
     assert cloud.versions[A] == "lc_sensor_5.7.0"
+
+
+def test_a_stop_right_after_a_resume_keeps_the_version(run, cloud):
+    """The cloud can still answer "none" for a moment after a resume."""
+    run("stop", "--oid", A, "--execute", answer="STOP 1 ORG")
+    run("resume", "--execute", answer="RESUME 1 ORG")
+    cloud.versions[A] = "none"
+    run("stop", "--oid", A, "--execute", answer="STOP 1 ORG")
+    assert run("resume", "--execute", answer="RESUME 1 ORG") == 0
+    assert cloud.versions[A] == "lc_sensor_5.6.1"
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, ZeroDivisionError])
+def test_a_run_cut_short_says_how_to_continue(run, cloud, state_path, capsys, error):
+    cloud.add(A, "s1", ["lc:stable"])
+    cloud.errors[("POST", "s1/tags")] = [error()]
+    if error is KeyboardInterrupt:
+        assert run("stop", "--oid", A, "--execute", answer="STOP 1 ORG") == 130
+    else:
+        with pytest.raises(error):
+            run("stop", "--oid", A, "--execute", answer="STOP 1 ORG")
+    assert f"with --state {state_path}" in capsys.readouterr().out
+    assert script.INTERRUPTED.is_set()
+    script.INTERRUPTED.clear()
+    assert run("stop", "--oid", A, "--execute", answer="STOP 1 ORG") == 0
+    assert run("resume", "--execute", answer="RESUME 1 ORG") == 0
+    assert cloud.versions[A] == "lc_sensor_5.6.1" and cloud.tags("s1") == ["lc:stable"]
 
 
 def test_resume_keeps_a_version_chosen_since_the_stop(run, cloud):

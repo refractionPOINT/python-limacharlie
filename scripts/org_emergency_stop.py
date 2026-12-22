@@ -59,7 +59,11 @@ WAKE_WORKERS = 4
 RATE_LIMIT_PATIENCE_SECONDS = 900
 MAX_TRANSIENT_FAILURES = 4
 
+REQUEST_TIMEOUT_SECONDS = 120
+
 ERRORS = (LimaCharlieError, OSError, HTTPException)
+# Set when the run is cut short, so that no worker keeps waiting to retry.
+INTERRUPTED = threading.Event()
 
 
 class Abort(Exception):
@@ -101,7 +105,8 @@ def call(fn: Callable[[], Any]) -> Any:
             if not transient or failures >= MAX_TRANSIENT_FAILURES:
                 raise
             wait = 2 ** failures
-        time.sleep(wait)
+        if INTERRUPTED.wait(wait):
+            raise LimaCharlieError("Interrupted.")
 
 
 def in_parallel(
@@ -116,8 +121,11 @@ def in_parallel(
                 yield futures[future], future.result(), None
             except ERRORS as e:
                 yield futures[future], None, e
+    except BaseException:
+        INTERRUPTED.set()
+        raise
     finally:
-        # On Ctrl-C, let the requests in flight finish and start no other.
+        # Let the requests in flight finish, start no other.
         pool.shutdown(wait=True, cancel_futures=True)
 
 
@@ -132,12 +140,12 @@ class Api:
     def org(self, oid: str) -> Organization:
         with self._lock:
             if oid not in self._orgs:
-                self._orgs[oid] = Organization(Client(oid=oid, environment=self._environment))
+                self._orgs[oid] = Organization(Client(oid=oid, environment=self._environment, timeout=REQUEST_TIMEOUT_SECONDS))
             return self._orgs[oid]
 
     def _user(self) -> Organization:
         # A token for the user alone: no organization is selected yet.
-        client = Client(environment=self._environment)
+        client = Client(environment=self._environment, timeout=REQUEST_TIMEOUT_SECONDS)
         call(lambda: client.refresh_jwt(oid_override="-"))
         return Organization(client)
 
@@ -243,12 +251,14 @@ class State:
         self.exists = True
 
     def record_version(self, oid: str, name: str, version: str) -> None:
-        entry = self.orgs.get(oid)
-        if entry is None or entry.get("resumed"):
-            entry = self.orgs[oid] = {"version": version, "sensors": {}, "resumed": False}
-        elif version not in ("", ASLEEP):
-            # "none" here is our own earlier stop: never lose the real version to it.
+        entry = self.orgs.setdefault(oid, {"version": version, "sensors": {}})
+        if entry.get("resumed"):
+            entry["sensors"] = {}
+        if version not in ("", ASLEEP):
+            # Otherwise it is our own earlier stop, or an old answer from before a
+            # resume: never lose the real version to it.
             entry["version"] = version
+        entry["resumed"] = False
         entry["name"] = name
 
     def record_tags(self, oid: str, sid: str, add: list[str], remove: list[str]) -> None:
@@ -362,8 +372,7 @@ def stop(api: Api, args: argparse.Namespace) -> int:
     for oid in sorted(versions, key=lambda o: orgs[o].lower()):
         note = ""
         if versions[oid] == ASLEEP:
-            known = state.orgs.get(oid)
-            if known is None or known.get("resumed"):
+            if state.orgs.get(oid, {}).get("version", ASLEEP) == ASLEEP:
                 note = "  ALREADY ASLEEP: 'resume' will leave it asleep. If this script stopped it, use --state with that run's file"
         print(f"  {label(oid, orgs[oid])}: version {versions[oid] or 'unknown'}{note}")
     print("\nThis turns off telemetry, detection and response on every endpoint of the organizations above.")
@@ -397,8 +406,8 @@ def stop(api: Api, args: argparse.Namespace) -> int:
                 state.save()
                 changes.extend(org_changes)
         apply_tags(api, orgs, changes, report)
-    except KeyboardInterrupt:
-        print("\nInterrupted: only part of the organizations are stopped.")
+    except BaseException:
+        print("\nCut short: only part of the organizations are stopped.")
         print(f"To continue, run the same command again with --state {state.path}")
         raise
 
@@ -482,8 +491,8 @@ def resume(api: Api, args: argparse.Namespace) -> int:
         for oid in awake - apply_tags(api, orgs, changes, report):
             state.orgs[oid]["resumed"] = True
         state.save()
-    except KeyboardInterrupt:
-        print("\nInterrupted: run the same command again to continue.")
+    except BaseException:
+        print("\nCut short: run the same command again to continue.")
         raise
 
     print("\nOnline endpoints load again within about 10 to 20 minutes, offline ones when they reconnect.")
