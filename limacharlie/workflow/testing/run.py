@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from ..contract import CATALOG, LIMITS, canonical, loads, sha256, validate
+from ..contract import CATALOG, LIMITS, SCHEMA, canonical, loads, sha256, validate
 from ..diagnostics import render as render_diagnostics
 from ..files import CHILD_CONFIGS
 from ..tables import TableInvalid
@@ -439,11 +439,18 @@ def _mismatch(schema: dict[str, Any], value: Any, at: str = "") -> str | None:
     return None
 
 
-def _projected(value: Any, pointers: list[str]) -> dict[str, Any]:
-    """Keep only a read's declared projection, which is all a flow or activity ever sees"""
+def _projected(value: Any, pointers: list[str], model: str) -> dict[str, Any]:
+    """Keep only a read's declared projection, which is all a flow or activity ever sees.
+
+    A field that the operation may leave out is absent there too.
+    """
     out: dict[str, Any] = {}
+    shape = SCHEMA["$defs"][model]
+    optional = shape["properties"].keys() - set(shape.get("required", ()))
     for pointer in pointers:
         parts = [p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/")[1:]]
+        if parts[0] in optional and parts[0] not in value:
+            continue
         target = out
         for part in parts[:-1]:
             target = target.setdefault(part, {})
@@ -513,7 +520,7 @@ class _Session:
 
     def _failed(self, fault: Fault, kind: str, message: dict[str, Any]) -> dict[str, Any]:
         try:
-            reply: dict[str, Any] = {"fault": fault.result(kind)}
+            reply: dict[str, Any] = {"fault": fault.result(kind, message.get("op", ""))}
         except ValueError as exc:
             raise WorkflowTestError(f"step {message['at']['step_id']!r}: {exc}") from None
         if fault.status == "timed_out":
@@ -673,7 +680,7 @@ class _Session:
             except Fault as fault:
                 if new and not fault.asked:
                     del asked[key]
-                result = fault.result("read")
+                result = fault.result("read", read["operation"])
                 # The platform ends the attempt: the activity never sees it.
                 code = "user_error" if result["status"] == "denied" else "infrastructure"
                 raise _Stop(fault={"status": "failed", "code": code}, offset_ms=fault.offset_ms) from None
@@ -686,7 +693,7 @@ class _Session:
             self.calls.append(copy.deepcopy(done[key]))
         message.setdefault("reads", {})[key] = done[key]
         try:
-            return copy.deepcopy(_projected(done[key]["result"], read["projection"]))
+            return copy.deepcopy(_projected(done[key]["result"], read["projection"], operation["outputs"]))
         except LookupError as exc:
             raise refuse(f"the projection names a field the value lacks: {exc}") from None
 

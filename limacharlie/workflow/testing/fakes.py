@@ -6,7 +6,7 @@ import copy
 from collections.abc import Callable, Iterator, MutableMapping
 from typing import Any
 
-from ..contract import canonical, validate
+from ..contract import CATALOG, canonical, validate
 from ..tables import TableStore
 
 # 2026-01-01T00:00:00Z: a fixed default so runs are reproducible.
@@ -45,6 +45,8 @@ class Fault(Exception):
     - effect: ``failed`` (``not_sent``, ``conflict``), ``denied`` as a read,
       and ``unknown`` or ``timed_out``, an ambiguous outcome that needs
       resolution
+    - read and effect: ``failed`` also with each reason in the operation's
+      ``refusals`` in the catalog, such as ``case_changed``
     - approval: ``denied``, ``timed_out``
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,
@@ -66,16 +68,25 @@ class Fault(Exception):
         self.status = status
         self.code = code
 
-    def result(self, kind: str) -> dict[str, Any]:
-        """The fault as a ``kind`` step reports it; refuses one that step cannot have"""
-        codes = _FAULTS[kind].get(self.status)
+    def result(self, kind: str, operation: str = "") -> dict[str, Any]:
+        """The fault as a ``kind`` step reports it; refuses one that step cannot have
+
+        A read or an effect also takes the reasons for which its operation
+        refuses, as the catalog lists them.
+        """
+        faults = dict(_FAULTS[kind])
+        operation = operation if kind in ("read", "effect") else ""
+        if operation:
+            faults["failed"] += tuple(CATALOG["operations"][operation].get("refusals", ()))
+        codes = faults.get(self.status)
         if codes == () and self.code is None:
             return {"status": self.status}
         code = self.code or (codes[0] if codes else None)
         if code not in (codes or ()):
-            allowed = "; ".join(f"{s} ({', '.join(c)})" if c else s for s, c in _FAULTS[kind].items())
+            allowed = "; ".join(f"{s} ({', '.join(c)})" if c else s for s, c in faults.items())
             article = "an" if kind[0] in "ae" else "a"
-            raise ValueError(f"{self} is not a fault of {article} {kind} step; use {allowed}")
+            what = f"{article} {kind} step" + (f" with {operation}" if operation else "")
+            raise ValueError(f"{self} is not a fault of {what}; use {allowed}")
         return {"status": self.status, "code": code}
 
 
