@@ -647,13 +647,13 @@ class _Session:
         # A step ID can occur in several scopes, each with its own timeout.
         node = next(n for n in project.steps[message["at"]["step_id"]] if n.get("scope", []) == scopes)
         name, opened = message["name"], self._offset(message)
-        for early, at in self.fakes.signals.keep_early(opened):
-            self.notes.append(
-                f"signal {early!r} at {at} ms was refused, as in a real run: no step waited for it, and the run "
-                f"already kept {LIMITS['early_signals']} signals that came early."
-            )
         taken = self.fakes.signals.take(name, opened, opened + node["timeout_seconds"] * 1000)
         if taken is None:
+            for at in self.fakes.signals.drop_early(name, opened):
+                self.notes.append(
+                    f"step {message['at']['step_id']!r} timed out: signal {name!r} came at {at} ms, before the step "
+                    f"waited for it ({opened} ms). A real run refuses such a signal."
+                )
             return self._failed(Fault("timed_out"), "signal", message)
         offset, value = taken
         value = self._wire("signals", name, value, message)

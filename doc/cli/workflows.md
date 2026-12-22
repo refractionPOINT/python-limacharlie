@@ -503,9 +503,8 @@ When a flow waits in `w.signal`, answer it with `run signal --run-id ID --name
 NAME --value-file answer.json`. The command reads the waiting job, its step and
 its revision from the run. Before it sends the signal, it prints them on stderr as
 one line of JSON, with a new idempotency key. Add `--step` or `--job-id` when
-several steps wait. When nothing waits, it sends nothing: use it when `run jobs
---state signal` shows the step. A signal that reaches a run before the step waits is
-kept for that step, 8 per run at most. After an uncertain
+several steps wait. A signal that is sent before the step waits is refused, not
+kept: send it when `run jobs --state signal` shows the step. After an uncertain
 outcome save that line in a file and repeat the command with `--file FILE` in
 place of `--step`, `--job-id` and `--idempotency-key`: the same request gets the
 first receipt. Do not send it with a new key, because the run may already wait for

@@ -1167,8 +1167,8 @@ for _operation, _path in [
     elif _operation == "signal_run":
         _explain = (
             "Needs workflow.run.get and workflow.exec. Supply --run-id, --name and --value-file. The job, its step "
-            "and its revision are read from the run. Use --step or --job-id when several steps wait. When "
-            "nothing waits it sends nothing: use it when run jobs --state signal shows the step. After an uncertain "
+            "and its revision are read from the run. Use --step or --job-id when several steps wait. A signal is "
+            "refused before its step waits: send it when run jobs --state signal shows the step. After an uncertain "
             "outcome repeat it with --run-id, --name, --value-file and --file with the JSON that it printed on "
             "stderr: the same request gets the first receipt."
         )

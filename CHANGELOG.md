@@ -32,9 +32,6 @@
   `conflict` ends its step with that code, without a retry. So does `read_limit`,
   when `ctx.read` gives one step more than 256 KiB. A `cases.notes@1` request with
   `note_id` and a page is refused, as in a real run.
-- A signal that comes before its step waits is kept for the run, 8 at most, and the
-  next wait for its name takes the oldest one. A workflow test does the
-  same with a `fakes.signals.at` that has an earlier time.
 - `w.run_id` and `w.org` name the run in what a flow writes. A test has fixed ones
   (`run.run_id`), and `run.to_case` gives the case its own.
 - A JSON suite case can have a `table_change`: something else than the run changes or
@@ -42,8 +39,9 @@
 - `policy preview-revocation --selector table --value GUID` shows which releases use a
   `workflow_table` record.
 - New optional fields, absent when they are not known or not visible to the caller:
-  - a readable name next to the ID of a person or key: `author_label`,
-    `reviewer_label`, `started_by_label` and `actor_label`. It is for display only.
+  - a readable name next to the ID of a user: `author_label`, `reviewer_label`,
+    `started_by_label` and `actor_label`. It is for display only, and API keys have
+    none.
   - runs: `parent_run_id`, `started_by` and `rule`. Replays: `waiting_since_ms`,
     `reason` and `waited_ms`, for one that waits for a free sandbox. Approvals:
     `approvers`.
@@ -91,6 +89,10 @@
 - In a workflow test, a faked signal that comes after the deadline of a wait no
   longer disappears with that wait. It answers the next wait for the same name,
   as in a real run.
+- A faked signal with a time (`fakes.signals.at`) that comes before a step waits
+  for it is refused, as in a real run. Before, the test gave it to the step. If the
+  step then times out, `run.detail` says which signal came too early. A signal
+  without a time still comes when the step waits.
 - `Project.run` refuses a `config` that no profile can hold: a field with the name
   of a policy setting, for example `targets` or `mode`, a null, or a value that
   looks like a credential. Before, tests passed and the first save of the workflow

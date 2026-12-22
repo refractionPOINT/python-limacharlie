@@ -540,61 +540,37 @@ def test_a_signal_after_the_deadline_answers_the_next_wait():
     assert wait_at("second", 60_000) == {"result": {"note": "late"}, "offset_ms": 90_000}
 
 
-def waits(fakes):
+def test_a_signal_before_its_wait_is_refused():
+    fakes = Fakes()
+    fakes.signals.at(5000, "go", {"n": 1}).at(20_000, "go", {"n": 3}).at(10_000, "go", {"n": 2})
+    fakes.signals["go"] = {"n": 0}
     session = _Session(SimpleNamespace(steps={"wait": [{"timeout_seconds": 60}]}), fakes, fakes.clock_ms)
 
-    def wait_at(offset_ms, name="go"):
+    def wait_at(offset_ms):
         at = {"step_id": "wait", "path": [], "attempt": 1}
-        return session({"call": "signal", "at": at, "now_ms": fakes.clock_ms + offset_ms, "name": name})
+        return session({"call": "signal", "at": at, "now_ms": fakes.clock_ms + offset_ms, "name": "go"})
 
-    return session, wait_at
-
-
-def test_a_signal_before_its_wait_is_kept():
-    fakes = Fakes()
-    fakes.signals.at(5000, "go", {"n": 2}).at(20_000, "go", {"n": 4}).at(4000, "go", {"n": 1})
-    fakes.signals.at(6000, "other", {"n": 5})
-    fakes.signals["go"] = {"n": 3}
-    session, wait_at = waits(fakes)
-    # The oldest kept one first, and it is there when the wait opens.
-    assert wait_at(9000) == {"result": {"n": 1}}
-    assert wait_at(9000) == {"result": {"n": 2}}
-    # Then the one without a time, and the one that comes while the wait is open.
-    assert wait_at(9000) == {"result": {"n": 3}}
-    assert wait_at(9000) == {"result": {"n": 4}, "offset_ms": 20_000}
-    assert wait_at(20_000)["fault"]["status"] == "timed_out"
-    assert wait_at(90_000, "other") == {"result": {"n": 5}}
+    # The one without a time comes when the wait opens, the others when they say.
+    assert wait_at(9000) == {"result": {"n": 0}}
+    assert wait_at(9000) == {"result": {"n": 2}, "offset_ms": 10_000}
+    assert wait_at(20_000) == {"result": {"n": 3}, "offset_ms": 20_000}
     assert not session.notes
-
-
-def test_a_run_keeps_eight_early_signals():
-    fakes = Fakes()
-    for n in range(10):
-        fakes.signals.at(n, "go" if n % 2 else "other", {"n": n})
-    fakes.signals.at(200, "go", {"n": 200})
-    session, wait_at = waits(fakes)
-    assert wait_at(100) == {"result": {"n": 1}}
+    assert wait_at(20_001)["fault"]["status"] == "timed_out"
+    # Refused once, so a later wait does not name it again.
+    assert wait_at(90_000)["fault"]["status"] == "timed_out"
     assert session.notes == [
-        f"signal {name!r} at {at} ms was refused, as in a real run: no step waited for it, and the run already kept "
-        "8 signals that came early."
-        for name, at in (("other", 8), ("go", 9))
+        "step 'wait' timed out: signal 'go' came at 5000 ms, before the step waited for it (20001 ms). "
+        "A real run refuses such a signal."
     ]
-    # The wait took one of the eight, so there is room for one more.
-    assert wait_at(300, "other") == {"result": {"n": 0}}
-    assert [wait_at(300)["result"]["n"] for _ in range(4)] == [3, 5, 7, 200]
-    assert len(session.notes) == 2
 
 
-def test_a_run_with_an_early_signal_is_promoted(respond, monkeypatch):
+def test_a_run_says_that_a_signal_came_too_early(respond, monkeypatch):
     """The wait of this flow opens at 0 ms, so its clock is moved to give a signal a time before it"""
-    with monkeypatch.context() as moved:
-        moved.setattr(_Session, "_offset", lambda self, message: 6000)
-        run = respond.run(inputs=TARGET, fakes=respond_fakes())
-    assert run.state == "completed" and not run.detail
-    # It answers when the wait opens, so the case does not depend on the kept signals.
-    signal = next(o for o in run.to_case("loop/promoted")["case"]["observations"] if o["kind"] == "signal")
-    assert signal["offset_ms"] == 0
-    assert replayed(respond, run)["passed"]
+    monkeypatch.setattr(_Session, "_offset", lambda self, message: 6000)
+    run = respond.run(inputs=TARGET, fakes=respond_fakes())
+    assert run.state == "timed_out"
+    assert "signal 'go' came at 5000 ms, before the step waited for it (6000 ms)" in run.detail
+    assert run.detail in repr(run)
 
 
 def test_a_case_has_its_own_run_id(enrich):

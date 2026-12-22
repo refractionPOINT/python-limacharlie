@@ -6,7 +6,7 @@ import copy
 from collections.abc import Callable, Iterator, MutableMapping
 from typing import Any
 
-from ..contract import CATALOG, LIMITS, canonical, validate
+from ..contract import CATALOG, canonical, validate
 from ..tables import TableStore
 
 # 2026-01-01T00:00:00Z: a fixed default so runs are reproducible.
@@ -121,14 +121,12 @@ class Signals:
     A wait with no matching fake times out at its deadline, which is how a
     test exercises the timeout branch. ``signals[name] = value`` arrives as
     soon as a step waits for it. One with a time arrives only at that time, as
-    in a real run. When no wait is open for its name then, the run keeps it, and
-    the next wait for the name takes the oldest one. A run keeps 8 signals at
-    most and refuses the next.
+    in a real run: before the wait opens or after its deadline it is refused.
+    It answers another wait for the name when that one is open at the time.
     """
 
     def __init__(self) -> None:
         self._queue: dict[str, list[tuple[int | None, Any]]] = {}
-        self._kept: list[tuple[str, Any]] = []
 
     def __setitem__(self, name: str, value: Any) -> None:
         self._queue.setdefault(name, []).append((None, copy.deepcopy(value)))
@@ -141,15 +139,7 @@ class Signals:
         return self
 
     def take(self, name: str, opened_ms: int, deadline_ms: int) -> tuple[int | None, Any] | None:
-        """The signal that a wait gets, or None: the oldest kept one, or the first that comes while it is open
-
-        Its time is after the run starts, and None when it is there as the wait opens.
-        Call :meth:`keep_early` first.
-        """
-        for i, (kept, value) in enumerate(self._kept):
-            if kept == name:
-                del self._kept[i]
-                return None, value
+        """The first signal that comes while a wait is open, or None. Times are after the run starts"""
         queue = self._queue.get(name, [])
         due = [s for s in queue if s[0] is None or opened_ms <= s[0] < deadline_ms]
         if not due:
@@ -159,18 +149,12 @@ class Signals:
         queue[:] = [s for s in queue if s is not first]
         return first
 
-    def keep_early(self, now_ms: int) -> list[tuple[str, int]]:
-        """Keep the signals that came before ``now_ms`` and that no wait took. Return the refused ones: (name, time)"""
-        early = [(at, name, value) for name, queue in self._queue.items() for at, value in queue if at is not None]
-        refused = []
-        for at, name, value in sorted((s for s in early if s[0] < now_ms), key=lambda s: s[0]):
-            if len(self._kept) < LIMITS["early_signals"]:
-                self._kept.append((name, value))
-            else:
-                refused.append((name, at))
-        for queue in self._queue.values():
-            queue[:] = [s for s in queue if s[0] is None or s[0] >= now_ms]
-        return refused
+    def drop_early(self, name: str, opened_ms: int) -> list[int]:
+        """Remove the signals that came before ``opened_ms`` and that no wait took. Return when they came"""
+        queue = self._queue.get(name, [])
+        early = [at for at, _ in queue if at is not None and at < opened_ms]
+        queue[:] = [s for s in queue if s[0] is None or s[0] >= opened_ms]
+        return early
 
 
 class TableView(MutableMapping):
