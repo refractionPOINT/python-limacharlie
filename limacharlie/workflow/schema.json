@@ -1344,8 +1344,19 @@
           },
           "type": "array"
         },
+        "divergence": {
+          "$ref": "#/$defs/Divergence"
+        },
         "first_divergence": {
           "$ref": "#/$defs/Occurrence"
+        },
+        "missing": {
+          "items": {
+            "$ref": "#/$defs/ReplayGap"
+          },
+          "maxItems": 32,
+          "minItems": 0,
+          "type": "array"
         },
         "removed": {
           "items": {
@@ -1631,6 +1642,19 @@
         "severity",
         "message"
       ],
+      "type": "object"
+    },
+    "Divergence": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "$ref": "#/$defs/StepSide"
+        },
+        "recorded": {
+          "$ref": "#/$defs/StepSide"
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "DraftReadRequest": {
@@ -1993,6 +2017,26 @@
         "step_id",
         "count",
         "feeds_action"
+      ],
+      "type": "object"
+    },
+    "FailureFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "function": {
+          "$ref": "#/$defs/frame_function"
+        },
+        "line": {
+          "$ref": "#/$defs/epoch"
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "function"
       ],
       "type": "object"
     },
@@ -2435,6 +2479,9 @@
         },
         "run_id": {
           "$ref": "#/$defs/hash"
+        },
+        "step_id": {
+          "$ref": "#/$defs/id"
         }
       },
       "required": [
@@ -2588,7 +2635,13 @@
         "counted_since_ms": {
           "$ref": "#/$defs/u"
         },
+        "day_counted_since_ms": {
+          "$ref": "#/$defs/u"
+        },
         "events_last_hour": {
+          "$ref": "#/$defs/dec"
+        },
+        "failures_last_day": {
           "$ref": "#/$defs/dec"
         },
         "failures_last_hour": {
@@ -2609,6 +2662,16 @@
         "queued_events": {
           "$ref": "#/$defs/dec"
         },
+        "rebuild_required": {
+          "$ref": "#/$defs/b"
+        },
+        "recent_runs": {
+          "items": {
+            "$ref": "#/$defs/RecentRun"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
         "refusals_last_hour": {
           "additionalProperties": {
             "$ref": "#/$defs/dec"
@@ -2625,6 +2688,9 @@
           },
           "type": "object"
         },
+        "starts_last_day": {
+          "$ref": "#/$defs/dec"
+        },
         "starts_last_hour": {
           "$ref": "#/$defs/dec"
         },
@@ -2636,6 +2702,12 @@
         },
         "thresholds": {
           "$ref": "#/$defs/HealthThresholds"
+        },
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/StartTrigger"
+          },
+          "type": "array"
         },
         "waiting": {
           "$ref": "#/$defs/dec"
@@ -2957,6 +3029,9 @@
         "job_id": {
           "$ref": "#/$defs/s"
         },
+        "next_check_ms": {
+          "$ref": "#/$defs/u"
+        },
         "parent_id": {
           "$ref": "#/$defs/s"
         },
@@ -2986,6 +3061,16 @@
       "properties": {
         "activity": {
           "$ref": "#/$defs/SourceLine"
+        },
+        "exception_type": {
+          "$ref": "#/$defs/exception_name"
+        },
+        "frames": {
+          "items": {
+            "$ref": "#/$defs/FailureFrame"
+          },
+          "maxItems": 8,
+          "type": "array"
         },
         "observed_items": {
           "$ref": "#/$defs/u"
@@ -3129,6 +3214,9 @@
         },
         "limit": {
           "$ref": "#/$defs/page"
+        },
+        "recent_runs": {
+          "$ref": "#/$defs/recent_n"
         }
       },
       "required": [],
@@ -3315,6 +3403,9 @@
         "cursor": {
           "$ref": "#/$defs/s"
         },
+        "from_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "limit": {
           "$ref": "#/$defs/page"
         },
@@ -3326,6 +3417,9 @@
         },
         "state": {
           "$ref": "#/$defs/s"
+        },
+        "until_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "workflow": {
           "$ref": "#/$defs/s"
@@ -5865,6 +5959,26 @@
       ],
       "type": "object"
     },
+    "RecentRun": {
+      "additionalProperties": false,
+      "properties": {
+        "created_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "run_id": {
+          "$ref": "#/$defs/s"
+        },
+        "state": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "run_id",
+        "state",
+        "created_ms"
+      ],
+      "type": "object"
+    },
     "ReconcileRunRequest": {
       "additionalProperties": false,
       "properties": {
@@ -6152,6 +6266,12 @@
           },
           "type": "array"
         },
+        "connections": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Connection"
+          },
+          "type": "object"
+        },
         "intent_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -6176,6 +6296,13 @@
         "release_sha256": {
           "$ref": "#/$defs/hash"
         },
+        "reviews": {
+          "items": {
+            "$ref": "#/$defs/ReviewDecision"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
         "revision": {
           "$ref": "#/$defs/dec"
         },
@@ -6189,6 +6316,9 @@
             "revoked",
             "blocked"
           ]
+        },
+        "submitted_ms": {
+          "$ref": "#/$defs/u"
         },
         "workflow": {
           "$ref": "#/$defs/s"
@@ -6321,6 +6451,17 @@
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "review": {
+          "enum": [
+            "awaiting_review",
+            "approved",
+            "denied",
+            "revoked"
+          ]
+        },
+        "reviewer": {
+          "$ref": "#/$defs/s"
         },
         "selected_ms": {
           "$ref": "#/$defs/u"
@@ -6484,6 +6625,28 @@
       ],
       "type": "object"
     },
+    "ReplayGap": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Occurrence"
+        },
+        "field": {
+          "$ref": "#/$defs/gap_field"
+        },
+        "kind": {
+          "$ref": "#/$defs/gap_kind"
+        },
+        "reason": {
+          "$ref": "#/$defs/gap_reason"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "type": "object"
+    },
     "ReplayPage": {
       "additionalProperties": false,
       "properties": {
@@ -6630,6 +6793,34 @@
       "required": [
         "max_attempts",
         "backoff_s"
+      ],
+      "type": "object"
+    },
+    "ReviewDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "decided_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "decision": {
+          "enum": [
+            "approve",
+            "deny",
+            "revoke"
+          ]
+        },
+        "reviewer": {
+          "$ref": "#/$defs/s"
+        },
+        "revision": {
+          "$ref": "#/$defs/dec"
+        }
+      },
+      "required": [
+        "decision",
+        "reviewer",
+        "revision",
+        "decided_ms"
       ],
       "type": "object"
     },
@@ -7601,6 +7792,36 @@
       ],
       "type": "object"
     },
+    "StartTrigger": {
+      "additionalProperties": false,
+      "properties": {
+        "cron": {
+          "$ref": "#/$defs/s"
+        },
+        "kind": {
+          "enum": [
+            "manual",
+            "dr",
+            "webhook",
+            "schedule",
+            "subflow"
+          ]
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "array"
+        },
+        "timezone": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
     "StartWebhookRunRequest": {
       "additionalProperties": false,
       "properties": {
@@ -7641,6 +7862,11 @@
     "Starter": {
       "additionalProperties": false,
       "properties": {
+        "category": {
+          "$ref": "#/$defs/s",
+          "maxLength": 32,
+          "minLength": 1
+        },
         "files": {
           "additionalProperties": {
             "$ref": "#/$defs/data"
@@ -7668,6 +7894,20 @@
           "$ref": "#/$defs/s",
           "maxLength": 256,
           "minLength": 1
+        },
+        "title": {
+          "$ref": "#/$defs/s",
+          "maxLength": 80,
+          "minLength": 1
+        },
+        "uses": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array"
         }
       },
       "required": [
@@ -7716,11 +7956,20 @@
         "output_truncated": {
           "$ref": "#/$defs/b"
         },
+        "path": {
+          "items": {
+            "$ref": "#/$defs/PathItem"
+          },
+          "type": "array"
+        },
         "reason": {
           "$ref": "#/$defs/reason"
         },
         "run_id": {
           "$ref": "#/$defs/hash"
+        },
+        "step_id": {
+          "$ref": "#/$defs/id"
         }
       },
       "required": [
@@ -7729,6 +7978,30 @@
         "available",
         "input_truncated",
         "output_truncated"
+      ],
+      "type": "object"
+    },
+    "StepSide": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/s"
+        },
+        "output": {
+          "$ref": "#/$defs/json"
+        },
+        "output_omitted": {
+          "$ref": "#/$defs/output_omitted"
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
+        },
+        "state": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "state"
       ],
       "type": "object"
     },
@@ -8606,6 +8879,31 @@
       "minimum": 1,
       "type": "integer"
     },
+    "exception_name": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "type": "string"
+    },
+    "frame_function": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^([A-Za-z_][A-Za-z0-9_]*|<[a-z]+>)([.]([A-Za-z_][A-Za-z0-9_]*|<[a-z]+>))*$",
+      "type": "string"
+    },
+    "gap_field": {
+      "maxLength": 200,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_-]*([.][A-Za-z_][A-Za-z0-9_]*)*$",
+      "type": "string"
+    },
+    "gap_kind": {
+      "pattern": "^[a-z][a-z_]{0,31}$",
+      "type": "string"
+    },
+    "gap_reason": {
+      "pattern": "^[a-z][a-z_]{0,31}$",
+      "type": "string"
+    },
     "hash": {
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
@@ -8771,6 +9069,13 @@
       "minimum": 60,
       "type": "integer"
     },
+    "output_omitted": {
+      "enum": [
+        "too_large",
+        "not_selected"
+      ],
+      "type": "string"
+    },
     "page": {
       "maximum": 100,
       "minimum": 1,
@@ -8823,6 +9128,7 @@
         "inspection_disabled",
         "inspection_expired",
         "authorization_revoked",
+        "not_evaluated",
         "PACKAGE_NOT_SUBMITTED",
         "PACKAGE_PENDING",
         "TEST_FAILED",
@@ -8860,9 +9166,15 @@
         "DECIDER_NOT_ALLOWED",
         "LIMIT_REACHED",
         "CAPACITY_BUSY",
-        "REGION_PAUSED"
+        "REGION_PAUSED",
+        "CHILD_PACKAGE_MISSING"
       ],
       "type": "string"
+    },
+    "recent_n": {
+      "maximum": 20,
+      "minimum": 1,
+      "type": "integer"
     },
     "record_key": {
       "maxLength": 256,

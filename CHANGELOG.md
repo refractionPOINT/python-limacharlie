@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Workflows: why a replay differs, where your code failed, and health of the last day
+
+- `run replay` and `replays get`: for a `different` replay, `divergence` says how
+  the recorded run and the new version each ended the first step that differs,
+  with the values that `capture_fields` select. `missing` names what an
+  `incomplete` replay lacks.
+- `run jobs`: `failure` has the `exception_type` and your own lines that led to
+  it (`frames`), and `next_check_ms` says when the service next looks up an
+  unknown outcome.
+- `run list` has `--from-ms` and `--until-ms`. `run io` has `--step-id`, for
+  another step of the same job, and returns the `path` of the job.
+- `health get` and `health list` have the numbers of the last day, `triggers`
+  (what can start the workflow now) and `rebuild_required`. `health get` has
+  `recent_runs`; `health list` has it with `--recent-runs N`.
+- `release get` has `reviews`, `submitted_ms` and `connections`. The release
+  history has `reviewer` and `review`. A starter has `title`, `category` and `uses`.
+- The new fields are optional and need no new permission. An absent one is not
+  known or not visible to the caller.
+
 ### Workflow tests: late signals, and config names that no profile can hold
 
 - In a workflow test, a faked signal that comes after the deadline of a wait no
@@ -32,12 +51,17 @@
 
 ### Workflows: later services keep working, and lists say why
 
-- An answer with a field that this version does not know is read without that
-  field. Earlier versions refuse the whole answer with `invalid_response`, so
+- An answer with a field that this version does not know is accepted, and the
+  JSON output and the SDK show that field as it was sent, without a check.
+  Earlier versions refuse the whole answer with `invalid_response`, so
   upgrade: the fields below are the first that they refuse. Everything else is
   checked as before (required fields, types, limits, repeated keys). A release
   whose policy or bindings have an unknown field is still refused, because a
   person approves them. Requests, stored records and project files stay strict.
+- A reason code that this version does not know no longer refuses the whole
+  answer. The same goes for the codes that say why a replay is incomplete.
+- A refusal names the fields that this version does not know in
+  `unknown_fields` (SDK `WorkflowsError.unknown_fields`), never their values.
 - `fleet status` (SDK `fleet_activations`) has `profile`, `profile_sha256`,
   `policy_sha256` and `blocking_child`. `policy_sha256` is equal for two orgs
   whose policies grant the same. It is for comparison only: a difference never

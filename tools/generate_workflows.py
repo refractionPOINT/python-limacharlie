@@ -44,6 +44,20 @@ REVOCATION_HINTS = {
     "value": "Only the revocation of this scope. Needs selector.",
 }
 
+RUN_HINTS = {
+    "from_ms": "Only runs created at this time or later, in Unix milliseconds.",
+    "until_ms": "Only runs created before this time, in Unix milliseconds.",
+}
+
+HEALTH_HINTS = {
+    "limit": "Workflows per page, 1-100.",
+    "recent_runs": "Also return this many of the latest runs of each workflow, 1-20.",
+}
+
+STEP_HINTS = {
+    "step_id": "Another step of the same job, instead of the job's current one.",
+}
+
 JOB_HINTS = {
     "state": "Only jobs in this state, looked for in the whole run. A page can then be short or empty and "
     "still have a cursor: continue while there is one.",
@@ -205,6 +219,12 @@ def methods():
                     hint = REVOCATION_HINTS[k]
                 elif op == "list_jobs" and k in JOB_HINTS:
                     hint = JOB_HINTS[k]
+                elif op == "list_runs" and k in RUN_HINTS:
+                    hint = RUN_HINTS[k]
+                elif op == "list_health" and k in HEALTH_HINTS:
+                    hint = HEALTH_HINTS[k]
+                elif op == "get_step_io" and k in STEP_HINTS:
+                    hint = STEP_HINTS[k]
                 out.append(f"            {k}: " + hint)
         response = (
             "Accepted job or delivery, pending completion."

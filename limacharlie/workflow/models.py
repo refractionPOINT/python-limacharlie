@@ -7,7 +7,7 @@ ActivationStatus = TypedDict("ActivationStatus", {
     'author': NotRequired['str'],
     'intent_sha256': NotRequired['str'],
     'package_sha256': NotRequired['str'],
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING']"],
     'release_sha256': NotRequired['str'],
     'revision': NotRequired['str'],
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
@@ -345,7 +345,9 @@ CloseReadSessionRequest = TypedDict("CloseReadSessionRequest", {
 Comparison = TypedDict("Comparison", {
     'added': 'list[str]',
     'changed': 'list[str]',
+    'divergence': NotRequired['Divergence'],
     'first_divergence': NotRequired['Occurrence'],
+    'missing': NotRequired['list[ReplayGap]'],
     'removed': 'list[str]',
     'state': 'str',
 })
@@ -423,6 +425,11 @@ Diagnostic = TypedDict("Diagnostic", {
     'step_id': NotRequired['str'],
 })
 
+Divergence = TypedDict("Divergence", {
+    'candidate': NotRequired['StepSide'],
+    'recorded': NotRequired['StepSide'],
+})
+
 DraftReadRequest = TypedDict("DraftReadRequest", {
     'at': 'Occurrence',
     'consent': 'bool',
@@ -458,7 +465,7 @@ Error = TypedDict("Error", {
     'error_code': "Literal['invalid', 'denied', 'not_found', 'conflict', 'budget_exceeded', 'unavailable', 'incomplete', 'outcome_unknown', 'unprocessable']",
     'field': NotRequired['str'],
     'message': NotRequired['str'],
-    'reason_code': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED']"],
+    'reason_code': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING']"],
     'retry_after_ms': NotRequired['int'],
     'retryable': 'bool',
 })
@@ -522,6 +529,12 @@ FailedInput = TypedDict("FailedInput", {
     'step_id': 'str',
 })
 
+FailureFrame = TypedDict("FailureFrame", {
+    'function': 'str',
+    'line': 'int',
+    'path': 'str',
+})
+
 Fence = TypedDict("Fence", {
     'denied': 'bool',
     'generation': 'str',
@@ -541,7 +554,7 @@ FleetActivation = TypedDict("FleetActivation", {
     'policy_sha256': NotRequired['str'],
     'profile': NotRequired['str'],
     'profile_sha256': NotRequired['str'],
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING']"],
     'release_sha256': NotRequired['str'],
     'revision': NotRequired['str'],
     'selected_ms': NotRequired['int'],
@@ -659,6 +672,7 @@ GetScheduleRequest = TypedDict("GetScheduleRequest", {
 GetStepIoRequest = TypedDict("GetStepIoRequest", {
     'job_id': 'str',
     'run_id': 'str',
+    'step_id': NotRequired['str'],
 })
 
 GetUploadTargetsRequest = TypedDict("GetUploadTargetsRequest", {
@@ -694,17 +708,23 @@ Health = TypedDict("Health", {
     'alert_details': NotRequired['list[HealthAlert]'],
     'alerts': "list[Literal['backlog', 'lag', 'queue_full', 'max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']]",
     'counted_since_ms': NotRequired['int'],
+    'day_counted_since_ms': NotRequired['int'],
     'events_last_hour': 'str',
+    'failures_last_day': NotRequired['str'],
     'failures_last_hour': 'str',
     'lag_ms': 'int',
     'monitor_configured': NotRequired['bool'],
     'oldest_pending_ms': NotRequired['int'],
     'pending_keys': 'str',
     'queued_events': 'str',
+    'rebuild_required': NotRequired['bool'],
+    'recent_runs': NotRequired['list[RecentRun]'],
     'refusals_last_hour': 'dict[str, str]',
+    'starts_last_day': NotRequired['str'],
     'starts_last_hour': 'str',
     'state': "Literal['ok', 'alerting']",
     'thresholds': 'HealthThresholds',
+    'triggers': NotRequired['list[StartTrigger]'],
     'waiting': 'str',
     'workflow': 'str',
 })
@@ -789,6 +809,7 @@ Job = TypedDict("Job", {
     'held_reservation': NotRequired["Literal['sensor_quota', 'ticket_pair']"],
     'intent_sha256': NotRequired['str'],
     'job_id': 'str',
+    'next_check_ms': NotRequired['int'],
     'parent_id': NotRequired['str'],
     'reason': NotRequired['str'],
     'revision': 'str',
@@ -798,6 +819,8 @@ Job = TypedDict("Job", {
 
 JobFailure = TypedDict("JobFailure", {
     'activity': NotRequired['SourceLine'],
+    'exception_type': NotRequired['str'],
+    'frames': NotRequired['list[FailureFrame]'],
     'observed_items': NotRequired['int'],
     'step': NotRequired['SourceLine'],
     'summary': 'str',
@@ -846,6 +869,7 @@ ListEventsRequest = TypedDict("ListEventsRequest", {
 ListHealthRequest = TypedDict("ListHealthRequest", {
     'cursor': NotRequired['str'],
     'limit': NotRequired['int'],
+    'recent_runs': NotRequired['int'],
 })
 
 ListJobsRequest = TypedDict("ListJobsRequest", {
@@ -902,10 +926,12 @@ ListRevocationsRequest = TypedDict("ListRevocationsRequest", {
 
 ListRunsRequest = TypedDict("ListRunsRequest", {
     'cursor': NotRequired['str'],
+    'from_ms': NotRequired['int'],
     'limit': NotRequired['int'],
     'release_sha256': NotRequired['str'],
     'source_oid': NotRequired['str'],
     'state': NotRequired['str'],
+    'until_ms': NotRequired['int'],
     'workflow': NotRequired['str'],
 })
 
@@ -1466,7 +1492,7 @@ PolicyCheck = TypedDict("PolicyCheck", {
     'dry_run': 'bool',
     'intent_sha256': 'str',
     'package_sha256': 'str',
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING']"],
     'release_sha256': NotRequired['str'],
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
     'workflow': 'str',
@@ -1602,6 +1628,12 @@ Receipt = TypedDict("Receipt", {
     'state': 'str',
 })
 
+RecentRun = TypedDict("RecentRun", {
+    'created_ms': 'int',
+    'run_id': 'str',
+    'state': 'str',
+})
+
 ReconcileRunRequest = TypedDict("ReconcileRunRequest", {
     'at': 'Occurrence',
     'effect_id': 'str',
@@ -1677,16 +1709,19 @@ Release = TypedDict("Release", {
     'author': 'str',
     'bindings_sha256': 'str',
     'blockers': 'list[str]',
+    'connections': NotRequired['dict[str, Connection]'],
     'intent_sha256': 'str',
     'package_sha256': 'str',
     'policy': 'Policy',
     'policy_etag': 'str',
     'profile': 'str',
     'proof_sha256': 'str',
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING']"],
     'release_sha256': 'str',
+    'reviews': NotRequired['list[ReviewDecision]'],
     'revision': 'str',
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
+    'submitted_ms': NotRequired['int'],
     'workflow': 'str',
 })
 
@@ -1721,6 +1756,8 @@ ReleaseHistoryEntry = TypedDict("ReleaseHistoryEntry", {
     'policy': 'dict[str, Any]',
     'profile': 'str',
     'release_sha256': 'str',
+    'review': NotRequired["Literal['awaiting_review', 'approved', 'denied', 'revoked']"],
+    'reviewer': NotRequired['str'],
     'selected_ms': 'int',
 })
 
@@ -1761,6 +1798,13 @@ Replay = TypedDict("Replay", {
     'state': 'str',
 })
 
+ReplayGap = TypedDict("ReplayGap", {
+    'at': NotRequired['Occurrence'],
+    'field': NotRequired['str'],
+    'kind': 'str',
+    'reason': 'str',
+})
+
 ReplayPage = TypedDict("ReplayPage", {
     'cursor': NotRequired['str'],
     'items': 'list[ReplaySummary]',
@@ -1798,6 +1842,13 @@ Retry = TypedDict("Retry", {
     'backoff_s': 'int',
     'max_attempts': 'int',
     'on': NotRequired["list[Literal['lost', 'exception']]"],
+})
+
+ReviewDecision = TypedDict("ReviewDecision", {
+    'decided_ms': 'int',
+    'decision': "Literal['approve', 'deny', 'revoke']",
+    'reviewer': 'str',
+    'revision': 'str',
 })
 
 ReviewTarget = TypedDict("ReviewTarget", {
@@ -2067,6 +2118,13 @@ StartRunRequest = TypedDict("StartRunRequest", {
     'workflow': 'str',
 })
 
+StartTrigger = TypedDict("StartTrigger", {
+    'cron': NotRequired['str'],
+    'kind': "Literal['manual', 'dr', 'webhook', 'schedule', 'subflow']",
+    'rules': NotRequired['list[str]'],
+    'timezone': NotRequired['str'],
+})
+
 StartWebhookRunRequest = TypedDict("StartWebhookRunRequest", {
     'body': 'str',
     'delay_seconds': NotRequired['int'],
@@ -2079,10 +2137,13 @@ StartWebhookRunRequest = TypedDict("StartWebhookRunRequest", {
 })
 
 Starter = TypedDict("Starter", {
+    'category': NotRequired['str'],
     'files': 'dict[str, str]',
     'name': 'str',
     'prerequisites': NotRequired['list[str]'],
     'purpose': NotRequired['str'],
+    'title': NotRequired['str'],
+    'uses': NotRequired['list[str]'],
 })
 
 Step = TypedDict("Step", {
@@ -2098,8 +2159,18 @@ StepIO = TypedDict("StepIO", {
     'job_id': 'str',
     'output': NotRequired['Any'],
     'output_truncated': 'bool',
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED']"],
+    'path': NotRequired['list[PathItem]'],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING']"],
     'run_id': 'str',
+    'step_id': NotRequired['str'],
+})
+
+StepSide = TypedDict("StepSide", {
+    'branch': NotRequired['str'],
+    'output': NotRequired['Any'],
+    'output_omitted': NotRequired["Literal['too_large', 'not_selected']"],
+    'reason': NotRequired['str'],
+    'state': 'str',
 })
 
 Success = TypedDict("Success", {

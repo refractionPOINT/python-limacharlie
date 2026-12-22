@@ -978,12 +978,14 @@ class WorkflowRoutes:
         *,
         job_id: str,
         run_id: str,
+        step_id: str | None = None,
     ) -> m.StepIO:
         """Get step io with workflow.run.get, workflow.evidence.get.
 
         Args:
             job_id: Job id.
             run_id: Run id.
+            step_id: Another step of the same job, instead of the job's current one.
 
         Returns:
             StepIO: Validated response.
@@ -995,6 +997,7 @@ class WorkflowRoutes:
         return self._invoke("get_step_io", {
             "job_id": job_id,
             "run_id": run_id,
+            **({"step_id": step_id} if step_id is not None else {}),
         })
 
     def inspect_run(self,
@@ -1082,12 +1085,14 @@ class WorkflowRoutes:
         *,
         cursor: str | None = None,
         limit: int | None = None,
+        recent_runs: int | None = None,
     ) -> m.HealthPage:
         """List health with workflow.run.get.
 
         Args:
             cursor: Opaque next page token for the unchanged query.
-            limit: Page size up to 100, or a decimal string for a monthly budget.
+            limit: Workflows per page, 1-100.
+            recent_runs: Also return this many of the latest runs of each workflow, 1-20.
 
         Returns:
             HealthPage: Validated response.
@@ -1099,6 +1104,7 @@ class WorkflowRoutes:
         return self._invoke("list_health", {
             **({"cursor": cursor} if cursor is not None else {}),
             **({"limit": limit} if limit is not None else {}),
+            **({"recent_runs": recent_runs} if recent_runs is not None else {}),
         })
 
     def list_jobs(self,
@@ -1332,20 +1338,24 @@ class WorkflowRoutes:
     def list_runs(self,
         *,
         cursor: str | None = None,
+        from_ms: int | None = None,
         limit: int | None = None,
         release_sha256: str | None = None,
         source_oid: str | None = None,
         state: str | None = None,
+        until_ms: int | None = None,
         workflow: str | None = None,
     ) -> m.RunPage:
         """List runs with workflow.run.get.
 
         Args:
             cursor: Opaque next page token for the unchanged query.
+            from_ms: Only runs created at this time or later, in Unix milliseconds.
             limit: Page size up to 100, or a decimal string for a monthly budget.
             release_sha256: Release sha256.
             source_oid: Source oid.
             state: State.
+            until_ms: Only runs created before this time, in Unix milliseconds.
             workflow: Workflow.
 
         Returns:
@@ -1357,10 +1367,12 @@ class WorkflowRoutes:
         """
         return self._invoke("list_runs", {
             **({"cursor": cursor} if cursor is not None else {}),
+            **({"from_ms": from_ms} if from_ms is not None else {}),
             **({"limit": limit} if limit is not None else {}),
             **({"release_sha256": release_sha256} if release_sha256 is not None else {}),
             **({"source_oid": source_oid} if source_oid is not None else {}),
             **({"state": state} if state is not None else {}),
+            **({"until_ms": until_ms} if until_ms is not None else {}),
             **({"workflow": workflow} if workflow is not None else {}),
         })
 

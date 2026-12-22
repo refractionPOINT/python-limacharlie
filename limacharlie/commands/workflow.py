@@ -141,6 +141,8 @@ def _command(fn, *, discovery=False):
                     retryable=exc.retryable,
                     retry_after_ms=exc.retry_after_ms,
                 )
+                if exc.unknown_fields:
+                    info["unknown_fields"] = exc.unknown_fields
                 if exc.hint is not None:
                     info["hint"] = exc.hint
                 if exc.build_id is not None:
@@ -779,6 +781,16 @@ _JOB_HELP = {
     "timed_out and needs_resolution, one at a time. If none has a job, look in subflow (its child run "
     "may need resolution) and cancelled.",
 }
+_RUNS_HELP = {
+    "from_ms": "Only runs created at this time or later, in Unix milliseconds.",
+    "until_ms": "Only runs created before this time, in Unix milliseconds.",
+}
+_HEALTH_HELP = {
+    "recent_runs": "Also show this many of the latest runs of each workflow (1-20).",
+}
+_STEP_HELP = {
+    "step_id": "Another step of the same job, instead of the job's current one.",
+}
 _PREVIEW_HELP = {
     "selector": "Required. What the revocation would name; connection shows what disabling that record stops.",
     "value": "Required. The organization ID, workflow name, SHA-256, or the GUID of the workflow_connection record.",
@@ -943,6 +955,12 @@ def _remote(op, path):
             hint = _JOB_HELP.get(key, hint)
         elif op == "signal_run":
             hint = _SIGNAL_HELP.get(key, hint)
+        elif op == "list_runs":
+            hint = _RUNS_HELP.get(key, hint)
+        elif op == "list_health":
+            hint = _HEALTH_HELP.get(key, hint)
+        elif op == "get_step_io":
+            hint = _STEP_HELP.get(key, hint)
         hint = hint.strip()
         option = "--" + key.replace("_", "-")
         if key == "delay_seconds":

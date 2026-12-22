@@ -403,7 +403,18 @@ $ limacharlie workflow run start triage --inputs-file inputs.json --idempotency-
 Use the codes in scripts, and expect reasons that this version does not list:
 the service may add some. A caller that may start a workflow but not read it is
 told which permission shows the reason. A sentence never repeats a value that
-was sent.
+was sent. `unknown_fields` names the fields of the answer that only a later
+version knows.
+
+### Answers of a later service
+
+The service can be newer than your version. An answer may then have a field
+that your version does not know: the JSON output and the SDK show it as it was
+sent, without a check. Everything else is checked as before. Two answers are
+refused instead, with `invalid_response`: a release whose policy or bindings
+have such a field, because a person approves them, and a package manifest.
+Upgrade to read them. Requests, records and project files with an unknown field
+are always refused.
 
 ### Optional release review
 
@@ -446,7 +457,8 @@ because a value is missing or does not fit its schema, the `detail` of the step
 that failed names that value, in `run events` and `run jobs` (add `--output
 json` or `-W`: a table cuts it). A job that failed has a `failure`: one
 sentence, the file and line of the step and of its activity, and for a map with
-too many items how many there were. Run approvals and recovery are separate from
+too many items how many there were. When your code raised, it also has the
+`exception_type` and up to 8 of your own lines that led to it (`frames`). Run approvals and recovery are separate from
 release review.
 
 When a flow waits in `w.signal`, answer it with `run signal --run-id ID --name
@@ -490,7 +502,8 @@ Reading a child run needs the same `workflow.run.get`.
 A job that waits for a child run, or ended with it, says in `blocking_child`
 which state that run is in, why, and which of its steps failed. `run list` and
 `run get` have the `failed_step` of a run with its `attempts`, and when it
-started and ended. In `run list`, a caller with `workflow.approve` also sees
+started and ended. `run list --from-ms A --until-ms B` lists the runs created
+from A until just before B. In `run list`, a caller with `workflow.approve` also sees
 the `pending_approvals` of each run. `run approval` lists in `failed_inputs`
 the steps that ended without a value, and whether the action is computed from
 them, so that a reviewer knows what is missing. `inputs_checked` says that the
@@ -517,7 +530,11 @@ while events coalesce (`outcome: started`). When `max_active` is full the
 key waits for capacity (`outcome: pending`). `--flush` makes the start due
 now and wakes an owner. The flow drains the queue with `await
 w.collect(...)`. `queue list NAME` shows queue depths and pending keys and
-`health get NAME` the backlog, lag and refusals. The policy's `queue`,
+`health get NAME` the backlog, lag and refusals. It also has the starts and
+failures of the last day, the latest runs (`recent_runs`; for `health list` add
+`--recent-runs N`), what can start the workflow now (`triggers`) and
+`rebuild_required`: the release was built for a version that the region no longer
+supports, so build and release it again. The policy's `queue`,
 `max_events_per_hour` and `max_events_per_source_hour` bound it; a start over
 a limit is refused with a reason, never dropped silently.
 
@@ -665,6 +682,12 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   include a comparison with the same state. States `failed` and `timed_out`
   describe execution failures and have no comparison. The CLI exits 4 for
   incomplete, nondeterministic, failed or timed-out results.
+  `first_divergence` is the first step that differs, and `divergence` says how
+  the recorded run and the new version each ended it. An `output` there holds
+  only the members that `capture_fields` select; `output_omitted` says that some
+  were left out. `missing` names the values that the recording lacks. The reason
+  `after_divergence` stands for a step that the recorded run never reached: what
+  the new version would do there is not known.
   `replays list [--run-id ID] [--workflow NAME]` returns the replays that the
   same user or API key created, newest first, until they expire (24 hours at
   most). One also leaves the list when you can no longer read the evidence of its
