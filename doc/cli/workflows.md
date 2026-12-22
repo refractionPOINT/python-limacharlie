@@ -341,7 +341,9 @@ in one region. Each needs `workflow.set`. Upload once per region, including
 all bytes even when the regional build can be reused. For child calls,
 include `workflow.test-children.json` in the project's source with a fixture
 config per child alias. Publish the locked children first to the submitting
-organization and every recipient.
+organization and every recipient. Otherwise the build is refused with
+`CHILD_PACKAGE_MISSING`, and `field` names the child as `children.<alias>`. The
+refusal does not say which organization lacks the package.
 
 Publishing leaves Hive unchanged. The default wait ends on `completed`
 once the regional suite has passed and grants have been delivered. You can
@@ -501,7 +503,9 @@ steps with their counts below its table. A step that
 started a child run (`w.subflow`) has the ID of that run in `child_run_id`, and
 the table lists these IDs in full. Use the ID as the next `--run-id`, and
 repeat until you reach the step that failed. For its values, `run io` needs the
-full `job_id`: a table cuts it, so add `-W` or `--output json`. `run graph` gives at most 5
+full `job_id`: a table cuts it, so add `-W` or `--output json`. With `--step-id`
+it reads another step of the same job. The reason `not_evaluated` means that the
+step has no value there: it did not run, or did not end with one. `run graph` gives at most 5
 `child_run_ids` per step: first the children behind a failed step, then those
 still going.
 Reading a child run needs the same `workflow.run.get`.

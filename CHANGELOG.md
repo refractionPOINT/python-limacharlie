@@ -12,7 +12,8 @@
   it (`frames`), and `next_check_ms` says when the service next looks up an
   unknown outcome.
 - `run list` has `--from-ms` and `--until-ms`. `run io` has `--step-id`, for
-  another step of the same job, and returns the `path` of the job.
+  another step of the same job, and returns the `path` of the job. The reason
+  `not_evaluated` means that the step has no value there.
 - `health get` and `health list` have the numbers of the last day, `triggers`
   (what can start the workflow now) and `rebuild_required`, with `rebuild_by_ms`
   when the workflow still runs until that time. `health get` has `recent_runs`;
@@ -20,6 +21,9 @@
 - New reason `ENGINE_OLDER_THAN_PACKAGE` (`unavailable`, retryable): the region
   runs an older engine than the one that built the package, for example after a
   rollback. Nothing has to be rebuilt; the same request works again later.
+- New reason `CHILD_PACKAGE_MISSING` (`denied`, field `children.<alias>`): your
+  organization, or a target of the build, does not have the package that the lock
+  pins for a child. Publish the child there first.
 - `release get` has `reviews`, `submitted_ms` and `connections`. The release
   history has `reviewer` and `review`. A starter has `title`, `category` and `uses`.
 - The new fields are optional and need no new permission. An absent one is not
