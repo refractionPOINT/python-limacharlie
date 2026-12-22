@@ -25,6 +25,7 @@ def test_contract_provenance():
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
     assert generator["models"]() == Path(models.__file__).read_text()
     assert generator["methods"]() == Path(inspect.getfile(WorkflowRoutes)).read_text()
+    assert generator["operations"]() == (DIR / "skill" / "operations.md").read_text()
     for private in ("start_dr_run", "check_policy_write", "get_upload_targets"):
         assert private not in c.ROUTES
         assert not hasattr(WorkflowRoutes, private)

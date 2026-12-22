@@ -127,7 +127,8 @@ host = await w.read("host", "sensor", args={"sid": event["sid"]}, timeout_s=10,
                     retry={"max_attempts": 3, "backoff_s": 2})
 ```
 
-Reads take no `on`. A failed read fails the step; branch on data, not on
+`operations.md` lists the operations, their fields and why they refuse. Reads take no `on`.
+A failed read fails the step; branch on data, not on
 exceptions.
 
 ## Effects and approvals
@@ -141,7 +142,10 @@ receipt = await w.effect("do_open", i, approval=ok, timeout_s=10)
 
 `operation_key` makes the effect idempotent. Approval-gated operations
 (`quota.sensor_raise@1`, `mail.quarantine@1`, `okta.suspend@1`,
-`jira.sync@1`) need `approval=`. A denied or late approval ends the run
+`jira.sync@1`, `sensor.isolate@1`) need `approval=`. So do `cases.note@1` with a `public`
+note and `sensor.tag@1` with a tag that starts with `acl:` or `lc:`, or when these are
+computed. The `target` of an effect on a sensor, a case or a channel equals the `sid`,
+`case_number` or `channel` in its `args`. A denied or late approval ends the run
 (`blocked` or `timed_out`). The approver is a user or an org API key with
 `workflow.approve` that neither started the run nor gave it input. A user's
 API keys count as that user; an org API key is its own person. `w.on_cancel("undo", intent)` registers a

@@ -275,12 +275,12 @@ class Run:
             isinstance(path, list) and all(isinstance(p, dict) and p.keys() == {"scope", "key"} for p in path)
         ):
             raise ValueError('path is a list such as [{"scope": "map step ID", "key": "item key"}]')
+        flow, scopes = (None, []) if path is None else _owner(self._project, path)
         flows = [self._project, *self._project.children.values()]
         nodes = [n for flow in flows for n in flow.steps.get(step_id, [])]
         if not nodes:
             raise KeyError(f"the flow has no step {step_id!r}")
-        if path is not None:
-            flow, scopes = _owner(self._project, path)
+        if flow is not None:
             nodes = [n for n in flow.steps.get(step_id, []) if n.get("scope", []) == scopes]
             if not nodes:
                 raise KeyError(f"the flow has no step {step_id!r} at {path}")
@@ -494,12 +494,23 @@ def _owner(project: "Project", path: list[dict[str, Any]]) -> tuple["Project", l
 
     The steps of a child run have the step that calls it in their path, with the
     child's alias as the key.
+
+    Raises:
+        KeyError: The flow calls no such child there, or the child did not run here.
     """
     root, scopes = project, []
     for part in path:
         nodes = [n for n in project.steps.get(part["scope"], []) if n.get("scope", []) == scopes]
         if nodes and nodes[0].get("use") == "subflow":
-            project, scopes = root.children[project._pin(part["key"])], []
+            alias, called = part["key"], nodes[0]["with"]["child"]["literal"]
+            if alias != called:
+                raise KeyError(f"step {part['scope']!r} calls the child {called!r}, not {alias!r}")
+            if project._pin(alias) not in root.children:
+                raise KeyError(
+                    f"the child {alias!r} of step {part['scope']!r} did not run here: it is faked, "
+                    "or its project was not given"
+                )
+            project, scopes = root.children[project._pin(alias)], []
         else:
             scopes.append(part["scope"])
     return project, scopes

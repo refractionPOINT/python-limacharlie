@@ -853,8 +853,9 @@ _STEP_HELP = {
     "step_id": "Another step of the same job, instead of the job's current one.",
 }
 _PREVIEW_HELP = {
-    "selector": "Required. What the revocation would name; connection shows what disabling that record stops.",
-    "value": "Required. The organization ID, workflow name, SHA-256, or the GUID of the workflow_connection record.",
+    "selector": "Required. What the revocation would name; connection and table show what uses that record.",
+    "value": "Required. The organization ID, workflow name, SHA-256, or the GUID of the workflow_connection or "
+    "workflow_table record.",
 }
 _REVOCATIONS_HELP = {
     "selector": "Only revocations of this kind of scope.",
@@ -1166,8 +1167,8 @@ for _operation, _path in [
     elif _operation == "signal_run":
         _explain = (
             "Needs workflow.run.get and workflow.exec. Supply --run-id, --name and --value-file. The job, its step "
-            "and its revision are read from the run. Use --step or --job-id when several steps wait. A signal is "
-            "refused before its step waits: send it when run jobs --state signal shows the step. After an uncertain "
+            "and its revision are read from the run. Use --step or --job-id when several steps wait. When "
+            "nothing waits it sends nothing: use it when run jobs --state signal shows the step. After an uncertain "
             "outcome repeat it with --run-id, --name, --value-file and --file with the JSON that it printed on "
             "stderr: the same request gets the first receipt."
         )
@@ -1177,7 +1178,7 @@ for _operation, _path in [
             "--value covers, also through a pinned child (via_child), and their unfinished runs. Pass "
             "generation as --expected-generation to policy revoke, or with revocation_id to policy clear. "
             "With incomplete the totals are lower bounds. To stop a connection, disable its record: "
-            "--selector connection shows what that stops, without a generation."
+            "--selector connection shows what that stops, without a generation. --selector table shows what uses a table."
         )
     register_explain("workflow." + _path.replace(" ", "."), _explain)
 

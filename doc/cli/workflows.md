@@ -748,6 +748,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   To stop it, disable the record: every later use is refused, also in runs that
   have started. A release frozen with an earlier version of the record, such as
   another secret or host, cannot use it any more and is not listed.
+- `--selector table --value GUID` shows in the same way what uses a `workflow_table`
+  record.
 - `policy revocations` lists the revocations in force, the latest change first,
   with who revoked, when and why. `--selector` and `--value` narrow it; `--value`
   needs `--selector`. `policy clear` takes the `revocation_id` and

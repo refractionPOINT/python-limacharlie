@@ -13,7 +13,8 @@ isolated sandbox. This skill matches the SDK it ships with; reinstall it after
 upgrading (`limacharlie workflow skill install`).
 
 Read `reference.md` (next to this file) for every Flow primitive with its exact
-arguments, and `examples/` for a complete project with tests.
+arguments, `operations.md` for what a flow can read and change on the platform, and
+`examples/` for a complete project with tests.
 
 ## Project layout
 

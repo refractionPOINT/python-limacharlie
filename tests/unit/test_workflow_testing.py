@@ -674,6 +674,18 @@ def test_a_child_is_faked_by_alias(enrich):
     assert [(o["kind"], o["op"], o["request"]) for o in case["observations"]] == [("subflow", "host-owner", TARGET)]
 
 
+def test_a_path_into_a_child_that_did_not_run_here(enrich):
+    fakes = Fakes()
+    fakes.children["host-owner"] = {"owner": "it"}
+    run = enrich.run(inputs=TARGET, fakes=fakes)
+    path = [{"scope": "lookup", "key": "host-owner"}]
+    for ask in (run.ran, run.step):
+        with pytest.raises(KeyError, match="the child 'host-owner' of step 'lookup' did not run here: it is faked"):
+            ask("own", path=path)
+        with pytest.raises(KeyError, match="step 'lookup' calls the child 'host-owner', not 'owner'"):
+            ask("own", path=[{"scope": "lookup", "key": "owner"}])
+
+
 @pytest.mark.parametrize("status,state,reason", [
     ("failed", "failed", "child_outcome"),
     ("denied", "blocked", "child_outcome"),

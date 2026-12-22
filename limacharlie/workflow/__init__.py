@@ -9,8 +9,12 @@ from typing_extensions import NotRequired, TypedDict
 from .models import (
     AdapterInput,
     CaseInput,
+    CaseLinkInput,
+    CaseNoteInput,
+    CaseUpdateInput,
     MailDispatch,
     MailQuarantineInput,
+    NotifyInput,
     OktaDispatch,
     OktaSuspendInput,
     QuotaRaiseInput,
@@ -18,6 +22,9 @@ from .models import (
     RecordChanges,
     RecordOp,
     Retry,
+    SensorIsolation,
+    SensorRef,
+    SensorTagInput,
     TicketReceipt,
     TicketSync,
     TriggerEnv,
@@ -151,6 +158,104 @@ class FlowControl(Protocol):
         args: AdapterInput,
         operation_key: str,
     ) -> Intent: ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.update@1"],
+        *,
+        connection: str,
+        target: int,
+        args: CaseUpdateInput,
+        operation_key: str,
+    ) -> Intent:
+        """Target is args.case_number"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.note@1"],
+        *,
+        connection: str,
+        target: int,
+        args: CaseNoteInput,
+        operation_key: str,
+    ) -> Intent:
+        """Target is args.case_number. A public note needs an approval"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.link@1"],
+        *,
+        connection: str,
+        target: int,
+        args: CaseLinkInput,
+        operation_key: str,
+    ) -> Intent:
+        """Target is args.case_number"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["notify.person@1"],
+        *,
+        connection: str,
+        target: str,
+        args: NotifyInput,
+        operation_key: str,
+    ) -> Intent:
+        """Target is args.channel"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["sensor.rejoin@1"],
+        *,
+        connection: str,
+        target: str,
+        args: SensorRef,
+        operation_key: str,
+    ) -> Intent:
+        """Target is args.sid"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["sensor.tag@1"],
+        *,
+        connection: str,
+        target: str,
+        args: SensorTagInput,
+        operation_key: str,
+    ) -> Intent:
+        """Target is args.sid. A tag that starts with acl: or lc: needs an approval"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["sensor.isolate@1"],
+        *,
+        connection: str,
+        target: str,
+        args: SensorRef,
+        operation_key: str,
+    ) -> Reviewed[SensorIsolation]:
+        """Target is args.sid. Needs an approval"""
+        ...
     # The four overloads below are approval-gated. Their target and
     # operation_key must equal the stated args fields, or the adapter refuses.
     @overload

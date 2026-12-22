@@ -1485,8 +1485,8 @@ class WorkflowRoutes:
         Args:
             cursor: Opaque next page token for the unchanged query.
             limit: Page size up to 100, or a decimal string for a monthly budget.
-            selector: What the revocation would name. connection gives the impact of disabling a record alone.
-            value: The organization ID, workflow name, digest, or GUID of the workflow_connection record.
+            selector: What the revocation would name. connection and table give what uses a record, alone.
+            value: The organization ID, workflow name, digest, or GUID of the workflow_connection or workflow_table record.
 
         Returns:
             RevocationPreview: Validated response.

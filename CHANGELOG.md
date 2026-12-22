@@ -18,6 +18,13 @@
   unknown value in what you send.
 - An error with a code that this version does not know keeps the service's
   sentence, reason and field.
+- New operations for flows: sensors (`sensor.get@2`, `sensor.list@1`,
+  `sensor.count@1`, `sensor.isolate@1`, `sensor.rejoin@1`, `sensor.tag@1`), cases
+  (`cases.get@1`, `cases.update@1`, `cases.notes@1`, `cases.note@1`,
+  `cases.note_receipt@1`, `cases.link@1`), `detection.get@1`, `event.around@1`,
+  `search.query@1`, `lookup.get@1`, `ioc.prevalence@1`, `notify.person@1` and
+  `adapter.list@1`. `operations.md` of the authoring skill lists all operations with
+  their fields, the permissions of the key and the reasons for which they refuse.
 - In a workflow test, `Fault("failed", code)` takes the codes with which the
   operation refuses (`refusals` in the catalog), and an optional field that a
   read does not return is absent for the flow and for `ctx.read`, as in a real run.
@@ -32,10 +39,22 @@
   (`run.run_id`), and `run.to_case` gives the case its own.
 - A JSON suite case can have a `table_change`: something else than the run changes or
   deletes a record at a given time.
-- New optional fields: `description` of a step in the graph (the first docstring line of
-  its function), `own_writes_skipped_last_hour` in `health`, `constant_tags` and
-  `dynamic_tags` of a review target (the sensor tags that the workflow writes), and
-  `merged_into` of a map item that is refused with `case_merged`.
+- `policy preview-revocation --selector table --value GUID` shows which releases use a
+  `workflow_table` record.
+- New optional fields, absent when they are not known or not visible to the caller:
+  - a readable name next to the ID of a person or key: `author_label`,
+    `reviewer_label`, `started_by_label` and `actor_label`. It is for display only.
+  - runs: `parent_run_id`, `started_by` and `rule`. Replays: `waiting_since_ms`,
+    `reason` and `waited_ms`, for one that waits for a free sandbox. Approvals:
+    `approvers`.
+  - build reports: how many cases `passed`, `failed` and were `not_decided`, and the
+    `expected_state` of a case. `workflow graph`: the `description` of a step, which
+    is the first docstring line of its function.
+  - review targets: `constant_tags` and `dynamic_tags`, the sensor tags that the
+    workflow writes. `fleet status`: `rebuild_required` and `rebuild_by_ms`.
+  - `health`: `own_writes_skipped_last_hour`. Schedules: `cron` and `timezone`. A
+    revocation preview: `released_ms` and `revision`.
+  - a map item that is refused with `case_merged`: `merged_into`.
 - `run io --step-id` refuses an answer about another step, and values that do not
   name their step. An answer that only says why there are no values may leave the
   step out.
