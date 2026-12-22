@@ -65,6 +65,8 @@ The compiler accepts only this, and refuses anything else with a located error:
   rebinding a name inside a branch that was bound before it, no `return` inside
   a branch body (return after the `if`). A name bound inside a branch does not
   exist after it. Iterate with `w.map`; compute in an activity.
+- `w.run_id` and `w.org` are the IDs of this run and its organization, to name the run
+  in what it writes. In tests `w.org` is all zeros and `run.run_id` has the other.
 - The body of a `w.map`, `w.spawn` or `w.group` sees only its own input,
   `config` and `trigger`, not the names of the function that calls it.
 - Everything awaited except `w.value`, `w.intent` and `w.on_cancel`.

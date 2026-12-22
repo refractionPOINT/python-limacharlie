@@ -1445,6 +1445,10 @@ def test_graph_model_and_mermaid():
     assert {e["label"] for e in model["edges"] if e["from"] == "respond"} == {"then", "else"}
     sourced = [n for n in model["nodes"] if "source" in n]
     assert sourced and all(n["source"].startswith("flow.py:") for n in sourced)
+    assert not any("description" in n for n in model["nodes"])
+    source_map["nodes"][0]["description"] = "Isolate the host."
+    described = [n for n in graph.model(plan, source_map)["nodes"] if "description" in n]
+    assert [(n["id"], n["description"]) for n in described] == [(source_map["nodes"][0]["step_id"], "Isolate the host.")]
     text = graph.mermaid(model)
     assert text.startswith("flowchart TD\n")
     assert "respond<br/>branch" in text and "n0 -- then --> n1" in text and "n0 -- else --> n2" in text

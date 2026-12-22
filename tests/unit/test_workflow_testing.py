@@ -540,37 +540,104 @@ def test_a_signal_after_the_deadline_answers_the_next_wait():
     assert wait_at("second", 60_000) == {"result": {"note": "late"}, "offset_ms": 90_000}
 
 
-def test_a_signal_before_its_wait_is_refused():
-    fakes = Fakes()
-    fakes.signals.at(5000, "go", {"n": 1}).at(20_000, "go", {"n": 3}).at(10_000, "go", {"n": 2})
-    fakes.signals["go"] = {"n": 0}
+def waits(fakes):
     session = _Session(SimpleNamespace(steps={"wait": [{"timeout_seconds": 60}]}), fakes, fakes.clock_ms)
 
-    def wait_at(offset_ms):
+    def wait_at(offset_ms, name="go"):
         at = {"step_id": "wait", "path": [], "attempt": 1}
-        return session({"call": "signal", "at": at, "now_ms": fakes.clock_ms + offset_ms, "name": "go"})
+        return session({"call": "signal", "at": at, "now_ms": fakes.clock_ms + offset_ms, "name": name})
 
-    # The one without a time comes when the wait opens, the others when they say.
-    assert wait_at(9000) == {"result": {"n": 0}}
-    assert wait_at(9000) == {"result": {"n": 2}, "offset_ms": 10_000}
-    assert wait_at(20_000) == {"result": {"n": 3}, "offset_ms": 20_000}
+    return session, wait_at
+
+
+def test_a_signal_before_its_wait_is_kept():
+    fakes = Fakes()
+    fakes.signals.at(5000, "go", {"n": 2}).at(20_000, "go", {"n": 4}).at(4000, "go", {"n": 1})
+    fakes.signals.at(6000, "other", {"n": 5})
+    fakes.signals["go"] = {"n": 3}
+    session, wait_at = waits(fakes)
+    # The oldest kept one first, and it is there when the wait opens.
+    assert wait_at(9000) == {"result": {"n": 1}}
+    assert wait_at(9000) == {"result": {"n": 2}}
+    # Then the one without a time, and the one that comes while the wait is open.
+    assert wait_at(9000) == {"result": {"n": 3}}
+    assert wait_at(9000) == {"result": {"n": 4}, "offset_ms": 20_000}
+    assert wait_at(20_000)["fault"]["status"] == "timed_out"
+    assert wait_at(90_000, "other") == {"result": {"n": 5}}
     assert not session.notes
-    assert wait_at(20_001)["fault"]["status"] == "timed_out"
-    # Refused once, so a later wait does not name it again.
-    assert wait_at(90_000)["fault"]["status"] == "timed_out"
+
+
+def test_a_run_keeps_eight_early_signals():
+    fakes = Fakes()
+    for n in range(10):
+        fakes.signals.at(n, "go" if n % 2 else "other", {"n": n})
+    fakes.signals.at(200, "go", {"n": 200})
+    session, wait_at = waits(fakes)
+    assert wait_at(100) == {"result": {"n": 1}}
     assert session.notes == [
-        "step 'wait' timed out: signal 'go' came at 5000 ms, before the step waited for it (20001 ms). "
-        "A real run refuses such a signal."
+        f"signal {name!r} at {at} ms was refused, as in a real run: no step waited for it, and the run already kept "
+        "8 signals that came early."
+        for name, at in (("other", 8), ("go", 9))
     ]
+    # The wait took one of the eight, so there is room for one more.
+    assert wait_at(300, "other") == {"result": {"n": 0}}
+    assert [wait_at(300)["result"]["n"] for _ in range(4)] == [3, 5, 7, 200]
+    assert len(session.notes) == 2
 
 
-def test_a_run_says_that_a_signal_came_too_early(respond, monkeypatch):
+def test_a_run_with_an_early_signal_is_promoted(respond, monkeypatch):
     """The wait of this flow opens at 0 ms, so its clock is moved to give a signal a time before it"""
-    monkeypatch.setattr(_Session, "_offset", lambda self, message: 6000)
-    run = respond.run(inputs=TARGET, fakes=respond_fakes())
-    assert run.state == "timed_out"
-    assert "signal 'go' came at 5000 ms, before the step waited for it (6000 ms)" in run.detail
-    assert run.detail in repr(run)
+    with monkeypatch.context() as moved:
+        moved.setattr(_Session, "_offset", lambda self, message: 6000)
+        run = respond.run(inputs=TARGET, fakes=respond_fakes())
+    assert run.state == "completed" and not run.detail
+    # It answers when the wait opens, so the case does not depend on the kept signals.
+    signal = next(o for o in run.to_case("loop/promoted")["case"]["observations"] if o["kind"] == "signal")
+    assert signal["offset_ms"] == 0
+    assert replayed(respond, run)["passed"]
+
+
+def test_a_case_has_its_own_run_id(enrich):
+    fakes = Fakes()
+    fakes.children["host-owner"] = {"owner": "x"}
+    run = enrich.run(inputs=TARGET, fakes=fakes)
+    assert run.run_id == sha256(b"local/run")
+    # As a flow that puts w.run_id in what it sends and returns.
+    fakes.children["host-owner"] = {"owner": run.run_id}
+    run = enrich.run(inputs=TARGET, fakes=fakes)
+    case = run.to_case("loop/promoted")["case"]
+    its_own = sha256(b"loop/promoted")
+    assert case["observations"][0]["result"]["value"] == {"owner": its_own}
+    assert {"kind": "output", "equals": {**run.output, "owner": f"team-{its_own}"}} in case["expect"]["assertions"]
+    assert run.run_id not in json.dumps(case)
+    assert replayed(enrich, run)["passed"]
+
+
+def test_a_case_changes_records_while_the_run_goes_on(scoring):
+    base = CaseSession(scoring, "loop/batch").case
+    start = base["clock_ms"]
+    changes = [
+        {"kind": "table_change", "offset_ms": 2000, "op": "scores", "key": "a"},
+        {"kind": "table_change", "offset_ms": 1000, "op": "scores", "key": "a", "value": {"value": {"score": 2}}},
+        {"kind": "table_change", "offset_ms": 1000, "op": "scores", "key": "b",
+         "value": {"value": {"score": 3}, "expires_at_ms": start + 1500}},
+        {"kind": "table_change", "offset_ms": 9000, "op": "scores", "key": "late", "value": {"value": {"score": 9}}},
+    ]
+    tables = {"scores": {"a": {"value": {"score": 1}}}}
+    session = CaseSession(scoring, "loop/batch", case={**base, "tables": tables, "observations": changes})
+    at = {"step_id": "read", "path": [], "attempt": 1}
+
+    def scores(offset_ms):
+        keys = [{"table": "scores", "key": key} for key in ("a", "b", "late")]
+        reply = session({"call": "table_read", "at": at, "now_ms": start + offset_ms, "keys": keys})
+        return [row.get("value", {}).get("score") for row in reply["result"]]
+
+    assert scores(999) == [1, None, None]
+    assert scores(1000) == [2, 3, None]
+    assert scores(1500) == [2, None, None]
+    assert scores(2000) == [None, None, None]
+    # One that comes after the end of the run is an observation that nothing used.
+    assert session.used == {0, 1, 2}
 
 
 @pytest.mark.parametrize("name", ["targets", "mode", "Limits"])
@@ -1494,11 +1561,111 @@ def test_a_field_that_an_answer_leaves_out_is_absent(monkeypatch):
             _projected(wrong, [pointer], "Found")
 
 
-def test_a_fault_takes_the_codes_with_which_the_operation_refuses(monkeypatch):
-    refuses = {**CATALOG["operations"]["cases.create@1"], "refusals": ["case_changed"]}
-    monkeypatch.setitem(CATALOG["operations"], "cases.create@1", refuses)
+def test_a_fault_takes_the_codes_with_which_the_operation_refuses():
     fault = Fault("failed", "case_changed")
-    assert fault.result("effect", "cases.create@1") == {"status": "failed", "code": "case_changed"}
-    for kind, operation in [("effect", "mail.quarantine@1"), ("activity", "cases.create@1"), ("approval", "cases.create@1")]:
+    assert fault.result("effect", "cases.update@1") == {"status": "failed", "code": "case_changed"}
+    for kind, *operations in [
+        ("effect", "cases.create@1"), ("read", "cases.get@1"), ("activity", "cases.get@1"), ("activity",), ("approval",),
+    ]:
         with pytest.raises(ValueError, match="is not a fault of"):
-            fault.result(kind, operation)
+            fault.result(kind, *operations)
+    assert Fault("failed", "access_denied").result("activity", "cases.get@1", "lookup.get@1")["code"] == "access_denied"
+
+
+NO_CASE = {
+    "case_number": 7, "found": False, "assignees": [], "summary": "", "detections_count": 0, "merged": False,
+    "conclusion": "", "tags": [],
+}
+NOTE = {
+    "id": "n1", "public": False, "type": "general", "author": "ana", "at": "2026-01-01T00:00:00Z", "text": "x",
+    "edited": False, "redacted": False,
+}
+
+
+@pytest.fixture
+def reading(scoring, monkeypatch):
+    """Run the workflow with other code in its activity, which may read cases"""
+
+    def run(code, **reads):
+        def score(ctx, inputs):
+            tries.append(None)
+            code(ctx)
+            return {"mode": "live", "owner": "", "score": 1}
+
+        with scoring.importable():
+            import workflow_loop_scoring
+
+        monkeypatch.setattr(workflow_loop_scoring, "score", score)
+        fakes, tries = scoring_fakes(), []
+        fakes.reads.update(reads)
+        got = scoring.run(inputs=START, fakes=fakes)
+        assert len(tries) == got.step("score").attempts
+        return got
+
+    return run
+
+
+def test_a_read_of_an_activity_leaves_out_what_the_answer_lacks(scoring, reading):
+    seen = []
+    run = reading(lambda ctx: seen.append(ctx.read("case", {"case_number": 7}, key="case")), case=NO_CASE)
+    assert run.state == "completed" and seen == [{"case_number": 7, "found": False, "tags": []}]
+    assert replayed(scoring, run)["passed"]
+    assert seen[1:] == seen[:1]
+
+
+@pytest.mark.parametrize("code, attempts", [("access_denied", 1), ("conflict", 1), ("not_sent", 3)])
+def test_a_refused_read_ends_the_step_with_its_code(scoring, reading, code, attempts):
+    def read(ctx):
+        # The code cannot catch it either.
+        try:
+            ctx.read("case", {"case_number": 7}, key="case")
+        except Exception:
+            pytest.fail("the activity saw the refusal")
+
+    run = reading(read, case=raising("failed", code))
+    reason = code if attempts == 1 else "infrastructure"
+    assert run.state == "failed" and (run.step("score").reason, run.step("score").attempts) == (reason, attempts)
+    assert replayed(scoring, run)["passed"]
+
+
+def test_all_reads_of_a_step_have_one_budget(scoring, reading):
+    # Each page is within its own limit, and the budget is for all of them.
+    page = {"found": True, "notes": [{**NOTE, "text": "x" * 8000}] * 7, "cursor": "next"}
+    size = len(canonical({"notes": page["notes"], "cursor": "next"}))
+    fit = (256 << 10) // size
+
+    def pages(count):
+        def read(ctx):
+            for number in range(count):
+                # The same key again costs nothing.
+                for _ in range(2):
+                    ctx.read("notes", {"case_number": 7, "page_size": 50}, key=f"page-{number}")
+        return read
+
+    assert reading(pages(fit), notes=page).state == "completed"
+    run = reading(pages(fit + 1), notes=page)
+    assert run.state == "failed" and (run.step("score").reason, run.step("score").attempts) == ("read_limit", 1)
+    assert f"gave this step {size * (fit + 1)} bytes together" in repr(run)
+    assert replayed(scoring, run)["passed"]
+    with pytest.raises(WorkflowTestError, match=r"fakes.reads\['notes'\] is \d+ bytes, over the limit of 65536"):
+        reading(pages(1), notes={**page, "notes": page["notes"] * 2})
+
+
+def test_one_note_or_a_page(reading):
+    page = {"found": True, "notes": [NOTE], "cursor": ""}
+    alone = {"case_number": 7, "note_id": "n1"}
+    assert reading(lambda ctx: ctx.read("notes", alone, key="note"), notes=page).state == "completed"
+    for more in ({"cursor": "next"}, {"page_size": 5}):
+        with pytest.raises(WorkflowTestError, match="pass note_id alone"):
+            reading(lambda ctx, more=more: ctx.read("notes", {**alone, **more}, key="note"), notes=page)
+
+
+def test_a_faked_activity_fails_as_its_reads_can(scoring):
+    for code in ("access_denied", "conflict", "read_limit"):
+        fakes = scoring_fakes()
+        fakes.activities["score"] = raising("failed", code)
+        run = scoring.run(inputs=START, fakes=fakes)
+        assert (run.state, run.step("score").reason, run.step("score").attempts) == ("failed", code, 1)
+    fakes.activities["score"] = raising("failed", "case_changed")
+    with pytest.raises(WorkflowTestError, match="is not a fault of an activity step with cases.get@1, cases.notes@1, entity"):
+        scoring.run(inputs=START, fakes=fakes)

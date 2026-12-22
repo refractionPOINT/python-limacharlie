@@ -112,6 +112,16 @@ class Handle(Generic[Result]):
 class FlowControl(Protocol):
     """Describe the static syntax accepted by the pinned orchestration compiler"""
 
+    @property
+    def run_id(self) -> str:
+        """The ID of this run, to name it in what the flow writes"""
+        ...
+
+    @property
+    def org(self) -> str:
+        """The ID of the organization that this run is in"""
+        ...
+
     def branch(self, step: str, condition: bool, /) -> bool: ...
     def value(self, step: str, /, value: T) -> T: ...
     @overload

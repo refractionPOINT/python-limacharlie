@@ -16,10 +16,10 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "661c4443f7091fede6dd2aa8056767ca20cf55d50fc2b62e739ea8ced3f022d3",
+        "schema": "f653225e756da479023aad0294498d27076aa6a303bf8355e668b2b7fc6405d2",
         "routes": "ad634e7a3b03a6c62e92d19dae68ff75414c3ab68b1f411bb95267142f2e92e7",
         "vectors": "1cb4db38146afe79957ec7b92a6bc7762dddf76278254dd823d85a2e48149e27",
-        "catalog": "9c8d10ebc64a17a8414bcf36498412d6143e2f9d6331b76e35f7ff9399ff080c",
+        "catalog": "f4e0c0d6892754a88a4fb24e8c75070a1e55a52f43ac898a5df750a0c71b7510",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -199,9 +199,18 @@ def test_numeric_underflow():
         assert c.loads(number) == expected
 
 
+def described(name):
+    """An operation without what it says for a reader and what it can refuse"""
+    operation = dict(c.CATALOG["operations"][name])
+    assert operation.pop("description")
+    # Only an operation on a third party's service needs no permission of the organization.
+    assert operation.pop("permissions", None) or operation["adapter"] in ("okta", "jira")
+    operation.pop("refusals", None)
+    return operation
+
+
 def test_host_lookup_contract():
-    descriptor = c.CATALOG["operations"]["entity.resolve@1"]
-    assert descriptor == {
+    assert described("entity.resolve@1") == {
         "inputs": "EntityInput", "outputs": "EntityResult", "adapter": "lc", "kind": "read",
         "version": "1", "receipt": "none", "approval": False,
     }
@@ -373,14 +382,14 @@ PROVIDER_SAMPLES = {
 
 def test_provider_catalog():
     for name, (adapter, kind, inputs, outputs) in PROVIDER_OPERATIONS.items():
-        assert c.CATALOG["operations"][name] == {
+        assert described(name) == {
             "inputs": inputs, "outputs": outputs, "adapter": adapter, "kind": kind,
             "version": "1", "receipt": "none", "approval": kind == "effect",
         }
-    # Every new definition is exercised below; nothing else changed adapter.
+    # Every new definition is exercised below.
     names = {n for spec in PROVIDER_OPERATIONS.values() for n in spec[2:]}
     assert names == set(PROVIDER_SAMPLES)
-    assert {v["adapter"] for v in c.CATALOG["operations"].values()} == {"lc", "cases", "okta", "jira"}
+    assert {v["adapter"] for v in c.CATALOG["operations"].values()} == {"lc", "cases", "okta", "jira", "feedback"}
 
 
 @pytest.mark.parametrize("name", sorted(PROVIDER_SAMPLES))

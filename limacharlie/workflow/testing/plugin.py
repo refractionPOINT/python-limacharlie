@@ -223,6 +223,7 @@ class CaseSession(_Session):
         for step_id, tb in self.failures:
             print(f"activity at step {step_id!r} raised:\n{tb}")
         report = dict(response["reports"][0])
+        self._change_tables(report["clock_ms"])
         self.snapshots[b""] = self._snapshot(report["clock_ms"])
         issues = ["assertion_table" for a in tables if not self._table_holds(a)]
         if len(self.used) != len(self.case["observations"]):
@@ -294,7 +295,23 @@ class CaseSession(_Session):
         # Not an error here: the tool ends the case as not decided.
         return {"missing": True}
 
+    def _change_tables(self, now_ms):
+        """Make the case's own changes to records, those of someone else than the run, up to a time"""
+        due = [
+            (o["offset_ms"], i, o) for i, o in enumerate(self.case["observations"])
+            if o["kind"] == "table_change" and i not in self.used and self.start_ms + o["offset_ms"] <= now_ms
+        ]
+        for _, i, o in sorted(due, key=lambda d: d[:2]):
+            self.used.add(i)
+            self.fakes.tables[o["op"]]
+            if "value" in o:
+                row = o["value"]
+                self.fakes.store.seed(o["op"], o["key"], row["value"], expires_at_ms=row.get("expires_at_ms"))
+            else:
+                self.fakes.store.rows[o["op"]].pop(o["key"], None)
+
     def _table(self, message, run):
+        self._change_tables(message["now_ms"])
         o = self._find("table_fault", message["at"], message["call"])
         if o is not None:
             return self._reply(o)

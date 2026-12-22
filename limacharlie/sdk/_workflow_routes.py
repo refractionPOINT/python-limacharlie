@@ -1473,7 +1473,7 @@ class WorkflowRoutes:
         *,
         cursor: str | None = None,
         limit: int | None = None,
-        selector: Literal['org', 'workflow', 'artifact', 'bindings', 'connection'],
+        selector: Literal['org', 'workflow', 'artifact', 'bindings', 'connection', 'table'],
         value: str,
     ) -> m.RevocationPreview:
         """Preview revocation with workflow.revoke.

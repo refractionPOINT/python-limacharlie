@@ -20,7 +20,22 @@
   sentence, reason and field.
 - In a workflow test, `Fault("failed", code)` takes the codes with which the
   operation refuses (`refusals` in the catalog), and an optional field that a
-  read does not return is absent for the flow, as in a real run.
+  read does not return is absent for the flow and for `ctx.read`, as in a real run.
+- In a workflow test, a `ctx.read` that is refused with such a code or with
+  `conflict` ends its step with that code, without a retry. So does `read_limit`,
+  when `ctx.read` gives one step more than 256 KiB. A `cases.notes@1` request with
+  `note_id` and a page is refused, as in a real run.
+- A signal that comes before its step waits is kept for the run, 8 at most, and the
+  next wait for its name takes the oldest one. A workflow test does the
+  same with a `fakes.signals.at` that has an earlier time.
+- `w.run_id` and `w.org` name the run in what a flow writes. A test has fixed ones
+  (`run.run_id`), and `run.to_case` gives the case its own.
+- A JSON suite case can have a `table_change`: something else than the run changes or
+  deletes a record at a given time.
+- New optional fields: `description` of a step in the graph (the first docstring line of
+  its function), `own_writes_skipped_last_hour` in `health`, `constant_tags` and
+  `dynamic_tags` of a review target (the sensor tags that the workflow writes), and
+  `merged_into` of a map item that is refused with `case_merged`.
 - `run io --step-id` refuses an answer about another step, and values that do not
   name their step. An answer that only says why there are no values may leave the
   step out.
@@ -57,10 +72,6 @@
 - In a workflow test, a faked signal that comes after the deadline of a wait no
   longer disappears with that wait. It answers the next wait for the same name,
   as in a real run.
-- A faked signal with a time (`fakes.signals.at`) that comes before a step waits
-  for it is refused, as in a real run. Before, the test gave it to the step. If the
-  step then times out, `run.detail` says which signal came too early. A signal
-  without a time still comes when the step waits.
 - `Project.run` refuses a `config` that no profile can hold: a field with the name
   of a policy setting, for example `targets` or `mode`, a null, or a value that
   looks like a credential. Before, tests passed and the first save of the workflow

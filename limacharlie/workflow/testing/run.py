@@ -98,6 +98,8 @@ def _is_test_outcome(exc: BaseException) -> bool:
 # What one attempt of an activity may ask of the platform, whatever max_calls says.
 _MAX_CALLS = 65
 _MAX_READ_CALLS = 16
+# What all ctx.read results of a step may have together, over its attempts.
+_READ_BUDGET = 256 << 10
 _LOG_LEVELS = ("debug", "info", "warning", "error")
 # A field that is named, as whole words, for a secret. "author" is an ordinary name.
 _LOG_SECRET = re.compile(
@@ -211,6 +213,8 @@ class Run:
         self.logs = session.logs
         self.effects = session.effects
         self.intents = [s["intent"] for s in self.steps if s.get("intent") is not None]
+        # What the flow reads as w.run_id.
+        self.run_id = run_id_of(f"{LOCAL_SUITE}/{LOCAL_CASE}")
         self._project = project
         self._case = case
         self._start_ms = session.start_ms
@@ -339,6 +343,11 @@ class Run:
             assertions.append({"kind": "output", "equals": self.output})
         assertions.append({"kind": "intent_count", "equals": len(self.intents)})
         case["expect"] = {"state": self.state, "assertions": assertions}
+        # The case is another run: what has this run's ID has the case's there.
+        recorded = {k: case[k] for k in ("observations", "expect")}
+        text = canonical(recorded)
+        if self.run_id.encode() in text:
+            case.update(loads(text.replace(self.run_id.encode(), run_id_of(ref).encode())))
         validate("Case", case)
         self._project._check_case(suite_id, case)
         return {"suite_id": suite_id, "case": case}
@@ -496,6 +505,15 @@ def _owner(project: "Project", path: list[dict[str, Any]]) -> tuple["Project", l
     return project, scopes
 
 
+def _wrong_request(operation: str, args: dict[str, Any]) -> str | None:
+    """Say what an operation refuses in arguments that fit its schema, or None"""
+    if operation == "cases.notes@1" and "note_id" in args and ("cursor" in args or "page_size" in args):
+        return "pass note_id alone to read that note, or page through the notes without it"
+    if operation == "search.query@1" and args["start_ms"] >= args["end_ms"]:
+        return "start_ms must be before end_ms"
+    return None
+
+
 class _Session:
     """Answers one case's callbacks. Subclasses choose where the answers come from."""
 
@@ -513,6 +531,8 @@ class _Session:
         self.notes: list[str] = []
         # Reads of one activity step by key: its retries reuse them.
         self._reads: dict[bytes, dict[str, dict[str, Any]]] = {}
+        # How many bytes these reads gave the step.
+        self._read_bytes: dict[bytes, int] = {}
         # What each key of a step asked for, also when the read failed: (alias, args).
         self._asked: dict[bytes, dict[str, tuple[str, bytes]]] = {}
 
@@ -536,8 +556,15 @@ class _Session:
         return max(0, message["now_ms"] - self.start_ms)
 
     def _failed(self, fault: Fault, kind: str, message: dict[str, Any]) -> dict[str, Any]:
+        operations = []
+        if kind in ("read", "effect"):
+            operations = [message["op"]]
+        elif kind == "activity":
+            capabilities = _owner(self.project, message["at"]["path"])[0].manifest
+            reads = capabilities["activities"][message["alias"]]["reads"]
+            operations = sorted({capabilities["capabilities"]["reads"][alias]["operation"] for alias in reads})
         try:
-            reply: dict[str, Any] = {"fault": fault.result(kind, message.get("op", ""))}
+            reply: dict[str, Any] = {"fault": fault.result(kind, *operations)}
         except ValueError as exc:
             raise WorkflowTestError(f"step {message['at']['step_id']!r}: {exc}") from None
         if fault.status == "timed_out":
@@ -609,13 +636,13 @@ class _Session:
         # A step ID can occur in several scopes, each with its own timeout.
         node = next(n for n in project.steps[message["at"]["step_id"]] if n.get("scope", []) == scopes)
         name, opened = message["name"], self._offset(message)
+        for early, at in self.fakes.signals.keep_early(opened):
+            self.notes.append(
+                f"signal {early!r} at {at} ms was refused, as in a real run: no step waited for it, and the run "
+                f"already kept {LIMITS['early_signals']} signals that came early."
+            )
         taken = self.fakes.signals.take(name, opened, opened + node["timeout_seconds"] * 1000)
         if taken is None:
-            for at in self.fakes.signals.drop_early(name, opened):
-                self.notes.append(
-                    f"step {message['at']['step_id']!r} timed out: signal {name!r} came at {at} ms, before the step "
-                    f"waited for it ({opened} ms). A real run refuses such a signal."
-                )
             return self._failed(Fault("timed_out"), "signal", message)
         offset, value = taken
         value = self._wire("signals", name, value, message)
@@ -679,6 +706,8 @@ class _Session:
             validate(operation["inputs"], args)
         except ValueError as exc:
             raise refuse(f"the arguments are not a {operation['inputs']}: {exc}") from None
+        if wrong := _wrong_request(read["operation"], args):
+            raise refuse(wrong)
         # A key is one request over all attempts of the step, and counts once.
         asked = self._asked.setdefault(slot, {})
         new = key not in asked
@@ -690,29 +719,48 @@ class _Session:
             asked[key] = alias, _key(args)
         elif asked[key] != (alias, _key(args)):
             raise refuse(f"key {key!r} was already used for another read of this step")
+
+        def project_answer(value):
+            try:
+                return _projected(value, read["projection"], operation["outputs"])
+            except LookupError as exc:
+                raise refuse(f"the projection names a field the value lacks: {exc}") from None
+
         if key not in done:
             try:
                 value, offset = self._brokered(message, alias, args, key, read["operation"])
-                self._conforms(f"fakes.reads[{alias!r}]", operation["outputs"], value, step_id)
+                what = f"fakes.reads[{alias!r}]"
+                self._conforms(what, operation["outputs"], value, step_id)
+                size = len(canonical(value))
+                if size > LIMITS["result_bytes"]:
+                    raise WorkflowTestError(
+                        f"step {step_id!r}: {what} is {size} bytes, over the limit of {LIMITS['result_bytes']}"
+                    )
             except Fault as fault:
                 if new and not fault.asked:
                     del asked[key]
                 result = fault.result("read", read["operation"])
-                # The platform ends the attempt: the activity never sees it.
+                # The platform ends the attempt: the activity never sees it. A
+                # refusal ends the step, because a retry gets the same answer.
                 code = "user_error" if result["status"] == "denied" else "infrastructure"
+                if result["code"] == "conflict" or result["code"] in operation.get("refusals", ()):
+                    code = result["code"]
                 raise _Stop(fault={"status": "failed", "code": code}, offset_ms=fault.offset_ms) from None
             except WorkflowTestError as exc:
                 raise _Stop(error=exc) from None
+            given = self._read_bytes.get(slot, 0) + len(canonical(project_answer(value)))
+            if given > _READ_BUDGET:
+                why = f"ctx.read gave this step {given} bytes together, over the limit of {_READ_BUDGET}"
+                self.failures.append((step_id, why))
+                raise _Stop(fault={"status": "failed", "code": "read_limit"}, offset_ms=offset)
+            self._read_bytes[slot] = given
             done[key] = {
                 "call": "read", "at": at, "now_ms": message["now_ms"], "alias": alias, "op": read["operation"],
                 "key": key, "request": copy.deepcopy(args), "result": copy.deepcopy(value), "offset_ms": offset,
             }
             self.calls.append(copy.deepcopy(done[key]))
         message.setdefault("reads", {})[key] = done[key]
-        try:
-            return copy.deepcopy(_projected(done[key]["result"], read["projection"], operation["outputs"]))
-        except LookupError as exc:
-            raise refuse(f"the projection names a field the value lacks: {exc}") from None
+        return copy.deepcopy(project_answer(done[key]["result"]))
 
     def _activity(self, message):
         alias = message["alias"]
@@ -794,6 +842,11 @@ class _Session:
 # 30 days, the longest offset the simulator takes: past any step's deadline.
 _LAST_OFFSET_MS = 2592000000
 _KINDS = {"events", "activity", "read", "effect", "approval", "signal", "subflow", "table_read", "table_write"}
+
+
+def run_id_of(ref: str) -> str:
+    """The ``w.run_id`` of a suite case, ``suite_id/case_id``. Its ``w.org`` is the all-zero ID"""
+    return sha256(ref.encode())
 
 
 def suite_of(suite_id: str, case: dict[str, Any]) -> dict[str, Any]:

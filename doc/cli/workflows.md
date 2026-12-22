@@ -226,7 +226,8 @@ Compile errors are shown as `flow.py:12:9: error[await_required]: ...`
 with the source line, a caret under the span and a hint, in human output.
 JSON output keeps the same diagnostics with byte spans.
 `limacharlie workflow graph [--project .] [--package FILE] --format mermaid|json`
-renders the compiled plan offline, for example into a pull request.
+renders the compiled plan offline, for example into a pull request. In the JSON, a step
+that runs a function of yours has its `description`: the first line of the docstring.
 `limacharlie workflow skill install [--dir .claude/skills]` installs an AI
 agent skill for writing, testing and shipping flows, versioned with this
 SDK.
@@ -502,8 +503,9 @@ When a flow waits in `w.signal`, answer it with `run signal --run-id ID --name
 NAME --value-file answer.json`. The command reads the waiting job, its step and
 its revision from the run. Before it sends the signal, it prints them on stderr as
 one line of JSON, with a new idempotency key. Add `--step` or `--job-id` when
-several steps wait. A signal that is sent before the step waits is refused, not
-kept: send it when `run jobs --state signal` shows the step. After an uncertain
+several steps wait. When nothing waits, it sends nothing: use it when `run jobs
+--state signal` shows the step. A signal that reaches a run before the step waits is
+kept for that step, 8 per run at most. After an uncertain
 outcome save that line in a file and repeat the command with `--file FILE` in
 place of `--step`, `--job-id` and `--idempotency-key`: the same request gets the
 first receipt. Do not send it with a new key, because the run may already wait for
@@ -574,6 +576,8 @@ failures of the last day, the latest runs (`recent_runs`; for `health list` add
 `--recent-runs N`), what can start the workflow now (`triggers`) and
 `rebuild_required`: the release was built for a version that the region no longer
 supports, or supports only until `rebuild_by_ms`, so build and release it again.
+`own_writes_skipped_last_hour` counts the detections and events that came from a write
+of this same workflow and so did not start it again.
 With `rebuild_by_ms`, its runs go on as before until that time. The policy's `queue`,
 `max_events_per_hour` and `max_events_per_source_hour` bound it; a start over
 a limit is refused with a reason, never dropped silently.

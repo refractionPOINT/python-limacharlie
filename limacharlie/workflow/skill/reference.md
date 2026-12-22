@@ -154,8 +154,10 @@ answer = await w.signal("wait_human", "answer", timeout_s=86400)   # run signal 
 await w.sleep_until("later", event["due_ms"], timeout_s=604800)
 ```
 
-A signal sent before the step waits is refused, not kept: the sender tries again
-when `run jobs --run-id ID --state signal` shows the step.
+A signal that comes before its step waits is kept for the run, and the next wait for
+its name takes the oldest one. A run keeps 8 at most and refuses the next. `run signal`
+finds the waiting step itself, so use it when `run jobs --run-id ID --state signal`
+shows the step.
 
 A run ends after 24 hours, whatever the `timeout_s` of its steps. In the policy,
 `limits: {run_seconds: 604800}` allows more, up to 30 days. Tests always have the
@@ -208,8 +210,9 @@ def activity(ctx, inputs):
   outcome is unknown, ends the run in every mode (`blocked`, `needs_resolution`).
 - An item that failed has a `reason` and no `value`:
   `{"state": "failed", "reason": "user_error"}`. The state can also be
-  `"timed_out"`: compare it with `"completed"`. With `"settled"` or `"quorum"`,
-  make `value` and `reason` optional in the schema of the activity that takes the
+  `"timed_out"`: compare it with `"completed"`. With the reason `case_merged` it also has
+  `merged_into`, the number of the surviving case, when that is known. With `"settled"` or `"quorum"`,
+  make `value`, `reason` and `merged_into` optional in the schema of the activity that takes the
   list, and read `value` only from completed items:
 
 ```python
@@ -390,7 +393,8 @@ and compare with `""`.
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
 | `Fault(status, code)` | Raise from a fake to fail that step |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
-| `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run. Also a signal that came before its step waited |
+| `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run. Also a signal that the run refused because it already kept 8 |
+| `run.run_id` | What the flow read as `w.run_id` |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
 | `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
@@ -404,12 +408,12 @@ What each step can report (the first code is the default):
 | read | `failed` (`unknown`, `not_sent`, `conflict`, or a code of the operation's `refusals` in the catalog), `denied` (`denied`, `authorization_revoked`), `timed_out` |
 | effect | `failed` (`not_sent`, `conflict`, or one of the operation's `refusals`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
-| activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`) |
+| activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`, `read_limit`, `conflict`, or one of the `refusals` of the reads it declares) |
 | child (`w.subflow`) | `failed`, `timed_out`, `denied`, `unknown`, without a code. `failed` is any child that did not complete, also cancelled or partial |
 | table step | `failed` (`table_invalid`, `reference_invalid`), `denied` |
 
-A signal with no fake times out. With `signals.at`, so does one that comes before the
-step waits or after its deadline: a real run refuses it. `on: ["lost"]` retries `infrastructure` and
+A signal with no fake times out, and so does a wait whose `signals.at` comes after its
+deadline. One that comes before the step waits is kept, 8 at most. `on: ["lost"]` retries `infrastructure` and
 `lease_expired`; `"exception"` retries `user_error`. The `reason` of a step is
 that code, except `authorization_revoked` for a denied read or effect (a denied
 approval has `denied`). It is `user_error` for an activity that raises, `deadline`
@@ -433,10 +437,13 @@ output and the intents. Add `{"kind": "table", "pointer":
 "/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
 cancels a run with activities runs only in the regional build.
 
-A case cannot say that another run changed a record in the middle of this one:
-`tables` holds only what is there at the start. Test that with `Project.run`, where a
-fake may change `fakes.tables[alias][key]` between the read and the write, and
-assert the result there instead of promoting the run.
+`tables` holds the records that are there at the start. To say that something else
+changes one in the middle of the run, add a `table_change` by hand:
+`{"kind": "table_change", "offset_ms": 2000, "op": "entity_scores", "key": "ws1",
+"value": {"value": {"score": 9}}}`. `op` is the alias, `value` may also have
+`expires_at_ms`, and without `value` the record is deleted. A table step at or after
+`offset_ms` sees it. In `Project.run`, a fake may change `fakes.tables[alias][key]`
+between the read and the write; `to_case` does not record that change.
 
 A case can also be written by hand. Activities run their real code, `tables`
 seeds records, and `observations` answers reads, effects, approvals, signals and
@@ -486,7 +493,9 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 - A failure: `"result": {"status": "failed", "code": "not_sent"}`, without `value`
   (the `Fault` table has the codes).
 - A failed `ctx.read` is such a `read`. It ends the attempt: the step fails with
-  `infrastructure`, or `user_error` when the read was denied.
+  `infrastructure`, or `user_error` when the read was denied. A read that is refused
+  with `conflict` or one of the operation's `refusals` fails it with that code, and it
+  is not retried. So does `read_limit`: `ctx.read` gave the step more than 256 KiB.
 - On a retry, a `ctx.read` that succeeded on an earlier attempt is reused: give it
   once, at that attempt. One that failed needs a new `read` at the next `attempt`.
 - An activity that raises needs no observation: its step fails with `user_error`.

@@ -18,6 +18,10 @@ runtime_config = "read"
 adapter = "lc@1"
 operations = ["entity.resolve@1", "sensor.get@1"]
 
+[connections.cases]
+adapter = "cases@1"
+operations = ["cases.get@1", "cases.notes@1"]
+
 [reads.sensor]
 operation = "sensor.get@1"
 binding = "lc"
@@ -30,10 +34,22 @@ binding = "lc"
 projection = ["/entity_id", "/match_count"]
 max_calls = 2
 
+[reads.case]
+operation = "cases.get@1"
+binding = "cases"
+projection = ["/case_number", "/found", "/merged_into", "/status", "/tags"]
+max_calls = 1
+
+[reads.notes]
+operation = "cases.notes@1"
+binding = "cases"
+projection = ["/cursor", "/notes"]
+max_calls = 6
+
 [activities.score]
 entry = "workflow_loop_scoring:score"
 inputs = "schemas/score.json"
 outputs = "schemas/result.json"
-reads = ["owner"]
+reads = ["case", "notes", "owner"]
 timeout_seconds = 30
 class = "small"
