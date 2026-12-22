@@ -10,6 +10,27 @@
     "response": "ReviewTarget",
     "success_status": 200
   },
+  "answer": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/answers",
+    "permission": [
+      "workflow.run.get",
+      "workflow.exec"
+    ],
+    "request": "AnswerRequest",
+    "response": "Receipt",
+    "success_status": 200
+  },
+  "answer_webhook": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/answers/webhook",
+    "permission": [],
+    "request": "AnswerWebhookRequest",
+    "response": "Receipt",
+    "success_status": 200
+  },
   "callback": {
     "method": "POST",
     "mutation": true,

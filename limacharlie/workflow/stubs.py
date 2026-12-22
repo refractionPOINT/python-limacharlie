@@ -1,10 +1,36 @@
 """Generate data-only project hints. No project identifiers become Python source."""
 
+from . import models
 from .contract import CATALOG, DEFS, loads, validate
 
 
+_SCALARS = {
+    "string": "str", "boolean": "bool", "integer": "int", "number": "float", "null": "None",
+}
+
+
+def _model_hint(schema):
+    """The hint of a whole member of an operation's result, from the contract"""
+    if "$ref" in schema:
+        name = schema["$ref"].split("/")[-1]
+        return f"m.{name}" if hasattr(models, name) else _model_hint(DEFS[name])
+    if not schema:
+        return "Any"
+    options = schema.get("enum", [schema["const"]] if "const" in schema else None)
+    if options and all(type(v) in (int, str, bool) for v in options):
+        return "Literal[" + ", ".join(map(repr, options)) + "]"
+    kind = schema.get("type")
+    if kind == "object" and "properties" not in schema:
+        return "dict[str, Any]"
+    if kind == "array":
+        return "list[" + _model_hint(schema["items"]) + "]"
+    if kind in _SCALARS:
+        return _SCALARS[kind]
+    raise ValueError("unsupported schema type")
+
+
 def _projection(operation, pointers):
-    # The broker returns selected leaves, preserving their object paths.
+    # The broker returns the selected members, preserving their object paths.
     def obj():
         return {"type": "object", "additionalProperties": False, "properties": {}, "required": []}
 
@@ -14,23 +40,18 @@ def _projection(operation, pointers):
     for pointer in pointers:
         if not isinstance(pointer, str) or not pointer.startswith("/"):
             raise ValueError("invalid projection pointer")
-        source, dest = DEFS[operation["outputs"]], result
+        source, dest = {"$ref": operation["outputs"]}, result
         parts = pointer[1:].split("/")
         for i, field in enumerate(parts):
-            source = source.get("properties", {}).get(field, {})
-            if "$ref" in source:
+            while "$ref" in source:
                 source = DEFS[source["$ref"].split("/")[-1]]
-            final = i == len(parts) - 1
-            if not source or (source.get("type") == "object") == final:
-                raise ValueError("unknown or nonscalar read projection")
+            if field not in source.get("properties", {}) or not isinstance(dest, dict):
+                raise ValueError(f"unknown read projection {pointer!r}")
+            source = source["properties"][field]
             if field not in dest["required"]:
                 dest["required"].append(field)
-            if final:
-                if "enum" in source:
-                    source = dict(source, type="string")
-                elif "const" in source:
-                    source = {"type": "integer", "enum": [source["const"]]}
-                dest["properties"][field] = source
+            if i == len(parts) - 1:
+                dest["properties"][field] = _model_hint(source)
             else:
                 dest = dest["properties"].setdefault(field, obj())
     return result
@@ -48,6 +69,8 @@ def generate(doc, files):
 
     def hint(schema, name=None, depth=0):
         nonlocal counter
+        if isinstance(schema, str):
+            return schema  # a hint already, from _projection
         counter += 1
         if counter > 32768 or depth > 32 or not isinstance(schema, dict):
             raise ValueError("invalid or oversized schema")
@@ -67,10 +90,8 @@ def generate(doc, files):
             return name
         if kind == "array":
             value = "list[" + hint(schema.get("items"), depth=depth + 1) + "]"
-        elif kind in {"string", "boolean", "integer", "number", "null"}:
-            value = {"string": "str", "boolean": "bool", "integer": "int", "number": "float", "null": "None"}[
-                kind
-            ]
+        elif kind in _SCALARS:
+            value = _SCALARS[kind]
             options = schema.get("enum")
             if options and all(type(v) in (int, str, bool) for v in options):
                 value = "Literal[" + ", ".join(map(repr, options)) + "]"

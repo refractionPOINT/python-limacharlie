@@ -20,6 +20,9 @@ import sys
 
 CATALOG_RESPONSE = None  # replaced by the installer with the canonical catalog response
 LAST_OFFSET_MS = 2592000000
+# Steps that concern other runs. Without an answer the tool's own rules decide.
+STATE_STEPS = ("reference", "claim", "collect")
+EDGES = {"blocked": "denied", "timed_out": "timed_out"}
 STATES = {"failed": "failed", "denied": "blocked", "timed_out": "timed_out", "unknown": "needs_resolution"}
 
 
@@ -56,6 +59,8 @@ class Callbacks:
         assert set(reply) - {"offset_ms"} in ({"result"}, {"fault"}, {"missing"}), reply
         assert 0 <= reply.get("offset_ms", 0) <= LAST_OFFSET_MS, reply
         if "missing" in reply:
+            if kind in STATE_STEPS:
+                return None
             raise Stop("not_decided_locally" if kind == "subflow" else "missing_evidence")
         return reply
 
@@ -92,10 +97,12 @@ class Observations:
                 continue
             self.left.remove(o)
             status = o["result"]["status"]
-            body = {"result": o["result"]["value"]} if status == "ok" else {"fault": o["result"]}
+            body = {"result": o["result"].get("value")} if status == "ok" else {"fault": o["result"]}
             return {**body, "offset_ms": o["offset_ms"]}
         if kind == "activity":
             raise Stop("isolated_runtime_unavailable")
+        if kind in STATE_STEPS:
+            return None
         if kind == "table_read":
             rows = self.case.get("tables", {})
             return {"result": [{**k, **rows.get(k["table"], {}).get(k["key"], {})} for k in fields["keys"]]}
@@ -128,6 +135,7 @@ class Interp:
             },
         }
         self.steps = []
+        self.owns = False  # whether a claim got its key
 
     def value(self, v):
         if "literal" in v:
@@ -158,10 +166,14 @@ class Interp:
         node_id = self.plan["entry"]
         while node_id:
             n = nodes[node_id]
+            if n["use"] == "return":
+                return "completed", self.value(n["with"]["value"])
             state, branch = self.attempts(n)
-            if state != "completed":
-                return state, None
             nxt = n.get("next", {})
+            if EDGES.get(state) in nxt:
+                branch = self.steps[-1]["branch"] = EDGES[state]
+            elif state != "completed":
+                return state, None
             following = order[order.index(node_id) + 1 :]
             node_id = nxt.get(branch) if branch else nxt.get("next", following[0] if following else None)
         return "completed", self.value(self.plan["returns"])
@@ -187,7 +199,8 @@ class Interp:
                 # Nobody knows whether an effect without an answer was carried out.
                 fault = {"status": "unknown", "code": "outcome_unknown"}
             state = "completed" if fault is None else STATES[fault["status"]]
-            self.env[n["id"]] = trace["output"] = reply.get("result")
+            # A refused HTTP call says what the service answered.
+            self.env[n["id"]] = trace["output"] = reply.get("result") if fault is None else fault.get("value")
             if fault is not None:
                 child = {"timed_out": "child_timeout", "unknown": "child_needs_resolution"}.get(
                     fault["status"], "child_outcome")
@@ -212,9 +225,25 @@ class Interp:
             return {"result": taken}
         if use == "intent":
             return {"result": {k: self.value(v) for k, v in w.items()}}
+        if use == "pick":
+            arm = "then" if self.value(w["branch"]) else "else"
+            return {"result": self.value(w[arm])}
+        if use == "sleep":
+            return {"result": None, "offset_ms": self.now - self.start + self.value(w["seconds"]) * 1000}
+        if use in ("reference", "claim"):
+            request = {k: self.value(v) for k, v in w.items()}
+            reply = self.host.step(self, use, at, op=use, request=request)
+            if reply is not None or use == "reference":
+                return reply or {"result": None}
+            self.owns = True
+            return {"result": {"joined": False, "run_id": self.env["run"]["run_id"]}}
         if use == "collect":
+            reply = self.host.step(self, use, at, op=use, request={k: self.value(v) for k, v in w.items()})
+            if reply is not None:
+                return reply
             limit = w["max_items"]["literal"]
-            due = [e for e in self.events if e["when"] <= self.now][:limit] if self.env["trigger"].get("key") else []
+            owns = self.owns or self.env["trigger"].get("key")
+            due = [e for e in self.events if e["when"] <= self.now][:limit] if owns else []
             self.events = [e for e in self.events if e not in due]
             return {"result": [e["value"] for e in due]}
         if use == "python":

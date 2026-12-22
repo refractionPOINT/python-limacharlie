@@ -6,7 +6,7 @@ import copy
 from collections.abc import Callable, Iterator, MutableMapping
 from typing import Any
 
-from ..contract import CATALOG, canonical, validate
+from ..contract import CATALOG, LIMITS, canonical, validate
 from ..tables import TableStore
 
 # 2026-01-01T00:00:00Z: a fixed default so runs are reproducible.
@@ -25,6 +25,8 @@ _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "effect": {**_ADAPTER_FAULTS, "failed": ("not_sent", "conflict"), "unknown": ("outcome_unknown",)},
     "approval": {"denied": _ADAPTER_FAULTS["denied"], "timed_out": ("deadline",)},
     "signal": {"timed_out": ("deadline",)},
+    "reference": {"failed": ("reference_in_use",)},
+    "claim": {"failed": ("budget_exceeded",)},
     "activity": {
         "failed": (
             "user_error", "infrastructure", "lease_expired", "oom", "timeout", "import_error", "output_too_large",
@@ -37,7 +39,7 @@ _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
 
 
 class Fault(Exception):
-    """Raise from a read, effect, approval, activity or child fake to fail the step as the platform would.
+    """Raise from a fake to fail the step as the platform would: ``fakes.reads["user"] = Fault("denied")``.
 
     ``status`` and the ``code`` each step can report (the first is the default):
 
@@ -52,6 +54,9 @@ class Fault(Exception):
       ``ctx.read`` ends its step with the same code
     - effect: ``Fault("failed", "case_merged", merged_into=9)`` names the case
       that the refused one was merged into. The failed item of a map has it
+    - ``http.get@1`` and ``http.send@1``: ``Fault("failed", "http_refused",
+      response={"status": 409, "json": {...}})`` is what the service answered.
+      The failed item of a map has it
     - approval: ``denied``, ``timed_out``
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,
@@ -60,6 +65,9 @@ class Fault(Exception):
     - child workflow, without a code: ``failed`` (however the child ended,
       also cancelled or partial), ``timed_out`` (the step's own deadline),
       ``denied``, ``unknown`` (the child needs resolution)
+    - ``w.reference``: ``failed`` (``reference_in_use``, another run holds the
+      name), and ``w.claim``: ``failed`` (``budget_exceeded``, the run that owns the
+      key cannot take more)
     - table step (``fakes.table_faults``): ``failed`` (``table_invalid``,
       ``reference_invalid``), ``denied``
     """
@@ -69,11 +77,19 @@ class Fault(Exception):
     # False for a ctx.read that the case's attempt did not come to.
     asked = True
 
-    def __init__(self, status: str = "failed", code: str | None = None, *, merged_into: int | None = None):
+    def __init__(
+        self,
+        status: str = "failed",
+        code: str | None = None,
+        *,
+        merged_into: int | None = None,
+        response: dict[str, Any] | None = None,
+    ):
         super().__init__(status if code is None else f"{status}:{code}")
         self.status = status
         self.code = code
         self.merged_into = merged_into
+        self.response = response
 
     def result(self, kind: str, *operations: str) -> dict[str, Any]:
         """The fault as a ``kind`` step reports it; refuses one that step cannot have
@@ -94,6 +110,9 @@ class Fault(Exception):
             article = "an" if kind[0] in "ae" else "a"
             what = f"{article} {kind} step" + (f" with {', '.join(operations)}" if operations else "")
             raise ValueError(f"{self} is not a fault of {what}; use {allowed}")
+        if self.response is not None:
+            self._check_response(kind, code, operations)
+            return {"status": self.status, "code": code, "value": copy.deepcopy(self.response)}
         if self.merged_into is None:
             return {"status": self.status, "code": code}
         if kind != "effect" or (self.status, code) != ("failed", "case_merged"):
@@ -101,6 +120,27 @@ class Fault(Exception):
         if type(self.merged_into) is not int or not 0 < self.merged_into < 1 << 53:
             raise ValueError(f"{self}: merged_into is the number of a case, not {self.merged_into!r}")
         return {"status": self.status, "code": code, "value": {"merged_into": self.merged_into}}
+
+    def _check_response(self, kind: str, code: str | None, operations: tuple[str, ...]) -> None:
+        """Refuse a response that the platform would not report as ``http_refused``"""
+        if kind not in ("read", "effect") or (self.status, code) != ("failed", "http_refused"):
+            raise ValueError(f"{self}: only an HTTP step that fails with http_refused has a response")
+        if self.merged_into is not None:
+            raise ValueError(f"{self}: use response or merged_into, not both")
+        try:
+            validate("HttpResponse", self.response)
+            size = len(canonical(self.response))
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ValueError(f"{self}: response is not an HttpResponse: {exc}") from None
+        status = self.response["status"]
+        if not 400 <= status < 500 or status in (408, 429):
+            raise ValueError(f"{self}: a service refuses with a status from 400 to 499, but not 408 or 429, not {status}")
+        if status == 404 and "http.get@1" in operations:
+            raise ValueError(f"{self}: for http.get@1 the status 404 is an ordinary answer, not a refusal")
+        if len({"json", "text", "omitted"} & self.response.keys()) > 1:
+            raise ValueError(f"{self}: a response has one of json, text and omitted")
+        if size > LIMITS["http_result_bytes"]:
+            raise ValueError(f"{self}: the response is {size} bytes, over the limit of {LIMITS['http_result_bytes']}")
 
 
 class Events:
@@ -129,9 +169,10 @@ class Signals:
 
     A wait with no matching fake times out at its deadline, which is how a
     test exercises the timeout branch. ``signals[name] = value`` arrives as
-    soon as a step waits for it. One with a time arrives only at that time, as
-    in a real run: before the wait opens or after its deadline it is refused.
-    It answers another wait for the name when that one is open at the time.
+    soon as a step waits for it. One with a time arrives at that time, as in a
+    real run: when no step waits for its name yet, the run keeps it for the
+    next wait, and a wait takes the oldest one of its name. A run keeps at most
+    8 at once, over all names. A ninth is refused, and fails the test.
     """
 
     def __init__(self) -> None:
@@ -148,9 +189,12 @@ class Signals:
         return self
 
     def take(self, name: str, opened_ms: int, deadline_ms: int) -> tuple[int | None, Any] | None:
-        """The first signal that comes while a wait is open, or None. Times are after the run starts"""
+        """The signal that a wait gets, or None: the oldest kept one, else the first that comes in time.
+
+        Times are after the run starts.
+        """
         queue = self._queue.get(name, [])
-        due = [s for s in queue if s[0] is None or opened_ms <= s[0] < deadline_ms]
+        due = [s for s in queue if s[0] is None or s[0] < deadline_ms]
         if not due:
             return None
         first = min(due, key=lambda s: opened_ms if s[0] is None else s[0])
@@ -158,12 +202,9 @@ class Signals:
         queue[:] = [s for s in queue if s is not first]
         return first
 
-    def drop_early(self, name: str, opened_ms: int) -> list[int]:
-        """Remove the signals that came before ``opened_ms`` and that no wait took. Return when they came"""
-        queue = self._queue.get(name, [])
-        early = [at for at, _ in queue if at is not None and at < opened_ms]
-        queue[:] = [s for s in queue if s[0] is None or s[0] >= opened_ms]
-        return early
+    def waiting(self, names: set[str], offset_ms: int) -> int:
+        """How many signals that came by ``offset_ms`` no wait has taken, of these names"""
+        return sum(at is not None and at <= offset_ms for name in names for at, _ in self._queue.get(name, []))
 
 
 class TableView(MutableMapping):
@@ -249,11 +290,17 @@ class Fakes:
       ``callable(inputs) -> output``. Raise :class:`Fault` for a child that
       did not complete. Without a fake, the child runs if the project has it
       (``project(..., children=[DIR])``), with these same fakes.
+    - ``claims[step_id]``: ``{"joined": True, "run_id": ...}``, another live run
+      that owns the key of a ``w.claim``, or ``callable(request) -> that``.
+      Without a fake this run owns the key, as no other run is here.
+    - ``references[step_id]``: ``Fault("failed", "reference_in_use")`` when
+      another run holds the name of a ``w.reference``. Without a fake it is bound.
     - ``signals``, ``events``: see :class:`Signals` and :class:`Events`.
     - ``tables[alias][key] = value``: seed records; read them after the run.
     - ``table_faults[step_id] = Fault(...)``: fail that table step.
 
     A read, effect, approval or child with no fake fails the test with the step ID.
+    Any of these can also be a :class:`Fault` itself.
     """
 
     def __init__(self, *, clock_ms: int = DEFAULT_CLOCK_MS, tables: dict[str, dict] | None = None):
@@ -266,6 +313,8 @@ class Fakes:
         self.approvals: dict[str, Any] = {}
         self.activities: dict[str, Any] = {}
         self.children: dict[str, Any] = {}
+        self.claims: dict[str, Any] = {}
+        self.references: dict[str, Any] = {}
         self.signals = Signals()
         self.events = Events()
         self.table_faults: dict[str, Fault] = {}
@@ -273,9 +322,12 @@ class Fakes:
         self.tables = Tables(self)
 
     def answer(self, kind: str, key: str, argument: Any) -> tuple[bool, Any]:
-        """Return ``(found, value)`` for a read, effect, approval, activity or child fake.
+        """Return ``(found, value)`` for the fake of a step.
 
         The value of a constant fake is the test's own object: copy it before use.
+
+        Raises:
+            Fault: The fake is one, or raised one.
         """
         registry: dict[str, Any] = {
             "read": self.reads,
@@ -283,8 +335,14 @@ class Fakes:
             "approval": self.approvals,
             "activity": self.activities,
             "child": self.children,
+            "claim": self.claims,
+            "reference": self.references,
         }[kind]
         if key not in registry:
             return False, None
         fake = registry[key]
-        return True, fake(copy.deepcopy(argument)) if isinstance(fake, Callable) else fake
+        if isinstance(fake, Callable):
+            fake = fake(copy.deepcopy(argument))
+        if isinstance(fake, Fault):
+            raise fake
+        return True, fake

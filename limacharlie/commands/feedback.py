@@ -141,6 +141,10 @@ Channel types and their Tailored Output requirements:
 
 The --output-name is required for all channel types except web.
 
+A channel accepts the fixed notices of Workflows. Use --allow-workflow-text
+to also accept messages whose text the author of a workflow wrote (operation
+notify.person@2). Without it such a step fails with channel_refuses_text.
+
 Examples:
   limacharlie feedback channel add \\
       --name web-default --type web
@@ -150,6 +154,24 @@ Examples:
       --name email-oncall --type email --output-name smtp-oncall
   limacharlie feedback channel add \\
       --name tg-alerts --type telegram --output-name telegram-bot
+  limacharlie feedback channel add \\
+      --name ops-slack --type slack --output-name slack-soc \\
+      --allow-workflow-text
+"""
+
+_EXPLAIN_CHANNEL_UPDATE = """\
+Change a feedback channel in the organization's ext-feedback config.
+What you do not give stays as it is.
+
+Use --allow-workflow-text to accept messages whose text the author of a
+workflow wrote (operation notify.person@2), and --no-allow-workflow-text
+to refuse them again.
+
+Examples:
+  limacharlie feedback channel update \\
+      --name ops-slack --allow-workflow-text
+  limacharlie feedback channel update \\
+      --name ops-slack --output-name slack-soc-2
 """
 
 _EXPLAIN_CHANNEL_REMOVE = """\
@@ -166,6 +188,7 @@ register_explain("feedback.request-ack", _EXPLAIN_REQUEST_ACK)
 register_explain("feedback.request-question", _EXPLAIN_REQUEST_QUESTION)
 register_explain("feedback.channel.list", _EXPLAIN_CHANNEL_LIST)
 register_explain("feedback.channel.add", _EXPLAIN_CHANNEL_ADD)
+register_explain("feedback.channel.update", _EXPLAIN_CHANNEL_UPDATE)
 register_explain("feedback.channel.remove", _EXPLAIN_CHANNEL_REMOVE)
 
 
@@ -445,7 +468,8 @@ def channel_group() -> None:
 def channel_list(ctx) -> None:
     """List configured feedback channels.
 
-    Returns a JSON array of {name, channel_type, output_name} objects.
+    Returns a JSON array of {name, channel_type, output_name,
+    allow_workflow_text} objects. The last two are there when they are set.
     """
     fb = _get_feedback(ctx)
     data = fb.list_channels()
@@ -462,8 +486,10 @@ def channel_list(ctx) -> None:
               help="Channel type: web, slack, email, telegram, or ms_teams.")
 @click.option("--output-name", default=None,
               help="Tailored Output holding channel credentials. Required for all types except 'web'.")
+@click.option("--allow-workflow-text", is_flag=True,
+              help="Also accept messages whose text a workflow's author wrote (notify.person@2).")
 @pass_context
-def channel_add(ctx, name, channel_type, output_name) -> None:
+def channel_add(ctx, name, channel_type, output_name, allow_workflow_text) -> None:
     """Add a feedback channel to the organization config.
 
     \b
@@ -473,9 +499,35 @@ def channel_add(ctx, name, channel_type, output_name) -> None:
       limacharlie feedback channel add --name tg-alerts --type telegram --output-name telegram-bot
     """
     fb = _get_feedback(ctx)
-    data = fb.add_channel(name, channel_type, output_name=output_name)
+    data = fb.add_channel(name, channel_type, output_name=output_name, allow_workflow_text=allow_workflow_text)
     if not ctx.obj.quiet:
         click.echo(f"Channel '{name}' added.")
+    _output(ctx, data)
+
+
+# ---------------------------------------------------------------------------
+# channel update
+# ---------------------------------------------------------------------------
+
+@channel_group.command("update")
+@click.option("--name", required=True, help="Channel name to change.")
+@click.option("--output-name", default=None, help="Another Tailored Output holding channel credentials.")
+@click.option("--allow-workflow-text/--no-allow-workflow-text", default=None,
+              help="Accept, or refuse, messages whose text a workflow's author wrote (notify.person@2).")
+@pass_context
+def channel_update(ctx, name, output_name, allow_workflow_text) -> None:
+    """Change a feedback channel. What you do not give stays as it is.
+
+    \b
+    Example:
+      limacharlie feedback channel update --name ops-slack --allow-workflow-text
+    """
+    if output_name is None and allow_workflow_text is None:
+        raise click.UsageError("Give --output-name, --allow-workflow-text or --no-allow-workflow-text.")
+    fb = _get_feedback(ctx)
+    data = fb.update_channel(name, output_name=output_name, allow_workflow_text=allow_workflow_text)
+    if not ctx.obj.quiet:
+        click.echo(f"Channel '{name}' updated.")
     _output(ctx, data)
 
 

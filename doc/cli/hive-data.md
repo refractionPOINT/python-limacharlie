@@ -172,7 +172,14 @@ limacharlie external-adapter list
 
 ```bash
 limacharlie cloud-adapter list
+limacharlie cloud-adapter lease --key my-webhook     # does a host run it now, and since when
+limacharlie cloud-adapter restart --key my-webhook   # restart it without disabling it
 ```
+
+`lease` needs `cloudsensor.get.mtd`, `restart` also `cloudsensor.set.mtd`. A restart is
+done once `lease` shows `is_held` with another `holder` than the `holder_before` of the
+answer. It is refused for an adapter that is disabled or has just started, which leaves the
+adapter alone. When no clear answer comes, look at the lease and do not send it again.
 
 ### app
 

@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+### Workflows: answers from outside, calls to other services, and flows that go on without an answer
+
+These need a workflow service of generation 3. Run `limacharlie workflow lock` in a project
+before you use the new steps.
+
+- A flow can catch a denied approval (`except Denied:`) and a missing answer
+  (`except NoAnswer:`) in a `try:` around one awaited step, and go on. A branch side
+  and a handler may `return`, and a name that both sides of a branch assign has its value
+  after the `if`.
+- New steps: `w.sleep(step, seconds=...)`; `w.reference(step, kind, value)`, which binds
+  an outside name such as a ticket number to the run; and `w.claim(step, key=...)`, with which
+  runs that belong together hand their input to one of them.
+- New operations: `http.get@1` and `http.send@1` call another service through a
+  `workflow_connection` whose host is in the policy's `http_hosts`, `adapter.restart@1`,
+  `cases.update@2` and `notify.person@2`, which sends a text of your own.
+- `workflow run answer` (SDK `Workflows.answer`) answers a waiting run by the name that
+  it bound with `w.reference`. A service without a LimaCharlie key sends a signed
+  request: `answer_headers` and `Workflows.answer_webhook` in the SDK.
+- `workflow run signal` without `--step` or `--job-id` gives the value to the run's
+  next wait for the name. A signal or answer that comes before the step waits is kept, at most 8
+  for a run. The receipt then has `kept: true`, and the command says so on stderr.
+- `cloud-adapter lease` and `cloud-adapter restart` (SDK `Hive.get_lease` and
+  `Hive.restart`) show who runs a cloud adapter, and restart it without disabling it.
+- `feedback channel add --allow-workflow-text` and the new `feedback channel update` say
+  whether a channel accepts messages whose text the author of a workflow wrote
+  (`notify.person@2`).
+- In a workflow test: `fakes.references`, `fakes.claims`, and
+  `Fault("failed", "http_refused", response={...})` for what a service answered. A signal
+  that comes before its step waits is kept, as in a real run. An activity's
+  `ctx.read` of `http.get@1` may ask only the `paths` that `workflow.toml` declares.
+- A read can select a whole object or list in its `projection`. The members named for a
+  secret, such as `auth_token`, are left out of it, in tests too.
+- New optional fields, absent when they are not known: `lift` (what brings a blocked
+  release back) in the status and release commands; `call` (the request to an outside service),
+  `decided_by`, `denied_at` and `reference_kinds` of jobs and events; `http_calls` and
+  `can_deny` of a review target; `fields_withheld` of an approval; `withheld` of a
+  release history page.
+- `workflow init` that fails leaves no empty parent folders behind, and names a
+  template of the service that has no `workflow.toml`.
+
+### New permissions: cloud adapter lease and restart, answers to a run
+
+- `cloud-adapter lease` needs `cloudsensor.get.mtd`. `cloud-adapter restart` needs
+  `cloudsensor.get.mtd` and `cloudsensor.set.mtd`.
+- `workflow run answer` needs `workflow.run.get` and `workflow.exec`, like
+  `workflow run signal`.
+- No existing command needs a new permission.
+
 ### Workflows: templates of the service, real child workflows in local tests, and answers of a later service
 
 - `workflow template list` and `workflow init --template` have all the templates
@@ -111,10 +159,6 @@
 - In a workflow test, a faked signal that comes after the deadline of a wait no
   longer disappears with that wait. It answers the next wait for the same name,
   as in a real run.
-- A faked signal with a time (`fakes.signals.at`) that comes before a step waits
-  for it is refused, as in a real run. Before, the test gave it to the step. If the
-  step then times out, `run.detail` says which signal came too early. A signal
-  without a time still comes when the step waits.
 - `Project.run` refuses a `config` that no profile can hold: a field with the name
   of a policy setting, for example `targets` or `mode`, a null, or a value that
   looks like a credential. Before, tests passed and the first save of the workflow
@@ -125,11 +169,11 @@
 
 ### Workflows: `run signal` finds the waiting step
 
-- `run signal` needs only `--run-id`, `--name` and `--value-file`. It reads the job,
+- `run signal` needs only `--run-id`, `--name` and `--value-file`. `--step` or
+  `--job-id` chooses one of several waiting steps: the command then reads the job,
   the step and the revision from the run. Before it sends the signal it prints them on
   stderr with a new idempotency key: with `--file` and that line, the same command
-  repeats the exact request. `--step` or `--job-id` chooses when several
-  steps wait. When nothing waits it says so and sends nothing.
+  repeats the exact request. When that step does not wait it says so and sends nothing.
 - SDK: `Workflows.waiting_signal(run_id)` returns those three fields for
   `signal_run`.
 - Fixed: `run signal` refused its own `--name` option, so it worked only with `--file`.

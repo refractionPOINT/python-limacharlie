@@ -192,7 +192,8 @@ class Feedback:
         """List configured feedback channels.
 
         Returns:
-            List of channel dicts with name, channel_type, and output_name.
+            List of channel dicts with name, channel_type, and optionally
+                output_name and allow_workflow_text.
         """
         record = self._get_config()
         return record.data.get("channels", [])
@@ -202,6 +203,8 @@ class Feedback:
         name: str,
         channel_type: str,
         output_name: str | None = None,
+        *,
+        allow_workflow_text: bool = False,
     ) -> dict[str, Any]:
         """Add a feedback channel to the configuration.
 
@@ -210,23 +213,63 @@ class Feedback:
             channel_type: One of web, slack, email, telegram, ms_teams.
             output_name: Tailored Output name with channel credentials
                 (required for all types except web).
+            allow_workflow_text: Also accept messages whose text a workflow
+                wrote (``notify.person@2``), not only the fixed notices.
 
         Returns:
             Hive set response.
+
+        Raises:
+            ValueError: A channel with this name exists.
         """
         record = self._get_config()
         channels = record.data.get("channels", [])
         for ch in channels:
             if ch.get("name") == name:
                 raise ValueError(f"channel {name!r} already exists")
-        entry: dict[str, str] = {
+        entry: dict[str, Any] = {
             "name": name,
             "channel_type": channel_type,
         }
         if output_name is not None:
             entry["output_name"] = output_name
+        if allow_workflow_text:
+            entry["allow_workflow_text"] = True
         channels.append(entry)
         record.data["channels"] = channels
+        return self._set_config(record)
+
+    def update_channel(
+        self,
+        name: str,
+        *,
+        output_name: str | None = None,
+        allow_workflow_text: bool | None = None,
+    ) -> dict[str, Any]:
+        """Change a feedback channel in place. What is not given stays as it is.
+
+        Args:
+            name: Channel name to change.
+            output_name: Another Tailored Output with the channel credentials.
+            allow_workflow_text: Whether the channel also accepts messages whose
+                text a workflow wrote (``notify.person@2``).
+
+        Returns:
+            Hive set response.
+
+        Raises:
+            ValueError: No such channel, or nothing to change.
+        """
+        if output_name is None and allow_workflow_text is None:
+            raise ValueError("nothing to change: give output_name or allow_workflow_text")
+        record = self._get_config()
+        channel = next((ch for ch in record.data.get("channels", []) if ch.get("name") == name), None)
+        if channel is None:
+            raise ValueError(f"channel {name!r} not found")
+        if output_name is not None:
+            channel["output_name"] = output_name
+        if allow_workflow_text is not None:
+            channel["allow_workflow_text"] = allow_workflow_text
         return self._set_config(record)
 
     def remove_channel(self, name: str) -> dict[str, Any]:

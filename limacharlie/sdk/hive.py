@@ -11,7 +11,13 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterator, TYPE_CHECKING
 from urllib.parse import quote as urlescape
 
-from ..errors import HIVE_LISTING_TOO_LARGE, ApiError, PermissionDeniedError
+from ..errors import (
+    HIVE_LISTING_TOO_LARGE,
+    ApiError,
+    AuthenticationError,
+    LimaCharlieError,
+    PermissionDeniedError,
+)
 
 if TYPE_CHECKING:
     from ..client import Client
@@ -54,6 +60,28 @@ def is_record_not_found(exc: Exception) -> bool:
         bool: True only for a missing-record answer.
     """
     return _lc_error_code(exc) == "RECORD_NOT_FOUND"
+
+
+class RestartOutcomeUnknown(ApiError):
+    """Raised when it is not known whether the restart of a cloud adapter was asked for."""
+
+    def __init__(self, status_code: int | None = None) -> None:
+        super().__init__(
+            "It is not known whether the adapter was asked to restart.",
+            status_code=status_code,
+            suggestion="Do not send it again. Run 'limacharlie cloud-adapter lease': "
+            "the adapter restarted when it is held by another holder than before.",
+        )
+
+
+def _restart_not_sent(exc: Exception) -> bool:
+    """Whether a failed restart certainly left the adapter alone"""
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        # The credentials were refused before the request, or the connection broke.
+        return isinstance(exc, AuthenticationError)
+    # 503: the gateway could not pass it on. A 4xx is an answer: refused.
+    return status == 503 or 400 <= status < 500 and status != 408
 
 
 def is_permission_denied(exc: Exception) -> bool:
@@ -517,6 +545,58 @@ class Hive:
             "DELETE",
             f"hive/{self._hive_name}/{self._partition_key}/{urlescape(record_name, safe='')}",
         )
+
+    def get_lease(self, record_name: str) -> dict[str, Any]:
+        """Read who runs a cloud adapter, with ``cloudsensor.get.mtd``. For the hive ``cloud_sensor`` only.
+
+        Args:
+            record_name: Record key of the cloud adapter.
+
+        Returns:
+            dict: ``name``, ``is_enabled``, ``is_held`` (whether a host runs it
+                now), ``holder`` and ``held_since``. ``holder`` is an opaque
+                text, a new one at every start of the adapter.
+
+        Raises:
+            PermissionDeniedError: The caller lacks the permission.
+            ApiError: No such record, or a hive without leases.
+        """
+        return self.client.request("GET", self._record_action(record_name, "lease"))
+
+    def restart(self, record_name: str) -> dict[str, Any]:
+        """Restart a cloud adapter that stays enabled. For the hive ``cloud_sensor`` only.
+
+        Needs ``cloudsensor.get.mtd`` and ``cloudsensor.set.mtd``. The host that
+        runs the adapter lets go of it, and a host takes it again. The answer
+        says only that this was asked for: it is done once :meth:`get_lease`
+        shows ``is_held`` with another ``holder`` than ``holder_before``. A few
+        events may arrive twice meanwhile. The request is sent once.
+
+        Args:
+            record_name: Record key of the cloud adapter.
+
+        Returns:
+            dict: ``name``, ``holder_before`` and ``requested_at``.
+
+        Raises:
+            PermissionDeniedError: The caller lacks a permission.
+            ApiError: Refused, for example because the adapter is disabled or
+                has just started. The adapter was not touched.
+            RestartOutcomeUnknown: No clear answer came. Do not send it again:
+                compare the holder in :meth:`get_lease` with the one before.
+        """
+        try:
+            return self.client.request(
+                "POST", self._record_action(record_name, "restart"),
+                retry_quota_errors=False, retry_gateway_timeout=False,
+            )
+        except (LimaCharlieError, OSError) as exc:
+            if _restart_not_sent(exc):
+                raise
+            raise RestartOutcomeUnknown(getattr(exc, "status_code", None)) from exc
+
+    def _record_action(self, record_name: str, action: str) -> str:
+        return f"hive/{self._hive_name}/{self._partition_key}/{urlescape(record_name, safe='')}/{action}"
 
     def validate(self, record: HiveRecord) -> dict[str, Any]:
         """Validate a record without saving it.

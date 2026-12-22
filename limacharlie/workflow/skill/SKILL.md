@@ -47,7 +47,9 @@ The compiler accepts only this, and refuses anything else with a located error:
   start with a docstring.
 - Statements: `x = await w.<op>("step_id", ...)`, `await w.<op>(...)`,
   `x = <expression>`, `if w.branch("step_id", <condition>): ... else: ...`
-  (also `elif w.branch(...)`) and `return <expression>` (not `return await`).
+  (also `elif w.branch(...)`), `try:` around one awaited step with
+  `except Denied:` or `except NoAnswer:`, and `return <expression>` (not
+  `return await`).
 - Expressions: literals, names, `a["key"]` / `a.key` with **literal** keys
   (a list index is text too: `rows["0"]`),
   `a.get("key", <literal default>)`, dicts with literal string keys, lists,
@@ -63,9 +65,10 @@ The compiler accepts only this, and refuses anything else with a located error:
   optional one with `""`: `trigger.get("key", "") != ""` is true only in a
   keyed run.
 - No loops, no arithmetic, no function calls other than `w.<op>` and `.get`, no
-  rebinding a name inside a branch that was bound before it, no `return` inside
-  a branch body (return after the `if`). A name bound inside a branch does not
-  exist after it. Iterate with `w.map`; compute in an activity.
+  rebinding a name inside a branch that was bound before it. A branch side or an
+  `except` handler may `return`. A name that both sides of a branch assign, or
+  the only side that goes on, exists after the `if`; any other name of a
+  branch does not. Iterate with `w.map`; compute in an activity.
 - `w.run_id` and `w.org` are the IDs of this run and its organization, to name the run
   in what it writes. In tests `w.org` is all zeros and `run.run_id` has the other.
 - The body of a `w.map`, `w.spawn` or `w.group` sees only its own input,
@@ -80,7 +83,11 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Run Python | `await w.activity("step", "alias", inputs, retry={...})` |
 | Read platform data | `await w.read("step", "alias", args={...})` |
 | Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(...)` when reviewed |
-| Wait | `await w.signal(...)`, `await w.sleep_until(...)` |
+| Call another service | the operations `http.get@1` (a read) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
+| Wait | `await w.signal(...)`, `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
+| Go on when a person denies, or nobody answers | `try:` / `except Denied:` / `except NoAnswer:` |
+| Let an outside system answer by its own name, such as a ticket number | `await w.reference("step", "ticket", ticket_id)` before the `w.signal` |
+| Let one run handle what belongs together | `group = await w.claim("step", key=...)`, then `group.joined` |
 | Fan out / sub-flows | `w.map`, `w.spawn` + `w.join`, `w.group`, `w.subflow`. `w.map` returns `[{"state": "completed", "value": ...}]` (a failed item has `reason` instead of `value`), the others the plain value |
 | Batch events for one key | `await w.collect("step", max_items=..., timeout_s=...)` |
 | Live config and flags | `await w.flags("step", table="runtime_config")` |
@@ -139,7 +146,7 @@ def test_low_priority_waits_then_scores():
   run: check `run.state` and `run.step(id).reason`. A step that reads a
   missing value fails without running. When that ends the run, `run.detail`
   names the value. It is empty when the run does not end as `failed`, for
-  example because an error edge or a map that tolerates failures let it go on.
+  example because a map that tolerates failures let it go on.
 - Tables are in memory with the engine's TTL, preconditions, `merge`/`incr`
   and `max_records`. Seed with `fakes.tables[alias][key] = value`, give
   types with `fakes.tables.define(alias, {"columns": {...}, ...})`, and read
@@ -181,9 +188,10 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),
 `dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
-`cases.create@1` (`ext-cases/create_case`), `cases.note@1` (`ext-cases/add_case_note`) and
-`notify.person@1` (`ext-feedback/send_notification`): without it the policy is refused
-with `GRANT_EXCEEDED`. Live controls
+`cases.create@1` (`ext-cases/create_case`), `cases.note@1` (`ext-cases/add_case_note`),
+`notify.person@1` and `notify.person@2` (`ext-feedback/send_notification`): without it the policy is refused
+with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1` and `http.send@1`
+may call. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
 `max_events_per_source_hour`, `queue`, `source_orgs`, `keep_releases`,
 `owner`, `monitor`) change without a new release.
@@ -193,6 +201,10 @@ with `GRANT_EXCEEDED`. Live controls
 - Start: `limacharlie workflow run start NAME --input-file e.json --key HOST --delay 15m [--flush]`.
   The receipt's `outcome` is `started`, `queued` (added to the run that owns
   the key) or `pending` (waiting for capacity).
+- Answer a run that waits: `limacharlie workflow run signal --run-id ID --name NAME --value-file F`,
+  or by the outside name that the flow bound with `w.reference`:
+  `limacharlie workflow run answer --workflow NAME --kind ticket --reference SEC-42 --name ticket_update --value-file F`.
+  `kept: true` in the receipt says that no step waits for it yet: the run keeps the value for its next wait.
 - Backlog: `limacharlie workflow queue list NAME`, `limacharlie workflow health get NAME`.
 - Flags (not a release): `limacharlie workflow records merge --table runtime_config --key flags --set shadow=true`.
   It prints its idempotency key on stderr first: pass it back with `--idempotency-key` if the outcome was uncertain.

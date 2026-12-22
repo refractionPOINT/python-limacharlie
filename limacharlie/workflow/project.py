@@ -359,6 +359,8 @@ class WorkflowProject:
             files = next((_service_files(s) for s in starters if s["name"] == template), None)
             if files is None:
                 raise ValueError("unknown template: see limacharlie workflow template list")
+            if "workflow.toml" not in files:
+                raise ValueError(f"the template {template} of the service has no workflow.toml: it is not a project")
             runtime = self.tool.pins["runtime"]["id"]
             if toml(files["workflow.toml"]).get("runtime") != runtime:
                 raise ValueError(
@@ -366,6 +368,11 @@ class WorkflowProject:
                 )
         if template_sha256 is not None and template_sha256 != _template_hash(files):
             raise ValueError("template digest mismatch")
+        made = []
+        for parent in self.root.absolute().parents:
+            if parent.exists():
+                break
+            made.append(parent)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=False)
         try:
             for name, raw in files.items():
@@ -376,6 +383,9 @@ class WorkflowProject:
         except BaseException:
             # A template that does not fit this version leaves nothing behind.
             shutil.rmtree(self.root, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                for parent in made:
+                    parent.rmdir()  # only an empty folder: another may have come meanwhile
             raise
 
     def _files(self, locked=True, check_suite=True):

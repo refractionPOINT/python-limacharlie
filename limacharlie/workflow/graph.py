@@ -2,8 +2,8 @@
 
 The model is the same one the console canvas draws: one node per step with
 its kind, scope and source location, edges labelled ``then``/``else`` for
-branches and ``error`` for error edges, and one container per ``map`` or
-``spawn`` scope. Mermaid output (``flowchart TD``) renders in GitHub PRs.
+branches, ``denied`` and ``timed_out`` for the handlers of a ``try``, and one
+container per ``map`` or ``spawn`` scope. Mermaid output (``flowchart TD``) renders in GitHub PRs.
 """
 
 from __future__ import annotations
@@ -19,7 +19,10 @@ _SHAPES = {
     "read": ("[/", "/]"),
     "signal": ("[\\", "\\]"),
     "collect": ("[\\", "\\]"),
+    "sleep": ("([", "])"),
     "sleep_until": ("([", "])"),
+    "reference": ("[\\", "\\]"),
+    "claim": ("[\\", "\\]"),
     "table_read": ("[(", ")]"),
     "table_write": ("[(", ")]"),
     "intent": ("{{", "}}"),
@@ -33,6 +36,7 @@ _SHAPES = {
     "join": ("[", "]"),
     "return": ("((", "))"),
     "value": ("(", ")"),
+    "pick": ("(", ")"),
 }
 
 
@@ -54,6 +58,10 @@ def _detail(node: Mapping[str, Any]) -> str:
         return f"signal {_literal(w.get('name')) or ''}".strip()
     if use == "collect":
         return f"collect ≤{_literal(w.get('max_items'))}"
+    if use == "sleep" and _literal(w.get("seconds")) is not None:
+        return f"sleep {_literal(w['seconds'])}s"
+    if use == "reference":
+        return f"reference {_literal(w.get('kind')) or ''}".strip()
     if use in ("table_read", "table_write"):
         tables = set()
         operand = w.get("keys") or w.get("ops")

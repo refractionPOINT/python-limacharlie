@@ -543,6 +543,87 @@ def webhook_headers(
     return headers
 
 
+def answer_signed_bytes(
+    timestamp: int, oid: str, workflow: str, delivery_id: str, kind: str, reference: str, name: str, body: bytes
+) -> bytes:
+    """Return the exact text that the signature of a signed answer covers.
+
+    ``a1.<ts>.<oid>.<len(workflow)>:<workflow>.<len(id)>:<id>.<len(kind)>:<kind>.<len(reference)>:<reference>.<len(name)>:<name>.<body>``
+    where ``len`` is the UTF-8 byte length in decimal and the body is the
+    exact request bytes. No input is validated here; :func:`answer_headers`
+    validates before signing.
+    """
+    fields = [value.encode() for value in (workflow, delivery_id, kind, reference, name)]
+    lengths = [str(len(raw)).encode() + b":" + raw for raw in fields]
+    return b".".join([b"a1", str(timestamp).encode(), oid.encode(), *lengths, body])
+
+
+def answer_headers(
+    secret: bytes,
+    oid: str,
+    workflow: str,
+    delivery_id: str,
+    kind: str,
+    reference: str,
+    name: str,
+    body: bytes,
+    *,
+    timestamp: int | None = None,
+) -> dict[str, str]:
+    """Sign an answer to a waiting run without sending it, for a service that has no LimaCharlie key.
+
+    POST the body with these headers to ``/v1/workflows/<oid>/answers/webhook``
+    within 5 minutes. Inside LimaCharlie use ``Workflows.answer``.
+
+    Args:
+        secret: Raw bytes of the policy's webhook secret, at least 32 bytes.
+        oid: Canonical organization ID.
+        workflow: Workflow slug.
+        delivery_id: Unique ID of this answer, 1-128 letters, digits, ``_`` or
+            ``-``. The same ID with the same answer is taken once.
+        kind: The kind that the flow bound with ``w.reference``.
+        reference: The value that the flow bound, 1-256 bytes with no control
+            character and no leading or trailing space or tab.
+        name: The name of the ``w.signal`` that gets the answer.
+        body: The answer: the bytes of one JSON value, at most 64 KiB.
+        timestamp: Unix seconds, defaulting to now.
+
+    Returns:
+        dict: Headers for this exact body and destination. The reference header
+            holds its UTF-8 bytes as Latin-1 text, which http.client, urllib3
+            and requests send unchanged. With a library that encodes headers as
+            UTF-8, send the reference itself.
+
+    Raises:
+        ValueError: Invalid input, timestamp or identifier.
+    """
+    _oid(oid)
+    for value in (workflow, kind, name):
+        validate("id", value)
+    _webhook_key(reference, "a reference")
+    ts = int(time.time()) if timestamp is None else timestamp
+    _require(
+        type(ts) is int
+        and 0 < ts < 10**12
+        and len(secret) >= 32
+        and re.fullmatch("[A-Za-z0-9_-]{1,128}", delivery_id)
+        and len(body) <= 65536,
+        "invalid webhook parameters",
+    )
+    loads(body)
+    signed = answer_signed_bytes(ts, oid, workflow, delivery_id, kind, reference, name, body)
+    return {
+        "Content-Type": "application/json",
+        "X-Workflow-Id": delivery_id,
+        "X-Workflow-Timestamp": str(ts),
+        "X-Workflow-Signature": hmac.new(secret, signed, hashlib.sha256).hexdigest(),
+        "X-Workflow-Slug": workflow,
+        "X-Workflow-Kind": kind,
+        "X-Workflow-Reference": _key_header(reference),
+        "X-Workflow-Signal": name,
+    }
+
+
 class Workflows(Packages):
     """Use an organization's explicit grants for the public Workflows APIs"""
 
@@ -562,7 +643,8 @@ class Workflows(Packages):
         if operation == "run_usage" and "by" in request:
             request = {"limit": USAGE_SOURCES, **request}
         path, body, headers = _prepare(operation, self.oid, request)
-        client = None if operation == "start_webhook_run" else self._org.client
+        # A route without permissions is protected by a signature instead.
+        client = self._org.client if route["permission"] else None
         out = _request(
             client,
             operation,
@@ -902,9 +984,11 @@ class Workflows(Packages):
     def waiting_signal(
         self, run_id: str, *, step_id: str | None = None, job_id: str | None = None
     ) -> dict[str, Any]:
-        """Find the step of a run that waits for a signal, with workflow.run.get.
+        """Find the step of a run that waits for a signal now, with workflow.run.get.
 
-        The result completes a signal_run call::
+        Usually you do not need it: signal_run with only ``run_id``, ``name`` and
+        ``value`` goes to the next wait of that name, also one that opens later.
+        Use it to choose one of several waits. The result completes the call::
 
             service.signal_run(
                 run_id=run_id, name="answer", value={"ok": True},
@@ -937,7 +1021,8 @@ class Workflows(Packages):
         what = "no step of this run waits" if step_id is job_id is None else f"that {named} does not wait"
         _require(
             bool(waiting),
-            f"{what} for a signal now. A signal is refused before its wait opens and after it ends: see run jobs",
+            f"{what} for a signal now: see run jobs. Without a step or a job, the run keeps a signal for its next "
+            "wait of that name",
         )
         steps = sorted({job["at"]["step_id"] for job in waiting})
         _require(

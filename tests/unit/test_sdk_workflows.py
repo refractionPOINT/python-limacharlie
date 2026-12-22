@@ -101,8 +101,9 @@ def _release():
 
 def test_surface():
     docs = (Path(__file__).parents[2] / "doc/cli/workflows.md").read_text()
-    assert set(workflow._COMMANDS) == set(ROUTES)
-    assert len(set(workflow._COMMANDS.values())) == len(ROUTES)
+    # A signed answer is for services outside LimaCharlie: the SDK signs and sends it, the CLI does not.
+    assert set(workflow._COMMANDS) == set(ROUTES) - {"answer_webhook"}
+    assert len(set(workflow._COMMANDS.values())) == len(workflow._COMMANDS)
     for name, path in workflow._COMMANDS.items():
         route = ROUTES[name]
         grants = ", ".join(f"`{p}`" for p in route["permission"]) or "Webhook HMAC"

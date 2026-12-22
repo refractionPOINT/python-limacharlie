@@ -268,7 +268,7 @@ class CaseSession(_Session):
     def _reply(self, o):
         result = o["result"]
         if result["status"] == "ok":
-            return {"result": result["value"], "offset_ms": o["offset_ms"]}
+            return {"result": result.get("value"), "offset_ms": o["offset_ms"]}
         return {"fault": result, "offset_ms": o["offset_ms"]}
 
     def _events(self, message):
@@ -300,6 +300,12 @@ class CaseSession(_Session):
             return self._reply(o)
         # Not an error here: the tool ends the case as not decided.
         return {"missing": True}
+
+    def _state(self, message):
+        o = self._find(message["call"], message["at"], message["call"])
+        return {"missing": True} if o is None else self._reply(o)
+
+    _claim = _reference = _collect = _state
 
     def _change_tables(self, now_ms):
         """Make the case's own changes to records, those of someone else than the run, up to a time"""

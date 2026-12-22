@@ -799,6 +799,7 @@ _COMMANDS = {
     "decide": "run decide",
     "cancel_run": "run cancel",
     "signal_run": "run signal",
+    "answer": "run answer",
     "recover_run": "run recover",
     "reconcile_run": "run reconcile",
     "list_obligations": "run obligations",
@@ -866,13 +867,22 @@ _USAGE_HELP = {
     "limit": "Read one page of at most this many sources (1-100, default 100). "
     "Needs --by source.",
 }
+_NEW_KEY = "Default: a new key, printed on stderr before the request is sent."
 _SIGNAL_HELP = {
-    "at": "Default: read from the run, with --job-id and --expected-revision.",
-    "expected_revision": "Decimal revision of the job. Default: read from the run.",
-    "idempotency_key": "Default: a new key, printed on stderr with the rest of the request before it is sent.",
-    "job_id": "The waiting job. Default: the only one that waits. Needed for one item of a map.",
+    "at": "The waiting step. Read from the run with --step or --job-id.",
+    "expected_revision": "Decimal revision of the job. Read from the run with --step or --job-id.",
+    "idempotency_key": _NEW_KEY,
+    "job_id": "Only this waiting job, for one item of a map. Default: the run's next wait for the name.",
     "name": "Required. The name that the flow waits for: w.signal(step, NAME).",
     "value": "Required. The answer that the flow gets.",
+}
+_ANSWER_HELP = {
+    "workflow": "Required. The workflow whose run waits.",
+    "kind": "Required. The kind that the flow bound: w.reference(step, KIND, value).",
+    "reference": "Required. The outside name that the flow bound, such as a ticket number.",
+    "idempotency_key": _NEW_KEY,
+    "name": _SIGNAL_HELP["name"],
+    "value": _SIGNAL_HELP["value"],
 }
 _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
@@ -899,13 +909,27 @@ def parse_duration(text) -> int:
     return seconds
 
 
+def _new_key(data):
+    """Give the request a key. It is shown before anything is sent, so it is known whatever happens next"""
+    import uuid
+
+    if "idempotency_key" not in data:
+        data["idempotency_key"] = uuid.uuid4().hex
+        click.echo(
+            f"To send this again after an uncertain outcome, add --idempotency-key {data['idempotency_key']}", err=True
+        )
+
+
 def _complete_signal(ctx, data, step):
-    """Read from the run what a signal needs beyond its name and value"""
+    """Read from the run what a signal to one waiting step needs beyond its name and value"""
     import uuid
 
     derived = {"job_id", "at", "expected_revision"}
     if "run_id" not in data:
         raise ValueError("--run-id is required")
+    if step is None and not derived & data.keys():
+        _new_key(data)
+        return
     if missing := derived - data.keys():
         if "at" in data or "expected_revision" in data:
             raise ValueError("give --job-id, --at-file and --expected-revision together, or let them be read from the run")
@@ -1021,6 +1045,8 @@ def _remote(op, path):
             hint = _JOB_HELP.get(key, hint)
         elif op == "signal_run":
             hint = _SIGNAL_HELP.get(key, hint)
+        elif op == "answer":
+            hint = _ANSWER_HELP[key]
         elif op == "list_runs":
             hint = _RUNS_HELP.get(key, hint)
         elif op == "list_health":
@@ -1057,7 +1083,7 @@ def _remote(op, path):
             click.Option(["--wait"], type=click.IntRange(1, 3600), help="Maximum wait in seconds.")
         )
     if op == "signal_run":
-        params.append(click.Option(["--step"], help="The waiting step. Needed when several steps wait at once."))
+        params.append(click.Option(["--step"], help="Only this step, which must wait now. Default: the run's next wait for the name."))
     if op == "list_jobs":
         params.append(click.Option(["--all", "all_pages"], is_flag=True, help="Follow every page."))
     params.append(
@@ -1088,6 +1114,8 @@ def _remote(op, path):
             raise ValueError("--cursor and --limit need --by source")
         if op == "signal_run":
             _complete_signal(ctx, data, step)
+        elif op == "answer":
+            _new_key(data)
         validate(route["request"], data)
         service = _get_workflows(ctx)
         if op == "run_usage" and "by" in data and not {"cursor", "limit"} & data.keys():
@@ -1103,6 +1131,9 @@ def _remote(op, path):
             except WorkflowsError as exc:
                 exc.hint = _REFUSED_HELP.get((op, exc.error_code))
                 raise
+            if op in {"signal_run", "answer"} and result.get("kept"):
+                result = _Page(result)
+                result.more = f"Kept: no step waits for {data['name']} yet. The run's next wait for it takes the value."
             if op in {
                 "list_jobs", "list_events", "get_run_graph", "preview_revocation", "list_revocations", "list_replays"
             }:
@@ -1154,7 +1185,8 @@ for _operation, _path in [
     _explain = getattr(Workflows, _operation).__doc__
     if _operation == "add_review":
         _explain = (
-            "Use review target first. Check can_review, author and package, then supply the "
+            "Use review target first. Check can_review (approve) or can_deny (deny, revoke), author, package and "
+            "http_calls, the outside services that the release can call. Then supply the "
             "exact release_sha256, proof_sha256 and expected_revision. The command sets the "
             "decision. Use a stable idempotency key. The release author cannot approve."
         )
@@ -1166,11 +1198,29 @@ for _operation, _path in [
         )
     elif _operation == "signal_run":
         _explain = (
-            "Needs workflow.run.get and workflow.exec. Supply --run-id, --name and --value-file. The job, its step "
-            "and its revision are read from the run. Use --step or --job-id when several steps wait. A signal is "
-            "refused before its step waits: send it when run jobs --state signal shows the step. After an uncertain "
-            "outcome repeat it with --run-id, --name, --value-file and --file with the JSON that it printed on "
-            "stderr: the same request gets the first receipt."
+            "Needs workflow.run.get and workflow.exec. Supply --run-id, --name and --value-file. The run's next wait "
+            "for the name takes the value. When no step waits for it yet, the run keeps it (kept is true in the "
+            "receipt): at most 8 at once, and the ninth is refused with TOO_MANY_WAITING. A name that the run does not wait for any more is refused "
+            "with NO_SUCH_WAIT. To choose one of several waiting steps or items use --step or --job-id: the step must "
+            "wait now, see run jobs --state signal. After an uncertain outcome send the same request again with the "
+            "key, or the JSON, that it printed on stderr: it gets the first receipt."
+        )
+    elif _operation == "answer":
+        _explain = (
+            "Needs workflow.run.get and workflow.exec. Answers a waiting run by an outside name, such as a ticket "
+            "number, that its flow bound with w.reference. Supply --workflow, --kind, --reference, --name and "
+            "--value-file. The next w.signal of that name in the run gets the value. When it does not wait yet, the "
+            "run keeps the value (kept is true in the receipt), at most 8 at once. When no live run "
+            "holds the reference, or it does not wait for the name any more, the answer is refused with NO_SUCH_WAIT. It never decides an approval: use run decide. "
+            "Example: limacharlie workflow run answer --workflow ticket-watch --kind ticket --reference SEC-42 "
+            "--name ticket_update --value-file reply.json. A service without a LimaCharlie key sends a signed request "
+            "instead: see answer_headers in the Python SDK."
+        )
+    elif _operation in ("get_activation_status", "list_activation_status"):
+        _explain += (
+            "\n\n        For a blocked release, lift says what brings it back: approve (another person approves it), "
+            "save (save the policy again) or release (only a new release helps). With blocking_child it is about "
+            "that child workflow. A revocation must be cleared first."
         )
     elif _operation == "preview_revocation":
         _explain = (
@@ -1386,7 +1436,8 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
     as unknown with SITE_UNAVAILABLE. Needs workflow_policy.get in each org.
 
     A result with a cursor is not complete: pass it back with --cursor, or
-    use --all. If a site stops answering in the middle of an org, --all asks
+    use --all. For a blocked release lift says what brings it back: approve,
+    save (the policy again) or release (a new one). If a site stops answering in the middle of an org, --all asks
     again for some seconds, then lists the org as unknown and goes on. If a
     later page fails, it prints what it read with the error and the cursor to
     resume from, and exits 4. With a user API key or a login, every org of

@@ -318,7 +318,7 @@ one sync YAML document with two enabled version 3 records under `hives`.
   Add `"require_review": true` to the grants to require a second identity.
   An operation that writes through an extension also needs a grant in `extensions`:
   `ext-cases/create_case` for `cases.create@1`, `ext-cases/add_case_note` for
-  `cases.note@1` and `ext-feedback/send_notification` for `notify.person@1`. Without
+  `cases.note@1` and `ext-feedback/send_notification` for `notify.person@1` and `notify.person@2`. Without
   it the policy is refused with `GRANT_EXCEEDED`.
 
 In Python, `limacharlie.workflow` exports `package_sha256` and
@@ -471,6 +471,10 @@ nobody can approve it: `can_review` is false and `blockers` says why. Write the
 policy again with a change to record its author.
 Use the release ID from activation status. Check the target's author,
 package and `can_review`, then use the exact proof and revision returned.
+`can_deny` says whether you may deny or revoke it: a person who last changed a revocation of
+the release may still deny it, but not approve it. `http_calls` lists each call to an outside service
+that the release can make: the connection, host, method and path, and the activity when its
+code asks.
 
 ```bash
 limacharlie workflow review target --release-sha256 "$RELEASE"
@@ -507,16 +511,33 @@ too many items how many there were. When your code raised, it also has the
 release review.
 
 When a flow waits in `w.signal`, answer it with `run signal --run-id ID --name
-NAME --value-file answer.json`. The command reads the waiting job, its step and
-its revision from the run. Before it sends the signal, it prints them on stderr as
-one line of JSON, with a new idempotency key. Add `--step` or `--job-id` when
-several steps wait. A signal that is sent before the step waits is refused, not
-kept: send it when `run jobs --state signal` shows the step. After an uncertain
-outcome save that line in a file and repeat the command with `--file FILE` in
-place of `--step`, `--job-id` and `--idempotency-key`: the same request gets the
-first receipt. Do not send it with a new key, because the run may already wait for
-the next signal. In the SDK, `waiting_signal(run_id)` returns the three fields
-that `signal_run` needs beside the name, the value and the key.
+NAME --value-file answer.json`. The run's next wait for that name gets the value.
+When no step waits for it yet, the run keeps the value: the receipt has
+`kept: true`, and a line on stderr says so. A run keeps at most 8. One more is refused
+with `TOO_MANY_WAITING`, and a name that the run does not wait for any more with
+`NO_SUCH_WAIT`. The command prints a new idempotency key on stderr before it sends. After an uncertain
+outcome repeat it with `--idempotency-key KEY`: the same request gets the first receipt.
+
+To choose one of several waiting steps, add `--step` or `--job-id`. The step must wait
+now (`run jobs --state signal`). The command then reads the waiting job, its step and its revision
+from the run, and prints them on stderr as one line of JSON with the key. To repeat it, save
+that line in a file and give `--file FILE` in place of `--step`, `--job-id` and
+`--idempotency-key`. In the SDK, `waiting_signal(run_id)` returns these three fields.
+
+When the flow bound an outside name with `w.reference`, answer by that name. You do not need the
+run ID:
+
+```bash
+limacharlie workflow run answer --workflow ticket-watch --kind ticket --reference SEC-42 \
+  --name ticket_update --value-file reply.json
+```
+
+It needs `workflow.run.get` and `workflow.exec`, and the receipt has `kept` as above.
+`NO_SUCH_WAIT` says that no live run holds the reference, or that it does not wait for
+the name any more. An answer never decides an approval: use `run decide`. In the SDK
+this is `Workflows.answer`. A service without a LimaCharlie key posts the answer to
+`/v1/workflows/OID/answers/webhook`, signed with the webhook secret of the policy:
+`limacharlie.sdk.workflows.answer_headers` makes the headers.
 
 ### Find the step that failed
 
@@ -533,9 +554,10 @@ in two more:
 limacharlie workflow run jobs --run-id "$RUN_ID" --state failed --all
 ```
 
-`--state` looks in the whole run. A step that failed but took its `error` route
-is not a failed job: `run graph` counts it under `branches`, and lists these
-steps with their counts below its table. A step that
+`--state` looks in the whole run. A step whose denial or missing answer the flow caught
+(`except Denied:`, `except NoAnswer:`) is not such a job: `run graph` counts it under
+`branches`, as `denied` or `timed_out`. A job or event of a call to an outside
+service has the host, method, path, status and duration in `call`. A step that
 started a child run (`w.subflow`) has the ID of that run in `child_run_id`, and
 the table lists these IDs in full. Use the ID as the next `--run-id`, and
 repeat until you reach the step that failed. For its values, `run io` needs the
@@ -838,6 +860,7 @@ whole month's totals, so never add the totals of two pages together.
 | `review approve` | `add_review` | `AddReviewRequest` | 200 `ReviewTarget` | `workflow.approve` |
 | `review list` | `list_releases` | `ListReleasesRequest` | 200 `ReleasePage` | `workflow.get`, `workflow_policy.get` |
 | `review target` | `get_review_target` | `GetReviewTargetRequest` | 200 `ReviewTarget` | `workflow.approve` |
+| `run answer` | `answer` | `AnswerRequest` | 200 `Receipt` | `workflow.run.get`, `workflow.exec` |
 | `run approval` | `get_approval` | `GetApprovalRequest` | 200 `ApprovalDetail` | `workflow.run.get`, `workflow.approve` |
 | `run cancel` | `cancel_run` | `CancelRunRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.cancel` |
 | `run decide` | `decide` | `DecideRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.approve` |

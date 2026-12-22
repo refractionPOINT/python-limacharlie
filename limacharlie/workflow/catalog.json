@@ -31,8 +31,19 @@
     "chunk_bytes": 262144,
     "collect_bytes": 524288,
     "collect_items": 256,
+    "early_signal_bytes": 65536,
+    "early_signals": 8,
     "expanded_bytes": 402653184,
     "expansion_ratio": 100,
+    "http_calls_per_second": 50,
+    "http_header_bytes": 32768,
+    "http_host_calls_per_second": 10,
+    "http_host_in_flight": 4,
+    "http_in_flight": 8,
+    "http_request_bytes": 65536,
+    "http_response_bytes": 262144,
+    "http_result_bytes": 65536,
+    "http_timeout_seconds": 30,
     "input_bytes": 524288,
     "installed_files": 32768,
     "live_bytes": 2097152,
@@ -46,8 +57,10 @@
     "queue_message_bytes": 16384,
     "read_keys": 8,
     "reads_in_flight": 2,
+    "references": 32,
     "result_bytes": 65536,
     "scopes": 8,
+    "sleep_seconds": 2592000,
     "source_bytes": 16777216,
     "source_files": 2048,
     "source_map_bytes": 2097152,
@@ -73,6 +86,13 @@
       "optional": [],
       "required": [
         "condition"
+      ],
+      "timeout": false
+    },
+    "claim": {
+      "optional": [],
+      "required": [
+        "key"
       ],
       "timeout": false
     },
@@ -137,6 +157,15 @@
       ],
       "timeout": false
     },
+    "pick": {
+      "optional": [],
+      "required": [
+        "branch",
+        "then",
+        "else"
+      ],
+      "timeout": false
+    },
     "python": {
       "optional": [],
       "required": [],
@@ -149,6 +178,14 @@
         "args"
       ],
       "timeout": true
+    },
+    "reference": {
+      "optional": [],
+      "required": [
+        "kind",
+        "value"
+      ],
+      "timeout": false
     },
     "restore": {
       "optional": [],
@@ -170,6 +207,13 @@
         "name"
       ],
       "timeout": true
+    },
+    "sleep": {
+      "optional": [],
+      "required": [
+        "seconds"
+      ],
+      "timeout": false
     },
     "sleep_until": {
       "optional": [],
@@ -255,6 +299,30 @@
         "cloudsensor.get.mtd"
       ],
       "receipt": "none",
+      "version": "1"
+    },
+    "adapter.restart@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Restart a cloud adapter: its host lets go of it and a host takes it again; never turns it off. A few events may arrive twice, and a webhook whose sender never confirms may resend all.",
+      "inputs": "AdapterInput",
+      "kind": "effect",
+      "outputs": "AdapterRestartResult",
+      "permissions": [
+        "cloudsensor.get.mtd",
+        "cloudsensor.set.mtd"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "adapter_changing",
+        "adapter_disabled",
+        "adapter_not_found",
+        "adapter_runs_once",
+        "destination_busy",
+        "gateway_refused",
+        "just_started"
+      ],
       "version": "1"
     },
     "cases.create@1": {
@@ -402,6 +470,29 @@
       ],
       "version": "1"
     },
+    "cases.update@2": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "Change a case status, severity, assignees, classification, summary, conclusion or tags (the whole list; lengths in characters), or reopen it, only if the case is still at the version that was read.",
+      "inputs": "CaseUpdateInput2",
+      "kind": "effect",
+      "outputs": "CaseUpdateResult",
+      "permissions": [
+        "investigation.get",
+        "investigation.set"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "case_changed",
+        "case_merged",
+        "case_not_found",
+        "destination_busy",
+        "invalid_request",
+        "invalid_transition"
+      ],
+      "version": "1"
+    },
     "detection.get@1": {
       "adapter": "lc",
       "approval": false,
@@ -440,6 +531,42 @@
         "insight.evt.get"
       ],
       "receipt": "none",
+      "version": "1"
+    },
+    "http.get@1": {
+      "adapter": "http",
+      "approval": false,
+      "description": "GET a path of a host the policy lists, with the credential of a shared connection. A 404 is an answer, with its status.",
+      "inputs": "HttpGetInput",
+      "kind": "read",
+      "outputs": "HttpResponse",
+      "receipt": "none",
+      "refusals": [
+        "address_refused",
+        "capacity_busy",
+        "http_refused",
+        "invalid_request",
+        "no_ipv4_address",
+        "redirect_refused"
+      ],
+      "version": "1"
+    },
+    "http.send@1": {
+      "adapter": "http",
+      "approval": false,
+      "description": "POST, PUT, PATCH or DELETE to a host the policy lists, with a shared connection's credential. A lost reply is resent only if the connection names an idempotency_header.",
+      "inputs": "HttpSendInput",
+      "kind": "effect",
+      "outputs": "HttpResponse",
+      "receipt": "none",
+      "refusals": [
+        "address_refused",
+        "capacity_busy",
+        "http_refused",
+        "invalid_request",
+        "no_ipv4_address",
+        "rate_limited"
+      ],
       "version": "1"
     },
     "ioc.prevalence@1": {
@@ -545,6 +672,26 @@
       "receipt": "none",
       "refusals": [
         "access_denied",
+        "destination_busy",
+        "invalid_request",
+        "request_refused"
+      ],
+      "version": "1"
+    },
+    "notify.person@2": {
+      "adapter": "feedback",
+      "approval": false,
+      "description": "Send the workflow's own text, marked as written by it, with a link to this run, to a feedback channel that allows it. Links in it cannot be clicked.",
+      "inputs": "NotifyMessageInput",
+      "kind": "effect",
+      "outputs": "NotifyResult",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "channel_refuses_text",
         "destination_busy",
         "invalid_request",
         "request_refused"

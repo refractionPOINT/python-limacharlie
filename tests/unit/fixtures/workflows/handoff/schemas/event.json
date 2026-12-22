@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"ticket":{"type":"string"},"user":{"type":"string"}},"required":["ticket","user"],"type":"object"}

@@ -1,0 +1,117 @@
+{
+ "format": "limacharlie.workflow-tests",
+ "version": 3,
+ "suites": [
+  {
+   "id": "loop",
+   "name": "Loop",
+   "cases": [
+    {
+     "id": "joined",
+     "name": "Another run owns the user",
+     "clock_ms": 1767225600000,
+     "seed": 1,
+     "config": {},
+     "inputs": {
+      "ticket": "SEC-1",
+      "user": "Ann"
+     },
+     "trigger": {
+      "kind": "manual"
+     },
+     "observations": [
+      {
+       "kind": "claim",
+       "op": "claim",
+       "at": {
+        "step_id": "same_user",
+        "path": [],
+        "attempt": 1
+       },
+       "offset_ms": 0,
+       "result": {
+        "status": "ok",
+        "value": {
+         "joined": true,
+         "run_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+       }
+      }
+     ],
+     "expect": {
+      "state": "completed",
+      "assertions": [
+       {
+        "kind": "output",
+        "equals": {
+         "result": "joined",
+         "detail": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+       },
+       {
+        "kind": "intent_count",
+        "equals": 0
+       },
+       {
+        "kind": "branch",
+        "at": {
+         "step_id": "joined",
+         "path": [],
+         "attempt": 1
+        },
+        "equals": "then"
+       }
+      ]
+     }
+    },
+    {
+     "id": "silent",
+     "name": "Nobody answers the ticket",
+     "clock_ms": 1767225600000,
+     "seed": 1,
+     "config": {},
+     "inputs": {
+      "ticket": "SEC-1",
+      "user": "Ann"
+     },
+     "trigger": {
+      "kind": "manual"
+     },
+     "observations": [
+      {
+       "kind": "signal",
+       "op": "ticket_update",
+       "at": {
+        "step_id": "wait",
+        "path": [],
+        "attempt": 1
+       },
+       "offset_ms": 2592000000,
+       "result": {
+        "status": "timed_out",
+        "code": "deadline"
+       },
+       "key": "ticket_update"
+      }
+     ],
+     "expect": {
+      "state": "completed",
+      "assertions": [
+       {
+        "kind": "output",
+        "equals": {
+         "result": "no_reply",
+         "detail": "SEC-1"
+        }
+       },
+       {
+        "kind": "intent_count",
+        "equals": 0
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

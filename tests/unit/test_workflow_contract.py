@@ -16,10 +16,10 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "605ce3aa618935650e885ccbb805fa1ecd84b5cb96f2b9e4891af7ad0160821e",
-        "routes": "ad634e7a3b03a6c62e92d19dae68ff75414c3ab68b1f411bb95267142f2e92e7",
+        "schema": "2e09e95c91563724187970690d5e3b665fe4724bb7e5a2af4cd1c7231ad74d36",
+        "routes": "09a4b404fc46763cb1c98bc41d6446b641edee67eac7b9ccaaf35cc25766866e",
         "vectors": "1cb4db38146afe79957ec7b92a6bc7762dddf76278254dd823d85a2e48149e27",
-        "catalog": "689de5d09e79cc29e99b3fee1ca9b0904a9ff6a8b8550f228a7734748e6c4072",
+        "catalog": "2cc5d51b9d0647f7047b9e2013303a9f5b2aac849b2e92dc174d0d4ea39c3b7c",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -55,7 +55,7 @@ def test_replies_of_a_later_service(case):
 
 
 TEXTS = ("x", "a" * 64, "1", "YQ==", "a" * 32, "00000000-0000-4000-8000-000000000000", "2026-12-01T00:00:00Z",
-         "00o" + "a" * 17, "00u" + "a" * 17, "abc")
+         "00o" + "a" * 17, "00u" + "a" * 17, "abc", "/v1")
 GRANTED = {"Policy", "Capabilities", "BindingDetail", "Manifest"}
 
 
@@ -390,7 +390,7 @@ def test_provider_catalog():
     # Every new definition is exercised below.
     names = {n for spec in PROVIDER_OPERATIONS.values() for n in spec[2:]}
     assert names == set(PROVIDER_SAMPLES)
-    assert {v["adapter"] for v in c.CATALOG["operations"].values()} == {"lc", "cases", "okta", "jira", "feedback"}
+    assert {v["adapter"] for v in c.CATALOG["operations"].values()} == {"lc", "cases", "okta", "jira", "feedback", "http"}
 
 
 @pytest.mark.parametrize("name", sorted(PROVIDER_SAMPLES))

@@ -2,7 +2,7 @@
 
 The plan runs in the same deterministic simulator as the regional build
 (``workflow-tool``), so behaviour cannot drift between a laptop and the build.
-Every activity, read, effect, approval, signal and table operation is sent
+Every activity, read, effect, approval, signal, claim and table operation is sent
 back over stdio to this process and answered here: activities run in-process
 (coverage and monkeypatching work), the rest comes from :class:`Fakes`.
 """
@@ -30,6 +30,8 @@ from ..diagnostics import render as render_diagnostics
 from ..files import CHILD_CONFIGS
 from ..tables import TableInvalid
 from .fakes import Fakes, Fault
+from .http import wrong_template, wrong_values
+from .protected import scrubbed
 
 LOCAL_SUITE = "local"
 LOCAL_CASE = "run"
@@ -188,6 +190,8 @@ class Step:
         self.at = trace["at"]
         self.state = trace["state"]
         self.reason = trace.get("reason")
+        # A sentence about the reason, where the engine has one.
+        self.message = trace.get("message")
         self.branch = trace.get("branch")
         self.output = trace.get("output")
         self.intent = trace.get("intent")
@@ -207,7 +211,7 @@ class Run:
         reports = response["reports"]
         self.report = reports[0]
         self.state = self.report["state"]
-        self.detail = "\n".join(filter(None, [self.report.get("detail", ""), *session.notes]))
+        self.detail = self.report.get("detail", "")
         self.output = self.report.get("output")
         self.steps = self.report["steps"]
         self.calls = session.calls
@@ -264,9 +268,9 @@ class Run:
         """Whether a step ran, also when it failed: ``assert not run.ran("save")``.
 
         A step of a branch that was not taken did not run. One that had started
-        when the run ended did: its effect may have been sent. Only a sleep,
-        ``collect`` or ``join`` that was still waiting is not seen, nor a map
-        whose items all wait in one. ``path`` is as in :meth:`step`.
+        when the run ended did: its effect may have been sent. Only a
+        ``sleep``, ``sleep_until`` or ``join`` that was still waiting is not
+        seen, nor a map whose items all wait in one. ``path`` is as in :meth:`step`.
 
         Raises:
             KeyError: The flow has no such step there, so a misspelled ID does
@@ -359,7 +363,7 @@ class Run:
             # Events come from the case; ctx.read entries from their activity.
             return []
         if call.get("missing"):
-            return []  # a child that really ran: its own steps have their answers
+            return []  # a child that really ran, or a step that the engine's own rules answer
         fault = call.get("fault")
         result = {"status": "ok", "value": call["result"]} if fault is None else fault
         o = {"at": call["at"], "offset_ms": call.get("offset_ms", max(0, call["now_ms"] - self._start_ms))}
@@ -386,6 +390,8 @@ class Run:
             return [{**o, "kind": kind, "op": call["name"], "request": call["input"], "result": result}]
         if kind == "signal":
             return [{**o, "kind": kind, "op": call["name"], "key": call["name"], "result": result}]
+        if kind in _STATE_KINDS:
+            return [{**o, "kind": kind, "op": kind, "result": result}]
         return [{**o, "kind": kind, "op": call["op"], "request": call["request"], "result": result}]
 
 
@@ -470,7 +476,8 @@ def _projected(value: Any, pointers: list[str], model: str) -> dict[str, Any]:
     """Keep only a read's declared projection, which is all a flow or activity ever sees.
 
     A field that the operation may leave out, and this answer has not, is absent
-    there too, never null.
+    there too, never null. A list or object comes whole, less the members that are
+    named for a secret, such as ``auth_token``.
     """
     out: dict[str, Any] = {}
     for pointer in pointers:
@@ -480,7 +487,7 @@ def _projected(value: Any, pointers: list[str], model: str) -> dict[str, Any]:
         target = out
         for part in parts[:-1]:
             target = target.setdefault(part, {})
-        target[parts[-1]] = _pointer(value, pointer)
+        target[parts[-1]] = scrubbed(_pointer(value, pointer))
     return out
 
 
@@ -522,7 +529,7 @@ def _wrong_request(operation: str, args: dict[str, Any]) -> str | None:
         return "pass note_id alone to read that note, or page through the notes without it"
     if operation == "search.query@1" and args["start_ms"] >= args["end_ms"]:
         return "start_ms must be before end_ms"
-    return None
+    return wrong_template(args) if operation.startswith("http.") else None
 
 
 class _Session:
@@ -538,8 +545,8 @@ class _Session:
         self.logs: list[dict[str, Any]] = []
         self.effects: list[dict[str, Any]] = []
         self.unfaked: UnfakedCall | None = None
-        # What a real run would have refused, for Run.detail.
-        self.notes: list[str] = []
+        # Each signal that a wait took: when it came and when the wait opened.
+        self._signals_taken: list[tuple[int, int]] = []
         # Reads of one activity step by key: its retries reuse them.
         self._reads: dict[bytes, dict[str, dict[str, Any]]] = {}
         # How many bytes these reads gave the step.
@@ -649,15 +656,68 @@ class _Session:
         name, opened = message["name"], self._offset(message)
         taken = self.fakes.signals.take(name, opened, opened + node["timeout_seconds"] * 1000)
         if taken is None:
-            for at in self.fakes.signals.drop_early(name, opened):
-                self.notes.append(
-                    f"step {message['at']['step_id']!r} timed out: signal {name!r} came at {at} ms, before the step "
-                    f"waited for it ({opened} ms). A real run refuses such a signal."
-                )
             return self._failed(Fault("timed_out"), "signal", message)
         offset, value = taken
         value = self._wire("signals", name, value, message)
-        return {"result": value, **({} if offset is None else {"offset_ms": offset})}
+        size = len(canonical(value))
+        if size > LIMITS["early_signal_bytes"]:
+            raise WorkflowTestError(
+                f"step {message['at']['step_id']!r}: fakes.signals[{name!r}] is {size} bytes, over the limit of "
+                f"{LIMITS['early_signal_bytes']}"
+            )
+        if offset is None:
+            return {"result": value}
+        if offset < opened:
+            self._check_kept(message, name, offset)
+        self._signals_taken.append((offset, opened))
+        return {"result": value, "offset_ms": offset}
+
+    def _check_kept(self, message, name, offset):
+        """Refuse a signal that came when the run already kept as many as it can"""
+        flows = [self.project, *self.project.children.values()]
+        nodes = [n for flow in flows for steps in flow.steps.values() for n in steps if n["use"] == "signal"]
+        names = {n["with"]["name"]["literal"] for n in nodes}
+        kept = self.fakes.signals.waiting(names, offset)
+        kept += sum(came <= offset < opened for came, opened in self._signals_taken)
+        if kept >= LIMITS["early_signals"]:
+            raise WorkflowTestError(
+                f"step {message['at']['step_id']!r}: signal {name!r} came at {offset} ms, when the run already kept "
+                f"{kept} signals for steps that did not wait yet. A run keeps at most {LIMITS['early_signals']}, and "
+                "refuses the next one (TOO_MANY_WAITING). Send it later, once a step took one of the others"
+            )
+
+    def _claim(self, message):
+        step_id = message["at"]["step_id"]
+        if step_id not in self.fakes.claims:
+            return {"missing": True}  # no other run owns the key: the engine's own rule decides
+        try:
+            value = self._fake("claim", step_id, message.get("request"), message)
+        except Fault as fault:
+            return self._failed(fault, "claim", message)
+        what = f"fakes.claims[{step_id!r}]"
+        self._conforms(what, "ClaimResult", value, step_id)
+        if not value["joined"]:
+            raise WorkflowTestError(
+                f"step {step_id!r}: {what} has joined False: without a fake this run owns the key, so remove it"
+            )
+        return {"result": value}
+
+    def _reference(self, message):
+        step_id = message["at"]["step_id"]
+        if step_id not in self.fakes.references:
+            return {"missing": True}
+        try:
+            value = self._fake("reference", step_id, message.get("request"), message)
+        except Fault as fault:
+            return self._failed(fault, "reference", message)
+        if value is not None:
+            raise WorkflowTestError(
+                f"step {step_id!r}: fakes.references[{step_id!r}] is None, or Fault(\"failed\", \"reference_in_use\")"
+            )
+        return {"result": None}
+
+    def _collect(self, message):
+        return {"missing": True}  # fakes.events are the queue, by the engine's own rules
 
     def _subflow(self, message):
         if message["name"] not in self.fakes.children:
@@ -719,6 +779,8 @@ class _Session:
             raise refuse(f"the arguments are not a {operation['inputs']}: {exc}") from None
         if wrong := _wrong_request(read["operation"], args):
             raise refuse(wrong)
+        if read["operation"].startswith("http.") and args["path"] not in read.get("paths", []):
+            raise refuse(f"list {args['path']!r} in the paths of this read in workflow.toml")
         # A key is one request over all attempts of the step, and counts once.
         asked = self._asked.setdefault(slot, {})
         new = key not in asked
@@ -737,6 +799,9 @@ class _Session:
             except LookupError as exc:
                 raise refuse(f"the projection names a field the value lacks: {exc}") from None
 
+        if read["operation"].startswith("http.") and (wrong := wrong_values(args)):
+            self.failures.append((step_id, f"ctx.read({alias!r}): {wrong}"))
+            raise _Stop(fault={"status": "failed", "code": "invalid_request"})
         if key not in done:
             try:
                 value, offset = self._brokered(message, alias, args, key, read["operation"])
@@ -852,7 +917,11 @@ class _Session:
 
 # 30 days, the longest offset the simulator takes: past any step's deadline.
 _LAST_OFFSET_MS = 2592000000
-_KINDS = {"events", "activity", "read", "effect", "approval", "signal", "subflow", "table_read", "table_write"}
+# Steps that concern other runs. Without an answer the engine's own rules decide.
+_STATE_KINDS = {"reference", "claim", "collect"}
+_KINDS = {
+    "events", "activity", "read", "effect", "approval", "signal", "subflow", "table_read", "table_write", *_STATE_KINDS,
+}
 
 
 def suite_of(suite_id: str, case: dict[str, Any]) -> dict[str, Any]:
@@ -1067,8 +1136,13 @@ class Project:
         return loads(self._blobs[blob["sha256"]])
 
     def _reads_run(self) -> bool:
-        """Whether the flow, or a child that can run here, reads ``w.run_id`` or ``w.org``"""
-        return any(b'"ref":"run"' in canonical(p._json(p.manifest["plan"])) for p in (self, *self.children.values()))
+        """Whether the flow, or a child that can run here, reads ``w.run_id`` or ``w.org``, or claims a key"""
+        # The value of a claim names the run.
+        return any(
+            b'"ref":"run"' in canonical(p._json(p.manifest["plan"]))
+            or any(n["use"] == "claim" for nodes in p.steps.values() for n in nodes)
+            for p in (self, *self.children.values())
+        )
 
     def activity_entry(self, alias: str) -> str:
         activities = self.manifest.get("activities", {})
