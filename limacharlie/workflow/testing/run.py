@@ -439,17 +439,34 @@ def _mismatch(schema: dict[str, Any], value: Any, at: str = "") -> str | None:
     return None
 
 
+def _left_out(value: Any, parts: list[str], model: str) -> bool:
+    """Whether an answer has nothing at a place that its model does not require"""
+    shape: dict[str, Any] = {"$ref": f"#/$defs/{model}"}
+    optional = False
+    for part in parts:
+        while "$ref" in shape:
+            shape = SCHEMA["$defs"][shape["$ref"].split("/")[-1]]
+        if part not in shape.get("properties", {}):
+            return False
+        optional = optional or part not in shape.get("required", ())
+        if part not in value:
+            return optional
+        shape, value = shape["properties"][part], value[part]
+        if not isinstance(value, dict):
+            return False
+    return False
+
+
 def _projected(value: Any, pointers: list[str], model: str) -> dict[str, Any]:
     """Keep only a read's declared projection, which is all a flow or activity ever sees.
 
-    A field that the operation may leave out is absent there too.
+    A field that the operation may leave out, and this answer has not, is absent
+    there too, never null.
     """
     out: dict[str, Any] = {}
-    shape = SCHEMA["$defs"][model]
-    optional = shape["properties"].keys() - set(shape.get("required", ()))
     for pointer in pointers:
         parts = [p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/")[1:]]
-        if parts[0] in optional and parts[0] not in value:
+        if _left_out(value, parts, model):
             continue
         target = out
         for part in parts[:-1]:

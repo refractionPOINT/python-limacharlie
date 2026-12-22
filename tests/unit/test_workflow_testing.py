@@ -21,14 +21,14 @@ from unittest.mock import Mock
 import pytest
 
 from limacharlie.workflow import Toolchain, WorkflowProject, skills, toolchain
-from limacharlie.workflow.contract import CATALOG, canonical, loads, sha256
+from limacharlie.workflow.contract import CATALOG, SCHEMA, canonical, loads, sha256
 from limacharlie.workflow.testing import (
     Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
 from limacharlie.workflow.testing import plugin
 from limacharlie.workflow.testing.fakes import _FAULTS
 from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, SuiteCase, suite_case, suite_refs
-from limacharlie.workflow.testing.run import _Session, suite_of
+from limacharlie.workflow.testing.run import _projected, _Session, suite_of
 from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
 
 STANDIN = Path(__file__).with_name("workflow_standin.py")
@@ -1474,3 +1474,31 @@ async def outer(w, event):
             run.step("answer")
         with pytest.raises(KeyError, match="no step 'each' at"):
             run.ran("each", path=[*spawn, {"scope": "both", "key": ""}])
+
+
+def test_a_field_that_an_answer_leaves_out_is_absent(monkeypatch):
+    def shape(required, **properties):
+        return {"type": "object", "additionalProperties": False, "required": required, "properties": properties}
+
+    text = {"type": "string"}
+    monkeypatch.setitem(SCHEMA["$defs"], "Owner", shape(["name"], name=text, mail=text))
+    monkeypatch.setitem(SCHEMA["$defs"], "Found", shape(
+        ["found", "by"], found={"type": "boolean"}, note=text, by={"$ref": "#/$defs/Owner"}, last={"$ref": "#/$defs/Owner"}))
+    pointers = ["/found", "/note", "/by/name", "/by/mail", "/last/name"]
+    full = {"found": True, "note": "n", "by": {"name": "a", "mail": "m"}, "last": {"name": "b"}}
+    assert _projected(full, pointers, "Found") == full
+    # Below an object that is left out, a required field is absent too.
+    assert _projected({"found": False, "by": {"name": "a"}}, pointers, "Found") == {"found": False, "by": {"name": "a"}}
+    for wrong, pointer in [({"by": {"name": "a"}}, "/found"), ({"found": True, "by": {}}, "/by/name"), (full, "/other")]:
+        with pytest.raises(LookupError):
+            _projected(wrong, [pointer], "Found")
+
+
+def test_a_fault_takes_the_codes_with_which_the_operation_refuses(monkeypatch):
+    refuses = {**CATALOG["operations"]["cases.create@1"], "refusals": ["case_changed"]}
+    monkeypatch.setitem(CATALOG["operations"], "cases.create@1", refuses)
+    fault = Fault("failed", "case_changed")
+    assert fault.result("effect", "cases.create@1") == {"status": "failed", "code": "case_changed"}
+    for kind, operation in [("effect", "mail.quarantine@1"), ("activity", "cases.create@1"), ("approval", "cases.create@1")]:
+        with pytest.raises(ValueError, match="is not a fault of"):
+            fault.result(kind, operation)
