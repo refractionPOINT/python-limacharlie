@@ -14,8 +14,12 @@
 - `run list` has `--from-ms` and `--until-ms`. `run io` has `--step-id`, for
   another step of the same job, and returns the `path` of the job.
 - `health get` and `health list` have the numbers of the last day, `triggers`
-  (what can start the workflow now) and `rebuild_required`. `health get` has
-  `recent_runs`; `health list` has it with `--recent-runs N`.
+  (what can start the workflow now) and `rebuild_required`, with `rebuild_by_ms`
+  when the workflow still runs until that time. `health get` has `recent_runs`;
+  `health list` has it with `--recent-runs N`.
+- New reason `ENGINE_OLDER_THAN_PACKAGE` (`unavailable`, retryable): the region
+  runs an older engine than the one that built the package, for example after a
+  rollback. Nothing has to be rebuilt; the same request works again later.
 - `release get` has `reviews`, `submitted_ms` and `connections`. The release
   history has `reviewer` and `review`. A starter has `title`, `category` and `uses`.
 - The new fields are optional and need no new permission. An absent one is not

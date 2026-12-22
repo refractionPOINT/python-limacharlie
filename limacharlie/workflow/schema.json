@@ -2662,6 +2662,9 @@
         "queued_events": {
           "$ref": "#/$defs/dec"
         },
+        "rebuild_by_ms": {
+          "$ref": "#/$defs/u"
+        },
         "rebuild_required": {
           "$ref": "#/$defs/b"
         },
@@ -9167,7 +9170,8 @@
         "LIMIT_REACHED",
         "CAPACITY_BUSY",
         "REGION_PAUSED",
-        "CHILD_PACKAGE_MISSING"
+        "CHILD_PACKAGE_MISSING",
+        "ENGINE_OLDER_THAN_PACKAGE"
       ],
       "type": "string"
     },

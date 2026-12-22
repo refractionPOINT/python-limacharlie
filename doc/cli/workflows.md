@@ -406,6 +406,11 @@ told which permission shows the reason. A sentence never repeats a value that
 was sent. `unknown_fields` names the fields of the answer that only a later
 version knows.
 
+`ENGINE_OLDER_THAN_PACKAGE` (`unavailable`, retryable) means that the region runs
+an older engine than the one that built the package, for example after a rollback.
+Nothing has to be rebuilt: starts work again when the region is back on the newer
+engine. Until then, runs in progress wait, up to their own deadline.
+
 ### Answers of a later service
 
 The service can be newer than your version. An answer may then have a field
@@ -536,7 +541,8 @@ w.collect(...)`. `queue list NAME` shows queue depths and pending keys and
 failures of the last day, the latest runs (`recent_runs`; for `health list` add
 `--recent-runs N`), what can start the workflow now (`triggers`) and
 `rebuild_required`: the release was built for a version that the region no longer
-supports, so build and release it again. The policy's `queue`,
+supports, or supports only until `rebuild_by_ms`, so build and release it again.
+With `rebuild_by_ms`, its runs go on as before until that time. The policy's `queue`,
 `max_events_per_hour` and `max_events_per_source_hour` bound it; a start over
 a limit is refused with a reason, never dropped silently.
 
