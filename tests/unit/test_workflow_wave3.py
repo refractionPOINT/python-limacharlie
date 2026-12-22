@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import sys
+from http.client import IncompleteRead
 from types import SimpleNamespace
 
 import pytest
@@ -24,6 +25,9 @@ from limacharlie.sdk.organization import Organization
 from limacharlie.sdk.workflows import WorkflowsError, answer_headers, answer_signed_bytes
 from limacharlie.workflow import WorkflowProject, graph
 from limacharlie.workflow.contract import canonical, loads, validate
+from limacharlie.workflow.files import collect
+from limacharlie.workflow.stubs import generate
+from limacharlie.workflow.toolchain import write_file
 from limacharlie.workflow.testing import Fakes, Fault, WorkflowTestError, project
 from limacharlie.workflow.testing.http import wrong_header, wrong_template, wrong_values
 from limacharlie.workflow.testing.plugin import suite_case, suite_refs
@@ -132,15 +136,21 @@ def test_an_early_signal_is_kept_for_its_wait(handoff):
 
 
 def test_a_run_keeps_eight_signals(handoff):
-    fakes = answered()
-    for i in range(8):
-        fakes.signals.at(1000 + i, "ticket_update", {"note": str(i)})
-    del fakes.signals._queue["ticket_update"][0]
+    def early(fakes, count):
+        fakes.signals = type(fakes.signals)()
+        for i in reversed(range(count)):
+            fakes.signals.at(1000 + i, "ticket_update", {"note": str(i)})
+        return fakes
+
+    assert handoff.run(inputs=TICKET, fakes=early(answered(), 8)).output["detail"] == "0"
+    # The ninth is refused when it comes, also when no step would take it.
+    with pytest.raises(WorkflowTestError, match="came at 1008 ms.* kept 8 signals.*TOO_MANY_WAITING"):
+        handoff.run(inputs=TICKET, fakes=early(answered(), 9))
+    # One that comes after the run ended is not part of it.
+    fakes = early(answered(), 8)
+    fakes.signals.at(10**9, "ticket_update", {"note": "late"})
     assert handoff.run(inputs=TICKET, fakes=fakes).output["detail"] == "0"
-    fakes = Fakes()
-    for i in range(9):
-        fakes.signals.at(1000 + i, "ticket_update", {"note": str(i)})
-    fakes.signals._queue["ticket_update"].reverse()
+    fakes = early(Fakes(), 9)
     # The run takes the oldest, so it is the ninth that has no place.
     session = _Session(
         SimpleNamespace(steps={"wait": [{"use": "signal", "timeout_seconds": 60, "with": {"name": {"literal": "ticket_update"}}}]},
@@ -192,7 +202,7 @@ def test_a_404_refuses_a_send_and_not_a_get():
     ({"path": "/a/{id}"}, "one value for each placeholder"),
     ({"path": "/a", "params": {"id": "1"}}, "one value for each placeholder"),
     ({"path": "/a", "headers": {"Authorization": "x"}}, "cannot set the header"),
-    ({"path": "/a", "headers": {"X-Trace": "1", "x-trace": "2"}}, "cannot set the header"),
+    ({"path": "/a", "headers": {"X-Trace": "1", "x_trace": "2"}}, "cannot set the header"),
 ])
 def test_a_request_that_the_code_cannot_make(args, why):
     assert why in wrong_template(args)
@@ -206,6 +216,9 @@ def test_a_request_that_the_code_cannot_make(args, why):
     {"path": "/a/{id}", "params": {"id": "a\nb"}},
     {"path": "/a/{x}{y}", "params": {"x": ".", "y": "."}},
     {"path": "/a/%2e{x}", "params": {"x": "."}},
+    {"path": "/a/{id}", "params": {"id": "..;/admin"}},
+    {"path": "/a/..{x}", "params": {"x": ";x"}},
+    {"path": "/a/..;x/admin"},
     {"path": "/a", "query": {"q": "a\0"}},
 ])
 def test_a_value_that_makes_no_request(args):
@@ -214,13 +227,15 @@ def test_a_value_that_makes_no_request(args):
 
 def test_a_request_that_can_go_out():
     args = {
-        "path": "/v2/{org}/users/{id}", "params": {"org": "a b", "id": "x/y..z"}, "query": {"q": "日"},
+        "path": "/v2/{org}/users/{id}..{to}", "params": {"org": "a b", "id": "x/y..z", "to": "v2;b"}, "query": {"q": "日"},
         "headers": {"X-Trace": "1", "X-Idempotency-Id": "2"},
     }
     assert wrong_template(args) is None and wrong_values(args) is None
 
 
-@pytest.mark.parametrize("name", ["Cookie", "X_Api_Key", "x-session-id", "If-Match", "X-Forwarded-For", "Idempotency-Key"])
+@pytest.mark.parametrize("name", [
+    "Cookie", "X_Api_Key", "x-session-id", "If-Match", "X-Forwarded-For", "Idempotency_Key", "Remote-User", "X-Remote-Group", "Impersonate-User", "Proxy",
+])
 def test_headers_that_the_code_does_not_set(name):
     assert wrong_header(name)
 
@@ -248,7 +263,7 @@ def test_an_activity_asks_only_the_declared_paths():
     assert "in the paths of this read" in str(none.error)
     bad, session = asking({"path": "/users/{id}", "params": {"id": ".."}})
     assert bad.fault == {"status": "failed", "code": "invalid_request"} and not session.calls
-    assert session.failures == [("look", "ctx.read('user'): params['id'] cannot be a part of a path")]
+    assert session.failures == [("look", "ctx.read('user'): the path has a part that is . or ..")]
 
 
 def test_members_named_for_a_secret_are_left_out():
@@ -277,17 +292,30 @@ def test_graph_of_handoffs():
 # ---- a new project ----
 
 
-def test_init_leaves_no_parent_folder_behind(local_project, tmp_path):  # noqa: F811
+def test_init_leaves_no_parent_folder_behind(local_project, tmp_path, monkeypatch):  # noqa: F811
     starter = _starter(local_project, **{"workflow.toml": None})
     root = tmp_path / "a/b/new"
     with pytest.raises(ValueError, match="nightly-export of the service has no workflow.toml"):
         WorkflowProject(root).init(template="nightly-export", starters=[starter])
-    bad = _starter(local_project, **{"../x": b""})
+    # This one is refused once its files are written: a schema that it names is missing.
+    broken = _starter(local_project, **{"schemas/config.json": None})
+    made = []
+    monkeypatch.setattr("limacharlie.workflow.project.write_file", lambda path, raw: made.append(path) or write_file(path, raw))
     (tmp_path / "a").mkdir()
-    with pytest.raises(ValueError, match="path"):
-        WorkflowProject(root).init(template="nightly-export", starters=[bad])
+    with pytest.raises(ValueError, match="names the schema 'schemas/config.json', which the project does not have"):
+        WorkflowProject(root).init(template="nightly-export", starters=[broken])
+    assert root / "workflow.toml" in made
     # What was there before stays.
     assert (tmp_path / "a").is_dir() and not (tmp_path / "a/b").exists()
+
+
+def test_text_of_a_project_schema_never_becomes_a_type(local_project):  # noqa: F811
+    doc, files = collect(local_project.root, locked=True)
+    files = {**files, doc["inputs"]: canonical({
+        "type": "object", "additionalProperties": False, "properties": {"a": "int})\nimport os"},
+    })}
+    with pytest.raises(ValueError, match="invalid or oversized schema"):
+        generate(doc, files)
 
 
 # ---- answers by an outside reference ----
@@ -447,7 +475,11 @@ def test_lease_and_restart_of_an_adapter(adapters):
     (ApiError("lc_error_code: RECORD_DISABLED", status_code=400), True),
     (PermissionDeniedError("no"), True),
     (AuthenticationError("no key"), True),
-    (ApiError("not passed on", status_code=503), True),
+    (AuthenticationError("no token", code=503), True),
+    (IncompleteRead(b"{"), False),
+    (ApiError("not passed on", status_code=503, response_body={"error": "the restart was not sent; retry", "retry": True}), True),
+    (ApiError("a proxy", status_code=503, response_body="<html>"), False),
+    (ApiError("a proxy", status_code=503, response_body={"error": "unavailable"}), False),
     (ApiError("gone", status_code=502), False),
     (ApiError("late", status_code=504), False),
     (ApiError("late", status_code=408), False),
@@ -521,6 +553,8 @@ def test_cli_channel_update_changes_only_what_is_given(channels):
     assert saved["ops"] == {**ops, "output_name": "slack-2", "allow_workflow_text": True}
     _, saved = channels("update", "--name", "ops", "--no-allow-workflow-text")
     assert saved["ops"]["allow_workflow_text"] is False
-    for args in (("--name", "ops"), ("--name", "nope", "--allow-workflow-text")):
+    _, saved = channels("update", "--name", "web", "--output-name", "")
+    assert saved["web"] == {"name": "web", "channel_type": "web"}
+    for args in (("--name", "ops"), ("--name", "ops", "--output-name", ""), ("--name", "nope", "--allow-workflow-text")):
         result, saved = channels("update", *args)
         assert result.exit_code != 0 and saved is None

@@ -29,6 +29,10 @@ def _model_hint(schema):
     raise ValueError("unsupported schema type")
 
 
+class _Hint(str):
+    """A type of the models module, made here. Text from a project is never one."""
+
+
 def _projection(operation, pointers):
     # The broker returns the selected members, preserving their object paths.
     def obj():
@@ -51,7 +55,7 @@ def _projection(operation, pointers):
             if field not in dest["required"]:
                 dest["required"].append(field)
             if i == len(parts) - 1:
-                dest["properties"][field] = _model_hint(source)
+                dest["properties"][field] = _Hint(_model_hint(source))
             else:
                 dest = dest["properties"].setdefault(field, obj())
     return result
@@ -69,8 +73,8 @@ def generate(doc, files):
 
     def hint(schema, name=None, depth=0):
         nonlocal counter
-        if isinstance(schema, str):
-            return schema  # a hint already, from _projection
+        if isinstance(schema, _Hint):
+            return str(schema)
         counter += 1
         if counter > 32768 or depth > 32 or not isinstance(schema, dict):
             raise ValueError("invalid or oversized schema")
@@ -102,8 +106,13 @@ def generate(doc, files):
             return name
         return value
 
+    def schema(path):
+        if path not in files:
+            raise ValueError(f"workflow.toml names the schema {path!r}, which the project does not have")
+        return loads(files[path])
+
     for key in ("inputs", "outputs", "config"):
-        hint(loads(files[doc[key]]), key.title())
+        hint(schema(doc[key]), key.title())
     out.append("config: Config")
     out.append("trigger: m.TriggerEnv")
     methods = []
@@ -112,8 +121,8 @@ def generate(doc, files):
         for alias, definition in aliases.items():
             validate("id", alias)
             if method == "activity":
-                inputs = hint(loads(files[definition["inputs"]]))
-                returns = hint(loads(files[definition["outputs"]]))
+                inputs = hint(schema(definition["inputs"]))
+                returns = hint(schema(definition["outputs"]))
                 params = f"inputs: {inputs}, /, *"
             else:
                 operation = CATALOG["operations"][definition["operation"]]

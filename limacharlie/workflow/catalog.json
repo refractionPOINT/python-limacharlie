@@ -646,6 +646,22 @@
       "receipt": "none",
       "version": "1"
     },
+    "mail.message@2": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Read an email's verdict and mailbox, without its content. found: false when the organization has no such email, or has it no longer.",
+      "inputs": "MailInput",
+      "kind": "read",
+      "outputs": "MailRecord",
+      "permissions": [
+        "mailsec.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied"
+      ],
+      "version": "1"
+    },
     "mail.quarantine@1": {
       "adapter": "lc",
       "approval": true,

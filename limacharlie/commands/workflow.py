@@ -1047,7 +1047,7 @@ def _remote(op, path):
         elif op == "signal_run":
             hint = _SIGNAL_HELP.get(key, hint)
         elif op == "answer":
-            hint = _ANSWER_HELP[key]
+            hint = _ANSWER_HELP.get(key, hint)
         elif op == "list_runs":
             hint = _RUNS_HELP.get(key, hint)
         elif op == "list_health":

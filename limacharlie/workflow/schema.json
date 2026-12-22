@@ -4778,6 +4778,34 @@
       ],
       "type": "object"
     },
+    "MailRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "found": {
+          "$ref": "#/$defs/b"
+        },
+        "mailbox_id": {
+          "$ref": "#/$defs/mailbox"
+        },
+        "msg_uuid": {
+          "$ref": "#/$defs/mail_id"
+        },
+        "provider": {
+          "$ref": "#/$defs/mail_provider"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/mail_time"
+        },
+        "verdict": {
+          "$ref": "#/$defs/mail_verdict"
+        }
+      },
+      "required": [
+        "msg_uuid",
+        "found"
+      ],
+      "type": "object"
+    },
     "Manifest": {
       "additionalProperties": false,
       "properties": {

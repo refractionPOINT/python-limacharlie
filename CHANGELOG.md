@@ -16,7 +16,8 @@ before you use the new steps.
   runs that belong together hand their input to one of them.
 - New operations: `http.get@1` and `http.send@1` call another service through a
   `workflow_connection` whose host is in the policy's `http_hosts`, `adapter.restart@1`,
-  `cases.update@2` and `notify.person@2`, which sends a text of your own.
+  `cases.update@2` and `notify.person@2`, which sends a text of your own. `mail.message@2`
+  answers `found: false` for an email that is not there, where `mail.message@1` fails the step.
 - `workflow run answer` (SDK `Workflows.answer`) answers a waiting run by the name that
   it bound with `w.reference`. A service without a LimaCharlie key sends a signed
   request: `answer_headers` and `Workflows.answer_webhook` in the SDK.
@@ -32,6 +33,8 @@ before you use the new steps.
   `Fault("failed", "http_refused", response={...})` for what a service answered. A signal
   that comes before its step waits is kept, as in a real run. An activity's
   `ctx.read` of `http.get@1` may ask only the `paths` that `workflow.toml` declares.
+- A number past 9007199254740991 in the arguments of `ctx.read` fails the step with
+  `number_too_large`, as in a real run: send a large ID as text.
 - A read can select a whole object or list in its `projection`. The members named for a
   secret, such as `auth_token`, are left out of it, in tests too.
 - New optional fields, absent when they are not known: `lift` (what brings a blocked

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Any, Callable, Iterator, TYPE_CHECKING
 from urllib.parse import quote as urlescape
 
@@ -76,12 +77,18 @@ class RestartOutcomeUnknown(ApiError):
 
 def _restart_not_sent(exc: Exception) -> bool:
     """Whether a failed restart certainly left the adapter alone"""
+    if isinstance(exc, AuthenticationError):
+        # There was no token to send it with, or the API refused the token.
+        return True
     status = getattr(exc, "status_code", None)
     if status is None:
-        # The credentials were refused before the request, or the connection broke.
-        return isinstance(exc, AuthenticationError)
-    # 503: the gateway could not pass it on. A 4xx is an answer: refused.
-    return status == 503 or 400 <= status < 500 and status != 408
+        return False  # the connection broke
+    if status == 503:
+        # The API gateway says that it did not pass it on. Another 503 can come from
+        # anything on the way, also after the restart was asked for.
+        body = getattr(exc, "response_body", None)
+        return isinstance(body, dict) and body.get("retry") is True
+    return 400 <= status < 500 and status != 408  # an answer: refused
 
 
 def is_permission_denied(exc: Exception) -> bool:
@@ -593,7 +600,7 @@ class Hive:
                 "POST", self._record_action(record_name, "restart"),
                 retry_quota_errors=False, retry_gateway_timeout=False,
             )
-        except (LimaCharlieError, OSError) as exc:
+        except (LimaCharlieError, OSError, HTTPException) as exc:
             if _restart_not_sent(exc):
                 raise
             raise RestartOutcomeUnknown(getattr(exc, "status_code", None)) from exc

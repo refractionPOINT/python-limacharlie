@@ -504,7 +504,12 @@ Start a ready workflow with `run start decision --input-file event.json
 (step values, only inside the policy's inspect window). When a run failed
 because a value is missing or does not fit its schema, the `detail` of the step
 that failed names that value, in `run events` and `run jobs` (add `--output
-json` or `-W`: a table cuts it). A job that failed has a `failure`: one
+json` or `-W`: a table cuts it). For some refusals the `detail` is a fixed
+sentence with a `detail_code`: `message_not_found` (the organization has no
+email with this ID, or has it no longer), `mail_not_enabled` (email security is
+not enabled for the organization), `service_not_configured` (the notification
+service is not set up to send) and `adapter_unheld` (no host has taken the
+adapter yet). A job that failed has a `failure`: one
 sentence, the file and line of the step and of its activity, and for a map with
 too many items how many there were. When your code raised, it also has the
 `exception_type` and up to 8 of your own lines that led to it (`frames`). Run approvals and recovery are separate from

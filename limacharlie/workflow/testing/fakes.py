@@ -30,7 +30,7 @@ _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "activity": {
         "failed": (
             "user_error", "infrastructure", "lease_expired", "oom", "timeout", "import_error", "output_too_large",
-            "conflict", "read_limit",
+            "number_too_large", "conflict", "read_limit",
         )
     },
     "child": {"failed": (), "timed_out": (), "denied": (), "unknown": ()},
@@ -61,7 +61,7 @@ class Fault(Exception):
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,
       ``oom``, ``timeout``, ``import_error``, ``output_too_large``,
-      ``read_limit``, ``conflict`` and the ``refusals`` of the reads it declares)
+      ``number_too_large``, ``read_limit``, ``conflict`` and the ``refusals`` of the reads it declares)
     - child workflow, without a code: ``failed`` (however the child ended,
       also cancelled or partial), ``timed_out`` (the step's own deadline),
       ``denied``, ``unknown`` (the child needs resolution)
@@ -201,6 +201,10 @@ class Signals:
         # By identity: two signals can be equal, and a value can be anything.
         queue[:] = [s for s in queue if s is not first]
         return first
+
+    def left(self, names: set[str]) -> list[tuple[int, str]]:
+        """The time and name of each signal with a time that no wait has taken, of these names, oldest first"""
+        return sorted((at, name) for name in names for at, _ in self._queue.get(name, []) if at is not None)
 
     def waiting(self, names: set[str], offset_ms: int) -> int:
         """How many signals that came by ``offset_ms`` no wait has taken, of these names"""

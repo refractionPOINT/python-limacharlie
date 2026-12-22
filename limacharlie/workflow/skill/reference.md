@@ -103,7 +103,8 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   class = "small"
   ```
 - The entry is `def activity(ctx, inputs)`. `ctx.read(alias, args, key=...)`
-  reads a declared projection.
+  reads a declared projection. `args` is JSON. A number past 9007199254740991 in it
+  fails the step with `number_too_large`, without a retry: send a large ID as text.
 - `ctx.log(level, message, fields)` logs. The level is `debug`, `info`, `warning`
   or `error`, and the message at most 16384 bytes. `fields` has at most 64 texts,
   numbers, booleans or None: no lists or dicts. A field name is at most 64
@@ -206,14 +207,16 @@ sent = await w.effect("send_close", i)
 
 - `method`, `path`, the names and values of `headers`, and the names in `params` and
   `query` are literals. Data fills only the values of `params` and `query`, and the body
-  (`json` or `text`, not both). A value of `params` becomes one part of the path: an empty
-  one, `.` or `..` fails the step with `invalid_request`, and nothing is sent.
+  (`json` or `text`, not both). A value of `params` becomes one part of the path. When it is
+  empty, or makes a part with `.` or `..` in it (alone, between slashes or before a `;`), the
+  step fails with `invalid_request`, and nothing is sent.
 - An activity that uses `ctx.read` with `http.get@1` declares the paths it may ask, sorted, in
   `[reads.x]`: `paths = ["/v2/users/{id}"]`. It passes one of them as `path`, with its `params`.
 - The answer has `status` and the body in `json` or `text`, or in `omitted` why there is none.
   A 404 of `http.get@1` is an answer, not a failure. Another 4xx fails the step with
   `http_refused`. In a test:
   `Fault("failed", "http_refused", response={"status": 409, "json": {...}})`.
+  Of a refused read you get `status` and what its `projection` selects.
 - An `http.send@1` without an answer has an unknown outcome and waits for a person, unless the
   connection names an `idempotency_header`: then the platform sends it again by itself.
 
@@ -520,7 +523,7 @@ What each step can report (the first code is the default):
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
 | `w.reference` | `failed` (`reference_in_use`) |
 | `w.claim` | `failed` (`budget_exceeded`) |
-| activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`, `read_limit`, `conflict`, or one of the `refusals` of the reads it declares) |
+| activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`, `number_too_large`, `read_limit`, `conflict`, or one of the `refusals` of the reads it declares) |
 | child (`w.subflow`) | `failed`, `timed_out`, `denied`, `unknown`, without a code. `failed` is any child that did not complete, also cancelled or partial |
 | table step | `failed` (`table_invalid`, `reference_invalid`), `denied` |
 
@@ -621,6 +624,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
   `infrastructure`, or `user_error` when the read was denied. A read that is refused
   with `conflict` or one of the operation's `refusals` fails it with that code, and it
   is not retried. So does `read_limit`: `ctx.read` gave the step more than 256 KiB.
+  `number_too_large` ends it before anything is read.
 - On a retry, a `ctx.read` that succeeded on an earlier attempt is reused: give it
   once, at that attempt. One that failed needs a new `read` at the next `attempt`.
 - An activity that raises needs no observation: its step fails with `user_error`.

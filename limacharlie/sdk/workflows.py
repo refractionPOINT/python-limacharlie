@@ -624,6 +624,10 @@ def answer_headers(
     }
 
 
+# Routes that a signature protects, so they get no token.
+_SIGNED = frozenset({"start_webhook_run", "answer_webhook"})
+
+
 class Workflows(Packages):
     """Use an organization's explicit grants for the public Workflows APIs"""
 
@@ -643,8 +647,7 @@ class Workflows(Packages):
         if operation == "run_usage" and "by" in request:
             request = {"limit": USAGE_SOURCES, **request}
         path, body, headers = _prepare(operation, self.oid, request)
-        # A route without permissions is protected by a signature instead.
-        client = self._org.client if route["permission"] else None
+        client = None if operation in _SIGNED else self._org.client
         out = _request(
             client,
             operation,
