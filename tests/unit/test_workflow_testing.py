@@ -485,6 +485,20 @@ def test_a_fault_the_step_cannot_have_is_refused(scoring, respond):
         respond.run(inputs=TARGET, fakes=respond_fakes(approval=raising("failed")))
 
 
+def test_a_fake_can_change_a_record_as_another_run_would(scoring):
+    fakes = scoring_fakes()
+    sensor = fakes.reads["sensor"]
+
+    def meanwhile(args):
+        fakes.tables["entity_scores"]["s1"] = {"score": 9}
+        return sensor(args)
+
+    fakes.reads["sensor"] = meanwhile
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert run.state == "completed" and run.step("stored").branch == "else"
+    assert fakes.tables["entity_scores"]["s1"] == {"score": 9}
+
+
 def test_signal_fakes_and_timeouts(respond):
     fakes = respond_fakes()
     run = respond.run(inputs=TARGET, fakes=fakes)
@@ -512,6 +526,39 @@ def test_a_signal_after_the_deadline_answers_the_next_wait():
 
     assert wait_at("first", 0, ["ask"])["fault"]["status"] == "timed_out"
     assert wait_at("second", 60_000) == {"result": {"note": "late"}, "offset_ms": 90_000}
+
+
+def test_a_signal_before_its_wait_is_refused():
+    fakes = Fakes()
+    fakes.signals.at(5000, "go", {"n": 1}).at(20_000, "go", {"n": 3}).at(10_000, "go", {"n": 2})
+    fakes.signals["go"] = {"n": 0}
+    session = _Session(SimpleNamespace(steps={"wait": [{"timeout_seconds": 60}]}), fakes, fakes.clock_ms)
+
+    def wait_at(offset_ms):
+        at = {"step_id": "wait", "path": [], "attempt": 1}
+        return session({"call": "signal", "at": at, "now_ms": fakes.clock_ms + offset_ms, "name": "go"})
+
+    # The one without a time comes when the wait opens, the others when they say.
+    assert wait_at(9000) == {"result": {"n": 0}}
+    assert wait_at(9000) == {"result": {"n": 2}, "offset_ms": 10_000}
+    assert wait_at(20_000) == {"result": {"n": 3}, "offset_ms": 20_000}
+    assert not session.notes
+    assert wait_at(20_001)["fault"]["status"] == "timed_out"
+    # Refused once, so a later wait does not name it again.
+    assert wait_at(90_000)["fault"]["status"] == "timed_out"
+    assert session.notes == [
+        "step 'wait' timed out: signal 'go' came at 5000 ms, before the step waited for it (20001 ms). "
+        "A real run refuses such a signal."
+    ]
+
+
+def test_a_run_says_that_a_signal_came_too_early(respond, monkeypatch):
+    """The wait of this flow opens at 0 ms, so its clock is moved to give a signal a time before it"""
+    monkeypatch.setattr(_Session, "_offset", lambda self, message: 6000)
+    run = respond.run(inputs=TARGET, fakes=respond_fakes())
+    assert run.state == "timed_out"
+    assert "signal 'go' came at 5000 ms, before the step waited for it (6000 ms)" in run.detail
+    assert run.detail in repr(run)
 
 
 @pytest.mark.parametrize("name", ["targets", "mode", "Limits"])

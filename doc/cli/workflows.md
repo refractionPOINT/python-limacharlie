@@ -449,6 +449,18 @@ sentence, the file and line of the step and of its activity, and for a map with
 too many items how many there were. Run approvals and recovery are separate from
 release review.
 
+When a flow waits in `w.signal`, answer it with `run signal --run-id ID --name
+NAME --value-file answer.json`. The command reads the waiting job, its step and
+its revision from the run. Before it sends the signal, it prints them on stderr as
+one line of JSON, with a new idempotency key. Add `--step` or `--job-id` when
+several steps wait. A signal that is sent before the step waits is refused, not
+kept: send it when `run jobs --state signal` shows the step. After an uncertain
+outcome save that line in a file and repeat the command with `--file FILE` in
+place of `--step`, `--job-id` and `--idempotency-key`: the same request gets the
+first receipt. Do not send it with a new key, because the run may already wait for
+the next signal. In the SDK, `waiting_signal(run_id)` returns the three fields
+that `signal_run` needs beside the name, the value and the key.
+
 ### Find the step that failed
 
 The step that failed is not always the last one: it can be in a map item or in

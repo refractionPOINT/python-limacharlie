@@ -433,6 +433,92 @@ def test_cli_run_jobs_pages(cli_sdk, send):
     assert result.exit_code == 2 and "needs_resolution" in result.stderr
 
 
+WAIT = dict(JOB, state="signal", revision="7")
+RECEIPT = {"run_id": ID, "state": "accepted", "revision": "8", "release_sha256": ID, "artifact_sha256": ID}
+
+
+@pytest.fixture
+def signal(cli_sdk, send, tmp_path):
+    """`run signal` of a run with these waiting jobs, and the requests it sent"""
+    answer = tmp_path / "answer.json"
+    answer.write_text('{"ok": true}')
+
+    def run(jobs, *args):
+        send.reset_mock()
+        send.side_effect = [*((200, canonical(p)) for p in jobs), (202, canonical(RECEIPT))]
+        result = CliRunner(mix_stderr=False).invoke(cli, [
+            "--output", "json", "workflow", "run", "signal", "--run-id", ID, "--name", "go",
+            "--value-file", str(answer), *args,
+        ])
+        return result, [loads(c.args[2]) for c in send.call_args_list]
+
+    return run
+
+
+def test_cli_signal_reads_the_job_from_the_run(signal, send, tmp_path):
+    result, sent = signal([{"items": [], "cursor": "c1"}, {"items": [WAIT]}])
+    assert result.exit_code == 0 and loads(result.stdout) == RECEIPT
+    assert [r.get("state") for r in sent] == ["signal", "signal", None]
+    head, line = result.stderr.splitlines()
+    again = loads(line.encode())
+    assert head.startswith("Sending to the step enrich") and again.keys() == {
+        "job_id", "at", "expected_revision", "idempotency_key"
+    }
+    assert f"/runs/{ID}/" in str(send.call_args.args) and sent[-1] == {
+        "job_id": OLD, "at": WAIT["at"], "expected_revision": "7", "name": "go", "value": {"ok": True},
+        "idempotency_key": again["idempotency_key"],
+    }
+    # The printed request is the exact retry: it does not look at the run again.
+    retry = tmp_path / "again.json"
+    retry.write_text(line)
+    result, repeated = signal([], "--file", str(retry))
+    assert result.exit_code == 0 and result.stderr == "" and repeated == sent[-1:]
+    result, sent = signal([{"items": [WAIT]}], "--idempotency-key", "mine")
+    assert result.exit_code == 0 and '"mine"' in result.stderr and sent[-1]["idempotency_key"] == "mine"
+
+
+def test_cli_signal_chooses_between_waits(signal):
+    items = [dict(WAIT, job_id=j, at=dict(WAIT["at"], step_id="each_wait", path=[{"scope": "each", "key": k}]))
+             for j, k in ((ID, "a"), (OLDER, "b"))]
+    jobs = [{"items": [WAIT, *items]}]
+    result, sent = signal(jobs)
+    assert result.exit_code == 4 and len(sent) == 1
+    assert "3 jobs wait for a signal (steps: each_wait, enrich). Choose a step" in result.stderr
+    result, sent = signal(jobs, "--step", "enrich")
+    assert result.exit_code == 0 and sent[-1]["job_id"] == OLD
+    result, sent = signal(jobs, "--step", "each_wait")
+    assert result.exit_code == 4 and "Choose a job ID" in result.stderr and len(sent) == 1
+    result, sent = signal(jobs, "--job-id", OLDER)
+    assert result.exit_code == 0 and sent[-1]["at"] == items[1]["at"]
+
+
+@pytest.mark.parametrize("jobs, args, message", [
+    ([], (), "no step of this run waits for a signal now"),
+    ([WAIT], ("--step", "other"), "that step does not wait for a signal now"),
+    ([WAIT], ("--job-id", OLDER), "that job does not wait for a signal now"),
+    ([], ("--idempotency-key", "k"), "If you sent this signal before, it may have arrived"),
+])
+def test_cli_signal_without_a_wait_sends_nothing(signal, jobs, args, message):
+    result, sent = signal([{"items": jobs}], *args)
+    assert result.exit_code == 4 and message in result.stderr and len(sent) == 1
+
+
+def test_cli_signal_names_a_missing_run(cli_sdk, send):
+    result = invoke("run", "signal", "--name", "go")
+    assert result.exit_code == 4 and "--run-id is required" in result.output and not send.called
+
+
+def test_cli_signal_with_every_option_reads_nothing(signal, tmp_path):
+    at = tmp_path / "at.json"
+    at.write_bytes(canonical(WAIT["at"]))
+    given = ["--job-id", OLD, "--at-file", str(at), "--expected-revision", "7", "--idempotency-key", "k"]
+    result, sent = signal([], *given)
+    assert result.exit_code == 0 and result.stderr == "" and len(sent) == 1 and sent[0]["name"] == "go"
+    for args, message in ((given[:4], "together"), ([*given, "--step", "enrich"], "--step is for finding")):
+        result, sent = signal([], *args)
+        assert result.exit_code == 4 and message in result.stderr and not sent
+
+
 def test_cli_child_runs_can_be_copied(cli_sdk, send):
     """A table cuts long values, so it lists the child runs below"""
     run = CliRunner(mix_stderr=False).invoke

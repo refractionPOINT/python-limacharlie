@@ -7,6 +7,10 @@
 - In a workflow test, a faked signal that comes after the deadline of a wait no
   longer disappears with that wait. It answers the next wait for the same name,
   as in a real run.
+- A faked signal with a time (`fakes.signals.at`) that comes before a step waits
+  for it is refused, as in a real run. Before, the test gave it to the step. If the
+  step then times out, `run.detail` says which signal came too early. A signal
+  without a time still comes when the step waits.
 - `Project.run` refuses a `config` that no profile can hold: a field with the name
   of a policy setting, for example `targets` or `mode`, a null, or a value that
   looks like a credential. Before, tests passed and the first save of the workflow
@@ -14,6 +18,17 @@
 - `workflow lock` refuses a parent whose `workflow.test-children.json` is missing,
   not listed in `include`, not JSON, or does not match `[children]`, and names the
   file and the content that it needs. Before, only the regional build refused it, with `invalid_package`.
+
+### Workflows: `run signal` finds the waiting step
+
+- `run signal` needs only `--run-id`, `--name` and `--value-file`. It reads the job,
+  the step and the revision from the run. Before it sends the signal it prints them on
+  stderr with a new idempotency key: with `--file` and that line, the same command
+  repeats the exact request. `--step` or `--job-id` chooses when several
+  steps wait. When nothing waits it says so and sends nothing.
+- SDK: `Workflows.waiting_signal(run_id)` returns those three fields for
+  `signal_run`.
+- Fixed: `run signal` refused its own `--name` option, so it worked only with `--file`.
 
 ### Workflows: later services keep working, and lists say why
 

@@ -150,9 +150,12 @@ compensation; `await w.restore("restore", intent, timeout_s=...)` runs one.
 ## Waiting
 
 ```python
-answer = await w.signal("wait_human", "answer", timeout_s=86400)   # run signal --name answer
+answer = await w.signal("wait_human", "answer", timeout_s=86400)   # run signal --run-id ID --name answer --value-file F
 await w.sleep_until("later", event["due_ms"], timeout_s=604800)
 ```
+
+A signal sent before the step waits is refused, not kept: the sender tries again
+when `run jobs --run-id ID --state signal` shows the step.
 
 A run ends after 24 hours, whatever the `timeout_s` of its steps. In the policy,
 `limits: {run_seconds: 604800}` allows more, up to 30 days. Tests always have the
@@ -382,7 +385,7 @@ and compare with `""`.
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
 | `Fault(status, code)` | Raise from a fake to fail that step |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
-| `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run |
+| `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run. Also a signal that came before its step waited |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
 | `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
@@ -400,7 +403,8 @@ What each step can report (the first code is the default):
 | child (`w.subflow`) | `failed`, `timed_out`, `denied`, `unknown`, without a code. `failed` is any child that did not complete, also cancelled or partial |
 | table step | `failed` (`table_invalid`, `reference_invalid`), `denied` |
 
-A signal with no fake, or one that comes after the deadline, times out. `on: ["lost"]` retries `infrastructure` and
+A signal with no fake times out. With `signals.at`, so does one that comes before the
+step waits or after its deadline: a real run refuses it. `on: ["lost"]` retries `infrastructure` and
 `lease_expired`; `"exception"` retries `user_error`. The `reason` of a step is
 that code, except `authorization_revoked` for a denied read or effect (a denied
 approval has `denied`). It is `user_error` for an activity that raises, `deadline`
@@ -423,6 +427,11 @@ and faults, and checks the case with the tool. It asserts the final state, the
 output and the intents. Add `{"kind": "table", "pointer":
 "/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
 cancels a run with activities runs only in the regional build.
+
+A case cannot say that another run changed a record in the middle of this one:
+`tables` holds only what is there at the start. Test that with `Project.run`, where a
+fake may change `fakes.tables[alias][key]` between the read and the write, and
+assert the result there instead of promoting the run.
 
 A case can also be written by hand. Activities run their real code, `tables`
 seeds records, and `observations` answers reads, effects, approvals, signals and
