@@ -21,7 +21,7 @@ from limacharlie.workflow.files import check_path, collect
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "ad1817b2d5250a83bca61415aad911b39c939dcce09b8b742f785eed56d530b8"
+ARTIFACT = "6395107bf691640c23b3b143b55266815703c55423c17208ac9ef1b965c6cb18"
 BUNDLE = loads(GOLDEN.read_bytes())
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 

@@ -180,7 +180,10 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),
-`dr_rules`, `allow_manual`, `operations`, `connections`. Live controls
+`dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
+`cases.create@1` (`ext-cases/create_case`), `cases.note@1` (`ext-cases/add_case_note`) and
+`notify.person@1` (`ext-feedback/send_notification`): without it the policy is refused
+with `GRANT_EXCEEDED`. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
 `max_events_per_source_hour`, `queue`, `source_orgs`, `keep_releases`,
 `owner`, `monitor`) change without a new release.

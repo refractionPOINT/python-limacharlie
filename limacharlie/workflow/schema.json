@@ -937,6 +937,9 @@
           "minItems": 0,
           "type": "array"
         },
+        "run": {
+          "$ref": "#/$defs/RunEnv"
+        },
         "seed": {
           "$ref": "#/$defs/u"
         },
@@ -3251,9 +3254,6 @@
         },
         "oldest_pending_ms": {
           "$ref": "#/$defs/u"
-        },
-        "own_writes_skipped_last_hour": {
-          "$ref": "#/$defs/dec"
         },
         "pending_keys": {
           "$ref": "#/$defs/dec"
@@ -6181,14 +6181,6 @@
             "revoked",
             "blocked"
           ]
-        },
-        "warnings": {
-          "items": {
-            "$ref": "#/$defs/s"
-          },
-          "maxItems": 16,
-          "minItems": 0,
-          "type": "array"
         },
         "workflow": {
           "$ref": "#/$defs/s"

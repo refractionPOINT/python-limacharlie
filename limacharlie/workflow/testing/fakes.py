@@ -50,6 +50,8 @@ class Fault(Exception):
       ``refusals`` in the catalog, such as ``case_changed``. A read that is
       refused with one of these or with ``conflict`` is not retried, and a
       ``ctx.read`` ends its step with the same code
+    - effect: ``Fault("failed", "case_merged", merged_into=9)`` names the case
+      that the refused one was merged into. The failed item of a map has it
     - approval: ``denied``, ``timed_out``
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,
@@ -67,10 +69,11 @@ class Fault(Exception):
     # False for a ctx.read that the case's attempt did not come to.
     asked = True
 
-    def __init__(self, status: str = "failed", code: str | None = None):
+    def __init__(self, status: str = "failed", code: str | None = None, *, merged_into: int | None = None):
         super().__init__(status if code is None else f"{status}:{code}")
         self.status = status
         self.code = code
+        self.merged_into = merged_into
 
     def result(self, kind: str, *operations: str) -> dict[str, Any]:
         """The fault as a ``kind`` step reports it; refuses one that step cannot have
@@ -91,7 +94,13 @@ class Fault(Exception):
             article = "an" if kind[0] in "ae" else "a"
             what = f"{article} {kind} step" + (f" with {', '.join(operations)}" if operations else "")
             raise ValueError(f"{self} is not a fault of {what}; use {allowed}")
-        return {"status": self.status, "code": code}
+        if self.merged_into is None:
+            return {"status": self.status, "code": code}
+        if kind != "effect" or (self.status, code) != ("failed", "case_merged"):
+            raise ValueError(f"{self}: only an effect that fails with case_merged has merged_into")
+        if type(self.merged_into) is not int or not 0 < self.merged_into < 1 << 53:
+            raise ValueError(f"{self}: merged_into is the number of a case, not {self.merged_into!r}")
+        return {"status": self.status, "code": code, "value": {"merged_into": self.merged_into}}
 
 
 class Events:

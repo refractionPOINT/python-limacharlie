@@ -372,8 +372,8 @@ class WorkflowProject:
             write_file(path, raw)
         self.stubs(self.root / "workflow_types.pyi", locked=False)
 
-    def _files(self, locked=True):
-        doc, files = collect(self.root, locked=locked)
+    def _files(self, locked=True, check_suite=True):
+        doc, files = collect(self.root, locked=locked, check_suite=check_suite)
         lock = lock_bytes(doc, files, self.tool.pins, self._relock())
         if locked and files["workflow.lock"] != lock:
             raise ValueError(self._stale_lock(files["workflow.lock"], loads(lock)))
@@ -412,11 +412,14 @@ class WorkflowProject:
             write_file(out / name, data)
         return list(dependencies)
 
-    def _compile(self, command):
-        doc, files, _ = self._files()
+    def _compile(self, command, suite=None):
+        doc, files, _ = self._files(check_suite=suite is None)
+        fields: dict[str, Any] = {} if suite is None else {"suite": suite}
         result = self.tool.run(
-            command, files={name: base64.b64encode(b).decode() for name, b in files.items()}
+            command, files={name: base64.b64encode(b).decode() for name, b in files.items()}, **fields
         )
+        if suite is not None:
+            files[doc["suite"]] = canonical(suite)
         if result["ok"]:
             package = result.get("package")
             if not isinstance(package, dict):
@@ -443,9 +446,15 @@ class WorkflowProject:
         """Check a locked project and preserve source diagnostics"""
         return self._compile("validate")
 
-    def build(self, out: Path | None = None) -> dict:
-        """Compile and optionally write a canonical Bundle document"""
-        result = self._compile("build")
+    def build(self, out: Path | None = None, *, suite: dict | None = None) -> dict:
+        """Compile and optionally write a canonical Bundle document
+
+        With ``suite`` the package holds that suite in place of the saved one,
+        which may then be out of date: for a local run, not for a publication.
+        """
+        if suite is not None:
+            validate("Suite", suite)
+        result = self._compile("build", suite)
         if out is not None and result["ok"]:
             write_file(out, canonical(result["package"]))
         return result

@@ -74,7 +74,7 @@ Read the sensor's events from before to after a detection (each side up to 10 mi
 
 ### `ioc.prevalence@1`
 
-Count hosts that saw an indicator in 4 separate windows (0-1, 1-7, 7-30, 30-365 days ago). Do not add them up: a host can be in several. seen: any window has a host.
+Count hosts that saw an indicator in 4 separate windows (0-1, 1-7, 7-30, 30-365 days ago); do not add them up. seen: any window has a host. Hashes, domains and IPs match in any case.
 
 - args: `name`, `type`
 - result: `hosts_0_1d`, `hosts_1_7d`, `hosts_30_365d`, `hosts_7_30d`, `seen`

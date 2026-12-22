@@ -33,6 +33,8 @@ from .fakes import Fakes, Fault
 
 LOCAL_SUITE = "local"
 LOCAL_CASE = "run"
+# The w.org of a local run.
+_LOCAL_ORG = "00000000-0000-0000-0000-000000000000"
 # The states of a report whose run stopped before its end.
 UNSETTLED = ("", "incomplete")
 # The state of a report that reached a child workflow nothing answers for.
@@ -213,8 +215,8 @@ class Run:
         self.logs = session.logs
         self.effects = session.effects
         self.intents = [s["intent"] for s in self.steps if s.get("intent") is not None]
-        # What the flow reads as w.run_id.
-        self.run_id = run_id_of(f"{LOCAL_SUITE}/{LOCAL_CASE}")
+        # What the flow reads as w.run_id. Its w.org is all zeros.
+        self.run_id = sha256(f"{LOCAL_SUITE}/{LOCAL_CASE}".encode())
         self._project = project
         self._case = case
         self._start_ms = session.start_ms
@@ -343,11 +345,9 @@ class Run:
             assertions.append({"kind": "output", "equals": self.output})
         assertions.append({"kind": "intent_count", "equals": len(self.intents)})
         case["expect"] = {"state": self.state, "assertions": assertions}
-        # The case is another run: what has this run's ID has the case's there.
-        recorded = {k: case[k] for k in ("observations", "expect")}
-        text = canonical(recorded)
-        if self.run_id.encode() in text:
-            case.update(loads(text.replace(self.run_id.encode(), run_id_of(ref).encode())))
+        if self._project._reads_run():
+            # Without a name the case would be another run than this one.
+            case["run"] = {"run_id": self.run_id, "org": _LOCAL_ORG}
         validate("Case", case)
         self._project._check_case(suite_id, case)
         return {"suite_id": suite_id, "case": case}
@@ -855,11 +855,6 @@ _LAST_OFFSET_MS = 2592000000
 _KINDS = {"events", "activity", "read", "effect", "approval", "signal", "subflow", "table_read", "table_write"}
 
 
-def run_id_of(ref: str) -> str:
-    """The ``w.run_id`` of a suite case, ``suite_id/case_id``. Its ``w.org`` is the all-zero ID"""
-    return sha256(ref.encode())
-
-
 def suite_of(suite_id: str, case: dict[str, Any]) -> dict[str, Any]:
     """A v3 suite document holding one case"""
     return {
@@ -921,6 +916,8 @@ class Project:
         self._wheels = wheels_dir
         self._tool = tool
         self._built: dict[str, Any] | None = None
+        # The package of a local run, with the run's own case for a suite.
+        self._local: dict[str, Any] | None = None
         self._schemas: dict[str, dict[str, Any]] = {}
         self._blobs: dict[str, bytes] | None = None
         self._steps: dict[str, list[dict[str, Any]]] | None = None
@@ -962,11 +959,35 @@ class Project:
 
     @property
     def package(self) -> dict[str, Any]:
+        """The package of the project as saved, with its JSON suite"""
         return self.build()["package"]
+
+    def _build_for(self, suite: dict[str, Any]) -> None:
+        """Compile once for local runs, with the first one's case in place of the saved suite.
+
+        The JSON suite may be out of date while the flow is being rewritten:
+        only the cases of that suite need it, not a run from code.
+        """
+        if self._built is not None or self._local is not None:
+            return
+        result = self._project().build(suite=suite)
+        if not result["ok"]:
+            diagnostics = result["diagnostics"]
+            if diagnostics and all(d["code"] == "invalid_suite" for d in diagnostics):
+                # The flow compiles. The case is in no file, so no place there is right.
+                shown = [{k: v for k, v in d.items() if k not in ("span", "pointer")} for d in diagnostics]
+                raise WorkflowTestError("the run does not fit the workflow:\n" + render_diagnostics(shown, self.root))
+            raise WorkflowTestError("workflow does not compile:\n" + render_diagnostics(diagnostics, self.root))
+        self._local = result
+
+    @property
+    def _running(self) -> dict[str, Any]:
+        """The package that runs here: the project's, or the one compiled for local runs"""
+        return (self._built or self._local or self.build())["package"]
 
     @property
     def manifest(self) -> dict[str, Any]:
-        return self.package["manifest"]
+        return self._running["manifest"]
 
     def schema(self, path: str) -> dict[str, Any]:
         """A schema of the project, as packaged, from any path that workflow.toml names"""
@@ -1001,12 +1022,13 @@ class Project:
         """Match the given projects to the packages that the locks pin. Any other package is refused:
         a test with it would say nothing about the version that runs"""
         given = {}
-        if self._given:
+        if self._given and self._local is None:
             self.build()
         for child in self._given:
             if not isinstance(child, Project):
                 child = Project(child, wheels_dir=self._wheels, tool=self._tool)
-            given[sha256(canonical(child.manifest))] = child
+            # A lock pins the child as saved, with its own suite.
+            given[sha256(canonical(child.package["manifest"]))] = child
         linked: dict[str, Project] = {}
         files: dict[str, bytes] = {}
         pins = []
@@ -1041,8 +1063,12 @@ class Project:
         from ..project import unpack
 
         if self._blobs is None:
-            self._blobs = unpack(self.package)[0]
+            self._blobs = unpack(self._running)[0]
         return loads(self._blobs[blob["sha256"]])
+
+    def _reads_run(self) -> bool:
+        """Whether the flow, or a child that can run here, reads ``w.run_id`` or ``w.org``"""
+        return any(b'"ref":"run"' in canonical(p._json(p.manifest["plan"])) for p in (self, *self.children.values()))
 
     def activity_entry(self, alias: str) -> str:
         activities = self.manifest.get("activities", {})
@@ -1090,7 +1116,7 @@ class Project:
 
         try:
             response = self._tool.session(
-                "simulate", answer, timeout=timeout, package=self.package, suite=suite, case=case, **self._linked()
+                "simulate", answer, timeout=timeout, package=self._running, suite=suite, case=case, **self._linked()
             )
         except ValueError as exc:
             if raised:
@@ -1112,7 +1138,7 @@ class Project:
         """Refuse a promoted case the build would refuse or that does not give the run's outcome"""
         ref = f"{suite_id}/{case['id']}"
         response = self._tool.run(
-            "simulate", package=self.package, suite=suite_of(suite_id, case), case=ref, **self._linked()
+            "simulate", package=self._running, suite=suite_of(suite_id, case), case=ref, **self._linked()
         )
         codes = {d["code"] for d in response["diagnostics"]}
         if "invalid_suite" in codes:
@@ -1161,10 +1187,6 @@ class Project:
             WorkflowTestError: The project does not compile or the tool failed.
         """
         fakes = fakes or Fakes()
-        manifest = self.manifest
-        entry = manifest.get("entry", "")
-        if workflow is not None and workflow not in (manifest.get("name"), entry.partition(":")[2]):
-            raise WorkflowTestError(f"this project's flow is {entry!r}, not {workflow!r}")
         # The same rules that a profile is saved with, so a field that no
         # profile can hold fails here and not at the first deployment.
         from ...sdk.workflows import check_config
@@ -1184,10 +1206,6 @@ class Project:
             start += shift
             for e in events:
                 e["offset_ms"] = max(0, e["offset_ms"] - shift)
-        declared = manifest["capabilities"]["tables"]
-        unknown = sorted(set(fakes.store.tables) - set(declared))
-        if unknown:
-            raise WorkflowTestError(f"tables {unknown} are not declared under [tables] in workflow.toml")
         fakes.now_ms = start
         tables_seed = fakes.tables.live()
         observations = []
@@ -1207,9 +1225,19 @@ class Project:
             "observations": observations,
             "expect": {"state": "completed", "assertions": []},
         }
+        suite = suite_of(LOCAL_SUITE, case)
+        self._build_for(suite)
+        manifest = self.manifest
+        entry = manifest.get("entry", "")
+        if workflow is not None and workflow not in (manifest.get("name"), entry.partition(":")[2]):
+            raise WorkflowTestError(f"this project's flow is {entry!r}, not {workflow!r}")
+        declared = manifest["capabilities"]["tables"]
+        unknown = sorted(set(fakes.store.tables) - set(declared))
+        if unknown:
+            raise WorkflowTestError(f"tables {unknown} are not declared under [tables] in workflow.toml")
         session = _Session(self, fakes, start)
         session.events = events
-        response = self._simulate(session, suite_of(LOCAL_SUITE, case), f"{LOCAL_SUITE}/{LOCAL_CASE}", timeout)
+        response = self._simulate(session, suite, f"{LOCAL_SUITE}/{LOCAL_CASE}", timeout)
         fakes.now_ms = max(fakes.now_ms, response["reports"][0]["clock_ms"])
         run = Run(self, response, session, case, tables_seed)
         for step_id, tb in session.failures:

@@ -14,6 +14,7 @@ through the real tool when one is installed. Standard library only.
 """
 
 import base64
+import hashlib
 import json
 import sys
 
@@ -122,6 +123,9 @@ class Interp:
         self.now = self.start = case["clock_ms"]
         self.env = {
             "input": case["inputs"], "config": case["config"], "trigger": case.get("trigger", {"kind": "manual"}),
+            "run": case.get("run") or {
+                "run_id": hashlib.sha256(self.ref.encode()).hexdigest(), "org": "00000000-0000-0000-0000-000000000000",
+            },
         }
         self.steps = []
 

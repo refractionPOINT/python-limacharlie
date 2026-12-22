@@ -32,10 +32,19 @@
   `conflict` ends its step with that code, without a retry. So does `read_limit`,
   when `ctx.read` gives one step more than 256 KiB. A `cases.notes@1` request with
   `note_id` and a page is refused, as in a real run.
-- `w.run_id` and `w.org` name the run in what a flow writes. A test has fixed ones
-  (`run.run_id`), and `run.to_case` gives the case its own.
+- `w.run_id` and `w.org` name the run in what a flow writes, so no step may have the
+  ID `run`. A test has fixed ones (`run.run_id`). A JSON suite case may name them in
+  `run`, and `run.to_case` does so when the flow reads them.
+- In a workflow test, `Fault("failed", "case_merged", merged_into=9)` names the case
+  into which the case of a refused effect was merged. A failed map item then has it.
+- `project(...).run()` in a test no longer needs a JSON suite that fits the flow: it
+  builds with the run's own case. `workflow test`, `build` and `publish` still need one.
+  In the SDK: `WorkflowProject.build(suite=...)`.
 - A JSON suite case can have a `table_change`: something else than the run changes or
   deletes a record at a given time.
+- A policy with `cases.create@1` needs the extension grant `ext-cases/create_case`.
+  The service now refuses one without it (`GRANT_EXCEEDED`), and the start of a run
+  under it. Before, the step failed.
 - `policy preview-revocation --selector table --value GUID` shows which releases use a
   `workflow_table` record.
 - New optional fields, absent when they are not known or not visible to the caller:
@@ -50,8 +59,8 @@
     is the first docstring line of its function.
   - review targets: `constant_tags` and `dynamic_tags`, the sensor tags that the
     workflow writes. `fleet status`: `rebuild_required` and `rebuild_by_ms`.
-  - `health`: `own_writes_skipped_last_hour`. Schedules: `cron` and `timezone`. A
-    revocation preview: `released_ms` and `revision`.
+  - schedules: `cron` and `timezone`. A revocation preview: `released_ms` and
+    `revision`.
   - a map item that is refused with `case_merged`: `merged_into`.
 - `run io --step-id` refuses an answer about another step, and values that do not
   name their step. An answer that only says why there are no values may leave the

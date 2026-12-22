@@ -244,6 +244,7 @@ Case = TypedDict("Case", {
     'inputs': 'Any',
     'name': 'str',
     'observations': 'list[Observation]',
+    'run': NotRequired['RunEnv'],
     'seed': 'int',
     'tables': NotRequired['dict[str, dict[str, SeedRecord]]'],
     'trigger': NotRequired['CaseTrigger'],
@@ -882,7 +883,6 @@ Health = TypedDict("Health", {
     'lag_ms': 'int',
     'monitor_configured': NotRequired['bool'],
     'oldest_pending_ms': NotRequired['int'],
-    'own_writes_skipped_last_hour': NotRequired['str'],
     'pending_keys': 'str',
     'queued_events': 'str',
     'rebuild_by_ms': NotRequired['int'],
@@ -1698,7 +1698,6 @@ PolicyCheck = TypedDict("PolicyCheck", {
     'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE']"],
     'release_sha256': NotRequired['str'],
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
-    'warnings': NotRequired['list[str]'],
     'workflow': 'str',
 })
 

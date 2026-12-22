@@ -210,6 +210,9 @@ def test_low_priority_waits_then_scores():
   "suite/case")` turns a test into a version 3 suite case for the build gate,
   and checks it with the tool. A run that replaced an activity's code with a
   fake is refused, because the build runs the real code.
+- `project(".").run(...)` does not read the JSON suite, so it works while the suite
+  is still behind the flow. Everything else does: `workflow test`, `build` and
+  `publish` refuse a suite that does not fit the flow.
 - A read or effect fake returns the operation's full result, as `workflow
   schema` shows it. The flow and its activities see only the declared
   projection. Raise `Fault(status, code)` from a fake to fail its step, or set
@@ -313,6 +316,10 @@ one sync YAML document with two enabled version 3 records under `hives`.
   preserves nested values, including false and zero. The renderer supplies
   these fields and the version. Omit `--policy-file` to grant nothing.
   Add `"require_review": true` to the grants to require a second identity.
+  An operation that writes through an extension also needs a grant in `extensions`:
+  `ext-cases/create_case` for `cases.create@1`, `ext-cases/add_case_note` for
+  `cases.note@1` and `ext-feedback/send_notification` for `notify.person@1`. Without
+  it the policy is refused with `GRANT_EXCEEDED`.
 
 In Python, `limacharlie.workflow` exports `package_sha256` and
 `profile_sha256`. The SDK renderer returns a dictionary for `Configs.push`.
@@ -575,8 +582,6 @@ failures of the last day, the latest runs (`recent_runs`; for `health list` add
 `--recent-runs N`), what can start the workflow now (`triggers`) and
 `rebuild_required`: the release was built for a version that the region no longer
 supports, or supports only until `rebuild_by_ms`, so build and release it again.
-`own_writes_skipped_last_hour` counts the detections and events that came from a write
-of this same workflow and so did not start it again.
 With `rebuild_by_ms`, its runs go on as before until that time. The policy's `queue`,
 `max_events_per_hour` and `max_events_per_source_hour` bound it; a start over
 a limit is refused with a reason, never dropped silently.
@@ -695,6 +700,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
 - Live `connection check`, `reads preview`, `reads open` and `reads sample`
   require explicit `--consent`. A draft session is bound to a candidate,
   approved release and operator. Respect approved aliases and projections.
+  A preview shows at most 16 KiB; a larger answer, such as a long list of sensors, is
+  refused with a message that says so.
   Close the session with its current revision. Offline tests never open one.
 - `webhook sign NAME --secret-file KEY --delivery-id ID --file INPUT
   [--key K] [--delay 15m] [--flush]` signs exact object bytes locally for

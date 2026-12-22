@@ -11,7 +11,7 @@ target = "linux-amd64"
 triggers = ["dr", "manual"]
 
 [children]
-host-owner = "4a1e4321ac213d7904151ae1685bf198a0bbf65399d661fe82b1b282f42d13a7"
+host-owner = "c28c1a63149a80b79bbb0b8fec3aafbbdab350cb8e4c5218894f22bb9fab5954"
 
 [activities.label]
 entry = "workflow_loop_enrich:label"

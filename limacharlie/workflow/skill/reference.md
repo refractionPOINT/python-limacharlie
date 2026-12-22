@@ -201,7 +201,8 @@ def activity(ctx, inputs):
 - `items` is a list of at most 256. More fail the run with `too_many_items`: split
   the list in an activity, or start a run per part. An empty one gives `[]`, but
   fails with `"quorum"`. `key_pointer` names a text field of 1 to 128 bytes that differs in
-  every item, or is `""` when the items are texts. Two items with the same key
+  every item, or is `""` when the items are texts. A list whose schema says that the
+  key is not text is refused by the build. Two items with the same key
   fail the run before the map starts (`run.detail` names the item): remove
   duplicates in an activity first. `concurrency` is 1 to 16. It, `mode`,
   `quorum` and `key_pointer` are literals.
@@ -393,10 +394,10 @@ and compare with `""`.
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
 | `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal` |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
-| `Fault(status, code)` | Raise from a fake to fail that step |
+| `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
 | `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run. Also a signal that came before its step waited |
-| `run.run_id` | What the flow read as `w.run_id` |
+| `run.run_id` | What the flow read as `w.run_id`. `w.org` is all zeros |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"` or `"else"`), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
 | `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
@@ -439,12 +440,20 @@ output and the intents. Add `{"kind": "table", "pointer":
 "/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
 cancels a run with activities runs only in the regional build.
 
+When the flow reads `w.run_id` or `w.org`, the case names them:
+`"run": {"run_id": "<64 hex digits>", "org": "<UUID>"}`. A case without `run` has the
+SHA-256 of `suite/case` as its `run_id` and an all-zero `org`.
+
+`Project.run` does not read the JSON suite, so it works while you change the flow
+before the suite. The suite must fit again for `limacharlie workflow test` and `build`.
+
 `tables` holds the records that are there at the start. To say that something else
 changes one in the middle of the run, add a `table_change` by hand:
 `{"kind": "table_change", "offset_ms": 2000, "op": "entity_scores", "key": "ws1",
 "value": {"value": {"score": 9}}}`. `op` is the alias, `value` may also have
 `expires_at_ms`, and without `value` the record is deleted. A table step at or after
-`offset_ms` sees it. In `Project.run`, a fake may change `fakes.tables[alias][key]`
+`offset_ms` sees it, and so do the `table` assertions. One after the end of the run, or of a
+table that `workflow.toml` does not declare, is refused. In `Project.run`, a fake may change `fakes.tables[alias][key]`
 between the read and the write; `to_case` does not record that change.
 
 A case can also be written by hand. Activities run their real code, `tables`
@@ -521,7 +530,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `unknown_operation`, `invalid_arguments` | Check the call against this reference. |
 | `invalid_timeout`, `timeout_required` | `timeout_s=60`, a positive integer literal. |
 | `invalid_retry` | `retry={"max_attempts": N, "backoff_s": B}` on a read or activity; only an activity takes `"on"`. |
-| `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config` and `trigger` are taken. |
+| `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config`, `trigger` and `run` are taken. |
 | `flow_rebinding`, `branch_rebinding_unsupported` | Bind a new name. |
 | `branch_return_unsupported`, `return_after_branch_required`, `unreachable`, `missing_return` | Return once, after the `if`. |
 | `invalid_module` | Only imports and `async def name(w, inputs)` in a flow module. A docstring may come first. No constant, class or plain helper. |

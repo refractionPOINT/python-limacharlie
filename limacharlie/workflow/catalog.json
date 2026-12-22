@@ -31,7 +31,6 @@
     "chunk_bytes": 262144,
     "collect_bytes": 524288,
     "collect_items": 256,
-    "early_signals": 8,
     "expanded_bytes": 402653184,
     "expansion_ratio": 100,
     "input_bytes": 524288,
@@ -445,7 +444,7 @@
     "ioc.prevalence@1": {
       "adapter": "lc",
       "approval": false,
-      "description": "Count hosts that saw an indicator in 4 separate windows (0-1, 1-7, 7-30, 30-365 days ago). Do not add them up: a host can be in several. seen: any window has a host.",
+      "description": "Count hosts that saw an indicator in 4 separate windows (0-1, 1-7, 7-30, 30-365 days ago); do not add them up. seen: any window has a host. Hashes, domains and IPs match in any case.",
       "inputs": "IocInput",
       "kind": "read",
       "outputs": "IocPrevalence",

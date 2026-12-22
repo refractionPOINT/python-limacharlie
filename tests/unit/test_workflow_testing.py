@@ -21,14 +21,14 @@ from unittest.mock import Mock
 import pytest
 
 from limacharlie.workflow import Toolchain, WorkflowProject, skills, toolchain
-from limacharlie.workflow.contract import CATALOG, SCHEMA, canonical, loads, sha256
+from limacharlie.workflow.contract import CATALOG, SCHEMA, canonical, loads, sha256, validate
 from limacharlie.workflow.testing import (
     Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
 from limacharlie.workflow.testing import plugin
 from limacharlie.workflow.testing.fakes import _FAULTS
 from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, SuiteCase, suite_case, suite_refs
-from limacharlie.workflow.testing.run import _projected, _Session, suite_of
+from limacharlie.workflow.testing.run import Run, _projected, _Session, suite_of
 from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
 
 STANDIN = Path(__file__).with_name("workflow_standin.py")
@@ -573,20 +573,93 @@ def test_a_run_says_that_a_signal_came_too_early(respond, monkeypatch):
     assert run.detail in repr(run)
 
 
-def test_a_case_has_its_own_run_id(enrich):
+def test_a_case_names_the_run_that_the_flow_reads(layout, enrich):
+    run = layout.run(inputs=TARGET)
+    assert run.output == {"site": 7, "run": run.run_id} and run.run_id == sha256(b"local/run")
+    case = run.to_case("loop/promoted")["case"]
+    assert case["run"] == {"run_id": run.run_id, "org": "00000000-0000-0000-0000-000000000000"}
+    assert {"kind": "output", "equals": run.output} in case["expect"]["assertions"]
+    assert replayed(layout, run)["passed"]
+    # A case that does not name its run has an ID of its own.
+    del case["run"]
+    report = CaseSession(layout, "loop/promoted", case=case).run()
+    assert report["output"]["run"] == sha256(b"loop/promoted") and report["issues"] == ["assertion_output"]
+    # A flow that does not read them needs no name.
     fakes = Fakes()
     fakes.children["host-owner"] = {"owner": "x"}
-    run = enrich.run(inputs=TARGET, fakes=fakes)
-    assert run.run_id == sha256(b"local/run")
-    # As a flow that puts w.run_id in what it sends and returns.
-    fakes.children["host-owner"] = {"owner": run.run_id}
-    run = enrich.run(inputs=TARGET, fakes=fakes)
-    case = run.to_case("loop/promoted")["case"]
-    its_own = sha256(b"loop/promoted")
-    assert case["observations"][0]["result"]["value"] == {"owner": its_own}
-    assert {"kind": "output", "equals": {**run.output, "owner": f"team-{its_own}"}} in case["expect"]["assertions"]
-    assert run.run_id not in json.dumps(case)
-    assert replayed(enrich, run)["passed"]
+    assert "run" not in enrich.run(inputs=TARGET, fakes=fakes).to_case("loop/promoted")["case"]
+
+
+def test_a_run_builds_with_its_own_case(tool, monkeypatch):
+    """The JSON suite may be out of date while the flow is rewritten: only its own cases need it"""
+    built, asked = package("respond"), []
+
+    def build(self, out=None, *, suite=None):
+        asked.append(suite)
+        return {"ok": True, "diagnostics": [], "package": built}
+
+    monkeypatch.setattr(WorkflowProject, "build", build)
+    here = project(PROJECTS / "respond")
+    for _ in range(2):
+        assert here.run(inputs=TARGET, fakes=respond_fakes()).state == "completed"
+    (suite,) = asked
+    (case,) = suite["suites"][0]["cases"]
+    assert (suite["suites"][0]["id"], case["id"], case["inputs"]) == ("local", "run", TARGET)
+    # The saved suite's cases, and what is published, still take the saved one.
+    assert suite_refs(here) and here.package == built
+    assert asked == [suite, None]
+    # A project that is compiled already runs as it is.
+    asked.clear()
+    here = project(PROJECTS / "respond")
+    assert here.build() and here.run(inputs=TARGET, fakes=respond_fakes()).state == "completed"
+    assert asked == [None]
+
+
+def test_a_run_that_does_not_fit_the_flow_is_not_a_compile_error(tool, monkeypatch):
+    span = {"path": "tests/workflow.json", "file_sha256": "0" * 64, "start_byte": 0, "end_byte": 1}
+    wrong = {"code": "invalid_suite", "severity": "error", "message": "the inputs do not fit event.json", "span": span,
+             "pointer": "/suites/0/cases/0/inputs"}
+    diagnostics = [wrong]
+    monkeypatch.setattr(
+        WorkflowProject, "build", lambda self, out=None, *, suite=None: {"ok": False, "diagnostics": diagnostics}
+    )
+    with pytest.raises(WorkflowTestError, match="the run does not fit the workflow:") as refused:
+        project(PROJECTS / "respond").run(inputs={}, fakes=respond_fakes())
+    assert "the inputs do not fit event.json" in str(refused.value) and "workflow.json" not in str(refused.value)
+    diagnostics = [wrong, {"code": "invalid_plan", "severity": "error", "message": "no"}]
+    with pytest.raises(WorkflowTestError, match="workflow does not compile:"):
+        project(PROJECTS / "respond").run(inputs={}, fakes=respond_fakes())
+
+
+def test_a_refused_effect_names_the_case_it_was_merged_into():
+    refused = Fault("failed", "case_merged", merged_into=9)
+    result = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}
+    assert refused.result("effect", "cases.update@1") == result
+    validate("Result", result)
+    assert Fault("failed", "case_merged").result("effect", "cases.update@1") == {"status": "failed", "code": "case_merged"}
+    for fault in (Fault("failed", "conflict", merged_into=9), Fault("denied", merged_into=9)):
+        with pytest.raises(ValueError, match="only an effect that fails with case_merged has merged_into"):
+            fault.result("effect", "cases.update@1")
+    for number in (0, -1, True, 1.0, "9", 1 << 53):
+        with pytest.raises(ValueError, match="merged_into is the number of a case"):
+            Fault("failed", "case_merged", merged_into=number).result("effect", "cases.update@1")
+
+
+def test_a_merged_case_goes_through_a_run_and_its_case(respond):
+    message = {
+        "call": "effect", "at": {"step_id": "apply", "path": [], "attempt": 1}, "now_ms": Fakes().clock_ms,
+        "alias": "cases", "op": "cases.update@1", "request": {"operation": "cases.update@1"},
+    }
+    fakes = Fakes()
+    fakes.effects["cases.update@1"] = Mock(side_effect=Fault("failed", "case_merged", merged_into=9))
+    session = _Session(respond, fakes, fakes.clock_ms)
+    fault = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}
+    assert session(message) == {"fault": fault}
+    (observed,) = Run._observed(SimpleNamespace(_start_ms=fakes.clock_ms), session.calls[0])
+    assert observed["result"] == fault
+    base = CaseSession(respond, "loop/approved").case
+    replay = CaseSession(respond, "loop/approved", case={**base, "observations": [observed]})
+    assert replay(message) == {"fault": fault, "offset_ms": 0}
 
 
 def test_a_case_changes_records_while_the_run_goes_on(scoring):
@@ -612,8 +685,18 @@ def test_a_case_changes_records_while_the_run_goes_on(scoring):
     assert scores(1000) == [2, 3, None]
     assert scores(1500) == [2, None, None]
     assert scores(2000) == [None, None, None]
-    # One that comes after the end of the run is an observation that nothing used.
     assert session.used == {0, 1, 2}
+
+
+def test_a_record_does_not_change_after_the_run_ended(scoring):
+    base = CaseSession(scoring, "loop/batch").case
+    late = {"kind": "table_change", "offset_ms": 2_000_000, "op": "entity_scores", "key": "s9",
+            "value": {"value": {"score": 9}}}
+    observations = [*base["observations"], late]
+    with pytest.raises(
+        WorkflowTestError, match="the change of 'entity_scores' key 's9' at offset_ms 2000000 comes after the run ended"
+    ):
+        CaseSession(scoring, "loop/batch", case={**base, "observations": observations}).run()
 
 
 @pytest.mark.parametrize("name", ["targets", "mode", "Limits"])
@@ -716,7 +799,7 @@ def test_schemas_may_be_anywhere_in_the_project(layout):
     outputs = {alias: a["outputs"] for alias, a in layout.manifest["activities"].items()}
     assert outputs == {"owner": "owner.json", "site": "models/out/site.json"}
     run = layout.run(inputs={"name": "a1"})
-    assert run.state == "completed" and run.output == {"site": 7}, run
+    assert run.state == "completed" and run.output == {"site": 7, "run": run.run_id}, run
     assert CaseSession(layout, "loop/runs").run()["passed"]
     # The schema found there is really applied.
     for alias, path in outputs.items():
@@ -1286,6 +1369,23 @@ if NATIVE:
         built = WorkflowProject(PROJECTS / name).build()
         assert built["ok"], built["diagnostics"]
         assert built["package"] == package(name)
+
+    def test_native_run_while_the_suite_is_out_of_date(tmp_path, monkeypatch):
+        native_install(tmp_path, monkeypatch)
+        root = tmp_path / "respond"
+        shutil.copytree(PROJECTS / "respond", root)
+        suite = root / "tests/workflow.json"
+        saved = suite.read_text()
+        for stale in ("", '{"format":"limacharlie.workflow-tests","version":3,"suites":[]}', saved.replace("wait", "gone")):
+            suite.write_text(stale)
+            here = project(root)
+            assert here.run(inputs=TARGET, fakes=respond_fakes()).state == "completed"
+            assert here.run(inputs=TARGET, fakes=respond_fakes()).to_case("loop/again")
+            with pytest.raises((WorkflowTestError, ValueError), match="does not compile|invalid Workflows JSON|suites must hold"):
+                here.build()
+        with pytest.raises(WorkflowTestError, match="the run does not fit the workflow:\n.*the inputs do not fit") as refused:
+            project(root).run(inputs={}, fakes=respond_fakes())
+        assert "workflow.json" not in str(refused.value)
 
     def test_native_skill_example(tmp_path, monkeypatch):
         """The example the skill ships compiles and its own tests and suite pass."""

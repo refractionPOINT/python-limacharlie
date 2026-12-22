@@ -224,6 +224,12 @@ class CaseSession(_Session):
             print(f"activity at step {step_id!r} raised:\n{tb}")
         report = dict(response["reports"][0])
         self._change_tables(report["clock_ms"])
+        for i, o in enumerate(self.case["observations"]):
+            if o["kind"] == "table_change" and i not in self.used:
+                raise WorkflowTestError(
+                    f"suite case {self.ref}: the change of {o['op']!r} key {o['key']!r} at offset_ms "
+                    f"{o['offset_ms']} comes after the run ended"
+                )
         self.snapshots[b""] = self._snapshot(report["clock_ms"])
         issues = ["assertion_table" for a in tables if not self._table_holds(a)]
         if len(self.used) != len(self.case["observations"]):
