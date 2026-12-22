@@ -144,7 +144,8 @@ receipt = await w.effect("do_open", i, approval=ok, timeout_s=10)
 (`quota.sensor_raise@1`, `mail.quarantine@1`, `okta.suspend@1`,
 `jira.sync@1`, `sensor.isolate@1`) need `approval=`. So do `cases.note@1` with a `public`
 note and `sensor.tag@1` with a tag that starts with `acl:` or `lc:`, or when these are
-computed. The `target` of an effect on a sensor, a case or a channel equals the `sid`,
+computed. LimaCharlie stores tags in lower case: adding `Vip` gives `vip` in the result,
+and a fake that answers with `Vip` is refused. The `target` of an effect on a sensor, a case or a channel equals the `sid`,
 `case_number` or `channel` in its `args`. A denied or late approval ends the run
 (`blocked` or `timed_out`). The approver is a user or an org API key with
 `workflow.approve` that neither started the run nor gave it input. A user's
