@@ -21,8 +21,9 @@
 - In a workflow test, `Fault("failed", code)` takes the codes with which the
   operation refuses (`refusals` in the catalog), and an optional field that a
   read does not return is absent for the flow, as in a real run.
-- `run io --step-id` refuses an answer that is about another step or does not
-  name its step.
+- `run io --step-id` refuses an answer about another step, and values that do not
+  name their step. An answer that only says why there are no values may leave the
+  step out.
 
 ### Workflows: why a replay differs, where your code failed, and health of the last day
 

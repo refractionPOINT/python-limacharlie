@@ -635,6 +635,22 @@ def test_step_io_is_of_the_requested_step(sdk, send):
     assert sdk.get_step_io(run_id=ID, job_id=OLD, step_id="enrich")["input"] == {"a": 1}
 
 
+@pytest.mark.parametrize(
+    "reason", ["inspection_disabled", "inspection_expired", "authorization_revoked", "not_evaluated"]
+)
+def test_step_io_says_why_a_requested_step_has_no_values(sdk, send, reason):
+    reply = {
+        "run_id": ID, "job_id": OLD, "available": False, "reason": reason, "input_truncated": False,
+        "output_truncated": False,
+    }
+    for answer in (reply, {**reply, "step_id": "enrich"}):
+        send.return_value = 200, canonical(answer)
+        assert sdk.get_step_io(run_id=ID, job_id=OLD, step_id="enrich") == answer
+    send.return_value = 200, canonical({**reply, "step_id": "other"})
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.get_step_io(run_id=ID, job_id=OLD, step_id="enrich")
+
+
 # ---- rollback ----
 
 RELEASE_POLICY = {

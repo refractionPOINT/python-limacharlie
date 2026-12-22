@@ -515,7 +515,8 @@ def _verify(op, oid, req, out):
             _policy(policy)
     elif model == "StepIO":
         # Values of a step that nobody names are not those of the requested one.
-        _require("step_id" not in req or "step_id" in out)
+        # A refusal has no values, and may come without the step.
+        _require(not out["available"] or "step_id" not in req or "step_id" in out)
         # Values travel only when the service says they are available.
         if not out["available"]:
             _require(
