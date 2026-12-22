@@ -16,6 +16,8 @@
   a new alert or trigger kind, is no longer refused: the value is passed on as
   text. A release's policy and bindings are still refused, and so is every
   unknown value in what you send.
+- `workflow init` removes the folder it made when the template does not fit this
+  version. Before, a half-made project was left.
 - An error with a code that this version does not know keeps the service's
   sentence, reason and field.
 - New operations for flows: sensors (`sensor.get@2`, `sensor.list@1`,
@@ -25,6 +27,8 @@
   `search.query@1`, `lookup.get@1`, `ioc.prevalence@1`, `notify.person@1` and
   `adapter.list@1`. `operations.md` of the authoring skill lists all operations with
   their fields, the permissions of the key and the reasons for which they refuse.
+  A result can have longer names and tags than a flow may write: the service limits
+  what it stores in characters, and an input has a limit in bytes.
 - In a workflow test, `Fault("failed", code)` takes the codes with which the
   operation refuses (`refusals` in the catalog), and an optional field that a
   read does not return is absent for the flow and for `ctx.read`, as in a real run.

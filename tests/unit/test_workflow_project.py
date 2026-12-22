@@ -21,7 +21,7 @@ from limacharlie.workflow.files import check_path, collect
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "6395107bf691640c23b3b143b55266815703c55423c17208ac9ef1b965c6cb18"
+ARTIFACT = "18f45afbde19d622b4eb2f4a8db936219f624bcb6d9dd4e35aef609b7237eb64"
 BUNDLE = loads(GOLDEN.read_bytes())
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 
@@ -401,7 +401,7 @@ def test_unusable_template_of_the_service_writes_nothing(project, tmp_path):
     toml = (project.root / "workflow.toml").read_bytes()
     other = toml.replace(canonical(LOCK["runtime"]["id"]), b'"another-runtime"')
     assert other != toml
-    for changes, why in [({"workflow.toml": other}, "upgrade limacharlie"), ({"../x": b""}, "path")]:
+    for changes, why in [({"workflow.toml": other}, "upgrade limacharlie"), ({"../x": b""}, "path"), ({"tests/workflow.json": b"{}"}, "format is required")]:
         new = WorkflowProject(tmp_path / "new")
         with pytest.raises(ValueError, match=why):
             new.init(template="nightly-export", starters=[_starter(project, **changes)])

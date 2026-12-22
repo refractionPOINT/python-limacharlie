@@ -201,7 +201,7 @@ Link a detection to a case. A detection can be in several cases; one already in 
 - args: `case_number`, `detection_id`
 - result: `case_number`, `changed`, `linked`
 - permissions of the key: `insight.det.get`, `investigation.get`, `investigation.set`
-- can refuse with: `access_denied`, `case_merged`, `case_not_found`, `destination_busy`, `detection_not_found`
+- can refuse with: `access_denied`, `case_merged`, `case_not_found`, `destination_busy`, `detection_not_found`, `invalid_request`
 
 ### `cases.note@1`
 
@@ -246,6 +246,7 @@ Send a fixed notice with a link to this run to a feedback channel. The message h
 - args: `channel`, `step`?
 - result: `notification_id`
 - permissions of the key: `ext.request`
+- can refuse with: `access_denied`, `destination_busy`, `invalid_request`, `request_refused`
 
 ### `okta.suspend@1`
 
@@ -272,7 +273,7 @@ Isolate a sensor from the network. An offline sensor applies it when it reconnec
 - result: `changed`, `isolated`, `requested`, `sid`
 - needs an approval
 - permissions of the key: `sensor.get`, `sensor.task`
-- can refuse with: `access_denied`, `destination_busy`, `sensor_not_found`
+- can refuse with: `access_denied`, `destination_busy`, `invalid_request`, `sensor_not_found`
 
 ### `sensor.rejoin@1`
 
@@ -281,7 +282,7 @@ Return an isolated sensor to the network. An offline sensor applies it when it r
 - args: `sid`
 - result: `changed`, `isolated`, `requested`, `sid`
 - permissions of the key: `sensor.get`, `sensor.task`
-- can refuse with: `access_denied`, `destination_busy`, `sensor_not_found`
+- can refuse with: `access_denied`, `destination_busy`, `invalid_request`, `sensor_not_found`
 
 ### `sensor.tag@1`
 
@@ -291,4 +292,4 @@ Add or remove tags on a sensor. Tags starting with acl: or lc: need an approval 
 - result: `sid`, `tags`, `tags_complete`
 - may need an approval, by `add`, `remove`
 - permissions of the key: `sensor.get`, `sensor.tag`
-- can refuse with: `access_denied`, `destination_busy`, `sensor_not_found`, `unauthorized_acl_tag`
+- can refuse with: `access_denied`, `destination_busy`, `invalid_request`, `sensor_not_found`, `unauthorized_acl_tag`

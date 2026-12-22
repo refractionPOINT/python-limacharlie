@@ -123,7 +123,7 @@
           "$ref": "#/$defs/b"
         },
         "name": {
-          "$ref": "#/$defs/adapter_name"
+          "$ref": "#/$defs/adapter_name_read"
         }
       },
       "required": [
@@ -1125,7 +1125,7 @@
           "$ref": "#/$defs/case_time"
         },
         "author": {
-          "$ref": "#/$defs/case_actor"
+          "$ref": "#/$defs/case_actor_read"
         },
         "edited": {
           "$ref": "#/$defs/b"
@@ -1134,7 +1134,7 @@
           "$ref": "#/$defs/case_time"
         },
         "edited_by": {
-          "$ref": "#/$defs/case_actor"
+          "$ref": "#/$defs/case_actor_read"
         },
         "id": {
           "$ref": "#/$defs/case_event_id"
@@ -1513,7 +1513,7 @@
       "properties": {
         "assignees": {
           "items": {
-            "$ref": "#/$defs/assignee"
+            "$ref": "#/$defs/assignee_read"
           },
           "type": "array"
         },
@@ -1552,7 +1552,7 @@
         },
         "tags": {
           "items": {
-            "$ref": "#/$defs/case_tag"
+            "$ref": "#/$defs/case_tag_read"
           },
           "maxItems": 50,
           "type": "array"
@@ -8473,7 +8473,7 @@
           "$ref": "#/$defs/b"
         },
         "hostname": {
-          "$ref": "#/$defs/sensor_name"
+          "$ref": "#/$defs/sensor_name_read"
         },
         "isolated": {
           "$ref": "#/$defs/b"
@@ -8495,7 +8495,7 @@
         },
         "tags": {
           "items": {
-            "$ref": "#/$defs/sensor_tag"
+            "$ref": "#/$defs/sensor_tag_read"
           },
           "maxItems": 256,
           "type": "array"
@@ -8535,7 +8535,7 @@
       "additionalProperties": false,
       "properties": {
         "hostname": {
-          "$ref": "#/$defs/sensor_name"
+          "$ref": "#/$defs/sensor_name_read"
         },
         "last_seen_ms": {
           "$ref": "#/$defs/u"
@@ -8598,7 +8598,7 @@
         },
         "tags": {
           "items": {
-            "$ref": "#/$defs/sensor_tag"
+            "$ref": "#/$defs/sensor_tag_read"
           },
           "maxItems": 256,
           "type": "array"
@@ -9935,6 +9935,13 @@
       "type": "string",
       "x-maxBytes": 1024
     },
+    "adapter_name_read": {
+      "maxLength": 1450,
+      "minLength": 1,
+      "pattern": "^([^\\x00-\\x1f\\x7f]*[^.\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*|[.]{3,})$",
+      "type": "string",
+      "x-maxBytes": 1450
+    },
     "around_limit": {
       "maximum": 200,
       "minimum": 1,
@@ -9946,6 +9953,13 @@
       "pattern": "^[^\\x00-\\x1f\\x7f]+$",
       "type": "string",
       "x-maxBytes": 256
+    },
+    "assignee_read": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 1024
     },
     "attempt": {
       "maximum": 4,
@@ -9965,6 +9979,12 @@
       "pattern": "^[^\\x00-\\x1f\\x7f]*$",
       "type": "string",
       "x-maxBytes": 256
+    },
+    "case_actor_read": {
+      "maxLength": 256,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string",
+      "x-maxBytes": 1024
     },
     "case_classification": {
       "enum": [
@@ -10011,6 +10031,13 @@
       "pattern": "^[^\\x00-\\x1f\\x7f]+$",
       "type": "string",
       "x-maxBytes": 128
+    },
+    "case_tag_read": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 512
     },
     "case_text": {
       "maxLength": 8192,
@@ -10553,6 +10580,12 @@
       "type": "string",
       "x-maxBytes": 256
     },
+    "sensor_name_read": {
+      "maxLength": 256,
+      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string",
+      "x-maxBytes": 1024
+    },
     "sensor_page": {
       "maximum": 100,
       "minimum": 1,
@@ -10571,6 +10604,13 @@
       "pattern": "^[^\\x00-\\x1f\\x7f,]+$",
       "type": "string",
       "x-maxBytes": 128
+    },
+    "sensor_tag_read": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f,]+$",
+      "type": "string",
+      "x-maxBytes": 512
     },
     "source_count": {
       "maximum": 32,

@@ -305,7 +305,8 @@
         "case_merged",
         "case_not_found",
         "destination_busy",
-        "detection_not_found"
+        "detection_not_found",
+        "invalid_request"
       ],
       "version": "1"
     },
@@ -542,6 +543,12 @@
         "ext.request"
       ],
       "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "destination_busy",
+        "invalid_request",
+        "request_refused"
+      ],
       "version": "1"
     },
     "okta.suspend@1": {
@@ -661,6 +668,7 @@
       "refusals": [
         "access_denied",
         "destination_busy",
+        "invalid_request",
         "sensor_not_found"
       ],
       "version": "1"
@@ -693,6 +701,7 @@
       "refusals": [
         "access_denied",
         "destination_busy",
+        "invalid_request",
         "sensor_not_found"
       ],
       "version": "1"
@@ -716,6 +725,7 @@
       "refusals": [
         "access_denied",
         "destination_busy",
+        "invalid_request",
         "sensor_not_found",
         "unauthorized_acl_tag"
       ],

@@ -6,6 +6,7 @@ import base64
 import contextlib
 import re
 import shlex
+import shutil
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from pathlib import Path
@@ -366,11 +367,16 @@ class WorkflowProject:
         if template_sha256 is not None and template_sha256 != _template_hash(files):
             raise ValueError("template digest mismatch")
         self.root.mkdir(mode=0o700, parents=True, exist_ok=False)
-        for name, raw in files.items():
-            path = self.root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            write_file(path, raw)
-        self.stubs(self.root / "workflow_types.pyi", locked=False)
+        try:
+            for name, raw in files.items():
+                path = self.root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                write_file(path, raw)
+            self.stubs(self.root / "workflow_types.pyi", locked=False)
+        except BaseException:
+            # A template that does not fit this version leaves nothing behind.
+            shutil.rmtree(self.root, ignore_errors=True)
+            raise
 
     def _files(self, locked=True, check_suite=True):
         doc, files = collect(self.root, locked=locked, check_suite=check_suite)

@@ -28,7 +28,7 @@ from limacharlie.workflow.testing import (
 from limacharlie.workflow.testing import plugin
 from limacharlie.workflow.testing.fakes import _FAULTS
 from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, SuiteCase, suite_case, suite_refs
-from limacharlie.workflow.testing.run import Run, _projected, _Session, suite_of
+from limacharlie.workflow.testing.run import Run, _projected, _Session, _wrong_request, suite_of
 from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, native_install
 
 STANDIN = Path(__file__).with_name("workflow_standin.py")
@@ -1746,6 +1746,12 @@ def test_one_note_or_a_page(reading):
     for more in ({"cursor": "next"}, {"page_size": 5}):
         with pytest.raises(WorkflowTestError, match="pass note_id alone"):
             reading(lambda ctx, more=more: ctx.read("notes", {**alone, **more}, key="note"), notes=page)
+
+
+def test_a_search_ends_after_it_starts():
+    # As the service: it refuses an empty or a reversed window.
+    for end, why in ((999, "start_ms must be before end_ms"), (1000, "start_ms must be before end_ms"), (1001, None)):
+        assert _wrong_request("search.query@1", {"query": "*", "start_ms": 1000, "end_ms": end}) == why
 
 
 def test_a_faked_activity_fails_as_its_reads_can(scoring):
