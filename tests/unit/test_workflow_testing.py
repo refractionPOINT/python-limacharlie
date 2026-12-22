@@ -498,6 +498,28 @@ def test_signal_fakes_and_timeouts(respond):
     assert replayed(respond, unanswered)["passed"]
 
 
+def test_a_signal_after_the_deadline_answers_the_next_wait():
+    wait = {"timeout_seconds": 60, "use": "signal"}
+    steps = {"first": [{**wait, "scope": ["ask"]}], "second": [{**wait, "scope": []}]}
+    fakes = Fakes()
+    fakes.signals.at(90_000, "go", {"note": "late"})
+    session = _Session(SimpleNamespace(steps=steps), fakes, fakes.clock_ms)
+
+    def wait_at(step, offset_ms, scopes=()):
+        path = [{"scope": s, "key": "a"} for s in scopes]
+        at = {"step_id": step, "path": path, "attempt": 1}
+        return session({"call": "signal", "at": at, "now_ms": fakes.clock_ms + offset_ms, "name": "go"})
+
+    assert wait_at("first", 0, ["ask"])["fault"]["status"] == "timed_out"
+    assert wait_at("second", 60_000) == {"result": {"note": "late"}, "offset_ms": 90_000}
+
+
+@pytest.mark.parametrize("name", ["targets", "mode", "Limits"])
+def test_a_config_field_that_no_profile_can_hold_is_named(respond, name):
+    with pytest.raises(WorkflowTestError, match=f"config field '{name}' has the name of a policy setting"):
+        respond.run(inputs=TARGET, config={name: 1}, fakes=respond_fakes())
+
+
 @pytest.mark.parametrize("queue", [lambda s, v: s.__setitem__("go", v), lambda s, v: s.at(5, "go", v)])
 def test_a_faked_signal_is_json(respond, queue):
     fakes = respond_fakes()
