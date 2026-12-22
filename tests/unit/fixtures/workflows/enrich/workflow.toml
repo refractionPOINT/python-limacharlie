@@ -1,7 +1,7 @@
 format = 1
 name = "enrich"
 entry = "flow:enrich"
-include = ["*.py", "schemas/*.json"]
+include = ["*.py", "schemas/*.json", "workflow.test-children.json"]
 inputs = "schemas/event.json"
 outputs = "schemas/result.json"
 config = "schemas/config.json"
@@ -11,7 +11,7 @@ target = "linux-amd64"
 triggers = ["dr", "manual"]
 
 [children]
-host-owner = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+host-owner = "9903b0fc3d195232b29220f8effa2e6d2b10c91a80b385cf104b9ab6f903eef4"
 
 [activities.label]
 entry = "workflow_loop_enrich:label"

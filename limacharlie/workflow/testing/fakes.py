@@ -223,8 +223,8 @@ class Fakes:
       ``callable(inputs) -> value``. Unset activities run your real code.
     - ``children[alias]``: the output of a child workflow (``w.subflow``), or
       ``callable(inputs) -> output``. Raise :class:`Fault` for a child that
-      did not complete. A child never runs locally: the regional build runs
-      the real one in the JSON suite.
+      did not complete. Without a fake, the child runs if the project has it
+      (``project(..., children=[DIR])``), with these same fakes.
     - ``signals``, ``events``: see :class:`Signals` and :class:`Events`.
     - ``tables[alias][key] = value``: seed records; read them after the run.
     - ``table_faults[step_id] = Fault(...)``: fail that table step.

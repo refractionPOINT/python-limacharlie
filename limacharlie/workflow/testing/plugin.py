@@ -7,8 +7,9 @@ To load it in a plain pytest run, pass ``-p limacharlie.workflow.testing.plugin`
 - With ``--workflow-suite``, every case of the project's JSON suite (the
   build gate) also runs as a test item, offline, with activities in-process.
   Everything else in a case is answered by its own observations and seeds.
-  A case that calls a child workflow it does not fake is reported as "not
-  decided locally": not passed, not failed, and never a green run. It does not
+  A case that calls a child workflow it does not fake runs the child whose
+  project is given with ``--workflow-child``. Without one it is reported as
+  "not decided locally": not passed, not failed, and never a green run. It does not
   stop a run with ``-x``, except under pytest-xdist, which counts failed
   reports itself, as ``--stepwise`` does. When nothing else is wrong, the exit
   status is ``NOT_DECIDED_EXIT``.
@@ -76,6 +77,12 @@ def pytest_addoption(parser):
     group.addoption("--workflow-project", default=None, help="Workflow project directory (default: rootdir).")
     group.addoption("--workflow-wheels-dir", default=None, help="Directory with the project's locked wheels.")
     group.addoption(
+        "--workflow-child",
+        action="append",
+        default=[],
+        help="Project directory of a child workflow, which then really runs. Repeatable.",
+    )
+    group.addoption(
         "--workflow-suite",
         action="store_true",
         default=False,
@@ -91,7 +98,11 @@ def pytest_addoption(parser):
 def _project(config) -> Project:
     if _PROJECT not in config.stash:
         directory = config.getoption("--workflow-project") or str(config.rootpath)
-        config.stash[_PROJECT] = Project(directory, wheels_dir=config.getoption("--workflow-wheels-dir"))
+        config.stash[_PROJECT] = Project(
+            directory,
+            wheels_dir=config.getoption("--workflow-wheels-dir"),
+            children=config.getoption("--workflow-child"),
+        )
     return config.stash[_PROJECT]
 
 
@@ -153,6 +164,7 @@ def pytest_terminal_summary(terminalreporter):
     for report in reports:
         terminalreporter.line(report.nodeid)
         terminalreporter.line(report.longreprtext)
+    terminalreporter.line("To run a child here, give its project: --child DIR (in plain pytest --workflow-child DIR).")
 
 
 def suite_case(project: Project, ref: str) -> dict[str, Any]:
@@ -163,7 +175,7 @@ def suite_case(project: Project, ref: str) -> dict[str, Any]:
     in this process and everything else answered from its own observations.
     """
     package = project.package
-    response = project._tool.run("test", package=package, case=ref)
+    response = project._tool.run("test", package=package, case=ref, **project._linked())
     reports = response.get("reports") or []
     # A settled report may still be refused: a wrong final state or a failed
     # assertion, or an observation no step used.
@@ -350,7 +362,8 @@ def pytest_collection_modifyitems(session, config, items):
     project = _project(config)
     try:
         refs = suite_refs(project)
-    except WorkflowTestError as exc:
+        project._linked()
+    except (WorkflowTestError, ValueError, OSError) as exc:
         raise pytest.UsageError(str(exc)) from None
     if only is not None:
         if only not in refs:

@@ -8,7 +8,7 @@ flag it answers a case from its own observations, as the build does, and
 cannot run activities.
 
 It interprets only what the loop projects next to it compile to: one scope, no
-map or spawn, and child calls that a fake answers. This exists so the Python side is tested in
+map or spawn, and child calls that a fake or a child in the request's files answers. This exists so the Python side is tested in
 CI without a native binary; test_workflow_testing.py runs the same scenarios
 through the real tool when one is installed. Standard library only.
 """
@@ -110,7 +110,9 @@ class MissingValue(Exception):
 
 
 class Interp:
-    def __init__(self, package, suite_id, case, host):
+    def __init__(self, package, suite_id, case, host, files=None, path=()):
+        self.files = files or {}
+        self.path = list(path)
         self.m = package["manifest"]
         self.plan = json.loads(base64.b64decode(package["blobs"][self.m["plan"]["sha256"]]))
         self.case = case
@@ -147,7 +149,8 @@ class Interp:
     def run(self):
         nodes = {n["id"]: n for n in self.plan["nodes"]}
         order = [n["id"] for n in self.plan["nodes"]]
-        self.events = [{**e, "when": self.start + e["offset_ms"]} for e in self.host.events(self)]
+        if not self.path:
+            self.events = [{**e, "when": self.start + e["offset_ms"]} for e in self.host.events(self)]
         node_id = self.plan["entry"]
         while node_id:
             n = nodes[node_id]
@@ -163,7 +166,7 @@ class Interp:
         attempt = 0
         while True:
             attempt += 1
-            at = {"step_id": n["id"], "path": [], "attempt": attempt}
+            at = {"step_id": n["id"], "path": self.path, "attempt": attempt}
             deadline = self.now + n.get("timeout_seconds", 86400) * 1000
             trace = {"at": at, "deadline_ms": deadline}
             w = {k: v for k, v in n.get("with", {}).items()}
@@ -240,7 +243,14 @@ class Interp:
                 return {**reply, "fault": {"status": "denied", "code": "denied"}}
             return reply
         if use == "subflow":
-            return self.host.step(self, use, at, name=w["child"]["literal"], input=self.value(w["inputs"]))
+            alias, inputs = w["child"]["literal"], self.value(w["inputs"])
+            try:
+                return self.host.step(self, use, at, name=alias, input=inputs)
+            except Stop as exc:
+                digest = self.m["capabilities"]["children"][alias]
+                if str(exc) != "not_decided_locally" or digest + ".bundle.json" not in self.files:
+                    raise
+            return self.child(n["id"], alias, inputs, digest)
         if use == "signal":
             return self.host.step(self, "signal", at, name=w["name"]["literal"])
         if use == "table_read":
@@ -252,6 +262,17 @@ class Interp:
         if use == "table_write":
             return self.host.step(self, use, at, ops=self.value(w["ops"]))
         raise ValueError("unsupported node " + use)
+
+    def child(self, step_id, alias, inputs, digest):
+        package, config = (json.loads(base64.b64decode(self.files[digest + end])) for end in (".bundle.json", ".config.json"))
+        case = {**self.case, "inputs": inputs, "config": config, "trigger": {"kind": "subflow"}}
+        run = Interp(package, self.suite_id, case, self.host, self.files, [*self.path, {"scope": step_id, "key": alias}])
+        run.now, run.steps, run.events = self.now, self.steps, []
+        state, output = run.run()
+        self.now = run.now
+        if state == "completed":
+            return {"result": output}
+        return {"fault": {"status": "denied" if state == "blocked" else "failed"}}
 
     def holds(self, a, report):
         at = [s for s in self.steps if "at" in a and same(s["at"], a["at"])]
@@ -280,7 +301,7 @@ def evaluate(req, callback):
     if "rule" in trigger and trigger["kind"] != "dr":
         return refused("invalid_suite")
     host = Callbacks() if callback else Observations(case)
-    interp = Interp(package, suite_id, case, host)
+    interp = Interp(package, suite_id, case, host, req.get("files"))
     report = {"suite_id": suite_id, "case_id": case_id, "steps": interp.steps, "issues": [], "passed": False}
     code = "test_failed"
     try:

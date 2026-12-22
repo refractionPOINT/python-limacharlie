@@ -1,6 +1,6 @@
 """The local test loop: pytest plugin, fakes and the stdio callback protocol.
 
-The flows are the projects in fixtures/workflows (scoring, respond, enrich and layout),
+The flows are the projects in fixtures/workflows (scoring, respond, enrich, its child owner, and layout),
 compiled by the real compiler. CI has no native tool, so the tool side is
 workflow_standin.py, which speaks the same protocol. With LC_TEST_WORKFLOW_TOOL
 set, every scenario also runs through the real tool.
@@ -102,6 +102,18 @@ def raising(*fault):
         raise Fault(*fault)
 
     return fake
+
+
+@pytest.fixture
+def owner(tool):
+    return project(PROJECTS / "owner", package=package("owner"))
+
+
+@pytest.fixture
+def family(tool, owner):
+    """enrich with its real child"""
+    yield project(PROJECTS / "enrich", package=package("enrich"), children=[owner])
+    sys.modules.pop("workflow_loop_enrich", None)
 
 
 def scoring_fakes(mode=None):
@@ -682,6 +694,74 @@ def test_a_suite_case_that_needs_the_real_child_is_not_decided(enrich):
         CaseSession(enrich, "loop/real-child").run()
 
 
+IN_CHILD = [{"scope": "lookup", "key": "host-owner"}]
+
+
+def family_fakes():
+    fakes = Fakes()
+    fakes.signals.at(1000, "go", {"team": "it"})
+    fakes.reads["entity"] = lambda args: {**OWNER, "input": args}
+    return fakes
+
+
+def test_a_suite_case_runs_the_real_child(family, enrich):
+    """Its activity has the alias, step ID and module name of the parent's: each project runs its own."""
+    for ref in suite_refs(family):
+        report = suite_case(family, ref)
+        assert report["passed"], report
+    steps = [(s["at"]["path"], s["at"]["step_id"]) for s in report["steps"]]
+    assert (IN_CHILD, "label") in steps and ([], "label") in steps
+    # The parent alone still says that it cannot decide.
+    with pytest.raises(NotDecidedLocally):
+        suite_case(enrich, "loop/real-child")
+
+
+def test_a_run_with_the_real_child(family):
+    fakes = family_fakes()
+    run = family.run(inputs=TARGET, fakes=fakes)
+    assert run.state == "completed" and run.output == {"owner": "team-it-eh_abc", "rule": ""}, run
+    assert run.step("lookup").output == {"owner": "it", "site": "eh_abc"}
+    assert run.step("label", path=IN_CHILD).output == {"owner": "it", "site": "eh_abc"}
+    assert run.step("label", path=[]).output == {"owner": "team-it-eh_abc"}
+    assert run.ran("go") and run.ran("keep", path=IN_CHILD)
+    with pytest.raises(KeyError, match="the flow has no step 'keep' at"):
+        run.ran("keep", path=[])
+    assert fakes.store.live(fakes.now_ms)["owners"]["a1"]["value"] == {"owner": "it"}
+    # The case of this run has the answers for the steps of the child, and no fake for the call.
+    case = run.to_case("loop/promoted")["case"]
+    assert [(o["kind"], o["at"]["path"]) for o in case["observations"]] == [("signal", IN_CHILD), ("read", IN_CHILD)]
+    assert CaseSession(family, "loop/promoted", case=case).run()["passed"]
+
+
+def test_a_fake_wins_over_the_real_child(family):
+    fakes = Fakes()
+    fakes.children["host-owner"] = {"owner": "ops"}
+    run = family.run(inputs=TARGET, fakes=fakes)
+    assert run.output["owner"] == "team-ops" and not run.ran("go")
+
+
+def test_a_step_of_the_real_child_fails_as_its_own(family):
+    fakes = family_fakes()
+    fakes.reads["entity"] = lambda args: {**OWNER, "input": args, "entity_id": 7}
+    with pytest.raises(WorkflowTestError, match="fakes.reads\\['entity'\\] is not a"):
+        family.run(inputs=TARGET, fakes=fakes)
+    fakes = family_fakes()
+    fakes.reads["entity"] = raising("denied")
+    run = family.run(inputs=TARGET, fakes=fakes)
+    assert run.state == "failed" and run.step("lookup").reason == "child_outcome", run
+    assert run.step("label", path=IN_CHILD).state == "failed" and not run.ran("label", path=[])
+
+
+def test_only_the_pinned_child_is_run(family, owner, respond):
+    pinned = sha256(canonical(owner.manifest))
+    for other in (respond, project(PROJECTS / "layout", package=package("layout"))):
+        parent = project(PROJECTS / "enrich", package=package("enrich"), children=[owner, other])
+        with pytest.raises(WorkflowTestError, match=f"nothing here pins .enrich pins host-owner = {pinned}"):
+            parent.children
+    with pytest.raises(WorkflowTestError, match="there are no children"):
+        project(PROJECTS / "respond", package=package("respond"), children=[owner]).children
+
+
 def test_a_child_observation_with_other_inputs_is_refused(enrich):
     case = copy.deepcopy(CaseSession(enrich, "loop/faked").case)
     case["observations"][0]["request"] = {"name": "other"}
@@ -1145,7 +1225,7 @@ def test_skill_example_is_locked_to_this_sdk():
 
 if NATIVE:
 
-    @pytest.mark.parametrize("name", ["respond", "scoring", "enrich", "layout"])
+    @pytest.mark.parametrize("name", ["respond", "scoring", "owner", "enrich", "layout"])
     def test_native_loop_packages_are_current(tmp_path, monkeypatch, name):
         native_install(tmp_path, monkeypatch)
         built = WorkflowProject(PROJECTS / name).build()

@@ -11,6 +11,7 @@ import click
 
 from .. import output
 from ..client import Client
+from ..config import resolve_credentials
 from ..discovery import register_explain
 from ..errors import LimaCharlieError
 from ..sdk.organization import Organization
@@ -18,6 +19,7 @@ from ..sdk._workflow_packages import _wait
 from ..sdk.workflows import Workflows, WorkflowsError, render, webhook_headers
 from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha256
 from ..workflow.contract import DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
+from ..workflow.project import TEMPLATES, built_in
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note
 
@@ -304,21 +306,55 @@ def schema(ctx, name):
     return {**SCHEMA, "$ref": "#/$defs/" + name}
 
 
+def _has_account(ctx):
+    creds = resolve_credentials(oid=ctx.obj.oid, environment=ctx.obj.environment)
+    return bool(creds["oid"] and (creds["api_key"] or creds["oauth"]))
+
+
 @_parent("template").command("list")
+@click.option("--offline", is_flag=True, help="Only the built-in templates. Never contacts the service.")
 @_command
-def templates(ctx):
-    """List built-in offline starters for the installed runtime."""
-    return WorkflowProject().templates()
+def templates(ctx, offline):
+    """List the templates that init takes.
+
+    Two are built in and need no account. With an organization and its
+    credentials, the list also has the templates of the service (source:
+    service), which needs workflow.get. Nothing is uploaded.
+    """
+    project = WorkflowProject()
+    if offline:
+        return project.templates()
+    if not _has_account(ctx):
+        note(ctx, "These are the built-in templates. To see those of the service too, log in and set an organization.")
+        return project.templates()
+    try:
+        starters = _get_workflows(ctx).get_authoring_catalog()["starters"]
+    except LimaCharlieError:
+        note(ctx, "The templates of the service cannot be read. --offline lists the built-in ones.")
+        raise
+    return project.templates(starters)
 
 
 @group.command("init")
-@click.option("--template", default="decision@1", help="Built-in template ID and version.")
+@click.option("--template", default="decision@1", show_default=True, help="An id of template list.")
 @click.option("--template-sha256", help="Expected project hash from template list.")
 @click.argument("directory", type=Path)
 @_command
 def init(ctx, directory, template, template_sha256):
-    """Create a new decision project with synthetic cases and editor stubs."""
-    WorkflowProject(directory).init(template=template, template_sha256=template_sha256)
+    """Create a new project from a template, with synthetic cases and editor stubs.
+
+    The built-in templates need no account. Any other comes from the service,
+    which takes an organization, its credentials and workflow.get.
+    """
+    starters = ()
+    if not built_in(template):
+        if not _has_account(ctx):
+            raise ValueError(
+                f"{template!r} is not a built-in template ({', '.join(TEMPLATES)}): to get it from the service, "
+                "log in and set an organization"
+            )
+        starters = _get_workflows(ctx).get_authoring_catalog()["starters"]
+    WorkflowProject(directory).init(template=template, template_sha256=template_sha256, starters=starters)
     return {"project": str(directory)}
 
 
@@ -390,9 +426,17 @@ def _explain_diagnostics(ctx, result, root):
 @click.option("--case", help="Select SUITE/CASE of the JSON suite.")
 @click.option("--junit", type=Path, help="Write a JUnit XML report.")
 @click.option("--no-suite", is_flag=True, help="Run only pytest, not the embedded JSON suite cases.")
+@click.option(
+    "--child",
+    "children",
+    type=Path,
+    multiple=True,
+    help="Project directory of a child workflow, to run it for the calls that no fake answers. Repeatable. "
+    "It must build the package that the lock pins.",
+)
 @click.argument("pytest_args", nargs=-1, type=click.UNPROCESSED)
 @_command
-def test(ctx, project, package, case, junit, no_suite, pytest_args):
+def test(ctx, project, package, case, junit, no_suite, children, pytest_args):
     """Run the project's pytest tests and every JSON suite case, offline.
 
     Flows run in the installed workflow-tool's simulator (the regional build's)
@@ -400,11 +444,14 @@ def test(ctx, project, package, case, junit, no_suite, pytest_args):
     work. Reads, effects, tables, signals and events come from in-memory fakes
     (limacharlie.workflow.testing). Nothing is uploaded. Extra arguments go to
     pytest, for example: workflow test -- -k keyed --cov=. A suite case that
-    calls a child workflow without faking it is reported as "not decided
-    locally" and the command does not succeed: the regional build runs the
-    real child. Local reports never confer release authority.
+    calls a child workflow without faking it runs the project given with
+    --child. Without one it is reported as "not decided locally" and the
+    command does not succeed: the regional build runs the real child. Local
+    reports never confer release authority.
     """
     if package is not None:
+        if children:
+            raise ValueError("--child needs the project of the parent: use --project, not --package")
         try:
             result = WorkflowProject().test(_doc(package), case=case, junit_path=junit)
             open_cases = [r for r in result.get("reports", []) if not r["passed"]]
@@ -417,10 +464,10 @@ def test(ctx, project, package, case, junit, no_suite, pytest_args):
 
                 write_file(junit, harness_report({"ok": False}))
             raise
-    return _run_pytest(project, case, junit, no_suite, list(pytest_args))
+    return _run_pytest(project, case, junit, no_suite, list(pytest_args), children)
 
 
-def _run_pytest(project, case, junit, no_suite, extra):
+def _run_pytest(project, case, junit, no_suite, extra, children=()):
     import importlib.util
     import subprocess
     import sys
@@ -439,6 +486,8 @@ def _run_pytest(project, case, junit, no_suite, extra):
     # -- then selects only that path.
     args = [sys.executable, "-m", "pytest", "-p", "limacharlie.workflow.testing.plugin"]
     args.extend(["--workflow-project", str(root)])
+    for child in children:
+        args.extend(["--workflow-child", str(child.resolve())])
     if case:
         args.extend(["--workflow-case", case])
     elif not no_suite:

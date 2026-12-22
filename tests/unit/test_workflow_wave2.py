@@ -622,6 +622,19 @@ def test_step_io_carries_values_only_when_available(sdk, send):
                 sdk.get_step_io(run_id=ID, job_id=OLD)
 
 
+def test_step_io_is_of_the_requested_step(sdk, send):
+    reply = {
+        "run_id": ID, "job_id": OLD, "available": True, "input": {"a": 1}, "input_truncated": False,
+        "output_truncated": False,
+    }
+    for step in ("other", None):
+        send.return_value = 200, canonical({**reply, "step_id": step} if step else reply)
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            sdk.get_step_io(run_id=ID, job_id=OLD, step_id="enrich")
+    send.return_value = 200, canonical({**reply, "step_id": "enrich"})
+    assert sdk.get_step_io(run_id=ID, job_id=OLD, step_id="enrich")["input"] == {"a": 1}
+
+
 # ---- rollback ----
 
 RELEASE_POLICY = {

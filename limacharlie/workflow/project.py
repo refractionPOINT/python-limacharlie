@@ -7,6 +7,7 @@ import contextlib
 import re
 import shlex
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -121,12 +122,24 @@ async def decide(w: Flow, event: Inputs) -> Inputs:
     }
 
 
-TEMPLATES = ("decision@1", "activity@1")
+TEMPLATES = {"decision@1": "One decision", "activity@1": "One Python activity"}
+_STARTER_FACTS = ("title", "category", "purpose", "uses", "prerequisites")
+
+
+def built_in(name: str) -> str | None:
+    """The ID of a built-in template, given with or without its version. None for any other"""
+    return next((x for x in TEMPLATES if name in (x, x.partition("@")[0])), None)
+
+
+def _service_files(starter):
+    """The project files of a starter of the service. Its lock has the service's pins: lock it here instead"""
+    files = {name: binary(data) for name, data in starter["files"].items() if name != "workflow.lock"}
+    for name in files:
+        check_path(name)
+    return files
 
 
 def _template(pins, name):
-    if name not in TEMPLATES:
-        raise ValueError("unknown built-in template")
     files = _starter(pins)
     if name == "activity@1":
         files["workflow.toml"] = (
@@ -305,22 +318,57 @@ class WorkflowProject:
         self.wheels = Path(wheels_dir) if wheels_dir else None
         self.tool = Toolchain()
 
-    def templates(self) -> list[dict]:
-        """List built-in templates for the installed runtime with exact project hashes"""
-        return [
-            {"id": name, "project_sha256": _template_hash(_template(self.tool.pins, name))}
-            for name in TEMPLATES
-        ]
+    def templates(self, starters: Iterable[Any] = ()) -> list[dict]:
+        """List the templates that ``init`` takes, with exact project hashes.
 
-    def init(self, *, template: str = "decision@1", template_sha256: str | None = None) -> None:
-        """Create a new synthetic project after checking the optional template pin"""
-        files = _template(self.tool.pins, template)
+        Args:
+            starters: The ``starters`` of ``Workflows.get_authoring_catalog()``.
+                Without them the list has only the templates of this package.
+                A starter with the name of one of those is that one.
+        """
+        out: list[dict] = [
+            {
+                "id": name,
+                "source": "built-in",
+                "title": title,
+                "project_sha256": _template_hash(_template(self.tool.pins, name)),
+            }
+            for name, title in TEMPLATES.items()
+        ]
+        for starter in starters:
+            if not built_in(starter["name"]):
+                facts = {k: starter[k] for k in _STARTER_FACTS if starter.get(k)}
+                digest = _template_hash(_service_files(starter))
+                out.append({"id": starter["name"], "source": "service", **facts, "project_sha256": digest})
+        return out
+
+    def init(
+        self, *, template: str = "decision@1", template_sha256: str | None = None, starters: Iterable[Any] = ()
+    ) -> None:
+        """Create a new synthetic project after checking the optional template pin.
+
+        Args:
+            template: An ID of :meth:`templates`.
+            template_sha256: The ``project_sha256`` that the template must have.
+            starters: As in :meth:`templates`. Needed only for a template of the service.
+        """
+        if name := built_in(template):
+            files = _template(self.tool.pins, name)
+        else:
+            files = next((_service_files(s) for s in starters if s["name"] == template), None)
+            if files is None:
+                raise ValueError("unknown template: see limacharlie workflow template list")
+            runtime = self.tool.pins["runtime"]["id"]
+            if toml(files["workflow.toml"]).get("runtime") != runtime:
+                raise ValueError(
+                    f"this template is for another runtime than the {runtime} of this limacharlie: upgrade limacharlie"
+                )
         if template_sha256 is not None and template_sha256 != _template_hash(files):
             raise ValueError("template digest mismatch")
         self.root.mkdir(mode=0o700, parents=True, exist_ok=False)
         for name, raw in files.items():
             path = self.root / name
-            path.parent.mkdir(exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             write_file(path, raw)
         self.stubs(self.root / "workflow_types.pyi", locked=False)
 

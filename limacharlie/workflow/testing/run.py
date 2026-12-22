@@ -9,6 +9,7 @@ back over stdio to this process and answered here: activities run in-process
 
 from __future__ import annotations
 
+import base64
 import copy
 import importlib
 import json
@@ -19,12 +20,14 @@ import stat
 import sys
 import traceback
 import unicodedata
+from collections.abc import Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from ..contract import CATALOG, LIMITS, canonical, loads, validate
+from ..contract import CATALOG, LIMITS, canonical, loads, sha256, validate
 from ..diagnostics import render as render_diagnostics
+from ..files import CHILD_CONFIGS
 from ..tables import TableInvalid
 from .fakes import DEFAULT_CLOCK_MS, Fakes, Fault
 
@@ -46,10 +49,11 @@ class WorkflowTestError(AssertionError):
 
 
 class NotDecidedLocally(WorkflowTestError):
-    """A suite case calls a child workflow, which only the regional build runs.
+    """A suite case calls a child workflow that is not here.
 
     Neither a pass nor a failure: the case says nothing until the build, or
-    until it fakes the child call with a ``subflow`` observation.
+    until the project gets the child's project (``children``), or until the
+    case fakes the call with a ``subflow`` observation.
     """
 
 
@@ -59,6 +63,7 @@ class UnfakedCall(WorkflowTestError):
     def __init__(self, kind: str, name: str, step_id: str):
         super().__init__(
             f"step {step_id!r}: {kind} {name!r} has no fake; set fakes.{_registry(kind)}[{name!r}]"
+            + (", or run the real one with project(..., children=[DIR])" if kind == "child" else "")
         )
         self.kind = kind
         self.name = name
@@ -228,8 +233,9 @@ class Run:
             path: Where a step of a ``w.map`` body ran, such as
                 ``[{"scope": "map step ID", "key": "item key"}]``. In a
                 ``w.spawn`` the key is ``""``, and in a ``w.group`` also the
-                scope is ``"<step ID>_child"``. Without it, the last one that
-                ran, anywhere.
+                scope is ``"<step ID>_child"``. In a child workflow that
+                really ran, the scope is the ``w.subflow`` step and the key the
+                child's alias. Without it, the last one that ran, anywhere.
 
         Raises:
             KeyError: The step did not run (:meth:`ran` tells), the run ended
@@ -265,11 +271,13 @@ class Run:
             isinstance(path, list) and all(isinstance(p, dict) and p.keys() == {"scope", "key"} for p in path)
         ):
             raise ValueError('path is a list such as [{"scope": "map step ID", "key": "item key"}]')
-        nodes = self._project.steps.get(step_id)
-        if nodes is None:
+        flows = [self._project, *self._project.children.values()]
+        nodes = [n for flow in flows for n in flow.steps.get(step_id, [])]
+        if not nodes:
             raise KeyError(f"the flow has no step {step_id!r}")
         if path is not None:
-            nodes = [n for n in nodes if n.get("scope", []) == [p["scope"] for p in path]]
+            flow, scopes = _owner(self._project, path)
+            nodes = [n for n in flow.steps.get(step_id, []) if n.get("scope", []) == scopes]
             if not nodes:
                 raise KeyError(f"the flow has no step {step_id!r} at {path}")
         # What a step runs has it in its path. A w.group is a spawn and its join.
@@ -304,7 +312,8 @@ class Run:
 
         A faked child stays faked in the case: the regional build checks its
         output against the pinned child but does not run it. Keep a case
-        without the fake, which runs the real child there.
+        without the fake, which runs the real child there. A child that really
+        ran is not faked in the case, which has the answers for its steps too.
         """
         suite_id, sep, case_id = ref.partition("/")
         if not sep:
@@ -340,6 +349,8 @@ class Run:
         if kind == "events" or kind == "read" and "key" in call:
             # Events come from the case; ctx.read entries from their activity.
             return []
+        if call.get("missing"):
+            return []  # a child that really ran: its own steps have their answers
         fault = call.get("fault")
         result = {"status": "ok", "value": call["result"]} if fault is None else fault
         o = {"at": call["at"], "offset_ms": call.get("offset_ms", max(0, call["now_ms"] - self._start_ms))}
@@ -443,6 +454,22 @@ def _projected(value: Any, pointers: list[str]) -> dict[str, Any]:
 def _key(value: Any) -> bytes:
     """Compare as JSON: 1 equals 1.0 and never True"""
     return canonical(value)
+
+
+def _owner(project: "Project", path: list[dict[str, Any]]) -> tuple["Project", list[str]]:
+    """The project whose flow has a step at ``path``, and the scopes inside that flow.
+
+    The steps of a child run have the step that calls it in their path, with the
+    child's alias as the key.
+    """
+    root, scopes = project, []
+    for part in path:
+        nodes = [n for n in project.steps.get(part["scope"], []) if n.get("scope", []) == scopes]
+        if nodes and nodes[0].get("use") == "subflow":
+            project, scopes = root.children[project._pin(part["key"])], []
+        else:
+            scopes.append(part["scope"])
+    return project, scopes
 
 
 class _Session:
@@ -554,9 +581,9 @@ class _Session:
         return {"result": value in (True, "approve", "approved")}
 
     def _signal(self, message):
-        path = [part["scope"] for part in message["at"]["path"]]
+        project, scopes = _owner(self.project, message["at"]["path"])
         # A step ID can occur in several scopes, each with its own timeout.
-        node = next(n for n in self.project.steps[message["at"]["step_id"]] if n.get("scope", []) == path)
+        node = next(n for n in project.steps[message["at"]["step_id"]] if n.get("scope", []) == scopes)
         name, opened = message["name"], self._offset(message)
         taken = self.fakes.signals.take(name, opened, opened + node["timeout_seconds"] * 1000)
         if taken is None:
@@ -571,6 +598,10 @@ class _Session:
         return {"result": value, **({} if offset is None else {"offset_ms": offset})}
 
     def _subflow(self, message):
+        if message["name"] not in self.fakes.children:
+            caller, _ = _owner(self.project, message["at"]["path"])
+            if caller._pin(message["name"]) in self.project.children:
+                return {"missing": True}  # the tool runs the child it was given
         try:
             value = self._fake("child", message["name"], message["input"], message)
         except Fault as fault:
@@ -606,7 +637,8 @@ class _Session:
         """Answer ``ctx.read`` under the platform's rules: declared, keyed, bounded and projected"""
         at = message["at"]
         step_id = at["step_id"]
-        activity = self.project.manifest["activities"][message["alias"]]
+        project, _ = _owner(self.project, at["path"])
+        activity = project.manifest["activities"][message["alias"]]
 
         def refuse(why):
             return _Stop(error=WorkflowTestError(f"step {step_id!r}: ctx.read({alias!r}): {why}"))
@@ -615,7 +647,7 @@ class _Session:
             raise refuse("list the alias in the activity's reads")
         if not isinstance(key, str) or not 0 < len(key.encode()) <= 128:
             raise refuse("key is a string of 1 to 128 bytes")
-        read = self.project.manifest["capabilities"]["reads"][alias]
+        read = project.manifest["capabilities"]["reads"][alias]
         operation = CATALOG["operations"][read["operation"]]
         slot = _key([step_id, at["path"]])
         done = self._reads.setdefault(slot, {})
@@ -681,8 +713,9 @@ class _Session:
     def _check_output(self, message, what, value):
         """Refuse a value the activity's own output schema refuses, naming the field"""
         self._check_reserved(message, what, value)
-        path = self.project.manifest["activities"][message["alias"]]["outputs"]
-        wrong = _mismatch(self.project.schema(path), loads(canonical(value)))
+        project, _ = _owner(self.project, message["at"]["path"])
+        path = project.manifest["activities"][message["alias"]]["outputs"]
+        wrong = _mismatch(project.schema(path), loads(canonical(value)))
         if wrong is not None:
             raise WorkflowTestError(f"step {message['at']['step_id']!r}: {what} does not match {path}: {wrong}")
 
@@ -697,7 +730,8 @@ class _Session:
         """Run the activity's own code in this process"""
         self._check_reserved(message, f"the input of activity {message['alias']!r}", message["input"])
         record = self.calls[-1]
-        module_name, _, function = self.project.activity_entry(message["alias"]).partition(":")
+        project, _ = _owner(self.project, message["at"]["path"])
+        module_name, _, function = project.activity_entry(message["alias"]).partition(":")
         # As the sandbox: whatever the code raises fails the attempt, even SystemExit.
         code = "import_error"
 
@@ -707,7 +741,7 @@ class _Session:
             return max([self._offset(message), offset_ms, *(r["offset_ms"] for r in reads)])
 
         try:
-            with self.project.importable():
+            with project.importable():
                 fn = getattr(importlib.import_module(module_name), function)
                 code = "user_error"
                 output = fn(ActivityContext(self, message), copy.deepcopy(message["input"]))
@@ -793,6 +827,7 @@ class Project:
         wheels_dir: str | Path | None = None,
         tool=None,
         package: dict[str, Any] | None = None,
+        children: Iterable["str | Path | Project"] = (),
     ):
         self.root = Path(directory).resolve()
         self._wheels = wheels_dir
@@ -801,6 +836,9 @@ class Project:
         self._schemas: dict[str, dict[str, Any]] = {}
         self._blobs: dict[str, bytes] | None = None
         self._steps: dict[str, list[dict[str, Any]]] | None = None
+        self._given = list(children)
+        self._children: dict[str, Project] | None = None
+        self._files: dict[str, str] = {}
         if package is not None:
             # A prebuilt Bundle (for example from `workflow build --out`).
             validate("Bundle", package)
@@ -857,6 +895,60 @@ class Project:
                 self._steps.setdefault(node["id"], []).append(node)
         return self._steps
 
+    @property
+    def children(self) -> dict[str, "Project"]:
+        """The given projects of child workflows, also of children of children, by package digest"""
+        if self._children is None:
+            self._children, self._files = self._link()
+        return self._children
+
+    def _linked(self) -> dict[str, Any]:
+        """What a request to the tool needs to run the children. Empty without any"""
+        return {"files": self._files} if self.children else {}
+
+    def _pin(self, alias: str) -> str:
+        return self.manifest["capabilities"]["children"][alias]
+
+    def _link(self) -> tuple[dict[str, "Project"], dict[str, str]]:
+        """Match the given projects to the packages that the locks pin. Any other package is refused:
+        a test with it would say nothing about the version that runs"""
+        given = {}
+        if self._given:
+            self.build()
+        for child in self._given:
+            if not isinstance(child, Project):
+                child = Project(child, wheels_dir=self._wheels, tool=self._tool)
+            given[sha256(canonical(child.manifest))] = child
+        linked: dict[str, Project] = {}
+        files: dict[str, bytes] = {}
+        pins = []
+
+        def add(parent):
+            for alias, digest in sorted(parent.manifest["capabilities"]["children"].items()):
+                pins.append(f"{parent.manifest['name']} pins {alias} = {digest}")
+                if digest not in given:
+                    continue
+                config = canonical(parent.schema(CHILD_CONFIGS)[alias])
+                if files.setdefault(f"{digest}.config.json", config) != config:
+                    raise WorkflowTestError(
+                        f"two children pin the package {digest} with different configs in {CHILD_CONFIGS}: "
+                        "a local run takes one config for a package. Fake one of the two"
+                    )
+                if digest not in linked:
+                    linked[digest] = given[digest]
+                    files[f"{digest}.bundle.json"] = canonical(given[digest].package)
+                    add(given[digest])
+
+        add(self)
+        for digest, child in given.items():
+            if digest not in linked:
+                raise WorkflowTestError(
+                    f"the child project {child.root} builds the package {digest}, which nothing here pins "
+                    f"({'; '.join(pins) or 'there are no children'}). If it is the version you want, set its digest "
+                    "under [children] in workflow.toml and run limacharlie workflow lock"
+                )
+        return linked, {name: base64.b64encode(raw).decode() for name, raw in files.items()}
+
     def _json(self, blob: dict[str, Any]) -> Any:
         from ..project import unpack
 
@@ -910,7 +1002,7 @@ class Project:
 
         try:
             response = self._tool.session(
-                "simulate", answer, timeout=timeout, package=self.package, suite=suite, case=case
+                "simulate", answer, timeout=timeout, package=self.package, suite=suite, case=case, **self._linked()
             )
         except ValueError as exc:
             if raised:
@@ -931,7 +1023,9 @@ class Project:
     def _check_case(self, suite_id: str, case: dict[str, Any]) -> None:
         """Refuse a promoted case the build would refuse or that does not give the run's outcome"""
         ref = f"{suite_id}/{case['id']}"
-        response = self._tool.run("simulate", package=self.package, suite=suite_of(suite_id, case), case=ref)
+        response = self._tool.run(
+            "simulate", package=self.package, suite=suite_of(suite_id, case), case=ref, **self._linked()
+        )
         codes = {d["code"] for d in response["diagnostics"]}
         if "invalid_suite" in codes:
             raise ValueError(
@@ -1041,6 +1135,7 @@ def project(
     wheels_dir: str | Path | None = None,
     tool=None,
     package: dict[str, Any] | None = None,
+    children: Iterable["str | Path | Project"] = (),
 ) -> Project:
     """Open a workflow project for local runs; it compiles on first use.
 
@@ -1049,8 +1144,13 @@ def project(
         wheels_dir: Directory with the project's locked wheels.
         tool: A Toolchain; defaults to the installed workflow-tool.
         package: Use this prebuilt Bundle instead of compiling.
+        children: The projects of child workflows (``w.subflow``), also of
+            children of children. Each must build a package that the lock pins.
+            A call that ``fakes.children`` does not answer then runs the real
+            child, with the config of ``workflow.test-children.json``. Its
+            steps take their answers from the same fakes, by the same names.
     """
-    return Project(directory, wheels_dir=wheels_dir, tool=tool, package=package)
+    return Project(directory, wheels_dir=wheels_dir, tool=tool, package=package, children=children)
 
 
 def write_case(suite_path: str | Path, run: Run, ref: str, *, name: str | None = None) -> dict[str, Any]:
