@@ -1023,6 +1023,8 @@ class Project:
         self._given = list(children)
         self._children: dict[str, Project] | None = None
         self._files: dict[str, str] = {}
+        # How many activities each suite case started that ran here.
+        self._activities: dict[str, int] = {}
         if package is not None:
             # A prebuilt Bundle (for example from `workflow build --out`).
             validate("Bundle", package)

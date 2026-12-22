@@ -42,6 +42,18 @@ before you use the new steps.
   `decided_by`, `denied_at` and `reference_kinds` of jobs and events; `http_calls` and
   `can_deny` of a review target; `fields_withheld` of an approval; `withheld` of a
   release history page.
+- `run approval`, `run get` and `run list` say on which sensor an action waits for approval: the
+  sensor's ID and its host name, or "host name unknown" (`target_sensor`). An approval of a child
+  run has the `run_id` with which to decide it, and `more_approvals` says that a run may wait for more.
+- A review target lists for each outside call also its fixed `headers`, its `query` and the
+  `token_host`, or in `code_chooses` what the code of an activity chooses.
+- `sensor.list@2` returns pages that hold only sensors that match, and says with `truncated`
+  that more match than it can page. A build warns about `sensor.list@1`, whose pages can be empty
+  although sensors match, and human output shows the warnings of a build that passed.
+- A value of `params` of an HTTP call may not have `/` or `\` in it. Write a fixed slash as `%2F` in
+  the path.
+- `workflow test` counts the activities that the whole JSON suite starts. More than the 64
+  that a regional build may start fail the run, and more than half give a warning.
 - `workflow init` that fails leaves no empty parent folders behind, and names a
   template of the service that has no `workflow.toml`.
 

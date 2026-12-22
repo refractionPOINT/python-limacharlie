@@ -208,8 +208,9 @@ sent = await w.effect("send_close", i)
 - `method`, `path`, the names and values of `headers`, and the names in `params` and
   `query` are literals. Data fills only the values of `params` and `query`, and the body
   (`json` or `text`, not both). A value of `params` becomes one part of the path. When it is
-  empty, or makes a part with `.` or `..` in it (alone, between slashes or before a `;`), the
-  step fails with `invalid_request`, and nothing is sent.
+  empty, has a `/` or `\` in it, or makes the part `.` or `..` (alone or before a `;`), the
+  step fails with `invalid_request`, and nothing is sent. Write a fixed slash as `%2F` in the
+  path: `/projects/{group}%2F{name}`. The path is ASCII: percent-encode other characters.
 - An activity that uses `ctx.read` with `http.get@1` declares the paths it may ask, sorted, in
   `[reads.x]`: `paths = ["/v2/users/{id}"]`. It passes one of them as `path`, with its `params`.
 - The answer has `status` and the body in `json` or `text`, or in `omitted` why there is none.
@@ -559,6 +560,12 @@ SHA-256 of `suite/case` as its `run_id` and an all-zero `org`.
 `Project.run` does not read the JSON suite, so it works while you change the flow
 before the suite. The suite must fit again for `limacharlie workflow test` and `build`.
 
+A regional build starts at most 64 activities for the whole suite (`suite_activities` in the
+catalog). Every attempt counts, also those of children, and a test build with a config runs the
+suite twice. `limacharlie workflow test` counts them: more than 64 fail the run
+(`budget_exceeded`), more than 32 give a warning. Keep the cases that prove the flow in the
+suite, and test the rest of the code with pytest.
+
 `tables` holds the records that are there at the start. To say that something else
 changes one in the middle of the run, add a `table_change` by hand:
 `{"kind": "table_change", "offset_ms": 2000, "op": "entity_scores", "key": "ws1",
@@ -673,6 +680,8 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
 | `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. The message names the case and the step. |
+| `budget_exceeded` | The suite starts more activities than a build may start. Test some of the code with pytest instead. |
+| `superseded_operation` | A warning: `sensor.list@1` can return empty pages although sensors match. Use `sensor.list@2`. |
 | `not_decided_locally` | The case calls a child workflow. Give its project (`--child`), fake the call, or let the regional build run it. |
 
 ## CLI quick reference

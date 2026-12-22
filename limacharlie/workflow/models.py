@@ -136,6 +136,7 @@ ApprovalDetail = TypedDict("ApprovalDetail", {
     'quorum': 'int',
     'target_label': NotRequired['str'],
     'target_ref': 'str',
+    'target_sensor': NotRequired['TargetSensor'],
     'votes': 'int',
 })
 
@@ -472,6 +473,7 @@ CaseView = TypedDict("CaseView", {
 Catalog = TypedDict("Catalog", {
     'capture_selectors': 'list[str]',
     'classes': 'dict[str, Class]',
+    'handlers': NotRequired['dict[str, str]'],
     'limits': 'dict[str, int]',
     'nodes': 'dict[str, Operation]',
     'operations': 'dict[str, AdapterOperation]',
@@ -1019,10 +1021,14 @@ HealthThresholds = TypedDict("HealthThresholds", {
 
 HttpEndpoint = TypedDict("HttpEndpoint", {
     'activity': NotRequired['str'],
+    'code_chooses': NotRequired["list[Literal['headers', 'query']]"],
     'connection': 'str',
+    'headers': NotRequired['dict[str, str]'],
     'host': 'str',
     'method': "Literal['GET', 'POST', 'PUT', 'PATCH', 'DELETE']",
     'path': 'str',
+    'query': NotRequired['list[HttpQuery]'],
+    'token_host': NotRequired['str'],
 })
 
 HttpGetInput = TypedDict("HttpGetInput", {
@@ -1030,6 +1036,11 @@ HttpGetInput = TypedDict("HttpGetInput", {
     'params': NotRequired['dict[str, str]'],
     'path': 'str',
     'query': NotRequired['dict[str, str]'],
+})
+
+HttpQuery = TypedDict("HttpQuery", {
+    'name': 'str',
+    'value': NotRequired['str'],
 })
 
 HttpResponse = TypedDict("HttpResponse", {
@@ -1801,7 +1812,9 @@ PendingApproval = TypedDict("PendingApproval", {
     'approval_id': 'str',
     'expires_at_ms': 'int',
     'operation': 'str',
+    'run_id': NotRequired['str'],
     'target_label': NotRequired['str'],
+    'target_sensor': NotRequired['TargetSensor'],
 })
 
 Plan = TypedDict("Plan", {
@@ -2344,6 +2357,7 @@ Run = TypedDict("Run", {
     'ended_ms': NotRequired['int'],
     'failed_step': NotRequired['str'],
     'key': NotRequired['str'],
+    'more_approvals': NotRequired['bool'],
     'not_before_ms': NotRequired['int'],
     'parent_run_id': NotRequired['str'],
     'pending_approvals': NotRequired['list[PendingApproval]'],
@@ -2511,6 +2525,12 @@ SensorOutput = TypedDict("SensorOutput", {
 SensorPage = TypedDict("SensorPage", {
     'cursor': 'str',
     'items': 'list[SensorSummary]',
+})
+
+SensorPage2 = TypedDict("SensorPage2", {
+    'cursor': 'str',
+    'items': 'list[SensorSummary]',
+    'truncated': 'bool',
 })
 
 SensorRecord = TypedDict("SensorRecord", {
@@ -2717,6 +2737,11 @@ TableKey = TypedDict("TableKey", {
 Target = TypedDict("Target", {
     'api_key': 'str',
     'oid': 'str',
+})
+
+TargetSensor = TypedDict("TargetSensor", {
+    'hostname': NotRequired['str'],
+    'sid': 'str',
 })
 
 TestPackageRequest = TypedDict("TestPackageRequest", {

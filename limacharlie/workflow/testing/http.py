@@ -69,6 +69,9 @@ def wrong_values(args: dict[str, Any]) -> str | None:
     for name, value in params.items():
         if not value or _CONTROL.search(value) or len(value.encode()) > 1024:
             return f"params[{name!r}] cannot be a part of a path"
+        # Many servers read %2F as a slash, so the value could name another path.
+        if "/" in value or "\\" in value:
+            return f"params[{name!r}] has a slash: write a fixed one as %2F in the path"
     path = _PLACEHOLDER.sub(lambda m: quote(params[m[1]], safe="$&+=:@"), args["path"])
     if any(map(_walks, path.split("/"))):
         return "the path has a part that is . or .."
