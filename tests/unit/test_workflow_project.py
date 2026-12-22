@@ -604,6 +604,8 @@ hashes.sha256="{sha256(b"example")}"
         with pytest.raises(ValueError):
             project.lock()
     lock.write_text(raw)
+    # A parent and its children can share a directory: wheels of others are left alone.
+    (project.wheels / "other-2.0-py3-none-any.whl").write_bytes(b"other")
     project.lock()
     assert project.vendor(tmp_path / "copies") == [name]
     from limacharlie.workflow import package_sha256

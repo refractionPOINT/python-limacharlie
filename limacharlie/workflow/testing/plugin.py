@@ -75,7 +75,7 @@ def pytest_configure(config):
 def pytest_addoption(parser):
     group = parser.getgroup("limacharlie-workflow")
     group.addoption("--workflow-project", default=None, help="Workflow project directory (default: rootdir).")
-    group.addoption("--workflow-wheels-dir", default=None, help="Directory with the project's locked wheels.")
+    group.addoption("--workflow-wheels-dir", default=None, help="Directory with the locked wheels of the project and its children.")
     group.addoption(
         "--workflow-child",
         action="append",

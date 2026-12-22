@@ -169,7 +169,10 @@ def test_low_priority_waits_then_scores():
   `workflow test --child ../enrich`, or `project(".", children=["../enrich"])`
   in pytest. Repeat it for more children, also for the children of a child. The
   child must build exactly the package that the parent's lock pins, and any other is
-  refused: a test with another version would prove nothing. It gets its config
+  refused: a test with another version would prove nothing. If the parent or a
+  child locks wheels, put the wheels of all of them in one directory and add
+  `-- --workflow-wheels-dir /path/to/wheels`. In pytest a child can also have a
+  directory of its own: `children=[project("../enrich", wheels_dir=...)]`. The child gets its config
   from `workflow.test-children.json`, as in the regional build, and its reads,
   effects and tables use the same fakes as the parent, by the same names. Its
   steps are in the run too: `run.step("score")`, or with

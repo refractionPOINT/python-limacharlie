@@ -1165,11 +1165,14 @@ def project(
 
     Args:
         directory: Project root (activities are imported from here).
-        wheels_dir: Directory with the project's locked wheels.
+        wheels_dir: Directory with the project's locked wheels, and with those
+            of every child given as a directory.
         tool: A Toolchain; defaults to the installed workflow-tool.
         package: Use this prebuilt Bundle instead of compiling.
         children: The projects of child workflows (``w.subflow``), also of
             children of children. Each must build a package that the lock pins.
+            Give ``project(DIR, wheels_dir=...)`` for a child with wheels in a
+            directory of their own.
             A call that ``fakes.children`` does not answer then runs the real
             child, with the config of ``workflow.test-children.json``. Its
             steps take their answers from the same fakes, by the same names.
