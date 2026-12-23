@@ -299,8 +299,9 @@ API keys count as that user; an org API key is its own person.
 `mail.quarantine_copies@1` also takes `decided_on`: the `msg_uuid` and `updated_at` of the message whose verdict you
 read. `mail.copies@1` lists no verdicts and is read later. If the list does not have that message at exactly that
 version, the run ends at the intent with `decision_outdated`. Nobody is asked and nothing is sent, in a deployed run
-and in a test, where `run.detail` says why. You cannot catch it. To go on, compare the two versions in an activity
-first, and read the message again when they differ.
+and in a test, where `run.detail` says why. No `try` goes around `w.intent`. A changed message is a normal case: let
+the activity that prepares the arguments compare the two versions, and branch on it. Read the message again when they
+differ, or ask a person. In a `map` with `mode="settled"` only that item fails, with the reason `decision_outdated`.
 
 A cancel, a stop, a revocation and the deadline of the run take nothing back. A step that would reconnect a host
 later does not run any more, so the host stays isolated until someone reconnects it. `w.on_cancel("undo", intent)`
