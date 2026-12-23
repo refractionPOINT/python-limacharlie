@@ -16,10 +16,10 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "605ce3aa618935650e885ccbb805fa1ecd84b5cb96f2b9e4891af7ad0160821e",
-        "routes": "ad634e7a3b03a6c62e92d19dae68ff75414c3ab68b1f411bb95267142f2e92e7",
-        "vectors": "1cb4db38146afe79957ec7b92a6bc7762dddf76278254dd823d85a2e48149e27",
-        "catalog": "689de5d09e79cc29e99b3fee1ca9b0904a9ff6a8b8550f228a7734748e6c4072",
+        "schema": "44fd037372b65f60da18cf3c7cbf8d50312f27346cfecab103dd9902c160fd34",
+        "routes": "de7927add32ea2030a9a36e8d04566416df76c657d855438affc689c637987b4",
+        "vectors": "cbb66ab9d8848487b6ea5fcfbbc032e94e61ed3b0eaa63aafe501d5b29e98e6a",
+        "catalog": "d8a4afb0b64cd2bad8ee22ef1f252f95c048a6704e22653b840d522a0971eec7",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -55,7 +55,7 @@ def test_replies_of_a_later_service(case):
 
 
 TEXTS = ("x", "a" * 64, "1", "YQ==", "a" * 32, "00000000-0000-4000-8000-000000000000", "2026-12-01T00:00:00Z",
-         "00o" + "a" * 17, "00u" + "a" * 17, "abc")
+         "00o" + "a" * 17, "00u" + "a" * 17, "abc", "/v1")
 GRANTED = {"Policy", "Capabilities", "BindingDetail", "Manifest"}
 
 
@@ -266,6 +266,7 @@ PROVIDER_OPERATIONS = {
     "quota.sensor_plan@1": ("lc", "read", "QuotaPlanInput", "QuotaPlanResult"),
     "quota.sensor_raise@1": ("lc", "effect", "QuotaRaiseInput", "QuotaRaiseResult"),
     "mail.message@1": ("lc", "read", "MailInput", "MailMessage"),
+    "mail.message@2": ("lc", "read", "MailInput", "MailRecord"),
     "mail.quarantine@1": ("lc", "effect", "MailQuarantineInput", "MailDispatch"),
     "mail.action@1": ("lc", "read", "MailActionInput", "MailObservation"),
     "okta.user@1": ("okta", "read", "OktaUserInput", "OktaUser"),
@@ -318,6 +319,10 @@ PROVIDER_SAMPLES = {
          "updated_at": "2026-12-18T10:11:12Z", "verdict": "malicious"},
         [{"provider": "exchange"}, {"verdict": "clean"}, {"mailbox_id": ""},
          {"mailbox_id": "a\tb"}, {"updated_at": "2026-12-18"}, {"raw": ""}],
+    ),
+    "MailRecord": (
+        {"msg_uuid": MAIL_ID, "found": False},
+        [{"found": None}, {"found": "no"}, {"provider": "exchange"}, {"verdict": "clean"}, {"raw": ""}],
     ),
     "MailQuarantineInput": (
         QUARANTINE,
@@ -390,7 +395,7 @@ def test_provider_catalog():
     # Every new definition is exercised below.
     names = {n for spec in PROVIDER_OPERATIONS.values() for n in spec[2:]}
     assert names == set(PROVIDER_SAMPLES)
-    assert {v["adapter"] for v in c.CATALOG["operations"].values()} == {"lc", "cases", "okta", "jira", "feedback"}
+    assert {v["adapter"] for v in c.CATALOG["operations"].values()} == {"lc", "cases", "okta", "jira", "feedback", "http"}
 
 
 @pytest.mark.parametrize("name", sorted(PROVIDER_SAMPLES))

@@ -1,0 +1,21 @@
+format = 1
+name = "verdict"
+entry = "flow:wait_for_verdict"
+include = ["*.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["dr", "manual"]
+
+[connections.sandbox]
+adapter = "http@1"
+operations = ["http.get@1"]
+
+[reads.sandbox_job]
+binding = "sandbox"
+operation = "http.get@1"
+projection = ["/json", "/status"]
+max_calls = 1

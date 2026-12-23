@@ -120,6 +120,20 @@ limacharlie cheatsheet incident-response
 limacharlie dr create --ai-help
 ```
 
+## feedback channels
+
+```bash
+limacharlie feedback channel list
+limacharlie feedback channel add --name ops-slack --type slack --output-name slack-soc
+limacharlie feedback channel update --name ops-slack --allow-workflow-text
+limacharlie feedback channel remove --name ops-slack
+```
+
+A channel accepts the fixed notices of Workflows. With `--allow-workflow-text`, on `add` or
+`update`, it also accepts messages whose text the author of a workflow wrote (operation
+`notify.person@2`). Without it such a step fails with `channel_refuses_text`.
+`--no-allow-workflow-text` on `update` takes it back. What you do not give stays as it is.
+
 ## Case note editing and redaction
 
 Use `case get --case-number 42` to find the original note event ID in the

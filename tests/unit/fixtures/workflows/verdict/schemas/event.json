@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"job":{"type":"string"}},"required":["job"],"type":"object"}

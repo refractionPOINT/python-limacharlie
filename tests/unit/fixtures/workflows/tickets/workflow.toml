@@ -1,0 +1,36 @@
+format = 1
+name = "tickets"
+entry = "flow:open_ticket"
+include = ["*.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["dr", "manual", "schedule"]
+effects = ["http.send@1"]
+
+[schedule]
+cron = "0 7 * * 1-5"
+timezone = "UTC"
+missed = "once"
+inputs = {id = "daily", host = "ws1", title = "Daily check"}
+
+[connections.lc]
+adapter = "lc@1"
+operations = ["entity.resolve@1"]
+
+[connections.pager]
+adapter = "http@1"
+operations = ["http.send@1"]
+
+[connections.tickets]
+adapter = "http@1"
+operations = ["http.send@1"]
+
+[reads.owner]
+binding = "lc"
+operation = "entity.resolve@1"
+projection = ["/entity_id"]
+max_calls = 1

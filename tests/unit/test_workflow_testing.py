@@ -233,6 +233,10 @@ def test_a_start_is_held_as_the_service_holds_it(scoring, trigger, held_ms):
 
 @pytest.mark.parametrize("trigger, why", [
     ({"kind": "manual", "rule": "r1"}, "trigger.rule is the D&R rule"),
+    ({"kind": "manual", "late_ms": 5}, "trigger.late_ms is how late"),
+    ({"kind": "schedule", "rule": "r1"}, "trigger.rule is the D&R rule"),
+    ({"kind": "dr", "late_ms": -1}, "invalid trigger"),
+    ({"kind": "dr", "late_ms": True}, "invalid trigger"),
     ({"kind": "dr", "delay": 5}, r"unknown trigger fields \['delay'\]"),
     ({"kind": "sideways"}, "invalid trigger"),
     ({"kind": "dr", "delay_seconds": 604_801}, "from 0 to 604800"),
@@ -540,37 +544,23 @@ def test_a_signal_after_the_deadline_answers_the_next_wait():
     assert wait_at("second", 60_000) == {"result": {"note": "late"}, "offset_ms": 90_000}
 
 
-def test_a_signal_before_its_wait_is_refused():
+def test_a_signal_before_its_wait_is_kept():
     fakes = Fakes()
     fakes.signals.at(5000, "go", {"n": 1}).at(20_000, "go", {"n": 3}).at(10_000, "go", {"n": 2})
     fakes.signals["go"] = {"n": 0}
-    session = _Session(SimpleNamespace(steps={"wait": [{"timeout_seconds": 60}]}), fakes, fakes.clock_ms)
+    node = {"use": "signal", "timeout_seconds": 60, "with": {"name": {"literal": "go"}}}
+    session = _Session(SimpleNamespace(steps={"wait": [node]}, children={}), fakes, fakes.clock_ms)
 
     def wait_at(offset_ms):
         at = {"step_id": "wait", "path": [], "attempt": 1}
         return session({"call": "signal", "at": at, "now_ms": fakes.clock_ms + offset_ms, "name": "go"})
 
-    # The one without a time comes when the wait opens, the others when they say.
+    # The run kept the one that came at 5000 ms. The one without a time comes when a wait opens.
+    assert wait_at(9000) == {"result": {"n": 1}, "offset_ms": 5000}
     assert wait_at(9000) == {"result": {"n": 0}}
     assert wait_at(9000) == {"result": {"n": 2}, "offset_ms": 10_000}
-    assert wait_at(20_000) == {"result": {"n": 3}, "offset_ms": 20_000}
-    assert not session.notes
+    assert wait_at(20_001) == {"result": {"n": 3}, "offset_ms": 20_000}
     assert wait_at(20_001)["fault"]["status"] == "timed_out"
-    # Refused once, so a later wait does not name it again.
-    assert wait_at(90_000)["fault"]["status"] == "timed_out"
-    assert session.notes == [
-        "step 'wait' timed out: signal 'go' came at 5000 ms, before the step waited for it (20001 ms). "
-        "A real run refuses such a signal."
-    ]
-
-
-def test_a_run_says_that_a_signal_came_too_early(respond, monkeypatch):
-    """The wait of this flow opens at 0 ms, so its clock is moved to give a signal a time before it"""
-    monkeypatch.setattr(_Session, "_offset", lambda self, message: 6000)
-    run = respond.run(inputs=TARGET, fakes=respond_fakes())
-    assert run.state == "timed_out"
-    assert "signal 'go' came at 5000 ms, before the step waited for it (6000 ms)" in run.detail
-    assert run.detail in repr(run)
 
 
 def test_a_case_names_the_run_that_the_flow_reads(layout, enrich):
@@ -1351,6 +1341,62 @@ def test_plugin_reports_undecided_cases_apart(tmp_path, monkeypatch):
     assert result["pytest_exit_code"] == 1 and "not_decided_locally" not in result, done.stderr
 
 
+def test_the_suite_counts_the_activities_it_starts(tmp_path, monkeypatch):
+    """As the regional build: too many fail the run, and more than half give a warning."""
+    home = tmp_path / "home"
+    monkeypatch.setattr(toolchain, "_HOME", home / ".limacharlie.d" / "workflow-tool")
+    install_standin(tmp_path)
+    root = tmp_path / "proj"
+    shutil.copytree(PROJECTS / "scoring", root, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    shutil.copyfile(PROJECTS / "scoring.json", root / "bundle.json")
+    (root / "conftest.py").write_text(
+        "import json, os\n"
+        "from limacharlie.workflow.testing import plugin, Project\n\n\n"
+        "def pytest_configure(config):\n"
+        "    plugin.LIMITS = {**plugin.LIMITS, 'suite_activities': int(os.environ['LIMIT'])}\n"
+        "    bundle = json.load(open(str(config.rootpath / 'bundle.json')))\n"
+        "    config.stash[plugin._PROJECT] = Project(str(config.rootpath), package=bundle)\n"
+    )
+
+    def run(limit, *args):
+        env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(Path(__file__).parents[2]),
+               "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "LIMIT": str(limit)}
+        cli = [sys.executable, "-m", "limacharlie", "--output", "json", "workflow", "test", "--project", str(root)]
+        done = subprocess.run([*cli, *args], env=env, capture_output=True, text=True, timeout=300)
+        return json.loads(done.stdout), done.stderr
+
+    # Two of the three cases start one activity each.
+    result, said = run(1)
+    assert not result["ok"] and result["pytest_exit_code"] == 1 and "3 passed" in said, said
+    assert "error[budget_exceeded]: The suite starts 2 activities, and a build may start 1." in said, said
+    result, said = run(2)
+    assert result["ok"] and "warning[budget_exceeded]: The suite starts 2 activities: a build may start 2" in said, said
+    result, said = run(4)
+    assert result["ok"] and "budget_exceeded" not in said, said
+    # One case says nothing of the suite.
+    result, said = run(0, "--case", "loop/batch")
+    assert result["ok"] and "budget_exceeded" not in said, said
+
+
+def test_a_fault_takes_every_outcome_that_the_catalog_lists():
+    """For each operation: its own refusals and what every read or effect can end with, and nothing else."""
+    every = {code for o in CATALOG["operations"].values() for code in o.get("refusals", ())}
+    seen = set()
+    for name, operation in CATALOG["operations"].items():
+        kind, refusals = operation["kind"], set(operation.get("refusals", ()))
+        common = set(_FAULTS[kind]["failed"])
+        for code in refusals | common:
+            assert Fault("failed", code).result(kind, name) == {"status": "failed", "code": code}, name
+        for code in every - refusals - common:
+            with pytest.raises(ValueError, match="is not a fault of"):
+                Fault("failed", code).result(kind, name)
+        if kind == "read":
+            for code in refusals:
+                assert Fault("failed", code).result("activity", name)["code"] == code, name
+        seen.add(kind)
+    assert seen == {"read", "effect"}
+
+
 def test_skill_example_is_locked_to_this_sdk():
     """The shipped example must be re-locked whenever the compiler or catalog pin moves."""
     files = skills.skill_files()
@@ -1737,6 +1783,37 @@ def test_all_reads_of_a_step_have_one_budget(scoring, reading):
     assert replayed(scoring, run)["passed"]
     with pytest.raises(WorkflowTestError, match=r"fakes.reads\['notes'\] is \d+ bytes, over the limit of 65536"):
         reading(pages(1), notes={**page, "notes": page["notes"] * 2})
+
+
+@pytest.mark.parametrize("args", [
+    {"case_number": 9007199254740992},
+    {"case_number": 7, "more": [{"ids": (1, -9007199254740992)}]},  # nested, and before any other check
+    {"case_number": 1e300},
+    {"case_number": 10**400},
+])
+def test_a_number_that_json_cannot_carry_ends_the_step(scoring, reading, args):
+    run = reading(lambda ctx: ctx.read("case", args, key="case"), case=NO_CASE)
+    step = run.step("score")
+    assert (run.state, step.reason, step.attempts) == ("failed", "number_too_large", 1)
+    assert run.failures == [("score", (
+        "A number that activity `score` passed to ctx.read in step `score` is too large to send exactly; "
+        "send it as text."
+    ))]
+    assert not any(call["call"] == "read" and call.get("alias") == "case" for call in run.calls)
+    assert replayed(scoring, run)["passed"]
+
+
+def test_arguments_of_ctx_read_are_canonical(scoring, reading):
+    asked = []
+
+    def case(request):
+        asked.append(request["case_number"])
+        return {**NO_CASE, "case_number": request["case_number"]}
+
+    run = reading(lambda ctx: ctx.read("case", {"case_number": 9007199254740991.0}, key="case"), case=case)
+    assert run.state == "completed" and asked == [9007199254740991] and type(asked[0]) is int
+    with pytest.raises(WorkflowTestError, match="the arguments are not JSON"):
+        reading(lambda ctx: ctx.read("case", {"case_number": object()}, key="case"), case=case)
 
 
 def test_one_note_or_a_page(reading):

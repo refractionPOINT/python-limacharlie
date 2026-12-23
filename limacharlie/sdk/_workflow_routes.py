@@ -46,6 +46,98 @@ class WorkflowRoutes:
             "release_sha256": release_sha256,
         })
 
+    def answer(self,
+        *,
+        idempotency_key: str,
+        kind: str,
+        name: str,
+        reference: str,
+        value: Any,
+        workflow: str,
+    ) -> m.Receipt:
+        """Answer a waiting run by an outside reference with workflow.run.get, workflow.exec.
+
+        Give a waiting run its value by an outside name, such as a ticket number,
+        that its flow bound with w.reference. When no step waits for the name yet,
+        the run keeps the value as signal_run does. NO_SUCH_WAIT refuses it when no
+        live run holds the reference or waits for the name. An approval is never
+        decided this way. kept is true in the receipt when no step waited yet.
+
+        Args:
+            idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
+            kind: The kind that the flow bound with w.reference.
+            name: The name that the flow waits for.
+            reference: The value that the flow bound with w.reference, 1-256 bytes.
+            value: The JSON value that the flow gets, at most 64 KiB.
+            workflow: Workflow.
+
+        Returns:
+            Receipt: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("answer", {
+            "idempotency_key": idempotency_key,
+            "kind": kind,
+            "name": name,
+            "reference": reference,
+            "value": value,
+            "workflow": workflow,
+        })
+
+    def answer_webhook(self,
+        *,
+        body: str,
+        id: str,
+        idempotency_key: str,
+        kind: str,
+        name: str,
+        reference: str,
+        signature: str,
+        timestamp: str,
+        workflow: str,
+    ) -> m.Receipt:
+        """Send a signed answer to a waiting run with a valid webhook HMAC.
+
+        Give a waiting run its value by an outside name, such as a ticket number,
+        that its flow bound with w.reference. When no step waits for the name yet,
+        the run keeps the value as signal_run does. NO_SUCH_WAIT refuses it when no
+        live run holds the reference or waits for the name. An approval is never
+        decided this way. kept is true in the receipt when no step waited yet.
+        Make the signature with answer_headers.
+
+        Args:
+            body: The exact signed UTF-8 text of the answer, one JSON value of any type.
+            id: Unique ID of this answer. The same ID with the same answer is taken once.
+            idempotency_key: The same text as id.
+            kind: The kind that the flow bound with w.reference.
+            name: The name that the flow waits for.
+            reference: The value that the flow bound with w.reference, 1-256 bytes.
+            signature: Signature.
+            timestamp: Timestamp.
+            workflow: Workflow.
+
+        Returns:
+            Receipt: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("answer_webhook", {
+            "body": body,
+            "id": id,
+            "idempotency_key": idempotency_key,
+            "kind": kind,
+            "name": name,
+            "reference": reference,
+            "signature": signature,
+            "timestamp": timestamp,
+            "workflow": workflow,
+        })
+
     def callback(self,
         *,
         callback_id: str,
@@ -516,7 +608,8 @@ class WorkflowRoutes:
         """Get activation status with workflow_policy.get.
 
         Read live policy state and any blocking reason. Writing an enabled
-        policy activates it. No further write is needed after approval.
+        policy activates it. No further write is needed after approval. For a
+        blocked release lift says what brings it back: approve, save or release.
 
         Args:
             workflow: Workflow.
@@ -1032,7 +1125,8 @@ class WorkflowRoutes:
         """List activation status with workflow_policy.get.
 
         Read live policy state and any blocking reason. Writing an enabled
-        policy activates it. No further write is needed after approval.
+        policy activates it. No further write is needed after approval. For a
+        blocked release lift says what brings it back: approve, save or release.
 
         Args:
             cursor: Opaque next page token for the unchanged query.
@@ -1222,6 +1316,8 @@ class WorkflowRoutes:
     ) -> m.ReleaseHistoryPage:
         """List release history with workflow_policy.get.
 
+        withheld counts the releases of this page that can no longer be shown.
+
         Args:
             cursor: Opaque next page token for the unchanged query.
             limit: Page size up to 100, or a decimal string for a monthly budget.
@@ -1338,11 +1434,15 @@ class WorkflowRoutes:
     def list_runs(self,
         *,
         cursor: str | None = None,
+        failed_from_ms: int | None = None,
+        failed_until_ms: int | None = None,
         from_ms: int | None = None,
+        handled_failures: bool | None = None,
         limit: int | None = None,
         release_sha256: str | None = None,
         source_oid: str | None = None,
         state: str | None = None,
+        top_level: bool | None = None,
         until_ms: int | None = None,
         workflow: str | None = None,
     ) -> m.RunPage:
@@ -1350,11 +1450,15 @@ class WorkflowRoutes:
 
         Args:
             cursor: Opaque next page token for the unchanged query.
+            failed_from_ms: Failed from ms.
+            failed_until_ms: Failed until ms.
             from_ms: Only runs created at this time or later, in Unix milliseconds.
+            handled_failures: Handled failures.
             limit: Page size up to 100, or a decimal string for a monthly budget.
             release_sha256: Release sha256.
             source_oid: Source oid.
             state: State.
+            top_level: Top level.
             until_ms: Only runs created before this time, in Unix milliseconds.
             workflow: Workflow.
 
@@ -1367,11 +1471,15 @@ class WorkflowRoutes:
         """
         return self._invoke("list_runs", {
             **({"cursor": cursor} if cursor is not None else {}),
+            **({"failed_from_ms": failed_from_ms} if failed_from_ms is not None else {}),
+            **({"failed_until_ms": failed_until_ms} if failed_until_ms is not None else {}),
             **({"from_ms": from_ms} if from_ms is not None else {}),
+            **({"handled_failures": handled_failures} if handled_failures is not None else {}),
             **({"limit": limit} if limit is not None else {}),
             **({"release_sha256": release_sha256} if release_sha256 is not None else {}),
             **({"source_oid": source_oid} if source_oid is not None else {}),
             **({"state": state} if state is not None else {}),
+            **({"top_level": top_level} if top_level is not None else {}),
             **({"until_ms": until_ms} if until_ms is not None else {}),
             **({"workflow": workflow} if workflow is not None else {}),
         })
@@ -1527,24 +1635,28 @@ class WorkflowRoutes:
 
     def reconcile_run(self,
         *,
+        answer: Any | None = None,
         at: m.Occurrence,
         effect_id: str,
         evidence_ref: str,
         expected_revision: str,
         idempotency_key: str,
         job_id: str,
+        note: str | None = None,
         outcome: Literal['applied', 'not_applied', 'lookup', 'release_reservation'],
         run_id: str,
     ) -> m.Receipt:
         """Reconcile run with workflow.run.get, workflow.approve, workflow.exec.
 
         Args:
+            answer: Answer.
             at: Step ID, ordered scope path and one-based attempt.
             effect_id: Effect id.
             evidence_ref: Evidence ref.
             expected_revision: Decimal revision observed before this operation. Refresh on conflict.
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
             job_id: Job id.
+            note: Note.
             outcome: Outcome.
             run_id: Run id.
 
@@ -1556,12 +1668,14 @@ class WorkflowRoutes:
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
         return self._invoke("reconcile_run", {
+            **({"answer": answer} if answer is not None else {}),
             "at": at,
             "effect_id": effect_id,
             "evidence_ref": evidence_ref,
             "expected_revision": expected_revision,
             "idempotency_key": idempotency_key,
             "job_id": job_id,
+            **({"note": note} if note is not None else {}),
             "outcome": outcome,
             "run_id": run_id,
         })
@@ -1754,24 +1868,30 @@ class WorkflowRoutes:
 
     def signal_run(self,
         *,
-        at: m.Occurrence,
-        expected_revision: str,
+        at: m.Occurrence | None = None,
+        expected_revision: str | None = None,
         idempotency_key: str,
-        job_id: str,
+        job_id: str | None = None,
         name: str,
         run_id: str,
         value: Any,
     ) -> m.Receipt:
         """Signal run with workflow.run.get, workflow.exec.
 
+        When no step waits for the name yet, the run keeps the value for its next
+        wait of that name: at most 8 at once. The reason TOO_MANY_WAITING refuses
+        one more, NO_SUCH_WAIT a name that the run does not wait for any more.
+        kept is true in the receipt when no step waited yet, and absent when a
+        waiting step gets the value now.
+
         Args:
             at: Step ID, ordered scope path and one-based attempt.
             expected_revision: Decimal revision observed before this operation. Refresh on conflict.
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
-            job_id: Job id.
-            name: Name.
+            job_id: Only this waiting job. Give it with at and expected_revision, or none of the three: then the run's next wait for the name takes the value.
+            name: The name that the flow waits for.
             run_id: Run id.
-            value: Value.
+            value: The JSON value that the flow gets, at most 64 KiB.
 
         Returns:
             Receipt: Accepted job or delivery, pending completion.
@@ -1781,10 +1901,10 @@ class WorkflowRoutes:
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
         return self._invoke("signal_run", {
-            "at": at,
-            "expected_revision": expected_revision,
+            **({"at": at} if at is not None else {}),
+            **({"expected_revision": expected_revision} if expected_revision is not None else {}),
             "idempotency_key": idempotency_key,
-            "job_id": job_id,
+            **({"job_id": job_id} if job_id is not None else {}),
             "name": name,
             "run_id": run_id,
             "value": value,

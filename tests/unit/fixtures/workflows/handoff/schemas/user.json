@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"user":{"type":"string"}},"required":["user"],"type":"object"}

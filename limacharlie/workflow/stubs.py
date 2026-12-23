@@ -1,10 +1,40 @@
 """Generate data-only project hints. No project identifiers become Python source."""
 
+from . import models
 from .contract import CATALOG, DEFS, loads, validate
 
 
+_SCALARS = {
+    "string": "str", "boolean": "bool", "integer": "int", "number": "float", "null": "None",
+}
+
+
+def _model_hint(schema):
+    """The hint of a whole member of an operation's result, from the contract"""
+    if "$ref" in schema:
+        name = schema["$ref"].split("/")[-1]
+        return f"m.{name}" if hasattr(models, name) else _model_hint(DEFS[name])
+    if not schema:
+        return "Any"
+    options = schema.get("enum", [schema["const"]] if "const" in schema else None)
+    if options and all(type(v) in (int, str, bool) for v in options):
+        return "Literal[" + ", ".join(map(repr, options)) + "]"
+    kind = schema.get("type")
+    if kind == "object" and "properties" not in schema:
+        return "dict[str, Any]"
+    if kind == "array":
+        return "list[" + _model_hint(schema["items"]) + "]"
+    if kind in _SCALARS:
+        return _SCALARS[kind]
+    raise ValueError("unsupported schema type")
+
+
+class _Hint(str):
+    """A type of the models module, made here. Text from a project is never one."""
+
+
 def _projection(operation, pointers):
-    # The broker returns selected leaves, preserving their object paths.
+    # The broker returns the selected members, preserving their object paths.
     def obj():
         return {"type": "object", "additionalProperties": False, "properties": {}, "required": []}
 
@@ -14,23 +44,18 @@ def _projection(operation, pointers):
     for pointer in pointers:
         if not isinstance(pointer, str) or not pointer.startswith("/"):
             raise ValueError("invalid projection pointer")
-        source, dest = DEFS[operation["outputs"]], result
+        source, dest = {"$ref": operation["outputs"]}, result
         parts = pointer[1:].split("/")
         for i, field in enumerate(parts):
-            source = source.get("properties", {}).get(field, {})
-            if "$ref" in source:
+            while "$ref" in source:
                 source = DEFS[source["$ref"].split("/")[-1]]
-            final = i == len(parts) - 1
-            if not source or (source.get("type") == "object") == final:
-                raise ValueError("unknown or nonscalar read projection")
+            if field not in source.get("properties", {}) or not isinstance(dest, dict):
+                raise ValueError(f"unknown read projection {pointer!r}")
+            source = source["properties"][field]
             if field not in dest["required"]:
                 dest["required"].append(field)
-            if final:
-                if "enum" in source:
-                    source = dict(source, type="string")
-                elif "const" in source:
-                    source = {"type": "integer", "enum": [source["const"]]}
-                dest["properties"][field] = source
+            if i == len(parts) - 1:
+                dest["properties"][field] = _Hint(_model_hint(source))
             else:
                 dest = dest["properties"].setdefault(field, obj())
     return result
@@ -39,19 +64,23 @@ def _projection(operation, pointers):
 def generate(doc, files):
     """Return a standalone .pyi with exact input, output, config and alias types"""
     out = [
-        "from typing import Any, Literal, Protocol, overload",
+        "from typing import Any, Callable, Literal, Protocol, overload",
         "from typing_extensions import NotRequired, TypedDict",
         "from limacharlie.workflow import FlowControl as BaseFlow",
         "from limacharlie.workflow import models as m",
     ]
     counter = 0
 
-    def hint(schema, name=None, depth=0):
+    def hint(schema, name=None, depth=0, opened=False):
         nonlocal counter
+        if isinstance(schema, _Hint):
+            return str(schema)
         counter += 1
         if counter > 32768 or depth > 32 or not isinstance(schema, dict):
             raise ValueError("invalid or oversized schema")
         kind = schema.get("type")
+        if kind == "object" and opened and depth and schema.get("additionalProperties") is True:
+            return "dict[str, Any]"  # What it declares may be missing in a type, and never what else it has.
         if kind == "object":
             name = name or f"_Object{counter}"
             props = schema.get("properties")
@@ -59,18 +88,16 @@ def generate(doc, files):
                 raise ValueError("expected closed object schema")
             fields = []
             for key, sub in props.items():
-                value = hint(sub, depth=depth + 1)
+                value = hint(sub, depth=depth + 1, opened=opened)
                 if key not in schema.get("required", ()):
                     value = f"NotRequired[{value}]"
                 fields.append(f"{key!r}: {value}")
             out.append(f'{name} = TypedDict("{name}", {{' + ", ".join(fields) + "})")
             return name
         if kind == "array":
-            value = "list[" + hint(schema.get("items"), depth=depth + 1) + "]"
-        elif kind in {"string", "boolean", "integer", "number", "null"}:
-            value = {"string": "str", "boolean": "bool", "integer": "int", "number": "float", "null": "None"}[
-                kind
-            ]
+            value = "list[" + hint(schema.get("items"), depth=depth + 1, opened=opened) + "]"
+        elif kind in _SCALARS:
+            value = _SCALARS[kind]
             options = schema.get("enum")
             if options and all(type(v) in (int, str, bool) for v in options):
                 value = "Literal[" + ", ".join(map(repr, options)) + "]"
@@ -81,18 +108,23 @@ def generate(doc, files):
             return name
         return value
 
+    def schema(path):
+        if path not in files:
+            raise ValueError(f"workflow.toml names the schema {path!r}, which the project does not have")
+        return loads(files[path])
+
     for key in ("inputs", "outputs", "config"):
-        hint(loads(files[doc[key]]), key.title())
+        hint(schema(doc[key]), key.title())
     out.append("config: Config")
     out.append("trigger: m.TriggerEnv")
-    methods = []
+    methods, polls = [], []
     for method, section in [("activity", "activities"), ("read", "reads")]:
         aliases = doc.get(section, {})
         for alias, definition in aliases.items():
             validate("id", alias)
             if method == "activity":
-                inputs = hint(loads(files[definition["inputs"]]))
-                returns = hint(loads(files[definition["outputs"]]))
+                inputs = hint(schema(definition["inputs"]), opened=True)
+                returns = hint(schema(definition["outputs"]))
                 params = f"inputs: {inputs}, /, *"
             else:
                 operation = CATALOG["operations"][definition["operation"]]
@@ -104,8 +136,15 @@ def generate(doc, files):
                 f"    async def {method}(self, step: str, alias: Literal[{alias!r}], {params}, "
                 f"timeout_s: int = ..., retry: m.Retry = ...) -> {returns}: ..."
             )
+            if method == "read":
+                if len(aliases) > 1:
+                    polls.append("    @overload")
+                polls.append(
+                    f"    async def poll(self, step: str, alias: Literal[{alias!r}], {params}, "
+                    f"until: Callable[[{returns}], bool], every_s: int, timeout_s: int) -> {returns}: ..."
+                )
     if methods:
-        out.extend(["class ProjectFlow(BaseFlow, Protocol):", *methods])
+        out.extend(["class ProjectFlow(BaseFlow, Protocol):", *methods, *polls])
     else:
         out.append("ProjectFlow = BaseFlow")
     return "\n".join(out) + "\n"

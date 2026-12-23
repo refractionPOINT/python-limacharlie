@@ -1,0 +1,517 @@
+{
+  "format": "limacharlie.workflow-tests",
+  "suites": [
+    {
+      "cases": [
+        {
+          "id": "done",
+          "name": "done",
+          "inputs": {
+            "job": "j1"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "status": 200,
+                  "json": {
+                    "state": "done",
+                    "verdict": "clean"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "output",
+                "equals": {
+                  "verdict": "clean"
+                }
+              },
+              {
+                "kind": "intent_count",
+                "equals": 0
+              }
+            ]
+          }
+        },
+        {
+          "id": "third",
+          "name": "third",
+          "inputs": {
+            "job": "j1"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "status": 200,
+                  "json": {
+                    "state": "running"
+                  }
+                }
+              }
+            },
+            {
+              "at": {
+                "attempt": 3,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 60000,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "status": 200,
+                  "json": {
+                    "state": "done",
+                    "verdict": "clean"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "output",
+                "equals": {
+                  "verdict": "clean"
+                }
+              },
+              {
+                "kind": "intent_count",
+                "equals": 0
+              }
+            ]
+          }
+        },
+        {
+          "id": "lost",
+          "name": "lost",
+          "inputs": {
+            "job": "j1"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "status": 200,
+                  "json": {
+                    "state": "running"
+                  }
+                }
+              }
+            },
+            {
+              "at": {
+                "attempt": 2,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 30000,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "failed",
+                "code": "unknown"
+              }
+            },
+            {
+              "at": {
+                "attempt": 3,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 60000,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "status": 200,
+                  "json": {
+                    "state": "done",
+                    "verdict": "clean"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "output",
+                "equals": {
+                  "verdict": "clean"
+                }
+              },
+              {
+                "kind": "intent_count",
+                "equals": 0
+              }
+            ]
+          }
+        },
+        {
+          "id": "silent",
+          "name": "silent",
+          "inputs": {
+            "job": "j1"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 10,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 270000,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "timed_out",
+                "code": "unknown"
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "output",
+                "equals": {
+                  "verdict": "none in 5 minutes"
+                }
+              },
+              {
+                "kind": "intent_count",
+                "equals": 0
+              }
+            ]
+          }
+        },
+        {
+          "id": "never",
+          "name": "never",
+          "inputs": {
+            "job": "j1"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "status": 200,
+                  "json": {
+                    "state": "running"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "output",
+                "equals": {
+                  "verdict": "none in 5 minutes"
+                }
+              },
+              {
+                "kind": "intent_count",
+                "equals": 0
+              }
+            ]
+          }
+        },
+        {
+          "id": "refused",
+          "name": "refused",
+          "inputs": {
+            "job": "j1"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "status": 200,
+                  "json": {
+                    "state": "running"
+                  }
+                }
+              }
+            },
+            {
+              "at": {
+                "attempt": 2,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 30000,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "failed",
+                "code": "http_refused",
+                "value": {
+                  "status": 403
+                }
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "output",
+                "equals": {
+                  "verdict": "http_refused"
+                }
+              },
+              {
+                "kind": "handled",
+                "at": {
+                  "attempt": 2,
+                  "path": [],
+                  "step_id": "report"
+                },
+                "equals": "http_refused"
+              },
+              {
+                "kind": "intent_count",
+                "equals": 0
+              }
+            ]
+          }
+        },
+        {
+          "id": "late",
+          "name": "late",
+          "inputs": {
+            "job": "j1"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "status": 200,
+                  "json": {
+                    "state": "running"
+                  }
+                }
+              }
+            },
+            {
+              "at": {
+                "attempt": 2,
+                "path": [],
+                "step_id": "report"
+              },
+              "offset_ms": 2592000000,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "params": {
+                  "id": "j1"
+                },
+                "path": "/jobs/{id}"
+              },
+              "result": {
+                "status": "timed_out",
+                "code": "not_ready"
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "output",
+                "equals": {
+                  "verdict": "none in 5 minutes"
+                }
+              },
+              {
+                "kind": "intent_count",
+                "equals": 0
+              }
+            ]
+          }
+        }
+      ],
+      "id": "loop",
+      "name": "loop"
+    }
+  ],
+  "version": 3
+}

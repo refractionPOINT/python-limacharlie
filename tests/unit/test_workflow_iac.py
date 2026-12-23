@@ -47,7 +47,15 @@ def test_offline_render(directory, monkeypatch):
         str(config),
     )
     assert result.exit_code == 0, result.output
-    assert loads(result.output) == {"package_sha256": pkg, "profile_sha256": digest}
+    assert loads(result.output) == {
+        "package_sha256": pkg,
+        "profile_sha256": digest,
+        "diagnostics": [{
+            "severity": "warning",
+            "code": "config_invalid",
+            "message": "profile: config does not fit schemas/config.json: /active is not a declared property",
+        }],
+    }
     records = yaml.safe_load(config.read_bytes())["hives"]
     assert set(records) == {"workflow", "workflow_policy"}
     draft, policy = [records[k]["demo"] for k in ("workflow", "workflow_policy")]

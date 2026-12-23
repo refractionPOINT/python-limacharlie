@@ -1,0 +1,739 @@
+{
+  "format": "limacharlie.workflow-tests",
+  "suites": [
+    {
+      "cases": [
+        {
+          "id": "opened",
+          "name": "opened",
+          "inputs": {
+            "id": "d1",
+            "host": "ws1",
+            "title": "Odd login"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "owner"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "entity.resolve@1",
+              "request": {
+                "type": "hostname",
+                "value": "ws1"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "input": {
+                    "type": "hostname",
+                    "value": "ws1"
+                  },
+                  "index_ready": true,
+                  "match_count": 0,
+                  "possible_count": 0,
+                  "ambiguous": false,
+                  "approximate": false,
+                  "source_count": 0,
+                  "stale_source_count": 0,
+                  "confidence": "none",
+                  "entity_id": "",
+                  "observed_at_ms": 1
+                }
+              }
+            },
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "send_ticket"
+              },
+              "offset_ms": 0,
+              "kind": "effect",
+              "op": "http.send@1",
+              "request": {
+                "args": {
+                  "json": {
+                    "title": "Odd login"
+                  },
+                  "method": "POST",
+                  "path": "/tickets"
+                },
+                "connection": "tickets",
+                "operation": "http.send@1",
+                "operation_key": "d1",
+                "target": "ws1"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "status": 201
+                }
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "intent",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "send_ticket"
+                },
+                "equals": {
+                  "args": {
+                    "json": {
+                      "title": "Odd login"
+                    },
+                    "method": "POST",
+                    "path": "/tickets"
+                  },
+                  "connection": "tickets",
+                  "operation": "http.send@1",
+                  "operation_key": "d1",
+                  "target": "ws1"
+                }
+              },
+              {
+                "kind": "output",
+                "equals": {
+                  "status": 201,
+                  "tracked_in": "tickets",
+                  "why": ""
+                }
+              },
+              {
+                "kind": "intent_count",
+                "equals": 1
+              }
+            ]
+          },
+          "run": {
+            "run_id": "fb78c3c4d2374ea68c425a654b39201efc6956989f7f0392dd4fd01dd51267d9",
+            "org": "00000000-0000-0000-0000-000000000000"
+          }
+        },
+        {
+          "id": "paged",
+          "name": "paged",
+          "inputs": {
+            "id": "d1",
+            "host": "ws1",
+            "title": "Odd login"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "send_ticket"
+              },
+              "offset_ms": 30000,
+              "kind": "effect",
+              "op": "http.send@1",
+              "request": {
+                "args": {
+                  "json": {
+                    "title": "Odd login"
+                  },
+                  "method": "POST",
+                  "path": "/tickets"
+                },
+                "connection": "tickets",
+                "operation": "http.send@1",
+                "operation_key": "d1",
+                "target": "ws1"
+              },
+              "result": {
+                "status": "failed",
+                "code": "http_refused",
+                "value": {
+                  "status": 422,
+                  "json": {
+                    "error": "no such queue"
+                  }
+                }
+              }
+            },
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "page"
+              },
+              "offset_ms": 30000,
+              "kind": "effect",
+              "op": "http.send@1",
+              "request": {
+                "args": {
+                  "json": {
+                    "why": "The destination refused step `send_ticket`: the service answered with status 422; nothing was done."
+                  },
+                  "method": "POST",
+                  "path": "/pages"
+                },
+                "connection": "pager",
+                "operation": "http.send@1",
+                "operation_key": "fb78c3c4d2374ea68c425a654b39201efc6956989f7f0392dd4fd01dd51267d9",
+                "target": "on-call"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "status": 201
+                }
+              }
+            },
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "owner"
+              },
+              "offset_ms": 2592000000,
+              "kind": "read",
+              "op": "entity.resolve@1",
+              "request": {
+                "type": "hostname",
+                "value": "ws1"
+              },
+              "result": {
+                "status": "timed_out",
+                "code": "deadline"
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "intent",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "send_ticket"
+                },
+                "equals": {
+                  "args": {
+                    "json": {
+                      "title": "Odd login"
+                    },
+                    "method": "POST",
+                    "path": "/tickets"
+                  },
+                  "connection": "tickets",
+                  "operation": "http.send@1",
+                  "operation_key": "d1",
+                  "target": "ws1"
+                }
+              },
+              {
+                "kind": "intent",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "page"
+                },
+                "equals": {
+                  "args": {
+                    "json": {
+                      "why": "The destination refused step `send_ticket`: the service answered with status 422; nothing was done."
+                    },
+                    "method": "POST",
+                    "path": "/pages"
+                  },
+                  "connection": "pager",
+                  "operation": "http.send@1",
+                  "operation_key": "fb78c3c4d2374ea68c425a654b39201efc6956989f7f0392dd4fd01dd51267d9",
+                  "target": "on-call"
+                }
+              },
+              {
+                "kind": "output",
+                "equals": {
+                  "status": 422,
+                  "tracked_in": "pager",
+                  "why": "http_refused"
+                }
+              },
+              {
+                "kind": "handled",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "owner"
+                },
+                "equals": "deadline"
+              },
+              {
+                "kind": "handled",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "send_ticket"
+                },
+                "equals": "http_refused"
+              },
+              {
+                "kind": "intent_count",
+                "equals": 2
+              }
+            ]
+          },
+          "run": {
+            "run_id": "fb78c3c4d2374ea68c425a654b39201efc6956989f7f0392dd4fd01dd51267d9",
+            "org": "00000000-0000-0000-0000-000000000000"
+          }
+        },
+        {
+          "id": "nobody",
+          "name": "nobody",
+          "inputs": {
+            "id": "d1",
+            "host": "ws1",
+            "title": "Odd login"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "owner"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "entity.resolve@1",
+              "request": {
+                "type": "hostname",
+                "value": "ws1"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "input": {
+                    "type": "hostname",
+                    "value": "ws1"
+                  },
+                  "index_ready": true,
+                  "match_count": 0,
+                  "possible_count": 0,
+                  "ambiguous": false,
+                  "approximate": false,
+                  "source_count": 0,
+                  "stale_source_count": 0,
+                  "confidence": "none",
+                  "entity_id": "",
+                  "observed_at_ms": 1
+                }
+              }
+            },
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "send_ticket"
+              },
+              "offset_ms": 0,
+              "kind": "effect",
+              "op": "http.send@1",
+              "request": {
+                "args": {
+                  "json": {
+                    "title": "Odd login"
+                  },
+                  "method": "POST",
+                  "path": "/tickets"
+                },
+                "connection": "tickets",
+                "operation": "http.send@1",
+                "operation_key": "d1",
+                "target": "ws1"
+              },
+              "result": {
+                "status": "failed",
+                "code": "not_sent"
+              }
+            },
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "page"
+              },
+              "offset_ms": 0,
+              "kind": "effect",
+              "op": "http.send@1",
+              "request": {
+                "args": {
+                  "json": {
+                    "why": "The request of step `send_ticket` could not be sent; nothing was done."
+                  },
+                  "method": "POST",
+                  "path": "/pages"
+                },
+                "connection": "pager",
+                "operation": "http.send@1",
+                "operation_key": "fb78c3c4d2374ea68c425a654b39201efc6956989f7f0392dd4fd01dd51267d9",
+                "target": "on-call"
+              },
+              "result": {
+                "status": "failed",
+                "code": "rate_limited"
+              }
+            }
+          ],
+          "expect": {
+            "state": "failed",
+            "assertions": [
+              {
+                "kind": "intent",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "send_ticket"
+                },
+                "equals": {
+                  "args": {
+                    "json": {
+                      "title": "Odd login"
+                    },
+                    "method": "POST",
+                    "path": "/tickets"
+                  },
+                  "connection": "tickets",
+                  "operation": "http.send@1",
+                  "operation_key": "d1",
+                  "target": "ws1"
+                }
+              },
+              {
+                "kind": "intent",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "page"
+                },
+                "equals": {
+                  "args": {
+                    "json": {
+                      "why": "The request of step `send_ticket` could not be sent; nothing was done."
+                    },
+                    "method": "POST",
+                    "path": "/pages"
+                  },
+                  "connection": "pager",
+                  "operation": "http.send@1",
+                  "operation_key": "fb78c3c4d2374ea68c425a654b39201efc6956989f7f0392dd4fd01dd51267d9",
+                  "target": "on-call"
+                }
+              },
+              {
+                "kind": "handled",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "send_ticket"
+                },
+                "equals": "not_sent"
+              },
+              {
+                "kind": "handled",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "page"
+                },
+                "equals": "rate_limited"
+              },
+              {
+                "kind": "intent_count",
+                "equals": 2
+              }
+            ]
+          },
+          "run": {
+            "run_id": "fb78c3c4d2374ea68c425a654b39201efc6956989f7f0392dd4fd01dd51267d9",
+            "org": "00000000-0000-0000-0000-000000000000"
+          }
+        },
+        {
+          "id": "found",
+          "name": "found",
+          "inputs": {
+            "id": "d1",
+            "host": "ws1",
+            "title": "Odd login"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "owner"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "entity.resolve@1",
+              "request": {
+                "type": "hostname",
+                "value": "ws1"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "input": {
+                    "type": "hostname",
+                    "value": "ws1"
+                  },
+                  "index_ready": true,
+                  "match_count": 0,
+                  "possible_count": 0,
+                  "ambiguous": false,
+                  "approximate": false,
+                  "source_count": 0,
+                  "stale_source_count": 0,
+                  "confidence": "none",
+                  "entity_id": "",
+                  "observed_at_ms": 1
+                }
+              }
+            },
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "send_ticket"
+              },
+              "offset_ms": 0,
+              "kind": "effect",
+              "op": "http.send@1",
+              "request": {
+                "args": {
+                  "json": {
+                    "title": "Odd login"
+                  },
+                  "method": "POST",
+                  "path": "/tickets"
+                },
+                "connection": "tickets",
+                "operation": "http.send@1",
+                "operation_key": "d1",
+                "target": "ws1"
+              },
+              "result": {
+                "status": "ok",
+                "by_person": true,
+                "value": {
+                  "status": 201
+                }
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "intent",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "send_ticket"
+                },
+                "equals": {
+                  "args": {
+                    "json": {
+                      "title": "Odd login"
+                    },
+                    "method": "POST",
+                    "path": "/tickets"
+                  },
+                  "connection": "tickets",
+                  "operation": "http.send@1",
+                  "operation_key": "d1",
+                  "target": "ws1"
+                }
+              },
+              {
+                "kind": "output",
+                "equals": {
+                  "status": 201,
+                  "tracked_in": "tickets",
+                  "why": ""
+                }
+              },
+              {
+                "kind": "intent_count",
+                "equals": 1
+              }
+            ]
+          },
+          "run": {
+            "run_id": "fb78c3c4d2374ea68c425a654b39201efc6956989f7f0392dd4fd01dd51267d9",
+            "org": "00000000-0000-0000-0000-000000000000"
+          }
+        },
+        {
+          "id": "stale",
+          "name": "stale",
+          "inputs": {
+            "id": "d1",
+            "host": "ws1",
+            "title": "Odd login"
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "dr",
+            "late_ms": 3600001
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "owner"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "entity.resolve@1",
+              "request": {
+                "type": "hostname",
+                "value": "ws1"
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "input": {
+                    "type": "hostname",
+                    "value": "ws1"
+                  },
+                  "index_ready": true,
+                  "match_count": 0,
+                  "possible_count": 0,
+                  "ambiguous": false,
+                  "approximate": false,
+                  "source_count": 0,
+                  "stale_source_count": 0,
+                  "confidence": "none",
+                  "entity_id": "",
+                  "observed_at_ms": 1
+                }
+              }
+            },
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "send_ticket"
+              },
+              "offset_ms": 0,
+              "kind": "effect",
+              "op": "http.send@1",
+              "request": {
+                "args": {
+                  "json": {
+                    "title": "Odd login"
+                  },
+                  "method": "POST",
+                  "path": "/tickets"
+                },
+                "connection": "tickets",
+                "operation": "http.send@1",
+                "operation_key": "d1",
+                "target": "ws1"
+              },
+              "result": {
+                "status": "failed",
+                "code": "not_sent"
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "intent",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "send_ticket"
+                },
+                "equals": {
+                  "args": {
+                    "json": {
+                      "title": "Odd login"
+                    },
+                    "method": "POST",
+                    "path": "/tickets"
+                  },
+                  "connection": "tickets",
+                  "operation": "http.send@1",
+                  "operation_key": "d1",
+                  "target": "ws1"
+                }
+              },
+              {
+                "kind": "output",
+                "equals": {
+                  "status": 0,
+                  "tracked_in": "nobody",
+                  "why": "not_sent"
+                }
+              },
+              {
+                "kind": "handled",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "send_ticket"
+                },
+                "equals": "not_sent"
+              },
+              {
+                "kind": "intent_count",
+                "equals": 1
+              }
+            ]
+          },
+          "run": {
+            "run_id": "fb78c3c4d2374ea68c425a654b39201efc6956989f7f0392dd4fd01dd51267d9",
+            "org": "00000000-0000-0000-0000-000000000000"
+          }
+        }
+      ],
+      "id": "loop",
+      "name": "loop"
+    }
+  ],
+  "version": 3
+}

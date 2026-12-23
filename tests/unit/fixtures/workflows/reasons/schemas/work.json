@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"found":{"type":"boolean"}},"required":["found"],"type":"object"}

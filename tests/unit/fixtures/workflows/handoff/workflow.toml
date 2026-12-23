@@ -1,0 +1,25 @@
+format = 1
+name = "handoff"
+entry = "flow:handoff"
+include = ["*.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["dr", "manual"]
+approvals = ["ask"]
+effects = ["http.send@1"]
+
+[connections.tickets]
+adapter = "http@1"
+operations = ["http.send@1"]
+
+[activities.classify]
+entry = "workflow_loop_handoff:classify"
+inputs = "schemas/event.json"
+outputs = "schemas/user.json"
+reads = []
+timeout_seconds = 30
+class = "small"

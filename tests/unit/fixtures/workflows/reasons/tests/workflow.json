@@ -1,0 +1,78 @@
+{
+  "format": "limacharlie.workflow-tests",
+  "suites": [
+    {
+      "cases": [
+        {
+          "id": "refused",
+          "name": "refused",
+          "inputs": {
+            "host": "ws1",
+            "wait": false
+          },
+          "config": {},
+          "clock_ms": 1767225600000,
+          "seed": 1,
+          "trigger": {
+            "kind": "manual"
+          },
+          "observations": [
+            {
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "ask"
+              },
+              "offset_ms": 0,
+              "kind": "read",
+              "op": "http.get@1",
+              "request": {
+                "path": "/status",
+                "query": {
+                  "a": "ws1",
+                  "b": "ws1",
+                  "c": "ws1",
+                  "d": "ws1",
+                  "e": "ws1",
+                  "f": "ws1",
+                  "g": "ws1",
+                  "h": "ws1",
+                  "i": "ws1"
+                }
+              },
+              "result": {
+                "status": "failed",
+                "code": "redirect_refused"
+              }
+            }
+          ],
+          "expect": {
+            "state": "completed",
+            "assertions": [
+              {
+                "kind": "output",
+                "equals": {
+                  "handler": "failed",
+                  "reason": "redirect_refused",
+                  "attempts": 1
+                }
+              },
+              {
+                "kind": "handled",
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "ask"
+                },
+                "equals": "redirect_refused"
+              }
+            ]
+          }
+        }
+      ],
+      "id": "loop",
+      "name": "loop"
+    }
+  ],
+  "version": 3
+}

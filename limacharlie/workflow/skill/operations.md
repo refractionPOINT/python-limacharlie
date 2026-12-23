@@ -8,7 +8,7 @@ or check for it.
 
 ### `adapter.list@1`
 
-List one page of adapters (cloud sensors) and whether each is enabled. No last-seen time: sensor.list@1 has it for the sensors of the hostname the adapter reports.
+List one page of adapters (cloud sensors) and whether each is enabled. No last-seen time: sensor.list@2 has it for the sensors of the hostname the adapter reports.
 
 - args: `cursor`?, `limit`?
 - result: `cursor`, `items`
@@ -72,6 +72,14 @@ Read the sensor's events from before to after a detection (each side up to 10 mi
 - result: `end_ms`, `found`, `partial`, `reason`?, `rows`, `sid`?, `start_ms`
 - permissions of the key: `insight.det.get`, `insight.evt.get`
 
+### `http.get@1`
+
+GET a path of a host the policy lists, with the credential of a shared connection. A 404 is an answer, with its status.
+
+- args: `headers`?, `params`?, `path`, `query`?
+- result: `content_type`?, `json`?, `omitted`?, `status`, `text`?
+- can refuse with: `address_refused`, `capacity_busy`, `http_refused`, `invalid_request`, `no_ipv4_address`, `redirect_refused`
+
 ### `ioc.prevalence@1`
 
 Count hosts that saw an indicator in 4 separate windows (0-1, 1-7, 7-30, 30-365 days ago); do not add them up. seen: any window has a host. Hashes, domains and IPs match in any case.
@@ -111,6 +119,15 @@ Read an email's verdict and mailbox, without its content.
 - args: `msg_uuid`
 - result: `mailbox_id`, `msg_uuid`, `provider`, `updated_at`, `verdict`
 - permissions of the key: `mailsec.get`
+
+### `mail.message@2`
+
+Read an email's verdict and mailbox, without its content. found: false when the organization has no such email, or has it no longer.
+
+- args: `msg_uuid`
+- result: `found`, `mailbox_id`?, `msg_uuid`, `provider`?, `updated_at`?, `verdict`?
+- permissions of the key: `mailsec.get`
+- can refuse with: `access_denied`
 
 ### `okta.user@1`
 
@@ -162,11 +179,20 @@ Read a sensor: hostname, platform, online state, tags, isolation and last_seen_m
 
 ### `sensor.list@1`
 
-List one page (up to 100) of the sensors a selector matches, with last_seen_ms, when each last connected (not its last event); pass the cursor back for the next page.
+Read the sensors a selector matches, looking at limit (up to 100) sensors of the organization at a time: a page can be empty although more match. Use sensor.list@2, whose pages hold matches.
 
 - args: `cursor`?, `limit`?, `online_only`?, `selector`
 - result: `cursor`, `items`
 - permissions of the key: `sensor.list`
+
+### `sensor.list@2`
+
+List one page (up to 100) of the sensors a selector matches; pass the cursor back for the next. last_seen_ms is the last connection, not the last event. truncated: over 20,000 match.
+
+- args: `cursor`?, `limit`?, `online_only`?, `selector`
+- result: `cursor`, `items`, `truncated`
+- permissions of the key: `sensor.get`, `sensor.list`
+- can refuse with: `invalid_request`
 
 ## Effects
 
@@ -185,6 +211,15 @@ Start an adapter (cloud sensor) collecting again by enabling its record.
 - args: `name`
 - result: `changed`, `enabled`, `name`
 - permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
+
+### `adapter.restart@1`
+
+Restart a cloud adapter: its host lets go of it and a host takes it again; never turns it off. A few events may arrive twice, and a webhook whose sender never confirms may resend all.
+
+- args: `name`
+- result: `name`, `restarted_at_ms`
+- permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
+- can refuse with: `access_denied`, `adapter_changing`, `adapter_disabled`, `adapter_not_found`, `adapter_runs_once`, `destination_busy`, `gateway_refused`, `just_started`, `not_applied`
 
 ### `cases.create@1`
 
@@ -222,6 +257,23 @@ Change a case status, severity, assignees, classification, summary, conclusion o
 - permissions of the key: `investigation.get`, `investigation.set`
 - can refuse with: `access_denied`, `case_changed`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `invalid_transition`
 
+### `cases.update@2`
+
+Change a case status, severity, assignees, classification, summary, conclusion or tags (the whole list; lengths in characters), or reopen it, only if the case is still at the version that was read.
+
+- args: `assignees`?, `case_number`, `classification`?, `conclusion`?, `expected_last_updated_at`, `reopen`?, `severity`?, `status`?, `summary`?, `tags`?
+- result: `case_number`, `changed`, `last_updated_at`
+- permissions of the key: `investigation.get`, `investigation.set`
+- can refuse with: `access_denied`, `case_changed`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `invalid_transition`
+
+### `http.send@1`
+
+POST, PUT, PATCH or DELETE to a host the policy lists, with a shared connection's credential. A lost reply is resent only if the connection names an idempotency_header.
+
+- args: `headers`?, `json`?, `method`, `params`?, `path`, `query`?, `text`?
+- result: `content_type`?, `json`?, `omitted`?, `status`, `text`?
+- can refuse with: `address_refused`, `capacity_busy`, `http_refused`, `invalid_request`, `no_ipv4_address`, `rate_limited`
+
 ### `jira.sync@1`
 
 Copy a case's status or comment to its linked Jira issue, once.
@@ -247,6 +299,15 @@ Send a fixed notice with a link to this run to a feedback channel. The message h
 - result: `notification_id`
 - permissions of the key: `ext.request`
 - can refuse with: `access_denied`, `destination_busy`, `invalid_request`, `request_refused`
+
+### `notify.person@2`
+
+Send the workflow's own text, marked as written by it, with a link to this run, to a feedback channel that allows it. Links in it cannot be clicked.
+
+- args: `channel`, `step`?, `text`
+- result: `notification_id`
+- permissions of the key: `ext.request`
+- can refuse with: `access_denied`, `channel_refuses_text`, `destination_busy`, `invalid_request`, `request_refused`
 
 ### `okta.suspend@1`
 

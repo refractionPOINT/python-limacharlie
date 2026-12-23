@@ -49,7 +49,10 @@ def check_path(name: str) -> None:
             p.startswith(".") or p.casefold() in EXCLUDED or p.endswith((" ", ".")) for p in name.split("/")
         )
     ):
-        raise ValueError("unsafe project path")
+        raise ValueError(
+            f"{name!r} is not a path that a project can have: it is below the project, and no part of it starts with a "
+            f"dot or is one of {', '.join(sorted(EXCLUDED))}. Code that several projects share comes as a wheel"
+        )
 
 
 @contextmanager
@@ -117,7 +120,10 @@ def collect(root: Path, *, locked: bool, check_suite: bool = True) -> tuple[dict
                     continue
                 name = prefix + entry.name
                 if entry.is_symlink():
-                    raise ValueError("project contains a symlink")
+                    raise ValueError(
+                        f"{name} is a symlink, which a project cannot have. Copy the file, or make a wheel of code that "
+                        "several projects share"
+                    )
                 if entry.is_dir(follow_symlinks=False):
                     check_path(name)
                     with _open_at(fd, entry.name, True) as child:
@@ -173,109 +179,182 @@ def collect(root: Path, *, locked: bool, check_suite: bool = True) -> tuple[dict
         raise ValueError("missing " + ", ".join(sorted(required - files.keys())))
     if len(files) - len(required) + 2 > LIMITS["source_files"]:
         raise ValueError("too many source files")
+    _check_named(doc, files, root)
     if check_suite:
         validate("Suite", loads(files[suite]))
     return doc, dict(sorted(files.items()))
 
 
-def _wheel_specs(pylock, project, target):
+def _check_named(doc, files, root):
+    """Refuse a file that workflow.toml names and the package does not have"""
+    names = [(f"include has {p}", p) for p in doc["include"] if not re.search(r"[*?\[]", p)]
+    parts = [("", doc)]
+    if isinstance(doc.get("activities"), dict):
+        parts += [(f"activities.{alias}.", a) for alias, a in doc["activities"].items() if isinstance(a, dict)]
+    for prefix, part in parts:
+        for key in ("inputs", "outputs", "config"):
+            if isinstance(part.get(key), str):
+                names.append((f"{prefix}{key} is {part[key]}", part[key]))
+        if isinstance(part.get("entry"), str):
+            names.append((f"{prefix}entry is {part['entry']}", part["entry"].partition(":")[0].replace(".", "/") + ".py"))
+    for what, name in names:
+        if name in files or name in SPECIAL:  # The lock may not be there yet.
+            continue
+        if (root / name).is_file():
+            raise ValueError(f"workflow.toml: {what}, and include does not have {name}: add it")
+        raise ValueError(f"workflow.toml: {what}, and there is no file {name}")
+
+
+_LOCK_KEYS = {"lock-version", "packages", "created-by", "requires-python"}
+_PACKAGE_KEYS = {"name", "version", "wheels", "dependencies", "requires-python"}
+_WHEEL_KEYS = {"name", "size", "hashes"}
+
+
+def _names(keys) -> str:
+    return ", ".join(sorted(keys))
+
+
+def _package_entry(name: str, directory: Path | None) -> str:
+    """How pylock.toml names a package: from its wheel in the wheels directory, if there is one"""
+    wheel, version, size, digest = f"{name.replace('-', '_')}-1.0.0-py3-none-any.whl", "1.0.0", "BYTES", "SHA256"
+    for path in sorted(directory.glob("*.whl"))[:1024] if directory is not None and directory.is_dir() else []:
+        try:
+            found, at, _, _ = parse_wheel_filename(path.name)
+            if found == name and path.stat().st_size <= LIMITS["wheel_bytes"]:
+                data = path.read_bytes()
+                wheel, version, size, digest = path.name, str(at), str(len(data)), sha256(data)
+        except (ValueError, OSError):
+            continue
+    return (
+        f'write\n[[packages]]\nname = "{name}"\nversion = "{version}"\n'
+        f'wheels = [{{name = "{wheel}", size = {size}, hashes = {{sha256 = "{digest}"}}}}]'
+    )
+
+
+def _locked_package(p, previous, target, directory):
+    """Check one package of pylock.toml, and return its version and its wheel"""
+    name = p.get("name")
+    if not isinstance(name, str) or canonicalize_name(name) != name:
+        raise ValueError(f"a package has the name {name!r}: write it in lower case, with - between words")
+    if previous is not None and name <= previous:
+        raise ValueError(f"the package {name} comes after {previous}: sort the packages by name, each once")
+    if extra := set(p) - _PACKAGE_KEYS:
+        raise ValueError(
+            f"the package {name} has {_names(extra)}, which the service does not read (pip lock writes it): "
+            + _package_entry(name, directory)
+        )
+    version, found = p.get("version"), p.get("wheels")
+    if not isinstance(version, str):
+        raise ValueError(f"the package {name} has no version: " + _package_entry(name, directory))
+    if not isinstance(found, list) or len(found) != 1 or not isinstance(found[0], dict):
+        raise ValueError(f"the package {name} must have exactly one wheel, for {target}: " + _package_entry(name, directory))
+    wheel = found[0]
+    if set(wheel) != _WHEEL_KEYS:
+        raise ValueError(
+            f"the wheel of {name} has {_names(wheel) or 'nothing'}, and must have exactly name, size and hashes: "
+            + _package_entry(name, directory)
+        )
+    if type(wheel["size"]) is not int or wheel["size"] <= 0:
+        raise ValueError(f"the wheel of {name} must have its size in bytes")
+    if not isinstance(wheel["hashes"], dict) or set(wheel["hashes"]) != {"sha256"}:
+        raise ValueError(f"the wheel of {name} must have hashes = {{sha256 = ...}} and no other hash")
+    try:
+        validate("hash", wheel["hashes"]["sha256"])
+    except ValueError:
+        raise ValueError(f"the sha256 of the wheel of {name} must be 64 characters of 0-9 and a-f") from None
+    if not isinstance(wheel["name"], str) or "/" in wheel["name"]:
+        raise ValueError(f"the wheel of {name} must have the name of its file, without a folder")
+    check_path(wheel["name"])
+    try:
+        found_name, found_version, _, tags = parse_wheel_filename(wheel["name"])
+    except ValueError:
+        raise ValueError(f"{wheel['name']!r} is not the file name of a wheel") from None
+    if found_name != name or found_version != Version(version):
+        raise ValueError(f"the package {name} {version} has the wheel of another one, {wheel['name']}")
+    if not any(_compatible(t, target) for t in tags):
+        raise ValueError(f"the wheel {wheel['name']} does not run on {target} with CPython 3.13")
+    return Version(version), wheel
+
+
+def _wheel_specs(pylock, project, target, directory=None):
+    """The wheels of pylock.toml, once it is complete and fits pyproject.toml. Every refusal says what to change"""
     lock = toml(pylock)
     packages = lock.get("packages", [])
-    if (
-        lock.get("lock-version") != "1.0"
-        or type(packages) is not list
-        or len(packages) > LIMITS["wheels"]
-        or set(lock) - {"lock-version", "packages", "created-by", "requires-python"}
-    ):
-        raise ValueError("unsupported pylock.toml")
+    if lock.get("lock-version") != "1.0":
+        raise ValueError('lock-version must be "1.0"')
+    if extra := set(lock) - _LOCK_KEYS:
+        raise ValueError(f"remove {_names(extra)}: only {_names(_LOCK_KEYS)} are supported")
+    if type(packages) is not list or not all(isinstance(p, dict) for p in packages):
+        raise ValueError("packages must be a list of [[packages]]")
+    if len(packages) > LIMITS["wheels"]:
+        raise ValueError(f"{len(packages)} packages are over the limit of {LIMITS['wheels']}")
     spec = toml(project)
     deps = spec.get("project", spec)
     if not isinstance(deps, dict) or deps.get("dynamic") or spec.get("build-system"):
-        raise ValueError("dynamic dependencies and build hooks are unsupported")
-    from packaging.specifiers import SpecifierSet
+        raise ValueError("pyproject.toml must have static dependencies, and no build-system")
+    from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
-    for record in [lock, deps, *packages]:
-        if not isinstance(record, dict) or not SpecifierSet(record.get("requires-python", "")).contains(
-            "3.13"
-        ):
-            raise ValueError("incompatible Python requirement")
+    for where, record in [("pylock.toml", lock), ("pyproject.toml", deps), *((p.get("name"), p) for p in packages)]:
+        python = record.get("requires-python", "")
+        try:
+            fits = SpecifierSet(python).contains("3.13")
+        except (InvalidSpecifier, TypeError, AttributeError):
+            fits = False
+        if not fits:
+            raise ValueError(f"requires-python of {where} is {python!r}, and must allow 3.13")
     versions: dict[str, Version] = {}
     result = []
     edges = {}
     total = 0
+    previous = None
     for p in packages:
-        name, version = p.get("name"), p.get("version")
-        if (
-            not isinstance(name, str)
-            or not isinstance(version, str)
-            or canonicalize_name(name, validate=True) != name
-            or versions
-            and name <= next(reversed(versions))
-            or set(p) - {"name", "version", "wheels", "dependencies", "requires-python"}
-            or not isinstance(p.get("wheels"), list)
-            or len(p["wheels"]) != 1
-        ):
-            raise ValueError("expected sorted normalized single-wheel packages")
-        versions[name] = Version(version)
-        edges[name] = p.get("dependencies", [])
-        wheel = p["wheels"][0]
-        if (
-            not isinstance(wheel, dict)
-            or set(wheel) != {"name", "size", "hashes"}
-            or type(wheel["size"]) is not int
-            or wheel["size"] <= 0
-            or not isinstance(wheel["name"], str)
-            or not isinstance(wheel["hashes"], dict)
-            or set(wheel["hashes"]) != {"sha256"}
-        ):
-            raise ValueError("wheel needs a local name, size and exact SHA-256")
-        validate("hash", wheel["hashes"]["sha256"])
-        check_path(wheel["name"])
-        if "/" in wheel["name"]:
-            raise ValueError("wheel name must be a basename")
-        wname, wversion, _, tags = parse_wheel_filename(wheel["name"])
-        if wname != name or wversion != versions[name] or not any(_compatible(t, target) for t in tags):
-            raise ValueError("wheel identity or ABI mismatch")
+        version, wheel = _locked_package(p, previous, target, directory)
+        previous = p["name"]
+        versions[previous] = version
+        edges[previous] = p.get("dependencies", [])
         total += wheel["size"]
         if total > LIMITS["wheel_bytes"]:
-            raise ValueError("wheel budget exceeded")
+            raise ValueError(f"the wheels are over the limit of {LIMITS['wheel_bytes']} bytes together")
         result.append(wheel)
     wanted = set()
     if not isinstance(deps.get("dependencies", []), list):
-        raise ValueError("expected a list of Python requirements")
+        raise ValueError("dependencies in pyproject.toml must be a list")
     for dependency in deps.get("dependencies", []):
-        if not isinstance(dependency, str):
-            raise ValueError("invalid dependency")
-        req = Requirement(dependency)
+        try:
+            req = Requirement(dependency)
+        except (ValueError, TypeError):
+            raise ValueError(f"pyproject.toml has the dependency {dependency!r}, which is not a requirement") from None
         name = canonicalize_name(req.name)
-        if (
-            req.url
-            or req.extras
-            or req.marker
-            or name not in versions
-            or not req.specifier.contains(versions[name], prereleases=True)
-        ):
-            raise ValueError("unresolved Python dependency")
+        if req.url or req.extras or req.marker:
+            raise ValueError(
+                f"pyproject.toml has the dependency {dependency!r}: write only a name and versions, "
+                "with no URL, extra or marker"
+            )
+        if name not in versions:
+            raise ValueError(f"{name}, a dependency in pyproject.toml, is missing: " + _package_entry(name, directory))
+        if not req.specifier.contains(versions[name], prereleases=True):
+            raise ValueError(f"{name} is {versions[name]} here, and pyproject.toml wants {dependency!r}")
         wanted.add(name)
     pending = list(wanted)
     while pending:
-        values = edges[pending.pop()]
-        if not isinstance(values, list):
-            raise ValueError("invalid dependency graph")
-        for ref in values:
-            if (
-                not isinstance(ref, dict)
-                or set(ref) - {"name", "version"}
-                or not isinstance(ref.get("name"), str)
-                or ref["name"] not in versions
-                or ("version" in ref and ref["version"] != str(versions[ref["name"]]))
-            ):
-                raise ValueError("unresolved wheel dependency")
+        parent = pending.pop()
+        if not isinstance(edges[parent], list):
+            raise ValueError(f"dependencies of {parent} must be a list")
+        for ref in edges[parent]:
+            if not isinstance(ref, dict) or not isinstance(ref.get("name"), str) or set(ref) - {"name", "version"}:
+                raise ValueError(f'a dependency of {parent} must be {{name = "..."}}, with or without version')
+            if ref["name"] not in versions:
+                raise ValueError(f"{ref['name']}, a dependency of {parent}, is missing")
+            if "version" in ref and ref["version"] != str(versions[ref["name"]]):
+                raise ValueError(f"{parent} depends on {ref['name']} {ref['version']}, and {versions[ref['name']]} is here")
             if ref["name"] not in wanted:
                 wanted.add(ref["name"])
                 pending.append(ref["name"])
-    if wanted != versions.keys():
-        raise ValueError("unreferenced locked dependency")
+    if unused := versions.keys() - wanted:
+        raise ValueError(
+            f"nothing depends on {_names(unused)}: add it to dependencies in pyproject.toml, or to those of the package "
+            "that needs it, or remove it"
+        )
     return result
 
 
@@ -296,19 +375,30 @@ def _compatible(tag, target):
 def wheels(pylock: bytes, project: bytes, target: str, directory: Path | None) -> dict[str, bytes]:
     """Verify the complete offline wheel selection against the dependency intent"""
     try:
-        specs = _wheel_specs(pylock, project, target)
-    except (TypeError, AttributeError, ValueError, KeyError):
-        raise ValueError("invalid or incompatible pylock.toml dependency closure") from None
+        specs = _wheel_specs(pylock, project, target, directory)
+    except ValueError as exc:
+        raise ValueError(f"pylock.toml: {exc}") from None
+    except (TypeError, AttributeError, KeyError):
+        raise ValueError("pylock.toml is not a lock file that the service can read") from None
     if not specs:
         return {}
     if directory is None:
-        raise ValueError("missing offline wheel directory")
+        raise ValueError(
+            f"pylock.toml has the wheel {specs[0]['name']}: name the folder that holds it with --wheels-dir "
+            "(wheels_dir in Python)"
+        )
     result = {}
     with _open_at(None, directory, True) as fd:
         for spec in specs:
-            data = _read(fd, spec["name"], spec["size"])
+            try:
+                data = _read(fd, spec["name"], LIMITS["wheel_bytes"])
+            except FileNotFoundError:
+                raise ValueError(f"the wheel {spec['name']} of pylock.toml is not in {directory}") from None
             if len(data) != spec["size"] or sha256(data) != spec["hashes"]["sha256"]:
-                raise ValueError("locked wheel size or digest mismatch")
+                raise ValueError(
+                    f"the wheel {spec['name']} is not the one that pylock.toml pins: it has {len(data)} bytes and the "
+                    f"sha256 {sha256(data)}"
+                )
             result[spec["name"]] = data
     return result
 

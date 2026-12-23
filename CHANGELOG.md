@@ -2,6 +2,154 @@
 
 ## Unreleased
 
+### Workflows: go on after a failed step
+
+These need a workflow service of generation 3. Run `limacharlie workflow lock` in a project
+before you use them.
+
+- `except Failed as failure:` in a `try:` around one awaited step catches a step that failed
+  after its retries. The handler goes on another way, or tells somebody and ends the run as
+  failed with `raise`. It never catches an outcome that is not known, a denial or a cancel.
+- In a workflow test, `run.handled("open_ticket")` is what the handler got, and the suite
+  assertion `handled` checks its reason. `workflow test` names the handlers that nothing ran.
+- `workflow run list --handled-failures` lists the runs that ended without failing after a
+  handler took over. New optional fields: `handled_failures` of a run and of a step in the
+  graph, `failure` of an event, and `handled_failures_last_hour`, `handled_failures_last_day`
+  and `failure_alert_configured` of the health numbers.
+- When nobody knows whether an action happened, the answer of a person now moves the run.
+  `workflow run reconcile --outcome not_applied` fails the step, and its `except Failed` takes
+  over. `--outcome applied` goes on, with the fields that the flow reads in `--answer-file` (or
+  `answer` in `Workflows.reconcile_run`). `answer_fields` of the job lists them, and `workflow run
+  jobs` shows them. `--answer` takes the JSON itself, and `--note` adds a note. The command reads the job, its
+  revision and the action from the run (SDK `Workflows.unsettled_action`): `--step` chooses one of several. `finding` of a job and an event, and `findings` of a run,
+  say who found what. The permissions are the same as before.
+- In a workflow test, `Applied({...})` as the fake of an effect is an action that a person says was
+  applied, and `Fault("failed", "not_applied")` one that was not. A fake can also fail with the
+  reasons `send_window_passed`, `destination_busy`, `gateway_refused` and `request_refused`.
+- A workflow test now ends an activity as a real run does in four more cases. A `ctx.read` that fails with
+  `gateway_refused` or `request_refused` ends the step with that reason, and is not tried again. An activity that
+  raises `MemoryError` fails with `oom`, and is not tried again. Code that catches everything (`except:`) can no
+  longer go on after a failed `ctx.read`. A fake of an activity can fail with these two reasons too.
+- `trigger["late_ms"]` is how many milliseconds later than its rule asked, or than the time of its
+  schedule, the run began, and 0 when it was on time. In a workflow test,
+  `trigger={"kind": "dr", "late_ms": 600000}` sets it, also with the kind `schedule`.
+- The policy control `monitor.approvals: true` sends a message to `monitor.channel` when a run
+  starts to wait for a person's approval.
+- `workflow init` writes `deployment/grants.json`, a start for the policy that also says which
+  feedback channel hears about a failed run and a waiting approval. `workflow render` refuses
+  its placeholders.
+- `w.effect(..., projection=["/json/id", "/status"])` for `http.send@1` gives the flow only these members
+  of the answer, and `capture_fields` can name them.
+- `await w.poll("step", "alias", args={...}, until=lambda answer: answer["json"]["state"] == "done", every_s=30,
+  timeout_s=1800)` asks a declared read again until its answer is ready. `except NoAnswer` takes over when
+  the time passes, with the reason `not_ready`, or `unknown` when nothing answered. In a workflow test the
+  fake of the read answers each check, and `fakes.now_ms` is its time. `workflow run jobs` shows when a waiting step asks
+  again.
+- New reason `NEWER_ENGINE` (`unavailable`, retryable): a newer engine than the one that the region runs now wrote
+  the state of the run. Nothing was done.
+- A 429 to an `http.send@1` no longer fails the step at once: the service waits and sends the same
+  request again until the step's `timeout_s`. `resend` of the job, which `workflow run jobs` shows, says when.
+- After a refusal with a reason, a handler may send the same intent again under its `operation_key`.
+- The schema of an activity's inputs may have open objects (`"additionalProperties": true`) below its top
+  level, such as for what a service said when it refused.
+- `workflow run list --state failed_any --top-level` lists the runs that the failure counts of the health
+  numbers count, with `--failed-from-ms` and `--failed-until-ms` for the time of the failure.
+- `workflow run list --state needs_person` lists the top-level runs that wait for a person now: for an approval, a
+  signal or the outcome of an action, also in a child run. `--all` follows every page of `run list` and `run
+  obligations`, and without it a line on stderr says when there is more.
+- `workflow policy update NAME` (SDK `Workflows.update_controls`) changes live controls of a policy and nothing else,
+  such as `--monitor-approvals --monitor-channel soc`, `--max-start-delay 30m`, `--paused` or `--unset max-active`.
+- `Fakes.ok("cases.create@1", case_number=7)` answers an effect in a workflow test as the platform does when it
+  worked, for every effect, so nobody writes a receipt by hand. A fake that the platform could not give is refused
+  with the field that is wrong and what is expected there. `later.tables = fakes.tables` shares the records of one
+  run with the next, and any other value is refused.
+- `workflow schema OPERATION` describes every public operation offline: input, output, permissions, the extension that
+  the policy must grant, limits, and why it can fail. `workflow catalog` works without an account, and `--offline`
+  always gives the packaged catalog.
+- `workflow policy draft` writes the smallest policy that a project needs. `workflow validate` takes `--profile-file`
+  and `--policy-file` and refuses a config that does not fit its schema and a grant that the package lacks.
+  `workflow render` says the same as warnings in `diagnostics`. Both compare the `inputs` of the D&R rules in the
+  project, and in `--rules PATH`, with the input schema.
+- `workflow lock`, `validate`, `build` and `test` check the cron expression, the time zone and the inputs of a
+  `[schedule]` as the service does. `lock` and `validate` print the next three starts.
+- `workflow test --wheels-dir DIR` gives the folder with the wheels also to `project(".")` in the tests.
+  A `pylock.toml` that the service does not take is refused with what to write instead.
+- `workflow graph` connects each step to the next one.
+- The note of `workflow test` about `except Failed` handlers that nothing ran counts the runs of every
+  `project(".")` in the tests. A JSON suite that is not valid is one failed test, and the project's own tests still run.
+- `late_ms` of a run says how much later than its rule or its schedule asked it began, because the service was
+  away. The policy control `max_start_delay_seconds` says how late a run may still begin.
+- New optional fields: `ends_as` of a run that is being cancelled or waits for a person, which says the end it will
+  have, `branch`, `failure` and `message` of a step in a build report, `due_ms` of a
+  step in the graph that sleeps, `rebuild_required` and `rebuild_by_ms` of an activation, and `lift`
+  and `blocking_child` of a release in the review list. `child_workflow`, `approval_expires_at_ms` and `voted` (whether
+  you voted already) of a job, which `run jobs` shows, `child_workflows` of a step in the graph, and `workflow`,
+  `operation`, `target_label` and `target_sensor` of an obligation. `added` marks a step that the compiler added,
+  when `added_known` of the source map is true.
+
+### Workflows: answers from outside, calls to other services, and flows that go on without an answer
+
+These need a workflow service of generation 3. Run `limacharlie workflow lock` in a project
+before you use the new steps.
+
+- A flow can catch a denied approval (`except Denied:`) and a missing answer
+  (`except NoAnswer:`) in a `try:` around one awaited step, and go on. A branch side
+  and a handler may `return`, and a name that both sides of a branch assign has its value
+  after the `if`.
+- New steps: `w.sleep(step, seconds=...)`; `w.reference(step, kind, value)`, which binds
+  an outside name such as a ticket number to the run; and `w.claim(step, key=...)`, with which
+  runs that belong together hand their input to one of them.
+- New operations: `http.get@1` and `http.send@1` call another service through a
+  `workflow_connection` whose host is in the policy's `http_hosts`, `adapter.restart@1`,
+  `cases.update@2` and `notify.person@2`, which sends a text of your own. `mail.message@2`
+  answers `found: false` for an email that is not there, where `mail.message@1` fails the step.
+- `workflow run answer` (SDK `Workflows.answer`) answers a waiting run by the name that
+  it bound with `w.reference`. A service without a LimaCharlie key sends a signed
+  request: `answer_headers` and `Workflows.answer_webhook` in the SDK.
+- `workflow run signal` without `--step` or `--job-id` gives the value to the run's
+  next wait for the name. A signal or answer that comes before the step waits is kept, at most 8
+  for a run. The receipt then has `kept: true`, and the command says so on stderr.
+- `cloud-adapter lease` and `cloud-adapter restart` (SDK `Hive.get_lease` and
+  `Hive.restart`) show who runs a cloud adapter, and restart it without disabling it.
+- `feedback channel add --allow-workflow-text` and the new `feedback channel update` say
+  whether a channel accepts messages whose text the author of a workflow wrote
+  (`notify.person@2`).
+- In a workflow test: `fakes.references`, `fakes.claims`, and
+  `Fault("failed", "http_refused", response={...})` for what a service answered. A signal
+  that comes before its step waits is kept, as in a real run. An activity's
+  `ctx.read` of `http.get@1` may ask only the `paths` that `workflow.toml` declares.
+- A number past 9007199254740991 in the arguments of `ctx.read` fails the step with
+  `number_too_large`, as in a real run: send a large ID as text.
+- A read can select a whole object or list in its `projection`. The members named for a
+  secret, such as `auth_token`, are left out of it, in tests too.
+- New optional fields, absent when they are not known: `lift` (what brings a blocked
+  release back) in the status and release commands; `call` (the request to an outside service),
+  `decided_by`, `denied_at` and `reference_kinds` of jobs and events; `http_calls` and
+  `can_deny` of a review target; `fields_withheld` of an approval; `withheld` of a
+  release history page.
+- `run approval`, `run get` and `run list` say on which sensor an action waits for approval: the
+  sensor's ID and its host name, or "host name unknown" (`target_sensor`). An approval of a child
+  run has the `run_id` with which to decide it, and `more_approvals` says that a run may wait for more.
+- A review target lists for each outside call also its fixed `headers`, its `query` and the
+  `token_host`, or in `code_chooses` what the code of an activity chooses.
+- `sensor.list@2` returns pages that hold only sensors that match, and says with `truncated`
+  that more match than it can page. A build warns about `sensor.list@1`, whose pages can be empty
+  although sensors match, and human output shows the warnings of a build that passed.
+- A value of `params` of an HTTP call may not have `/` or `\` in it. Write a fixed slash as `%2F` in
+  the path.
+- `workflow test` counts the activities that the whole JSON suite starts. More than the 64
+  that a regional build may start fail the run, and more than half give a warning.
+- `workflow init` that fails leaves no empty parent folders behind, and names a
+  template of the service that has no `workflow.toml`.
+
+### New permissions: cloud adapter lease and restart, answers to a run
+
+- `cloud-adapter lease` needs `cloudsensor.get.mtd`. `cloud-adapter restart` needs
+  `cloudsensor.get.mtd` and `cloudsensor.set.mtd`.
+- `workflow run answer` needs `workflow.run.get` and `workflow.exec`, like
+  `workflow run signal`.
+- No existing command needs a new permission.
+
 ### Workflows: templates of the service, real child workflows in local tests, and answers of a later service
 
 - `workflow template list` and `workflow init --template` have all the templates
@@ -111,10 +259,6 @@
 - In a workflow test, a faked signal that comes after the deadline of a wait no
   longer disappears with that wait. It answers the next wait for the same name,
   as in a real run.
-- A faked signal with a time (`fakes.signals.at`) that comes before a step waits
-  for it is refused, as in a real run. Before, the test gave it to the step. If the
-  step then times out, `run.detail` says which signal came too early. A signal
-  without a time still comes when the step waits.
 - `Project.run` refuses a `config` that no profile can hold: a field with the name
   of a policy setting, for example `targets` or `mode`, a null, or a value that
   looks like a credential. Before, tests passed and the first save of the workflow
@@ -125,11 +269,11 @@
 
 ### Workflows: `run signal` finds the waiting step
 
-- `run signal` needs only `--run-id`, `--name` and `--value-file`. It reads the job,
+- `run signal` needs only `--run-id`, `--name` and `--value-file`. `--step` or
+  `--job-id` chooses one of several waiting steps: the command then reads the job,
   the step and the revision from the run. Before it sends the signal it prints them on
   stderr with a new idempotency key: with `--file` and that line, the same command
-  repeats the exact request. `--step` or `--job-id` chooses when several
-  steps wait. When nothing waits it says so and sends nothing.
+  repeats the exact request. When that step does not wait it says so and sends nothing.
 - SDK: `Workflows.waiting_signal(run_id)` returns those three fields for
   `signal_run`.
 - Fixed: `run signal` refused its own `--name` option, so it worked only with `--file`.

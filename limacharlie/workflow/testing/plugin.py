@@ -13,6 +13,9 @@ To load it in a plain pytest run, pass ``-p limacharlie.workflow.testing.plugin`
   stop a run with ``-x``, except under pytest-xdist, which counts failed
   reports itself, as ``--stepwise`` does. When nothing else is wrong, the exit
   status is ``NOT_DECIDED_EXIT``.
+- A run of the suite counts the activities that its cases start. More than a
+  regional build may start fail the run, and more than half of them give a
+  warning, because a test build runs the suite twice.
 """
 
 from __future__ import annotations
@@ -23,26 +26,48 @@ from typing import Any
 
 import pytest
 
-from ..contract import canonical, loads
+from ..contract import LIMITS, canonical, loads
 from ..diagnostics import render as render_diagnostics
-from .fakes import Fakes, Fault
-from .run import NOT_DECIDED, UNSETTLED, NotDecidedLocally, Project, WorkflowTestError, _pointer, _Session, suite_of
+from .fakes import ASKS_AGAIN, Fakes, Fault
+from .run import (
+    _DEFAULT_WHEELS,
+    _TRIED,
+    NOT_DECIDED,
+    UNSETTLED,
+    NotDecidedLocally,
+    Project,
+    WorkflowTestError,
+    _node,
+    _place,
+    _pointer,
+    _polls,
+    _Session,
+    suite_of,
+)
 
 _PROJECT = pytest.StashKey[Project]()
+_SUITE = pytest.StashKey["_Suite"]()
 # pytest's own statuses are 0 to 5.
 NOT_DECIDED_EXIT = 10
 _OUTCOME = "not decided locally"
 
 
-class _Undecided:
-    """Counts the undecided cases of one session apart from its failures.
+class _Suite:
+    """What the suite cases of one session add up to.
 
-    Their reports stay failed, so no other reporter shows them as passed.
+    Undecided cases are counted apart from the failures. Their reports stay
+    failed, so no other reporter shows them as passed. The activities that the
+    cases started come with their reports, also from a pytest-xdist worker.
     """
 
     def __init__(self):
         self.count = 0
         self.session = None
+        self.activities: dict[str, int] = {}
+
+    @property
+    def started(self) -> int:
+        return sum(self.activities.values())
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_sessionstart(self, session):
@@ -50,6 +75,8 @@ class _Undecided:
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_logreport(self, report):
+        if hasattr(report, "workflow_activities"):
+            self.activities[report.nodeid] = report.workflow_activities
         if _undecided(report) and self.session is not None:
             self.count += 1
             # The session counts this report next. Undone in advance, it never
@@ -60,6 +87,8 @@ class _Undecided:
     def pytest_sessionfinish(self, session):
         # Outermost: other plugins, and --max-warnings, fail the session here.
         yield
+        if self.started > LIMITS["suite_activities"] and session.exitstatus == pytest.ExitCode.OK:
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
         if self.count and session.exitstatus == pytest.ExitCode.OK:
             session.exitstatus = NOT_DECIDED_EXIT
 
@@ -69,13 +98,21 @@ def _undecided(report) -> bool:
 
 
 def pytest_configure(config):
-    config.pluginmanager.register(_Undecided())
+    _TRIED.clear()
+    # For project(".") in the tests too, which seldom names it.
+    _DEFAULT_WHEELS[:] = [Path(w).resolve() for w in [config.getoption("--workflow-wheels-dir")] if w]
+    config.stash[_SUITE] = _Suite()
+    config.pluginmanager.register(config.stash[_SUITE])
 
 
 def pytest_addoption(parser):
     group = parser.getgroup("limacharlie-workflow")
     group.addoption("--workflow-project", default=None, help="Workflow project directory (default: rootdir).")
-    group.addoption("--workflow-wheels-dir", default=None, help="Directory with the locked wheels of the project and its children.")
+    group.addoption(
+        "--workflow-wheels-dir",
+        default=None,
+        help="Directory with the locked wheels of the project and its children, also for project() in the tests.",
+    )
     group.addoption(
         "--workflow-child",
         action="append",
@@ -142,11 +179,31 @@ class SuiteCase(pytest.Item):
         return super().repr_failure(excinfo)
 
 
+class BrokenSuite(pytest.Item):
+    """The JSON suite as one failed test, when no case of it can run: the project's own tests still do"""
+
+    def __init__(self, *, why: str, **kwargs):
+        super().__init__(**kwargs)
+        self.why = why
+
+    def runtest(self):
+        raise WorkflowTestError(self.why)
+
+    def reportinfo(self):
+        return self.path, None, "the JSON suite"
+
+    def repr_failure(self, excinfo):
+        return str(excinfo.value)
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield
     if isinstance(item, SuiteCase) and call.excinfo is not None and call.excinfo.errisinstance(NotDecidedLocally):
         outcome.get_result().workflow_not_decided = True
+    # One case never says how many the whole suite starts.
+    if isinstance(item, SuiteCase) and call.when == "call" and item.config.getoption("--workflow-case") is None:
+        outcome.get_result().workflow_activities = _project(item.config)._activities.get(item.ref, 0)
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -156,7 +213,28 @@ def pytest_report_teststatus(report):
     return None
 
 
-def pytest_terminal_summary(terminalreporter):
+def _activity_limit(started: int) -> str | None:
+    """What to say about the activities that a suite starts, as the regional build counts them"""
+    limit = LIMITS["suite_activities"]
+    if started > limit:
+        return (
+            f"error[budget_exceeded]: The suite starts {started} activities, and a build may start {limit}. "
+            "Keep the cases that prove the flow, and test the rest of the code with pytest."
+        )
+    if started > limit // 2:
+        return (
+            f"warning[budget_exceeded]: The suite starts {started} activities: a build may start {limit}, and a test "
+            f"build with a config runs the suite twice, so it may start {limit // 2} for each run. "
+            "Keep the cases that prove the flow, and test the rest of the code with pytest."
+        )
+    return None
+
+
+def pytest_terminal_summary(terminalreporter, config):
+    _note_untried(terminalreporter)
+    if text := _activity_limit(config.stash[_SUITE].started):
+        terminalreporter.section("workflow suite", yellow=True)
+        terminalreporter.line(text)
     reports = terminalreporter.stats.get(_OUTCOME, [])
     if not reports:
         return
@@ -165,6 +243,17 @@ def pytest_terminal_summary(terminalreporter):
         terminalreporter.line(report.nodeid)
         terminalreporter.line(report.longreprtext)
     terminalreporter.line("To run a child here, give its project: --child DIR (in plain pytest --workflow-child DIR).")
+
+
+def _note_untried(terminalreporter):
+    """Name the ``except Failed`` handlers that nothing here ran. A note: it fails nothing"""
+    config = terminalreporter.config
+    project = config.stash.get(_PROJECT, None)
+    if project is None or config.getoption("--workflow-case") or not (untried := project.untried_handlers()):
+        return
+    terminalreporter.section("workflow handlers that no case ran")
+    terminalreporter.line(f"No test or suite case here ran the `except Failed` of: {', '.join(untried)}")
+    terminalreporter.line('Make the step fail in one, with Fault("failed", ...) in its fake.')
 
 
 def suite_case(project: Project, ref: str) -> dict[str, Any]:
@@ -182,6 +271,7 @@ def suite_case(project: Project, ref: str) -> dict[str, Any]:
     if len(reports) == 1 and reports[0]["state"] == NOT_DECIDED:
         raise NotDecidedLocally(render_diagnostics(response["diagnostics"], project.root))
     if len(reports) == 1 and reports[0]["state"] not in UNSETTLED:
+        project._note_handled(reports[0])
         return reports[0]
     if any(d["code"] == "isolated_runtime_unavailable" for d in response["diagnostics"]):
         return CaseSession(project, ref).run()
@@ -201,8 +291,11 @@ class CaseSession(_Session):
         super().__init__(project, Fakes(clock_ms=self.case["clock_ms"]), self.case["clock_ms"])
         self.ref = ref
         self.used: set[int] = set()
+        project._activities[ref] = 0
         # Whether the case ends the attempt that runs with a fault.
         self.lost = False
+        # Of each poll: when its first check was, and whether a check had no observation.
+        self.polls: dict[bytes, tuple[int, bool]] = {}
         self.snapshots: dict[bytes, dict[str, Any]] = {}
         for alias, rows in self.case.get("tables", {}).items():
             self.fakes.tables[alias]
@@ -267,8 +360,8 @@ class CaseSession(_Session):
 
     def _reply(self, o):
         result = o["result"]
-        if result["status"] == "ok":
-            return {"result": result["value"], "offset_ms": o["offset_ms"]}
+        if result["status"] == "ok" and not result.get("by_person"):
+            return {"result": result.get("value"), "offset_ms": o["offset_ms"]}
         return {"fault": result, "offset_ms": o["offset_ms"]}
 
     def _events(self, message):
@@ -279,10 +372,39 @@ class CaseSession(_Session):
                 events.append({k: o[k] for k in ("offset_ms", "value", "flush") if k in o})
         return {"result": events}
 
-    def _read(self, message):
+    def _effect(self, message):
         return self._answer(message, message["op"], request=message["request"])
 
-    _effect = _approval = _read
+    _approval = _effect
+
+    def _read(self, message):
+        node = _node(self.project, message["at"])
+        if not _polls(node):
+            return self._answer(message, message["op"], request=message["request"])
+        # As the regional build: a check without an observation was not ready. The
+        # tool asks again after a lost one too, and is told at the last check.
+        place, now = _place(message["at"]), message["now_ms"]
+        first, skipped = self.polls.get(place, (now, False))
+        o = self._find("read", message["at"], message["op"], request=message["request"])
+        if o is None:
+            if message["at"]["attempt"] == 1 and not self._later_check(message, place):
+                self._missing("read", message["op"], message)
+            skipped = True
+            o = {"offset_ms": self._offset(message), "result": {"status": "failed", "code": "unknown"}}
+        self.polls[place] = first, skipped
+        result, answered = o["result"], max(now, self.start_ms + o["offset_ms"])
+        last = answered + node["with"]["every_s"]["literal"] * 1000 >= first + node["timeout_seconds"] * 1000
+        if skipped and last and result["status"] == "failed" and result.get("code") in ASKS_AGAIN:
+            return {"fault": {"status": "timed_out", "code": "not_ready"}, "offset_ms": o["offset_ms"]}
+        return self._reply(o)
+
+    def _later_check(self, message, place):
+        """Whether the case has the answer to a later check of this poll"""
+        return any(
+            i not in self.used and o["kind"] == "read" and "key" not in o and o["op"] == message["op"]
+            and _place(o["at"]) == place and canonical(o["request"]) == canonical(message["request"])
+            for i, o in enumerate(self.case["observations"])
+        )
 
     def _signal(self, message):
         return self._answer(message, message["name"], key=message["name"])
@@ -300,6 +422,12 @@ class CaseSession(_Session):
             return self._reply(o)
         # Not an error here: the tool ends the case as not decided.
         return {"missing": True}
+
+    def _state(self, message):
+        o = self._find(message["call"], message["at"], message["call"])
+        return {"missing": True} if o is None else self._reply(o)
+
+    _claim = _reference = _collect = _state
 
     def _change_tables(self, now_ms):
         """Make the case's own changes to records, those of someone else than the run, up to a time"""
@@ -352,6 +480,8 @@ class CaseSession(_Session):
         return o["result"]["value"], o["offset_ms"]
 
     def _activity(self, message):
+        # Every attempt counts, also a child's and one that the case ends with a fault.
+        self.project._activities[self.ref] += 1
         at = message["at"]
         fault = self._find("fault", at, "python")
         reads = any(
@@ -387,7 +517,11 @@ def pytest_collection_modifyitems(session, config, items):
         refs = suite_refs(project)
         project._linked()
     except (WorkflowTestError, ValueError, OSError) as exc:
-        raise pytest.UsageError(str(exc)) from None
+        if only is not None or not items:
+            raise pytest.UsageError(str(exc)) from None
+        # The suite is often out of date while the flow is rewritten, and write_case brings it back.
+        items.append(BrokenSuite.from_parent(session, name="suite", why=str(exc)))
+        return
     if only is not None:
         if only not in refs:
             raise pytest.UsageError(f"unknown suite case {only!r}; the suite has {', '.join(refs)}")

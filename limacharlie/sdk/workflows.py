@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import unquote_plus, urlencode
 
 from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, validate
+from ..workflow.project import CHANNEL_PLACEHOLDER, IDENTITY_PLACEHOLDER
 from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
@@ -395,7 +396,8 @@ def render(
         dict: Version 3 sync document. Writing the enabled policy activates it.
 
     Raises:
-        ValueError: Invalid inputs or an attempt to override generated fields.
+        ValueError: Invalid inputs, an attempt to override generated fields, or
+            a policy that still has the placeholders of ``workflow init``.
         OSError: Project files could not be read.
     """
     validate("id", name)
@@ -413,6 +415,24 @@ def render(
         _require(
             isinstance(policy, dict) and not grant.keys() & policy.keys(),
             "expected policy grants and controls only",
+        )
+        monitor = policy.get("monitor")
+        _require(
+            policy.get("identity") != IDENTITY_PLACEHOLDER
+            and not (isinstance(monitor, dict) and monitor.get("channel") == CHANNEL_PLACEHOLDER),
+            "the policy still has the placeholders of workflow init: set identity to the secret with the "
+            "workflow's API key and monitor.channel to a feedback channel. To be told nothing when a run fails "
+            "or waits for an approval, delete monitor, and what else you do not need of identity and extensions",
+        )
+        targets = policy.get("targets")
+        _require(
+            policy.get("webhook_secret") != IDENTITY_PLACEHOLDER
+            and not any(
+                isinstance(t, dict) and t.get("api_key") == IDENTITY_PLACEHOLDER
+                for t in (targets.values() if isinstance(targets, dict) else ())
+            ),
+            "the policy still has the placeholders of workflow policy draft: set webhook_secret and the api_key of "
+            "each target to your secrets",
         )
         grant.update(policy)
     validate("Policy", grant)
@@ -543,6 +563,91 @@ def webhook_headers(
     return headers
 
 
+def answer_signed_bytes(
+    timestamp: int, oid: str, workflow: str, delivery_id: str, kind: str, reference: str, name: str, body: bytes
+) -> bytes:
+    """Return the exact text that the signature of a signed answer covers.
+
+    ``a1.<ts>.<oid>.<len(workflow)>:<workflow>.<len(id)>:<id>.<len(kind)>:<kind>.<len(reference)>:<reference>.<len(name)>:<name>.<body>``
+    where ``len`` is the UTF-8 byte length in decimal and the body is the
+    exact request bytes. No input is validated here; :func:`answer_headers`
+    validates before signing.
+    """
+    fields = [value.encode() for value in (workflow, delivery_id, kind, reference, name)]
+    lengths = [str(len(raw)).encode() + b":" + raw for raw in fields]
+    return b".".join([b"a1", str(timestamp).encode(), oid.encode(), *lengths, body])
+
+
+def answer_headers(
+    secret: bytes,
+    oid: str,
+    workflow: str,
+    delivery_id: str,
+    kind: str,
+    reference: str,
+    name: str,
+    body: bytes,
+    *,
+    timestamp: int | None = None,
+) -> dict[str, str]:
+    """Sign an answer to a waiting run without sending it, for a service that has no LimaCharlie key.
+
+    POST the body with these headers to ``/v1/workflows/<oid>/answers/webhook``
+    within 5 minutes. Inside LimaCharlie use ``Workflows.answer``.
+
+    Args:
+        secret: Raw bytes of the policy's webhook secret, at least 32 bytes.
+        oid: Canonical organization ID.
+        workflow: Workflow slug.
+        delivery_id: Unique ID of this answer, 1-128 letters, digits, ``_`` or
+            ``-``. The same ID with the same answer is taken once.
+        kind: The kind that the flow bound with ``w.reference``.
+        reference: The value that the flow bound, 1-256 bytes with no control
+            character and no leading or trailing space or tab.
+        name: The name of the ``w.signal`` that gets the answer.
+        body: The answer: the bytes of one JSON value, at most 64 KiB.
+        timestamp: Unix seconds, defaulting to now.
+
+    Returns:
+        dict: Headers for this exact body and destination. The reference header
+            holds its UTF-8 bytes as Latin-1 text, which http.client, urllib3
+            and requests send unchanged. With a library that encodes headers as
+            UTF-8, send the reference itself.
+
+    Raises:
+        ValueError: Invalid input, timestamp or identifier.
+    """
+    _oid(oid)
+    for value in (workflow, kind, name):
+        validate("id", value)
+    _webhook_key(reference, "a reference")
+    ts = int(time.time()) if timestamp is None else timestamp
+    _require(
+        type(ts) is int
+        and 0 < ts < 10**12
+        and len(secret) >= 32
+        and re.fullmatch("[A-Za-z0-9_-]{1,128}", delivery_id)
+        and len(body) <= 65536,
+        "invalid webhook parameters",
+    )
+    loads(body)
+    signed = answer_signed_bytes(ts, oid, workflow, delivery_id, kind, reference, name, body)
+    return {
+        "Content-Type": "application/json",
+        "X-Workflow-Id": delivery_id,
+        "X-Workflow-Timestamp": str(ts),
+        "X-Workflow-Signature": hmac.new(secret, signed, hashlib.sha256).hexdigest(),
+        "X-Workflow-Slug": workflow,
+        "X-Workflow-Kind": kind,
+        "X-Workflow-Reference": _key_header(reference),
+        "X-Workflow-Signal": name,
+    }
+
+
+# Routes that a signature protects, so they get no token.
+_SIGNED = frozenset({"start_webhook_run", "answer_webhook"})
+
+
 class Workflows(Packages):
     """Use an organization's explicit grants for the public Workflows APIs"""
 
@@ -562,7 +667,7 @@ class Workflows(Packages):
         if operation == "run_usage" and "by" in request:
             request = {"limit": USAGE_SOURCES, **request}
         path, body, headers = _prepare(operation, self.oid, request)
-        client = None if operation == "start_webhook_run" else self._org.client
+        client = None if operation in _SIGNED else self._org.client
         out = _request(
             client,
             operation,
@@ -902,9 +1007,11 @@ class Workflows(Packages):
     def waiting_signal(
         self, run_id: str, *, step_id: str | None = None, job_id: str | None = None
     ) -> dict[str, Any]:
-        """Find the step of a run that waits for a signal, with workflow.run.get.
+        """Find the step of a run that waits for a signal now, with workflow.run.get.
 
-        The result completes a signal_run call::
+        Usually you do not need it: signal_run with only ``run_id``, ``name`` and
+        ``value`` goes to the next wait of that name, also one that opens later.
+        Use it to choose one of several waits. The result completes the call::
 
             service.signal_run(
                 run_id=run_id, name="answer", value={"ok": True},
@@ -927,17 +1034,13 @@ class Workflows(Packages):
             ValueError: No step waits, or more than one does.
             WorkflowsError: Access refused, or an incomplete listing.
         """
-        waiting = [
-            job
-            for page in self.pages("list_jobs", max_pages=1000, run_id=run_id, state="signal", limit=100)
-            for job in page["items"]
-            if step_id in (None, job["at"]["step_id"]) and job_id in (None, job["job_id"])
-        ]
+        waiting = self._jobs_in(run_id, "signal", step_id, job_id)
         named = "job" if job_id is not None else "step"
         what = "no step of this run waits" if step_id is job_id is None else f"that {named} does not wait"
         _require(
             bool(waiting),
-            f"{what} for a signal now. A signal is refused before its wait opens and after it ends: see run jobs",
+            f"{what} for a signal now: see run jobs. Without a step or a job, the run keeps a signal for its next "
+            "wait of that name",
         )
         steps = sorted({job["at"]["step_id"] for job in waiting})
         _require(
@@ -945,10 +1048,103 @@ class Workflows(Packages):
             f"{len(waiting)} jobs wait for a signal (steps: {', '.join(steps)}). "
             + ("Choose a step" if len(steps) > 1 else "Choose a job ID from run jobs --state signal"),
         )
-        job = waiting[0]
-        # A request may hold known fields only.
-        at, _ = project("Occurrence", job["at"])
-        return {"job_id": job["job_id"], "at": at, "expected_revision": job["revision"]}
+        return _job_ref(waiting[0])
+
+    def _jobs_in(self, run_id, state, step_id, job_id):
+        return [
+            job
+            for page in self.pages("list_jobs", max_pages=1000, run_id=run_id, state=state, limit=100)
+            for job in page["items"]
+            if step_id in (None, job["at"]["step_id"]) and job_id in (None, job["job_id"])
+        ]
+
+    def unsettled_action(
+        self, run_id: str, *, step_id: str | None = None, job_id: str | None = None
+    ) -> dict[str, Any]:
+        """Find the action of a run whose outcome nobody knows, with workflow.run.get.
+
+        The result completes a call of reconcile_run, after you looked at the
+        destination yourself::
+
+            service.reconcile_run(
+                run_id=run_id, outcome="not_applied", evidence_ref="SEC-42",
+                idempotency_key=key, **service.unsettled_action(run_id),
+            )
+
+        Keep the result, and send the same request again after an uncertain
+        outcome. An action of a child run is settled with the ID of that run.
+
+        Args:
+            run_id: The run that sent the action.
+            step_id: Only this step. Needed when several actions are open.
+            job_id: Only this job, for one item of a ``w.map``.
+
+        Returns:
+            dict: ``job_id``, ``at``, ``expected_revision`` and ``effect_id``.
+
+        Raises:
+            ValueError: No action is open, or more than one is.
+            WorkflowsError: Access refused, or an incomplete listing.
+        """
+        found = [job for job in self._jobs_in(run_id, "needs_resolution", step_id, job_id) if "effect_id" in job]
+        _require(
+            bool(found),
+            "no action of this run needs an answer there: see run jobs --state needs_resolution, and run jobs --state "
+            "subflow for a child run that may have it",
+        )
+        steps = sorted({job["at"]["step_id"] for job in found})
+        _require(
+            len(found) == 1,
+            f"{len(found)} actions need an answer (steps: {', '.join(steps)}). "
+            + ("Choose a step" if len(steps) > 1 else "Choose a job ID from run jobs --state needs_resolution"),
+        )
+        return {**_job_ref(found[0]), "effect_id": found[0]["effect_id"]}
+
+    def update_controls(self, workflow: str, controls: dict[str, Any]) -> dict[str, Any]:
+        """Change live controls of a policy, with workflow_policy.get and workflow_policy.set.
+
+        Everything else of the policy stays as it is, so the release does not
+        change and needs no new review. The write is conditional on the record
+        that was read: a change by somebody else in between is a conflict, and
+        nothing is written. When a file is the source of the policy (Git Sync,
+        ``sync push``), change it there: the next push writes its values again.
+
+        Args:
+            workflow: Policy name.
+            controls: The controls to change, by name (see LIVE_CONTROLS). None
+                removes one, which brings its default back. ``monitor`` and
+                ``queue`` change only the fields that are given.
+
+        Returns:
+            dict: ``controls``, all the live controls as they are now, and
+                ``write``, the receipt. Without a change nothing is written,
+                and ``write`` is None.
+
+        Raises:
+            ValueError: Not a live control, or a value that the policy cannot have.
+            WorkflowsError: Write refused, conflict or uncertain outcome.
+        """
+        _require(isinstance(controls, dict) and bool(controls), "give at least one control")
+        for key in controls:
+            _require(key in LIVE_CONTROLS, f"not a live control. They are: {', '.join(LIVE_CONTROLS)}")
+        current = self.get_record("workflow_policy", workflow)
+        before = current["data"] or {}
+        policy = dict(before)
+        for key, value in controls.items():
+            if key in ("monitor", "queue") and isinstance(value, dict):
+                merged = {**(before.get(key) or {}), **value}
+                value = {k: v for k, v in merged.items() if v is not None} or None
+            if value is None:
+                policy.pop(key, None)
+            else:
+                policy[key] = value
+        write = None
+        if canonical(policy) != canonical(before):
+            system = current["sys_mtd"]
+            write = self.save_policy(
+                workflow, policy, etag=system.get("etag", ""), expected_version=system.get("write_version", "")
+            )
+        return {"controls": {k: policy[k] for k in LIVE_CONTROLS if k in policy}, "write": write}
 
     def rollback_policy(
         self,
@@ -961,8 +1157,8 @@ class Workflows(Packages):
 
         The new policy is the chosen release's executable fields (package,
         profile, grants, require_review) plus the current live controls
-        (paused, the max_* limits, queue, source_orgs, keep_releases, owner,
-        monitor),
+        (paused, the max_* limits, queue, source_orgs, keep_releases,
+        max_start_delay_seconds, owner, monitor),
         written conditionally on the live record's etag and write version.
         Nothing is uploaded or rebuilt: the engine accepts an intent whose
         release is still in the policy's retained history. A release outside
@@ -1272,6 +1468,12 @@ class Workflows(Packages):
         raise WorkflowsError("page_limit_reached")
 
 
+def _job_ref(job):
+    # A request may hold known fields only.
+    at, _ = project("Occurrence", job["at"])
+    return {"job_id": job["job_id"], "at": at, "expected_revision": job["revision"]}
+
+
 # The policy fields that never change a release.
 LIVE_CONTROLS = (
     "paused",
@@ -1282,6 +1484,7 @@ LIVE_CONTROLS = (
     "queue",
     "source_orgs",
     "keep_releases",
+    "max_start_delay_seconds",
     "owner",
     "monitor",
 )

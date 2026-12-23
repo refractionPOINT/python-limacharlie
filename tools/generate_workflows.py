@@ -55,6 +55,27 @@ HEALTH_HINTS = {
     "recent_runs": "Also return this many of the latest runs of each workflow, 1-20.",
 }
 
+SIGNAL_HINTS = {
+    "job_id": "Only this waiting job. Give it with at and expected_revision, or none of the three: then the run's "
+    "next wait for the name takes the value.",
+    "name": "The name that the flow waits for.",
+    "value": "The JSON value that the flow gets, at most 64 KiB.",
+}
+
+ANSWER_HINTS = {
+    "kind": "The kind that the flow bound with w.reference.",
+    "reference": "The value that the flow bound with w.reference, 1-256 bytes.",
+    "name": SIGNAL_HINTS["name"],
+    "value": SIGNAL_HINTS["value"],
+    "body": "The exact signed UTF-8 text of the answer, one JSON value of any type.",
+    "id": "Unique ID of this answer. The same ID with the same answer is taken once.",
+}
+
+SUMMARIES = {
+    "answer": "Answer a waiting run by an outside reference",
+    "answer_webhook": "Send a signed answer to a waiting run",
+}
+
 STEP_HINTS = {
     "step_id": "Another step of the same job, instead of the job's current one.",
 }
@@ -131,7 +152,7 @@ def methods():
             args.append(k + ": " + hint + ("" if k in req["required"] else " | None = None"))
         signature = ", ".join(args) if not fields else ",\n        ".join(args) + ",\n    "
         permissions = ", ".join(r["permission"]) or "a valid webhook HMAC"
-        summary = op.replace("_", " ").capitalize()
+        summary = SUMMARIES.get(op) or op.replace("_", " ").capitalize()
         out.extend(
             [
                 f"\n    def {op}({signature}) -> m.{r['response']}:",
@@ -179,7 +200,8 @@ def methods():
             out.extend([
                 "",
                 "        Read live policy state and any blocking reason. Writing an enabled",
-                "        policy activates it. No further write is needed after approval.",
+                "        policy activates it. No further write is needed after approval. For a",
+                "        blocked release lift says what brings it back: approve, save or release.",
             ])
         if op == "get_current_release":
             out.extend(
@@ -190,6 +212,31 @@ def methods():
                     "        Use the returned release and binding digests as opaque identifiers.",
                 ]
             )
+        if op == "signal_run":
+            out.extend([
+                "",
+                "        When no step waits for the name yet, the run keeps the value for its next",
+                "        wait of that name: at most 8 at once. The reason TOO_MANY_WAITING refuses",
+                "        one more, NO_SUCH_WAIT a name that the run does not wait for any more.",
+                "        kept is true in the receipt when no step waited yet, and absent when a",
+                "        waiting step gets the value now.",
+            ])
+        if op in {"answer", "answer_webhook"}:
+            out.extend([
+                "",
+                "        Give a waiting run its value by an outside name, such as a ticket number,",
+                "        that its flow bound with w.reference. When no step waits for the name yet,",
+                "        the run keeps the value as signal_run does. NO_SUCH_WAIT refuses it when no",
+                "        live run holds the reference or waits for the name. An approval is never",
+                "        decided this way. kept is true in the receipt when no step waited yet.",
+            ])
+        if op == "answer_webhook":
+            out.append("        Make the signature with answer_headers.")
+        if op == "list_release_history":
+            out.extend([
+                "",
+                "        withheld counts the releases of this page that can no longer be shown.",
+            ])
         if op == "compile_project":
             out.extend([
                 "",
@@ -224,6 +271,12 @@ def methods():
                     hint = RUN_HINTS[k]
                 elif op == "list_health" and k in HEALTH_HINTS:
                     hint = HEALTH_HINTS[k]
+                elif op == "signal_run" and k in SIGNAL_HINTS:
+                    hint = SIGNAL_HINTS[k]
+                elif op == "answer_webhook" and k == "idempotency_key":
+                    hint = "The same text as id."
+                elif op in {"answer", "answer_webhook"} and k in ANSWER_HINTS:
+                    hint = ANSWER_HINTS[k]
                 elif op == "get_step_io" and k in STEP_HINTS:
                     hint = STEP_HINTS[k]
                 out.append(f"            {k}: " + hint)

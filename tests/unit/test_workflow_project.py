@@ -21,7 +21,7 @@ from limacharlie.workflow.files import check_path, collect
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "18f45afbde19d622b4eb2f4a8db936219f624bcb6d9dd4e35aef609b7237eb64"
+ARTIFACT = "dd5e70e8f6b9d8065ac9cf899078bca2f79bd57472080ca4c2339371457d4dbc"
 BUNDLE = loads(GOLDEN.read_bytes())
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 
@@ -504,7 +504,7 @@ def test_bad_paths(bad):
 def test_ambiguous_or_unsafe_source(project, tmp_path):
     root = project.root
     (root / ".env").write_text("private")
-    (root / "deployment").mkdir()
+    (root / "deployment").mkdir(exist_ok=True)
     (root / "deployment" / "secret.json").write_text("private")
     assert all(b"private" not in raw for raw in collect(root, locked=True)[1].values())
     malicious = root / "schemas" / "case.json"
@@ -615,9 +615,9 @@ hashes.sha256="{sha256(b"example")}"
     assert digest == package_sha256(project.root, wheels_dir=project.wheels)
     assert [data[f["sha256"]] for f in files if f["kind"] == "wheel"] == [b"example"]
     path.write_bytes(b"changed")
-    with pytest.raises(ValueError, match="digest"):
+    with pytest.raises(ValueError, match="not the one that pylock.toml pins"):
         package_sha256(project.root, wheels_dir=project.wheels)
-    with pytest.raises(ValueError, match="digest"):
+    with pytest.raises(ValueError, match="not the one that pylock.toml pins"):
         project.validate()
 
 

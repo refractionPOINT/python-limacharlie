@@ -197,10 +197,10 @@ def _record_ops(ops):
     _require(len(tables) <= MAX_RECORD_TABLES, "a batch spans at most 4 tables")
 
 
-def _webhook_key(key):
-    """Check a key sent in a header, where padding is trimmed on the way."""
+def _webhook_key(key, what="a webhook key"):
+    """Check a key or reference sent in a header, where padding is trimmed on the way."""
     _key(key)
-    _require(key.strip(" \t") == key, "a webhook key has no leading or trailing space or tab")
+    _require(key.strip(" \t") == key, f"{what} has no leading or trailing space or tab")
 
 
 def _key_header(key):
@@ -226,6 +226,9 @@ def _keyed_start(request):
             _keyed_inputs(request["inputs"])
 
 
+# What list_runs takes as a state and no run is in: its runs have states of their own.
+RUN_FILTERS = ("failed_any", "needs_person")
+
 # The service's bound on the reason of revoke and clear_revocation.
 REVOCATION_REASON_BYTES = 256
 
@@ -248,6 +251,24 @@ def _inventory(files):
         "upload file limit exceeded",
     )
     return sizes
+
+
+def _signed(body, content):
+    """The raw body and the proof headers of a call that a signature protects instead of a token"""
+    raw = body["body"].encode()
+    _require(
+        len(raw) <= 65536
+        and content(loads(raw))
+        and re.fullmatch("[A-Za-z0-9_-]{1,128}", body["id"])
+        and re.fullmatch("0|[1-9][0-9]{0,11}", body["timestamp"]),
+        "invalid webhook",
+    )
+    return raw, {
+        "Content-Type": "application/json",
+        "X-Workflow-Id": body["id"],
+        "X-Workflow-Signature": body["signature"],
+        "X-Workflow-Timestamp": body["timestamp"],
+    }
 
 
 def _prepare(op, oid, request):
@@ -283,6 +304,12 @@ def _prepare(op, oid, request):
             _require(len(canonical(request[name])) <= most, f"workflow {name} too large")
     if op == "search_records" and "key" in request:
         _key(request["key"])
+    if op == "answer":
+        _key(request["reference"])
+    if op == "answer_webhook":
+        _webhook_key(request["reference"], "a reference")
+        # The signature covers only the ID, so it is also the idempotency key.
+        _require(request["idempotency_key"] == request["id"], "the idempotency key of a signed answer is its id")
     if op == "change_records":
         _record_ops(request["ops"])
     if op in ("start_run", "start_webhook_run"):
@@ -302,26 +329,21 @@ def _prepare(op, oid, request):
     if route["method"] == "GET":
         return path + ("?" + urlencode(body) if body else ""), None, None
     if op == "start_webhook_run":
-        raw = body["body"].encode()
-        _require(
-            len(raw) <= 65536
-            and isinstance(loads(raw), dict)
-            and re.fullmatch("[A-Za-z0-9_-]{1,128}", body["id"])
-            and re.fullmatch("0|[1-9][0-9]{0,11}", body["timestamp"]),
-            "invalid webhook",
-        )
-        headers = {
-            "Content-Type": "application/json",
-            "X-Workflow-Id": body["id"],
-            "X-Workflow-Signature": body["signature"],
-            "X-Workflow-Timestamp": body["timestamp"],
-        }
+        raw, headers = _signed(body, lambda value: isinstance(value, dict))
         if "key" in body:
             headers["X-Workflow-Key"] = _key_header(body["key"])
         if body.get("delay_seconds"):
             headers["X-Workflow-Delay"] = str(body["delay_seconds"])
         if body.get("flush"):
             headers["X-Workflow-Flush"] = "1"
+        return path, raw, headers
+    if op == "answer_webhook":
+        # The body is the answer itself, any JSON value.
+        raw, headers = _signed(body, lambda value: True)
+        headers["X-Workflow-Slug"] = body["workflow"]
+        headers["X-Workflow-Kind"] = body["kind"]
+        headers["X-Workflow-Reference"] = _key_header(body["reference"])
+        headers["X-Workflow-Signal"] = body["name"]
         return path, raw, headers
     _require(len(canonical(request)) <= 1 << 20, "workflow request too large")
     return path, canonical(body), None
@@ -437,7 +459,7 @@ def _verify(op, oid, req, out):
         if "cursor" in row:
             _text(row["cursor"], 4096)
             _require(row["cursor"] != req.get("cursor"))
-        if op in ("list_runs", "list_jobs") and "state" in req and row is not out:
+        if op in ("list_runs", "list_jobs") and req.get("state") not in (None, *RUN_FILTERS) and row is not out:
             _require(row["state"] == req["state"])
         if op == "list_releases" and row is not out:
             _require(row["review"] == req.get("state", "awaiting_review"))

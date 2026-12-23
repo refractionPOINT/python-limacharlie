@@ -455,8 +455,16 @@ def signal(cli_sdk, send, tmp_path):
     return run
 
 
+def test_cli_signal_goes_to_the_next_wait(signal):
+    """Without a step or job nothing is read first: the run may not wait yet"""
+    result, sent = signal([])
+    key = sent[0]["idempotency_key"]
+    assert result.exit_code == 0 and sent == [{"name": "go", "value": {"ok": True}, "idempotency_key": key}]
+    assert f"--idempotency-key {key}" in result.stderr
+
+
 def test_cli_signal_reads_the_job_from_the_run(signal, send, tmp_path):
-    result, sent = signal([{"items": [], "cursor": "c1"}, {"items": [WAIT]}])
+    result, sent = signal([{"items": [], "cursor": "c1"}, {"items": [WAIT]}], "--step", "enrich")
     assert result.exit_code == 0 and loads(result.stdout) == RECEIPT
     assert [r.get("state") for r in sent] == ["signal", "signal", None]
     head, line = result.stderr.splitlines()
@@ -473,7 +481,7 @@ def test_cli_signal_reads_the_job_from_the_run(signal, send, tmp_path):
     retry.write_text(line)
     result, repeated = signal([], "--file", str(retry))
     assert result.exit_code == 0 and result.stderr == "" and repeated == sent[-1:]
-    result, sent = signal([{"items": [WAIT]}], "--idempotency-key", "mine")
+    result, sent = signal([{"items": [WAIT]}], "--step", "enrich", "--idempotency-key", "mine")
     assert result.exit_code == 0 and '"mine"' in result.stderr and sent[-1]["idempotency_key"] == "mine"
 
 
@@ -481,9 +489,6 @@ def test_cli_signal_chooses_between_waits(signal):
     items = [dict(WAIT, job_id=j, at=dict(WAIT["at"], step_id="each_wait", path=[{"scope": "each", "key": k}]))
              for j, k in ((ID, "a"), (OLDER, "b"))]
     jobs = [{"items": [WAIT, *items]}]
-    result, sent = signal(jobs)
-    assert result.exit_code == 4 and len(sent) == 1
-    assert "3 jobs wait for a signal (steps: each_wait, enrich). Choose a step" in result.stderr
     result, sent = signal(jobs, "--step", "enrich")
     assert result.exit_code == 0 and sent[-1]["job_id"] == OLD
     result, sent = signal(jobs, "--step", "each_wait")
@@ -493,10 +498,9 @@ def test_cli_signal_chooses_between_waits(signal):
 
 
 @pytest.mark.parametrize("jobs, args, message", [
-    ([], (), "no step of this run waits for a signal now"),
     ([WAIT], ("--step", "other"), "that step does not wait for a signal now"),
     ([WAIT], ("--job-id", OLDER), "that job does not wait for a signal now"),
-    ([], ("--idempotency-key", "k"), "If you sent this signal before, it may have arrived"),
+    ([], ("--step", "enrich", "--idempotency-key", "k"), "If you sent this signal before, it may have arrived"),
 ])
 def test_cli_signal_without_a_wait_sends_nothing(signal, jobs, args, message):
     result, sent = signal([{"items": jobs}], *args)

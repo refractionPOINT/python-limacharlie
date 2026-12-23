@@ -151,7 +151,7 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
         "entity", "export", "get", "list", "log-time", "merge", "orgs", "report",
         "tag", "telemetry", "update", "update-note",
     }),
-    "cloud-adapter": frozenset({"delete", "disable", "enable", "get", "list", "list-types", "schema", "sensors", "set", "tag"}),
+    "cloud-adapter": frozenset({"delete", "disable", "enable", "get", "lease", "list", "list-types", "restart", "schema", "sensors", "set", "tag"}),
     "cloudsec": frozenset({
         "overview", "changes", "risk-trend", "scan-status", "topology",
         "free-tier", "fleet", "finding", "remediation", "attack-path", "ciem", "inventory",

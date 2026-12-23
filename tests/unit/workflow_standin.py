@@ -20,6 +20,14 @@ import sys
 
 CATALOG_RESPONSE = None  # replaced by the installer with the canonical catalog response
 LAST_OFFSET_MS = 2592000000
+# Steps that concern other runs. Without an answer the tool's own rules decide.
+STATE_STEPS = ("reference", "claim", "collect")
+# What ends one check of a poll and says nothing of what it waits for.
+ASKS_AGAIN = ("unknown", "not_sent", "send_window_passed", "destination_busy", "capacity_busy", "rate_limited")
+# What a retry on "lost" is for: nobody answered a read, or the platform lost the attempt of an activity.
+LOST = {"read": ("unknown", "not_sent", "send_window_passed"), "python": ("infrastructure", "lease_expired")}
+INPUT_BYTES = 524288
+EDGES = {"blocked": "denied", "timed_out": "timed_out"}
 STATES = {"failed": "failed", "denied": "blocked", "timed_out": "timed_out", "unknown": "needs_resolution"}
 
 
@@ -43,6 +51,21 @@ def pointer(doc, ptr):
     return doc
 
 
+def answered(value, pointers):
+    """The named members of a service's answer. One that it lacks is left out, and a refusal always has its status"""
+    out = {"status": value["status"]} if "status" in value else {}
+    for pointer in pointers:
+        *path, last = pointer[1:].split("/")
+        source, target = value, out
+        for part in path:
+            source = source.get(part, {}) if isinstance(source, dict) else {}
+        if isinstance(source, dict) and last in source:
+            for part in path:
+                target = target.setdefault(part, {})
+            target[last] = source[last]
+    return out
+
+
 def projected(doc, pointers):
     return {p[1:]: pointer(doc, p) for p in pointers}
 
@@ -56,6 +79,8 @@ class Callbacks:
         assert set(reply) - {"offset_ms"} in ({"result"}, {"fault"}, {"missing"}), reply
         assert 0 <= reply.get("offset_ms", 0) <= LAST_OFFSET_MS, reply
         if "missing" in reply:
+            if kind in STATE_STEPS:
+                return None
             raise Stop("not_decided_locally" if kind == "subflow" else "missing_evidence")
         return reply
 
@@ -92,14 +117,20 @@ class Observations:
                 continue
             self.left.remove(o)
             status = o["result"]["status"]
-            body = {"result": o["result"]["value"]} if status == "ok" else {"fault": o["result"]}
+            body = {"result": o["result"].get("value")} if status == "ok" and not o["result"].get("by_person") else {"fault": o["result"]}
             return {**body, "offset_ms": o["offset_ms"]}
         if kind == "activity":
             raise Stop("isolated_runtime_unavailable")
+        if kind in STATE_STEPS:
+            return None
         if kind == "table_read":
             rows = self.case.get("tables", {})
             return {"result": [{**k, **rows.get(k["table"], {}).get(k["key"], {})} for k in fields["keys"]]}
         raise Stop("not_decided_locally" if kind == "subflow" else "missing_evidence")
+
+    def checks(self, at):
+        """How many observations a poll still has"""
+        return sum(o["at"]["step_id"] == at["step_id"] and o["at"]["path"] == at["path"] for o in self.left)
 
     def finish(self):
         if self.left:
@@ -122,12 +153,13 @@ class Interp:
         self.host = host
         self.now = self.start = case["clock_ms"]
         self.env = {
-            "input": case["inputs"], "config": case["config"], "trigger": case.get("trigger", {"kind": "manual"}),
+            "input": case["inputs"], "config": case["config"], "trigger": {"late_ms": 0, **case.get("trigger", {"kind": "manual"})},
             "run": case.get("run") or {
                 "run_id": hashlib.sha256(self.ref.encode()).hexdigest(), "org": "00000000-0000-0000-0000-000000000000",
             },
         }
         self.steps = []
+        self.owns = False  # whether a claim got its key
 
     def value(self, v):
         if "literal" in v:
@@ -148,6 +180,7 @@ class Interp:
         if op == "object":
             return {args[i]: args[i + 1] for i in range(0, len(args), 2)}
         return {"array": lambda: args, "eq": lambda: args[0] == args[1], "ne": lambda: args[0] != args[1],
+                "gt": lambda: args[0] > args[1],
                 "not": lambda: not args[0], "and": lambda: args[0] and args[1]}[op]()
 
     def run(self):
@@ -158,15 +191,42 @@ class Interp:
         node_id = self.plan["entry"]
         while node_id:
             n = nodes[node_id]
+            if n["use"] == "return":
+                return "completed", self.value(n["with"]["value"])
+            if n["use"] == "raise":
+                return "failed", None
             state, branch = self.attempts(n)
-            if state != "completed":
-                return state, None
             nxt = n.get("next", {})
+            edge = EDGES.get(state, "error" if state == "failed" else None)
+            if state == "failed" and self.steps[-1]["reason"] in LOST.get(n["use"], ()) and "timed_out" in nxt:
+                edge = self.steps[-1]["state"] = "timed_out"  # a read that nobody answered, once its retries are over
+            if edge in nxt:
+                last = self.steps[-1]
+                branch = last["branch"] = edge
+                if nodes[nxt[edge]]["use"] == "caught":
+                    self.caught = self.failure(last)
+            elif state != "completed":
+                return state, None
             following = order[order.index(node_id) + 1 :]
             node_id = nxt.get(branch) if branch else nxt.get("next", following[0] if following else None)
         return "completed", self.value(self.plan["returns"])
 
+    def failure(self, last):
+        """What the handler of a failed step reads. The step keeps its state and its reason."""
+        code = last["failure"] = last["reason"]
+        step, said = last["at"]["step_id"], last["output"] or {}
+        detail = {
+            "http_refused": f"The destination refused step `{step}`: the service answered with status "
+                            f"{said.get('status')}; nothing was done.",
+            "not_sent": f"The request of step `{step}` could not be sent; nothing was done.",
+        }.get(code, f"The step `{step}` failed: {code}.")
+        answer = {"response": said} if code == "http_refused" else {}
+        return {"step": step, "reason": code, "status": said.get("status", 0), "detail": detail,
+                "attempts": last["at"]["attempt"], **answer}
+
     def attempts(self, n):
+        if "every_s" in n.get("with", {}):
+            return self.poll(n)
         attempt = 0
         while True:
             attempt += 1
@@ -183,11 +243,14 @@ class Interp:
                 when, reply = deadline, {"fault": {"status": "timed_out", "code": "deadline"}}
             self.now = max(self.now, when)
             fault = reply.get("fault")
+            if fault is not None and fault.get("by_person"):
+                reply, fault = {**reply, "result": fault.get("value")}, None
             if fault is not None and n["use"] == "effect" and fault["status"] == "timed_out":
                 # Nobody knows whether an effect without an answer was carried out.
                 fault = {"status": "unknown", "code": "outcome_unknown"}
             state = "completed" if fault is None else STATES[fault["status"]]
-            self.env[n["id"]] = trace["output"] = reply.get("result")
+            # A refused HTTP call says what the service answered.
+            self.env[n["id"]] = trace["output"] = reply.get("result") if fault is None else fault.get("value")
             if fault is not None:
                 child = {"timed_out": "child_timeout", "unknown": "child_needs_resolution"}.get(
                     fault["status"], "child_outcome")
@@ -195,11 +258,52 @@ class Interp:
                 trace["reason"] = child if n["use"] == "subflow" else "authorization_revoked" if denied else fault["code"]
             self.steps.append({**trace, "state": state, "clock_ms": self.now})
             retry = n.get("retry", {"max_attempts": 1})
-            retried = {"lost": ("infrastructure", "lease_expired"), "exception": ("user_error",)}
+            retried = {"lost": LOST.get(n["use"], ()), "exception": ("user_error",)}
             codes = [c for on in retry.get("on", ["lost"]) for c in retried[on]]
             if fault is None or attempt >= retry["max_attempts"] or fault.get("code") not in codes:
                 return state, trace.get("branch")
             self.now += min(60, retry["backoff_s"] * 2 ** (attempt - 1)) * 1000
+
+    def poll(self, n):
+        """A read that asks again, every_s seconds after an answer, until the condition holds for one"""
+        every, deadline = n["with"]["every_s"]["literal"] * 1000, self.now + n["timeout_seconds"] * 1000
+        attempt, answered, value = 1, False, None
+        while True:
+            at = {"step_id": n["id"], "path": self.path, "attempt": attempt}
+            before = self.now
+            try:
+                reply = self.step(n, n["with"], at, {})
+            except Stop:
+                if attempt == 1 and not getattr(self.host, "checks", lambda at: 0)(at):
+                    raise
+                reply = {"result": None}  # A suite has no observation of a check that was not ready.
+            fault = reply.get("fault")
+            self.now = min(deadline, max(before, self.start + reply.get("offset_ms", 0)))
+            state, reason = "completed", None
+            if fault is None:
+                answered, value = True, reply["result"]
+                self.at, self.env[n["id"]] = n["id"], value
+                try:
+                    if value is not None and self.value(n["with"]["until"]):
+                        break
+                except (MissingValue, TypeError):
+                    pass
+            elif fault["status"] == "timed_out":
+                state, reason = "timed_out", fault["code"]
+            elif fault["status"] != "failed" or fault["code"] not in ASKS_AGAIN:
+                state, reason, value = STATES[fault["status"]], fault["code"], fault.get("value")
+                reason = "authorization_revoked" if state == "blocked" else reason
+                break
+            if state == "timed_out" or self.now + every >= deadline:
+                state, reason = "timed_out", reason or ("not_ready" if answered else "unknown")
+                value = None
+                break
+            self.now += every
+            attempt += 1
+        self.env[n["id"]] = value
+        trace = {"at": at, "deadline_ms": deadline, "output": value, "state": state, "clock_ms": self.now}
+        self.steps.append({**trace, "reason": reason} if reason else trace)
+        return state, None
 
     def step(self, n, w, at, trace):
         use = n["use"]
@@ -210,11 +314,29 @@ class Interp:
             taken = bool(self.value(w["condition"]))
             trace["branch"] = "then" if taken else "else"
             return {"result": taken}
+        if use == "caught":
+            return {"result": self.caught}
         if use == "intent":
             return {"result": {k: self.value(v) for k, v in w.items()}}
+        if use == "pick":
+            arm = "then" if self.value(w["branch"]) else "else"
+            return {"result": self.value(w[arm])}
+        if use == "sleep":
+            return {"result": None, "offset_ms": self.now - self.start + self.value(w["seconds"]) * 1000}
+        if use in ("reference", "claim"):
+            request = {k: self.value(v) for k, v in w.items()}
+            reply = self.host.step(self, use, at, op=use, request=request)
+            if reply is not None or use == "reference":
+                return reply or {"result": None}
+            self.owns = True
+            return {"result": {"joined": False, "run_id": self.env["run"]["run_id"]}}
         if use == "collect":
+            reply = self.host.step(self, use, at, op=use, request={k: self.value(v) for k, v in w.items()})
+            if reply is not None:
+                return reply
             limit = w["max_items"]["literal"]
-            due = [e for e in self.events if e["when"] <= self.now][:limit] if self.env["trigger"].get("key") else []
+            owns = self.owns or self.env["trigger"].get("key")
+            due = [e for e in self.events if e["when"] <= self.now][:limit] if owns else []
             self.events = [e for e in self.events if e not in due]
             return {"result": [e["value"] for e in due]}
         if use == "python":
@@ -231,6 +353,8 @@ class Interp:
                 clock_ms=self.now, budget_ms=n["timeout_seconds"] * 1000, seed=self.case["seed"],
             )
         if use == "read":
+            if len(json.dumps(self.value(w["args"]))) > INPUT_BYTES:
+                return {"fault": {"status": "failed", "code": "input_too_large"}}
             read = self.m["capabilities"]["reads"][w["alias"]["literal"]]
             reply = self.host.step(
                 self, "read", at, alias=w["alias"]["literal"], op=read["operation"], request=self.value(w["args"])
@@ -245,6 +369,12 @@ class Interp:
             reply = self.host.step(self, use, at, alias=intent["connection"], op=intent["operation"], request=intent)
             if use == "approval" and reply.get("result") is False:
                 return {**reply, "fault": {"status": "denied", "code": "denied"}}
+            if named := w.get("projection", {}).get("literal"):
+                said = reply.get("fault", reply)
+                part = "value" if "fault" in reply else "result"
+                if said.get(part):
+                    said = {**said, part: answered(said[part], named)}
+                    reply = {**reply, "fault": said} if "fault" in reply else said
             return reply
         if use == "subflow":
             alias, inputs = w["child"]["literal"], self.value(w["inputs"])
@@ -284,6 +414,8 @@ class Interp:
             return same(pointer(report.get("output"), a.get("pointer", "")), a["equals"])
         if a["kind"] == "intent_count":
             return sum("intent" in s for s in self.steps) == a["equals"]
+        if a["kind"] == "handled":
+            return bool(at) and at[0].get("failure") == a["equals"]
         if a["kind"] in ("intent", "branch", "reason"):
             return bool(at) and same(at[0].get(a["kind"]), a["equals"])
         raise ValueError("unsupported assertion " + a["kind"])
@@ -302,7 +434,7 @@ def evaluate(req, callback):
     suite_id, _, case_id = req["case"].partition("/")
     case = next(c for s in suite["suites"] if s["id"] == suite_id for c in s["cases"] if c["id"] == case_id)
     trigger = case.get("trigger", {})
-    if "rule" in trigger and trigger["kind"] != "dr":
+    if "rule" in trigger and trigger["kind"] != "dr" or "late_ms" in trigger and trigger["kind"] not in ("dr", "schedule"):
         return refused("invalid_suite")
     host = Callbacks() if callback else Observations(case)
     interp = Interp(package, suite_id, case, host, req.get("files"))

@@ -171,7 +171,7 @@ def test_low_priority_waits_then_scores():
   child must build exactly the package that the parent's lock pins, and any other is
   refused: a test with another version would prove nothing. If the parent or a
   child locks wheels, put the wheels of all of them in one directory and add
-  `-- --workflow-wheels-dir /path/to/wheels`. In pytest a child can also have a
+  `--wheels-dir /path/to/wheels`: `project(".")` in the tests uses it too. In pytest a child can also have a
   directory of its own: `children=[project("../enrich", wheels_dir=...)]`. The child gets its config
   from `workflow.test-children.json`, as in the regional build, and its reads,
   effects and tables use the same fakes as the parent, by the same names. Its
@@ -189,6 +189,10 @@ def test_low_priority_waits_then_scores():
   exits 10). A JUnit report has no such state: it shows the case as a failure
   that says so. The regional build runs the real child for that case. Keep at
   least one such case: only it proves that parent and child fit together.
+- A regional build starts at most 64 activities for the whole suite. Every attempt
+  counts, also those of children, and a test build with a config runs the suite twice.
+  `workflow test` counts them and says so: more than 64 fail the run, more than 32
+  give a warning. It does not count with `--case`. Test the rest of the code with pytest.
 - A parent always needs its locked children published first, and
   `workflow.test-children.json` in its project source, even when every case
   fakes them (see "Publish once and apply"). `workflow package test` can run the suite of an
@@ -213,23 +217,31 @@ def test_low_priority_waits_then_scores():
 - `project(".").run(...)` does not read the JSON suite, so it works while the suite
   is still behind the flow. Everything else does: `workflow test`, `build` and
   `publish` refuse a suite that does not fit the flow.
+- `fakes.ok("cases.create@1", case_number=7)` answers an effect as the platform
+  does when it worked. Each write has such an answer, and `help(Fakes.ok)` lists the
+  fields that a test can choose. An effect with a callback has none: set
+  `fakes.effects[operation]` to what the service calls back with.
 - A read or effect fake returns the operation's full result, as `workflow
-  schema` shows it. The flow and its activities see only the declared
+  schema cases.get@1` shows it. One that the platform could not give is refused with
+  the field that is wrong. The flow and its activities see only the declared
   projection. Raise `Fault(status, code)` from a fake to fail its step, or set
   `fakes.table_faults[step_id]` for a table step.
 - A JSON suite case with activities runs them in your Python and answers
   everything else from the case. A case that cancels a run with activities
   runs only in the regional build.
 - The table fake applies the engine's TTL, preconditions, `merge`, `incr` and
-  `max_records` and passes the shared table vectors.
+  `max_records` and passes the shared table vectors. For two runs with the same
+  records: `later = Fakes(); later.tables = first.tables`.
 - Activities run in your Python. A version different from the runtime's 3.13
   is allowed for local tests. Local results never satisfy a hosted gate.
 
 Compile errors are shown as `flow.py:12:9: error[await_required]: ...`
 with the source line, a caret under the span and a hint, in human output.
-JSON output keeps the same diagnostics with byte spans.
+JSON output keeps the same diagnostics with byte spans. A build that passes can have
+warnings, which are shown the same way.
 `limacharlie workflow graph [--project .] [--package FILE] --format mermaid|json`
-renders the compiled plan offline, for example into a pull request. In the JSON, a step
+renders the compiled plan offline, for example into a pull request. Each step has an edge to the
+one that comes next. In the JSON, a step
 that runs a function of yours has its `description`: the first line of the docstring.
 `limacharlie workflow skill install [--dir .claude/skills]` installs an AI
 agent skill for writing, testing and shipping flows, versioned with this
@@ -249,7 +261,23 @@ SDK.
   needs its basename, size and `hashes.sha256`. Supply `--wheels-dir DIR`
   for projects with wheels. No source builds, markers, extras or URL
   dependencies are resolved. `vendor --project demo --wheels-dir DIR --out NEW`
-  copies the verified closure to a new directory.
+  copies the verified closure to a new directory. The file that `pip lock` writes
+  has another form for a local wheel (`archive`), which the service does not read:
+  `workflow lock` prints the entry to write instead. For shared code as a private wheel:
+
+  ```toml
+  # pylock.toml
+  lock-version = "1.0"
+
+  [[packages]]
+  name = "shared-code"
+  version = "1.0.0"
+  wheels = [{name = "shared_code-1.0.0-py3-none-any.whl", size = 1234, hashes = {sha256 = "64 hex digits"}}]
+  ```
+- `[schedule]` is checked as the service does: five numeric cron fields, an IANA
+  time zone and inputs that fit the input schema. `lock` and `validate` print the
+  next three starts on stderr. Without time zone data on the computer
+  (`pip install tzdata`) they say that this part is not checked.
 - `lock` records exact dependency inputs and installed runtime, compiler,
   catalog and adapter pins in `workflow.lock`. Validation and builds always
   enforce the lock. Commit both lock files. Keep source bytes unchanged
@@ -289,18 +317,58 @@ per verification environment. The compiled artifact has a separate digest.
 Use the **package** digest in both Hive records. Use the **artifact** digest
 for downloads and optional diagnostic tests.
 
+### Check the policy, the profile and the rules offline
+
+The service refuses a policy that grants less than the package uses. To know it before:
+
+```bash
+limacharlie workflow policy draft --project demo --profile-file profile.json --out grants.json
+limacharlie workflow validate --project demo --profile-file profile.json --policy-file grants.json --rules ./rules
+```
+
+- `policy draft` writes the smallest policy with which the package runs: what
+  `workflow.toml` declares, and nothing else. On stderr it lists what only you
+  know, such as the hosts of an HTTP connection and the permissions of the API key.
+  With `--rules`, `dr_rules` has the rules there that start the workflow.
+- `validate` fails for each missing operation, extension, activity class, table,
+  connection and target, and for a profile whose config does not fit its schema.
+  `render` writes its file and reports the same as warnings, in `diagnostics`.
+- Both read the YAML files of the project, and of each `--rules PATH`, for D&R rules
+  with `action: start workflow` and this workflow's name (`validate` takes the `name` of
+  `workflow.toml`), and warn when their `inputs` do not fit the input schema. A template
+  (`"{{ .event.X }}"`) always gives a text. The value of `{$path: event/X}` is known only
+  when an event comes, so it is not compared.
+- `limacharlie workflow schema cases.create@1` has the permissions and the extension
+  that one operation needs, its limits, and why it can fail. Without a version it is the
+  newest. `limacharlie workflow catalog --offline` lists every operation. Neither needs an account.
+
 ### Render offline
 
-From the parent of the locked project above, create a non-secret profile
-and a policy containing only the desired grants and controls.
+From the parent of the locked project above, create a non-secret profile.
+`workflow init` made `demo/deployment/grants.json`, a policy with the first
+grants and controls. It is not a part of the package.
+
+```json
+{
+  "allow_manual": true,
+  "identity": "hive://secret/change-me",
+  "extensions": ["ext-feedback/send_notification"],
+  "monitor": {"failures": true, "approvals": true, "channel": "change-me"}
+}
+```
+
+With `monitor`, one message goes to a feedback channel when a run fails, is
+blocked or waits for a person. Without it nobody is told. Set `identity` to the
+secret with the workflow's API key and `channel` to one of your feedback
+channels, or delete the three fields. `render` refuses the placeholders.
 
 ```bash
 echo '{}' > profile.json
-echo '{"allow_manual": true}' > grants.json
+$EDITOR demo/deployment/grants.json
 limacharlie workflow package-sha256 --project demo
 limacharlie workflow profile-sha256 --file profile.json
 limacharlie workflow render decision --project demo --profile default \
-  --profile-file profile.json --policy-file grants.json --out deploy.yaml
+  --profile-file profile.json --policy-file demo/deployment/grants.json --out deploy.yaml
 ```
 
 These commands need no credentials or installed compiler. Provide the same
@@ -318,7 +386,7 @@ one sync YAML document with two enabled version 3 records under `hives`.
   Add `"require_review": true` to the grants to require a second identity.
   An operation that writes through an extension also needs a grant in `extensions`:
   `ext-cases/create_case` for `cases.create@1`, `ext-cases/add_case_note` for
-  `cases.note@1` and `ext-feedback/send_notification` for `notify.person@1`. Without
+  `cases.note@1` and `ext-feedback/send_notification` for `notify.person@1` and `notify.person@2`. Without
   it the policy is refused with `GRANT_EXCEEDED`.
 
 In Python, `limacharlie.workflow` exports `package_sha256` and
@@ -406,6 +474,26 @@ data object. These create-only examples preserve Hive metadata on edits
 when you supply the observed `sys_mtd.etag` and `sys_mtd.write_version`
 from `get decision` or `policy get decision` in place of the creation values.
 
+To change one setting of a live policy, use `policy update`. It reads the policy, changes only what
+you name, and writes it conditionally. The release stays the same and needs no new review:
+
+```bash
+# Messages about failed runs and waiting approvals, in the feedback channel soc.
+limacharlie workflow policy update decision --monitor-channel soc --monitor-failures --monitor-approvals
+# How late a run may still begin after the service was away. 0 is for never late.
+limacharlie workflow policy update decision --max-start-delay 30m
+limacharlie workflow policy update decision --unset max-start-delay   # the default again
+```
+
+It covers all live controls: `paused`, the `max_*` limits, `queue`, `source_orgs` (with `--file`),
+`keep_releases`, `max_start_delay_seconds`, `owner` and `monitor`. It needs `workflow_policy.get` and
+`workflow_policy.set`. The output has the controls as they are now, and `write` is `null` when nothing
+had to change. When somebody else changed the policy in between, it is refused as a conflict: run it
+again. The messages also need an `identity` and the grant `ext-feedback/send_notification` in the
+policy, as `workflow init` writes them. When a file is the source of the policy (`sync push`, Git
+Sync), change the file: the next push writes its values again. In the SDK this is
+`Workflows.update_controls`.
+
 A record that the service refuses is not written. The answer names the field
 and what is allowed there, and repeats no value of the record (an older service
 may repeat one, and `hive` and `sync push` show its answer as it came):
@@ -444,6 +532,10 @@ an older engine than the one that built the package, for example after a rollbac
 Nothing has to be rebuilt: starts work again when the region is back on the newer
 engine. Until then, runs in progress wait, up to their own deadline.
 
+`NEWER_ENGINE` (`unavailable`, retryable) means the same for a run: a newer engine wrote its
+state, so a signal, an answer, an approval or a cancel is refused, and nothing was done. The run can still be read. It
+goes on when the region is back on that engine.
+
 ### Answers of a later service
 
 The service can be newer than your version. An answer may then have a field
@@ -471,6 +563,13 @@ nobody can approve it: `can_review` is false and `blockers` says why. Write the
 policy again with a change to record its author.
 Use the release ID from activation status. Check the target's author,
 package and `can_review`, then use the exact proof and revision returned.
+`can_deny` says whether you may deny or revoke it: a person who last changed a revocation of
+the release may still deny it, but not approve it. `http_calls` lists each call to an outside service
+that the release can make: the connection, host, method and path, and the `token_host` to which
+an OAuth connection sends its refresh token. A call of a step also has its fixed `headers` and its
+`query`, where an entry without a `value` is filled by the run. A call that the code of an activity
+makes has the `activity`, and `code_chooses` names what the code chooses by itself. An empty
+list says that the release makes no such call. When `http_calls` is absent, they were not recorded.
 
 ```bash
 limacharlie workflow review target --release-sha256 "$RELEASE"
@@ -500,23 +599,61 @@ Start a ready workflow with `run start decision --input-file event.json
 (step values, only inside the policy's inspect window). When a run failed
 because a value is missing or does not fit its schema, the `detail` of the step
 that failed names that value, in `run events` and `run jobs` (add `--output
-json` or `-W`: a table cuts it). A job that failed has a `failure`: one
+json` or `-W`: a table cuts it). For some refusals the `detail` is a fixed
+sentence with a `detail_code`: `message_not_found` (the organization has no
+email with this ID, or has it no longer), `mail_not_enabled` (email security is
+not enabled for the organization), `service_not_configured` (the notification
+service is not set up to send) and `adapter_unheld` (no host has taken the
+adapter yet). A job that failed has a `failure`: one
 sentence, the file and line of the step and of its activity, and for a map with
 too many items how many there were. When your code raised, it also has the
 `exception_type` and up to 8 of your own lines that led to it (`frames`). Run approvals and recovery are separate from
 release review.
 
 When a flow waits in `w.signal`, answer it with `run signal --run-id ID --name
-NAME --value-file answer.json`. The command reads the waiting job, its step and
-its revision from the run. Before it sends the signal, it prints them on stderr as
-one line of JSON, with a new idempotency key. Add `--step` or `--job-id` when
-several steps wait. A signal that is sent before the step waits is refused, not
-kept: send it when `run jobs --state signal` shows the step. After an uncertain
-outcome save that line in a file and repeat the command with `--file FILE` in
-place of `--step`, `--job-id` and `--idempotency-key`: the same request gets the
-first receipt. Do not send it with a new key, because the run may already wait for
-the next signal. In the SDK, `waiting_signal(run_id)` returns the three fields
-that `signal_run` needs beside the name, the value and the key.
+NAME --value-file answer.json`. The run's next wait for that name gets the value.
+When no step waits for it yet, the run keeps the value: the receipt has
+`kept: true`, and a line on stderr says so. A run keeps at most 8. One more is refused
+with `TOO_MANY_WAITING`, and a name that the run does not wait for any more with
+`NO_SUCH_WAIT`. The command prints a new idempotency key on stderr before it sends. After an uncertain
+outcome repeat it with `--idempotency-key KEY`: the same request gets the first receipt.
+
+To choose one of several waiting steps, add `--step` or `--job-id`. The step must wait
+now (`run jobs --state signal`). The command then reads the waiting job, its step and its revision
+from the run, and prints them on stderr as one line of JSON with the key. To repeat it, save
+that line in a file and give `--file FILE` in place of `--step`, `--job-id` and
+`--idempotency-key`. In the SDK, `waiting_signal(run_id)` returns these three fields.
+
+When the flow bound an outside name with `w.reference`, answer by that name. You do not need the
+run ID:
+
+```bash
+limacharlie workflow run answer --workflow ticket-watch --kind ticket --reference SEC-42 \
+  --name ticket_update --value-file reply.json
+```
+
+It needs `workflow.run.get` and `workflow.exec`, and the receipt has `kept` as above.
+`NO_SUCH_WAIT` says that no live run holds the reference, or that it does not wait for
+the name any more. An answer never decides an approval: use `run decide`. In the SDK
+this is `Workflows.answer`. A service without a LimaCharlie key posts the answer to
+`/v1/workflows/OID/answers/webhook`, signed with the webhook secret of the policy:
+`limacharlie.sdk.workflows.answer_headers` makes the headers.
+
+### Find the runs that wait for a person
+
+```bash
+limacharlie workflow run list --state needs_person --all
+```
+
+These are the top-level runs in which, at any depth, a step waits for an approval or a signal, or the
+outcome of an action is to be settled. A run is listed once, and leaves the list when its last wait is
+answered or expires. `--workflow`, `--source-oid`, `--from-ms` and `--until-ms` narrow the list. A page
+can be short or empty and still have a `cursor`: `--all` follows them.
+
+`run jobs --run-id ID --state approval` shows until when the step waits for an approval and, to a
+caller with `workflow.approve`, whether they voted already (`voted`). `run approval` shows what to
+approve, and `run decide` decides it. For a signal see `run signal`, and for an action whose outcome
+nobody knows see [below](#say-what-happened-when-nobody-knows).
 
 ### Find the step that failed
 
@@ -533,9 +670,18 @@ in two more:
 limacharlie workflow run jobs --run-id "$RUN_ID" --state failed --all
 ```
 
-`--state` looks in the whole run. A step that failed but took its `error` route
-is not a failed job: `run graph` counts it under `branches`, and lists these
-steps with their counts below its table. A step that
+`--state` looks in the whole run. A step whose denial or missing answer the flow caught
+(`except Denied:`, `except NoAnswer:`) is not such a job: `run graph` counts it under
+`branches`, as `denied` or `timed_out`. Nor is a step that failed when the flow has an
+`except Failed:` for it. `run graph` counts it under `error` and has the reasons in
+`handled_failures`, `run events` has the reason in `failure`, and the run ends as `completed`
+with `handled_failures`: how many, and the step and reason of the first. `run list
+--handled-failures` finds these runs, and `health list` counts them apart from the failed
+ones. `run list --state failed_any --top-level` lists the runs that the failure counts of
+`health get` count, newest failure first, also those that somebody resolved since (`--top-level` may be
+left out). With
+`--failed-from-ms` set to `day_counted_since_ms` it has the runs of `failures_last_day`.
+A job or event of a call to an outside service has the host, method, path, status and duration in `call`. A step that
 started a child run (`w.subflow`) has the ID of that run in `child_run_id`, and
 the table lists these IDs in full. Use the ID as the next `--run-id`, and
 repeat until you reach the step that failed. For its values, `run io` needs the
@@ -551,7 +697,12 @@ which state that run is in, why, and which of its steps failed. `run list` and
 `run get` have the `failed_step` of a run with its `attempts`, and when it
 started and ended. `run list --from-ms A --until-ms B` lists the runs created
 from A until just before B. In `run list`, a caller with `workflow.approve` also sees
-the `pending_approvals` of each run. `run approval` lists in `failed_inputs`
+the `pending_approvals` of each run. One with a `run_id` belongs to a child run: read and
+decide it with that ID. `more_approvals` says that the list may not hold all of them. For an action
+on a sensor, `target_sensor` has the `sid` and the `hostname` that the sensor had when the approval was
+asked for. `run approval`, `run get` and `run list` also print both on stderr, with "host name
+unknown" when it could not be read. A sensor chooses its own name and two can have the same one, so
+decide by the ID. `run approval` lists in `failed_inputs`
 the steps that ended without a value, and whether the action is computed from
 them, so that a reviewer knows what is missing. `inputs_checked` says that the
 service looked. All these fields are absent when they are not known.
@@ -566,6 +717,51 @@ page without one is the last. If a later page fails, `--all` prints what it
 read, then the error and the `--cursor` to resume from on stderr, and exits 4.
 In Python use
 `service.pages("list_jobs", run_id=run_id, state="failed")`.
+
+### Say what happened when nobody knows
+
+An action whose answer never came leaves its job in `needs_resolution` with the reason
+`outcome_unknown`. It is never sent again. Look at the destination, then say what you found:
+
+```bash
+limacharlie workflow run jobs --run-id "$RUN_ID" --state needs_resolution
+limacharlie workflow run reconcile --run-id "$RUN_ID" --outcome not_applied --evidence-ref SEC-42
+limacharlie workflow run reconcile --run-id "$RUN_ID" --step send_ticket --outcome applied \
+  --answer '{"json": {"id": "7"}}' --evidence-ref SEC-42 --note "Found the ticket"
+```
+
+- `--outcome not_applied`: it did not happen. The step ends as `failed` with the reason `not_applied`,
+  and an `except Failed` around it takes over. Without one the run fails.
+- `--outcome applied`: it happened, and the run goes on. When the flow reads the answer later, enter
+  it with `--answer` or `--answer-file`: a JSON object in the shape of the action's result, such as
+  `{"json": {"id": "7"}}`, or the callback's value for an action with a callback. The job's
+  `answer_fields` lists what the flow reads: the `pointer` of each field, whether it is `required`, and
+  its `schema`. The pointer `""` means the whole answer. Without `answer_fields`, `applied` needs none.
+- `--note` is for either one, and the run's history shows it.
+
+`run reconcile` reads the job, its revision and the action from the run. When several actions are open,
+choose one with `--step`, or with `--job-id` for an item of a map. In a script that already has the job,
+give `--job-id`, `--at-file`, `--effect-id` and `--expected-revision` instead. What it sends about the job is printed on
+stderr first: after an uncertain outcome send exactly that again with `--file`. The command never
+prints the answer, and the history has only the names of its fields: `finding` of the job and the event
+says who found what, when and with which `evidence_ref`. `contradicted` there means that the
+destination answered later and said otherwise, and `findings` of the run counts both.
+
+`REQUEST_INVALID` on `answer` names a field that is missing or does not fit, and nothing changed.
+`STATE_CHANGED` on `effect_id` names the run that sent the action: settle it there. A run that waits for that
+action, and reads a field that nobody entered, then has the reason `answer_needed`: send `applied` with the
+answer for its own job. `STATE_CHANGED` on `outcome` means that the destination's own answer says it was
+applied: send `applied`.
+
+When a service answers 429 to an `http.send@1`, nothing was done, and the run sends the same request
+again by itself: as late as `Retry-After` says, or after 10 seconds and then ever longer. The job is
+`ready` with the reason `rate_limited` meanwhile, and `resend` says how often it was sent and when it
+goes out again. The step's `timeout_s` is the limit: then it fails with `rate_limited`.
+
+A `w.poll` step asks a read again until its answer is ready. Between two checks its job is `ready` with
+the reason `not_ready`, and `run jobs` shows the number and the time (`next_check_ms`) of the next check.
+When the step's `timeout_s` passes, it ends as `timed_out`: `not_ready` when the service answered, and
+`unknown` when no check got an answer. `detail` names a field that the last answer did not have.
 
 ### Keyed starts
 
@@ -585,6 +781,15 @@ supports, or supports only until `rebuild_by_ms`, so build and release it again.
 With `rebuild_by_ms`, its runs go on as before until that time. The policy's `queue`,
 `max_events_per_hour` and `max_events_per_source_hour` bound it; a start over
 a limit is refused with a reason, never dropped silently.
+
+### Late starts
+
+When the workflow service of a region is away, the starts of D&R rules wait for it. A run that began
+later than its rule asked has `late_ms`, in milliseconds, and the flow reads it as `trigger["late_ms"]`.
+A scheduled run has it too: how much later than the time of its schedule it began.
+The policy's `max_start_delay_seconds` says how late a run may still begin: 7200 by default, at most
+21600, and 0 for never late. An older start does not run, and the events `workflow_starts_late`
+(`too_old`) and `workflow_trigger_refused` say so.
 
 ### Tables, flags and records
 
@@ -612,7 +817,7 @@ to 4 tables atomically.
 default 10), newest first. `rollback NAME --back 1` (or `--to
 RELEASE_SHA256`) writes the policy once: the chosen release's package,
 profile and grants with today's live controls (`paused`, the `max_*` limits, `queue`,
-`source_orgs`, `keep_releases`, `owner`, `monitor`), conditional on the live
+`source_orgs`, `keep_releases`, `max_start_delay_seconds`, `owner`, `monitor`), conditional on the live
 record. Nothing is uploaded. It prints the activation status after; when that
 cannot be read, the policy is still written, and the state is `unknown` with
 the reason. When the write itself fails, the error names the chosen
@@ -838,6 +1043,7 @@ whole month's totals, so never add the totals of two pages together.
 | `review approve` | `add_review` | `AddReviewRequest` | 200 `ReviewTarget` | `workflow.approve` |
 | `review list` | `list_releases` | `ListReleasesRequest` | 200 `ReleasePage` | `workflow.get`, `workflow_policy.get` |
 | `review target` | `get_review_target` | `GetReviewTargetRequest` | 200 `ReviewTarget` | `workflow.approve` |
+| `run answer` | `answer` | `AnswerRequest` | 200 `Receipt` | `workflow.run.get`, `workflow.exec` |
 | `run approval` | `get_approval` | `GetApprovalRequest` | 200 `ApprovalDetail` | `workflow.run.get`, `workflow.approve` |
 | `run cancel` | `cancel_run` | `CancelRunRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.cancel` |
 | `run decide` | `decide` | `DecideRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.approve` |

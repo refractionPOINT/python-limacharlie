@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import json
 import re
 import shlex
 import shutil
@@ -14,6 +15,7 @@ from typing import Any
 
 from .contract import LIMITS, binary, canonical, loads, sha256, validate
 from .files import check_child_configs, check_path, collect, lock_bytes, toml, wheels
+from .schedule import check_schedule
 from .toolchain import COMPILER, Toolchain, catalog_blob, write_file
 
 
@@ -121,6 +123,25 @@ async def decide(w: Flow, event: Inputs) -> Inputs:
         "pyproject.toml": b'[project]\nname = "decision"\nversion = "1.0.0"\ndependencies = []\n',
         "pylock.toml": b'lock-version = "1.0"\npackages = []\n',
     }
+
+
+# What `init` writes next to a project for `workflow render --policy-file`. The
+# folder is never a part of the package.
+GRANTS = "deployment/grants.json"
+# What the author replaces in it, or deletes.
+IDENTITY_PLACEHOLDER = "hive://secret/change-me"
+CHANNEL_PLACEHOLDER = "change-me"
+
+
+def _grants(files):
+    """The first grants of a project: who hears about a failed run or a waiting approval is in sight from the start"""
+    grants: dict[str, Any] = {"allow_manual": True} if "manual" in toml(files["workflow.toml"]).get("triggers", []) else {}
+    grants |= {
+        "identity": IDENTITY_PLACEHOLDER,
+        "extensions": ["ext-feedback/send_notification"],
+        "monitor": {"failures": True, "approvals": True, "channel": CHANNEL_PLACEHOLDER},
+    }
+    return (json.dumps(grants, indent=2) + "\n").encode()
 
 
 TEMPLATES = {"decision@1": "One decision", "activity@1": "One Python activity"}
@@ -348,6 +369,10 @@ class WorkflowProject:
     ) -> None:
         """Create a new synthetic project after checking the optional template pin.
 
+        Its ``deployment/grants.json`` is a start for the policy. A message goes to
+        a feedback channel when a run fails, once ``identity`` and
+        ``monitor.channel`` in it name yours. It is not a part of the package.
+
         Args:
             template: An ID of :meth:`templates`.
             template_sha256: The ``project_sha256`` that the template must have.
@@ -359,6 +384,8 @@ class WorkflowProject:
             files = next((_service_files(s) for s in starters if s["name"] == template), None)
             if files is None:
                 raise ValueError("unknown template: see limacharlie workflow template list")
+            if "workflow.toml" not in files:
+                raise ValueError(f"the template {template} of the service has no workflow.toml: it is not a project")
             runtime = self.tool.pins["runtime"]["id"]
             if toml(files["workflow.toml"]).get("runtime") != runtime:
                 raise ValueError(
@@ -366,20 +393,31 @@ class WorkflowProject:
                 )
         if template_sha256 is not None and template_sha256 != _template_hash(files):
             raise ValueError("template digest mismatch")
+        made = []
+        for parent in self.root.absolute().parents:
+            if parent.exists():
+                break
+            made.append(parent)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=False)
         try:
             for name, raw in files.items():
                 path = self.root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 write_file(path, raw)
+            (self.root / GRANTS).parent.mkdir()
+            write_file(self.root / GRANTS, _grants(files))
             self.stubs(self.root / "workflow_types.pyi", locked=False)
         except BaseException:
             # A template that does not fit this version leaves nothing behind.
             shutil.rmtree(self.root, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                for parent in made:
+                    parent.rmdir()  # only an empty folder: another may have come meanwhile
             raise
 
     def _files(self, locked=True, check_suite=True):
         doc, files = collect(self.root, locked=locked, check_suite=check_suite)
+        check_schedule(doc, files)
         lock = lock_bytes(doc, files, self.tool.pins, self._relock())
         if locked and files["workflow.lock"] != lock:
             raise ValueError(self._stale_lock(files["workflow.lock"], loads(lock)))

@@ -12,9 +12,14 @@ from .models import (
     CaseLinkInput,
     CaseNoteInput,
     CaseUpdateInput,
+    CaseUpdateInput2,
+    ClaimResult,
+    HttpResponse,
+    HttpSendInput,
     MailDispatch,
     MailQuarantineInput,
     NotifyInput,
+    NotifyMessageInput,
     OktaDispatch,
     OktaSuspendInput,
     QuotaRaiseInput,
@@ -33,13 +38,13 @@ from .models import (
 __all__ = [
     "workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain",
     "package_sha256", "profile_sha256", "ReadRetry", "Retry", "TableKey", "TableRecord",
-    "RecordOp", "RecordChanges", "TriggerEnv",
+    "RecordOp", "RecordChanges", "TriggerEnv", "Denied", "NoAnswer", "Failed", "ClaimResult", "HttpResponse",
 ]
 
 # ``trigger`` is a reserved name in a flow, next to the input parameter and
 # ``config``: ``trigger["kind"]``, ``trigger.get("source_oid")``,
 # ``trigger.get("key")`` and ``trigger.get("rule")`` describe how this run
-# started. Read it with literal keys only. Project stubs declare it as
+# started, and ``trigger["late_ms"]`` how late: 0 when on time. Read it with literal keys only. Project stubs declare it as
 # ``trigger: m.TriggerEnv``.
 
 
@@ -83,6 +88,85 @@ F = TypeVar("F", bound=Callable[..., Awaitable[Any]])
 def workflow(fn: F) -> F:
     """Mark an async orchestration entry for static lowering"""
     return fn
+
+
+class Denied(Exception):
+    """A person denied the approval in the ``try:`` of a flow.
+
+    A flow catches it around one awaited ``w.approval``::
+
+        try:
+            ok = await w.approval("ask", plan, timeout_s=3600)
+        except Denied:
+            return {"result": "denied"}
+        except NoAnswer:
+            return {"result": "nobody answered"}
+
+    The handler is a path of the compiled plan: nothing is raised, and the
+    name ``ok`` has no value in it. After the ``try``, ``ok`` has a value only
+    when every handler returns. Without a handler a denial ends the run as
+    ``blocked``. The action that a person denied cannot be asked for or sent
+    again in the same run.
+    """
+
+
+class NoAnswer(Exception):
+    """Time ran out for the step in the ``try:`` of a flow.
+
+    A flow catches it, as it does :class:`Denied`, around one awaited
+    ``w.approval``, ``w.signal``, ``w.collect``, ``w.subflow``, ``w.read`` or a
+    ``w.effect`` with a callback. For a read it also means that the read was
+    still lost after its retries, but not that the destination refused it.
+    Without a handler the run ends as ``timed_out``.
+    """
+
+
+class Failed(Exception):
+    """The step in the ``try:`` of a flow is over and did not work, after its retries.
+
+    A flow catches it around one awaited ``w.activity``, ``w.read``, ``w.effect``,
+    ``w.map``, ``w.group``, ``w.join``, ``w.subflow``, ``w.reference``,
+    ``w.flags`` or table step::
+
+        try:
+            await w.effect("open_ticket", ticket, timeout_s=60)
+        except Failed as failure:
+            await w.effect("tell_soc", message, timeout_s=30)
+            raise
+
+    The handler is a path of the compiled plan: nothing is raised. A bare
+    ``raise`` as its last statement ends the run as ``failed``, with the step and
+    the reason of the failure. Without it the run goes on.
+
+    It never catches an outcome that is not known (a service that times out or
+    answers 500 to an ``http.send@1`` may have done what was asked), nor a denial,
+    a cancel, the deadline of the run, a permission that was taken away or a
+    limit of the policy. Around a read without ``except NoAnswer`` it also catches
+    a read that got no answer.
+    """
+
+    step: str
+    """The ID of the step that failed"""
+    reason: str
+    """A code, such as ``sensor_not_found`` or ``http_refused``"""
+    status: int
+    """The HTTP status, or 0 when there was no HTTP answer"""
+    detail: str
+    """One sentence for people. It has no text of a service or of the data"""
+    attempts: int
+    """How often the step was tried"""
+
+    @overload
+    def get(self, field: Literal["response"], default: dict[str, Any], /) -> dict[str, Any]: ...
+    @overload
+    def get(self, field: Literal["merged_into"], default: int, /) -> int: ...
+    def get(self, field: str, default: Any, /) -> Any:
+        """Read a field that not every failure has.
+
+        ``response`` is what the service answered (``http_refused`` only), and
+        ``merged_into`` the surviving case (``case_merged`` only).
+        """
+        raise NotImplementedError("a flow is compiled, not run")
 
 
 class ActivityContext(Protocol):
@@ -129,7 +213,14 @@ class FlowControl(Protocol):
         """The ID of the organization that this run is in"""
         ...
 
-    def branch(self, step: str, condition: bool, /) -> bool: ...
+    def branch(self, step: str, condition: bool, /) -> bool:
+        """Choose a side: ``if w.branch("step", condition): ... else: ...``.
+
+        A side may return, which ends the function there. A name that both
+        sides assign, or that the only side which goes on assigns, has a value
+        after the ``if``.
+        """
+        ...
     def value(self, step: str, /, value: T) -> T: ...
     @overload
     def intent(
@@ -163,6 +254,39 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
+        operation: Literal["adapter.restart@1"],
+        *,
+        connection: str,
+        target: str,
+        args: AdapterInput,
+        operation_key: str,
+    ) -> Intent:
+        """Target is args.name. A few events may arrive twice. It never enables or disables the adapter"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["http.send@1"],
+        *,
+        connection: str,
+        target: str,
+        args: HttpSendInput,
+        operation_key: str,
+    ) -> Intent:
+        """Call a host that the policy lists in http_hosts.
+
+        ``method``, ``path`` and the names of ``headers`` and ``query`` are
+        literals. ``params`` fills the ``{name}`` parts of ``path``. The body is
+        ``json`` or ``text``. The step's value is an :class:`HttpResponse`.
+        """
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
         operation: Literal["cases.update@1"],
         *,
         connection: str,
@@ -171,6 +295,20 @@ class FlowControl(Protocol):
         operation_key: str,
     ) -> Intent:
         """Target is args.case_number"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.update@2"],
+        *,
+        connection: str,
+        target: int,
+        args: CaseUpdateInput2,
+        operation_key: str,
+    ) -> Intent:
+        """Target is args.case_number. Tags and assignees are counted in characters, not in bytes"""
         ...
     @overload
     def intent(
@@ -213,6 +351,20 @@ class FlowControl(Protocol):
         operation_key: str,
     ) -> Intent:
         """Target is args.channel"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["notify.person@2"],
+        *,
+        connection: str,
+        target: str,
+        args: NotifyMessageInput,
+        operation_key: str,
+    ) -> Intent:
+        """Send args.text, your own words, to a channel that sets allow_workflow_text. Target is args.channel"""
         ...
     @overload
     def intent(
@@ -316,16 +468,77 @@ class FlowControl(Protocol):
         ...
     async def approval(
         self, step: str, /, intent: Intent | Reviewed[Any], *, timeout_s: int, quorum: int = ...
-    ) -> Approval: ...
+    ) -> Approval:
+        """Ask a person. Catch :class:`Denied` and :class:`NoAnswer` to go on without a yes"""
+        ...
     @overload
     async def effect(
         self, step: str, /, intent: Reviewed[T], *, approval: Approval, timeout_s: int = 10
     ) -> T: ...
     @overload
     async def effect(
-        self, step: str, /, intent: Intent, *, approval: Approval = ..., timeout_s: int = 10
-    ) -> Any: ...
-    async def signal(self, step: str, /, name: str, *, timeout_s: int) -> Any: ...
+        self,
+        step: str,
+        /,
+        intent: Intent,
+        *,
+        approval: Approval = ...,
+        projection: list[str] = ...,
+        timeout_s: int = 10,
+    ) -> Any:
+        """Send the action.
+
+        ``projection=["/json/id", "/status"]`` is for ``http.send@1``: the flow gets
+        only these members of the answer. Read one that may be missing with ``.get``.
+        """
+        ...
+    async def signal(self, step: str, /, name: str, *, timeout_s: int) -> Any:
+        """Wait for a value sent to this run under ``name``.
+
+        A value that came before the step waited was kept, and the step takes
+        the oldest one of its name. Catch :class:`NoAnswer` to go on when none comes.
+        """
+        ...
+    async def reference(self, step: str, kind: str, value: str, /) -> None:
+        """Bind an outside name, such as a ticket number, to this run.
+
+        An answer sent to the workflow with the same ``kind`` and ``value`` then
+        reaches the next ``w.signal`` of its name here, or in the ``w.map`` item
+        that bound it, without knowing the run ID::
+
+            await w.reference("link_ticket", "ticket", ticket["key"])
+            reply = await w.signal("wait_for_ticket", "ticket_update", timeout_s=604800)
+
+        ``kind`` is a literal of 1 to 64 lowercase letters, digits, ``_`` and
+        ``-``. ``value`` is a text of 1 to 256 bytes with no control character. The
+        step fails with ``reference_in_use`` while another live run holds the
+        same name. A run holds at most 32, until it ends.
+        """
+        ...
+    async def claim(self, step: str, /, *, key: str) -> ClaimResult:
+        """Own ``key``, or hand this run's input to the run that owns it.
+
+        ``joined`` is False when this run now owns the key: inputs of later runs
+        that claim it queue up for ``w.collect``. It is True when another live run
+        owns it: that run, named by ``run_id``, got this run's input, and this
+        one has nothing more to do::
+
+            group = await w.claim("same_user", key=who["user_key"])
+            if w.branch("already_handled", group["joined"]):
+                return {"result": "joined", "run": group["run_id"]}
+            await w.sleep("gather", seconds=120)
+            more = await w.collect("take_all", max_items=200, timeout_s=60)
+
+        ``key`` is a text of 1 to 256 bytes with no control character. A run owns
+        one key at a time, until a ``w.collect`` that releases it or its end.
+        """
+        ...
+    async def sleep(self, step: str, /, *, seconds: int) -> None:
+        """Wait 1 to 2,592,000 seconds (30 days), within the time that the run may take.
+
+        A run ends after 24 hours unless the policy's ``limits.run_seconds`` allows more.
+        """
+        ...
     async def sleep_until(self, step: str, /, at_ms: int, *, timeout_s: int) -> None: ...
     async def spawn(
         self, step: str, /, *, fn: Callable[[Flow, T], Awaitable[U]], inputs: T, timeout_s: int
@@ -418,6 +631,25 @@ class Flow(FlowControl, Protocol):
         retry: ReadRetry | None = None,
         **fields: Any,
     ) -> Any: ...
+    async def poll(
+        self,
+        step: str,
+        alias: str,
+        /,
+        *,
+        args: dict[str, Any] | None = None,
+        until: Callable[[Any], bool],
+        every_s: int,
+        timeout_s: int,
+    ) -> Any:
+        """Ask a declared read again until an answer is ready, and return that answer.
+
+        ``until=lambda answer: answer["json"]["state"] == "done"`` is a condition
+        as in a flow, and never runs as code. ``every_s`` is 5 to 86400 seconds
+        from an answer to the next check, and ``timeout_s`` is for all checks
+        together, at most 1000. When it passes, ``except NoAnswer`` takes over.
+        """
+        ...
     async def activity(
         self,
         step: str,

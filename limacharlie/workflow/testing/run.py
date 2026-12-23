@@ -2,7 +2,7 @@
 
 The plan runs in the same deterministic simulator as the regional build
 (``workflow-tool``), so behaviour cannot drift between a laptop and the build.
-Every activity, read, effect, approval, signal and table operation is sent
+Every activity, read, effect, approval, signal, claim and table operation is sent
 back over stdio to this process and answered here: activities run in-process
 (coverage and monkeypatching work), the rest comes from :class:`Fakes`.
 """
@@ -20,16 +20,20 @@ import stat
 import sys
 import traceback
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from ..contract import CATALOG, LIMITS, SCHEMA, canonical, loads, sha256, validate
+from ..contract import CATALOG, LIMITS, MAX_SAFE, SCHEMA, canonical, loads, sha256, validate
 from ..diagnostics import render as render_diagnostics
 from ..files import CHILD_CONFIGS
+from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
+from .answers import wrong_answer
 from .fakes import Fakes, Fault
+from .http import wrong_template, wrong_values
+from .protected import scrubbed
 
 LOCAL_SUITE = "local"
 LOCAL_CASE = "run"
@@ -42,6 +46,10 @@ NOT_DECIDED = "not_decided"
 # Where Fakes keeps each kind that is not simply its plural.
 _REGISTRIES = {"activity": "activities", "child": "children"}
 _SEED = 1
+# The wheels directory of `workflow test --wheels-dir`: that of every project here that names none.
+_DEFAULT_WHEELS: list[str | Path] = []
+# Of each project root, the steps whose failure a handler took over in any run here.
+_TRIED: dict[Path, set[tuple[tuple[str, ...], str]]] = {}
 # The project root each project module was imported from.
 _IMPORTED: dict[str, str] = {}
 
@@ -82,6 +90,15 @@ def _sandbox_json(output: Any) -> Any:
     return json.loads(json.dumps(output, allow_nan=False))
 
 
+def _inexact(value: Any) -> bool:
+    """Whether JSON holds a number past 2^53-1, which not every reader gets as it was sent"""
+    if isinstance(value, dict):
+        return any(map(_inexact, value.values()))
+    if isinstance(value, list):
+        return any(map(_inexact, value))
+    return type(value) in (int, float) and abs(value) > MAX_SAFE
+
+
 def _has_object_id(value: Any) -> bool:
     """Whether a dict anywhere in value has the key ``object_id``, which the platform reserves"""
     if isinstance(value, dict):
@@ -97,6 +114,8 @@ def _is_test_outcome(exc: BaseException) -> bool:
     )
 
 
+# With the refusals of the operation: a read of an activity that ends so ends the step too. A retry gets the same answer.
+_REFUSED_FOR_GOOD = ("conflict", "gateway_refused", "request_refused")
 # What one attempt of an activity may ask of the platform, whatever max_calls says.
 _MAX_CALLS = 65
 _MAX_READ_CALLS = 16
@@ -142,6 +161,17 @@ class ActivityContext:
         self._message = message
         self.logs: list[dict[str, Any]] = []
         self._calls = {"read": 0, "log": 0}
+        # What ended the attempt. The platform stops the code there, so nothing that it does later counts.
+        self._stop: _Stop | None = None
+
+    def _ending(self, call: Callable[..., Any], *args: Any) -> Any:
+        """Make a call to the platform, which may end the attempt: then every later one ends in the same way"""
+        try:
+            if self._stop is None:
+                return call(*args)
+        except _Stop as stop:
+            self._stop = stop
+        raise self._stop
 
     def _count(self, name: str) -> None:
         """Count a call of this attempt, as the platform does: a read of a known key counts too"""
@@ -159,6 +189,9 @@ class ActivityContext:
 
         A failed read ends the attempt; the activity cannot catch it.
         """
+        return self._ending(self._read, alias, args, key)
+
+    def _read(self, alias: str, args: dict[str, Any], key: str) -> Any:
         self._count("read")
         return self._session.activity_read(self._message, alias, args, key)
 
@@ -167,6 +200,9 @@ class ActivityContext:
 
         A call that would fail the activity in production ends the test instead.
         """
+        self._ending(self._log, level, message, fields)
+
+    def _log(self, level: str, message: str, fields: dict[str, Any] | None) -> None:
         self._count("log")
         step_id = self._message["at"]["step_id"]
         try:
@@ -188,6 +224,10 @@ class Step:
         self.at = trace["at"]
         self.state = trace["state"]
         self.reason = trace.get("reason")
+        # Why the step failed, when an ``except Failed`` took over.
+        self.failure = trace.get("failure")
+        # A sentence about the reason, where the engine has one.
+        self.message = trace.get("message")
         self.branch = trace.get("branch")
         self.output = trace.get("output")
         self.intent = trace.get("intent")
@@ -207,7 +247,7 @@ class Run:
         reports = response["reports"]
         self.report = reports[0]
         self.state = self.report["state"]
-        self.detail = "\n".join(filter(None, [self.report.get("detail", ""), *session.notes]))
+        self.detail = self.report.get("detail", "")
         self.output = self.report.get("output")
         self.steps = self.report["steps"]
         self.calls = session.calls
@@ -264,9 +304,9 @@ class Run:
         """Whether a step ran, also when it failed: ``assert not run.ran("save")``.
 
         A step of a branch that was not taken did not run. One that had started
-        when the run ended did: its effect may have been sent. Only a sleep,
-        ``collect`` or ``join`` that was still waiting is not seen, nor a map
-        whose items all wait in one. ``path`` is as in :meth:`step`.
+        when the run ended did: its effect may have been sent. Only a
+        ``sleep``, ``sleep_until`` or ``join`` that was still waiting is not
+        seen, nor a map whose items all wait in one. ``path`` is as in :meth:`step`.
 
         Raises:
             KeyError: The flow has no such step there, so a misspelled ID does
@@ -295,6 +335,26 @@ class Run:
             or any(p["scope"] in scopes and path in (None, at["path"][:i]) for i, p in enumerate(at["path"]))
             for at in started
         )
+
+    def handled(self, step_id: str, *, path: list | None = None) -> dict[str, Any] | None:
+        """What an ``except Failed`` around the step got, or None when none took over.
+
+        ``run.handled("open_ticket")["reason"] == "http_refused"``. It has ``step``,
+        ``reason``, ``status``, ``detail`` and ``attempts``, and ``response`` or
+        ``merged_into`` when the failure has one. A handler that ends in ``raise``
+        took over too: see ``run.state``. ``path`` is as in :meth:`step`.
+
+        Raises:
+            KeyError: The flow has no such step there.
+        """
+        self.ran(step_id, path=path)  # a misspelled ID does not pass as "none took over"
+        failed = [s for s in self.steps if s.get("failure") and self._is_at(s["at"], step_id, path)]
+        if not failed:
+            return None
+        at = failed[-1]["at"]
+        node = _node(self._project, at)
+        caught = node["next"][failed[-1].get("branch", "error")]
+        return next((s["output"] for s in self.steps if self._is_at(s["at"], caught, at["path"])), None)
 
     @staticmethod
     def _is_at(at: dict[str, Any], step_id: str, path: list | None) -> bool:
@@ -331,7 +391,7 @@ class Run:
         case["name"] = name or case_id
         observations = list(case["observations"])
         assertions = []
-        for call in self.calls:
+        for call in self._without_repeats():
             for o in self._observed(call):
                 observations.append(o)
                 if o["kind"] == "effect":
@@ -343,6 +403,9 @@ class Run:
             case["tables"] = self._tables_seed
         if self.output is not None:
             assertions.append({"kind": "output", "equals": self.output})
+        assertions.extend(
+            {"kind": "handled", "at": s["at"], "equals": s["failure"]} for s in self.steps if s.get("failure")
+        )
         assertions.append({"kind": "intent_count", "equals": len(self.intents)})
         case["expect"] = {"state": self.state, "assertions": assertions}
         if self._project._reads_run():
@@ -352,6 +415,35 @@ class Run:
         self._project._check_case(suite_id, case)
         return {"suite_id": suite_id, "case": case}
 
+    def _without_repeats(self) -> list[dict[str, Any]]:
+        """The calls, less the checks of a poll that a case does not need.
+
+        A check without an observation was not ready, so one that got the same
+        answer as the check before it is left out. A poll that never got an
+        answer is one observation of how it ended: its lost checks would be up
+        to 1000, and without them a case would say that they were not ready.
+        """
+        polls: dict[bytes, list[dict[str, Any]]] = {}
+        for call in self.calls:
+            if call["call"] == "read" and "key" not in call and _polls(_node(self._project, call["at"])):
+                polls.setdefault(_place(call["at"]), []).append(call)
+        unanswered = {_place(s["at"]) for s in self.steps if (s["state"], s.get("reason")) == ("timed_out", "unknown")}
+        out, kept = [], {}
+        for call in self.calls:
+            place = _place(call["at"]) if call["call"] == "read" else b""
+            if place not in polls or call.get("missing"):
+                out.append(call)
+                continue
+            if place in unanswered:
+                if call is polls[place][-1]:
+                    out.append({**call, "fault": {"status": "timed_out", "code": "unknown"}})
+                continue
+            said = _key([call.get("result"), call.get("fault")])
+            if kept.get(place) != said:
+                kept[place] = said
+                out.append(call)
+        return out
+
     def _observed(self, call: dict[str, Any]) -> list[dict[str, Any]]:
         """The suite observations that make the simulator give this call's answer again"""
         kind = call["call"]
@@ -359,7 +451,7 @@ class Run:
             # Events come from the case; ctx.read entries from their activity.
             return []
         if call.get("missing"):
-            return []  # a child that really ran: its own steps have their answers
+            return []  # a child that really ran, or a step that the engine's own rules answer
         fault = call.get("fault")
         result = {"status": "ok", "value": call["result"]} if fault is None else fault
         o = {"at": call["at"], "offset_ms": call.get("offset_ms", max(0, call["now_ms"] - self._start_ms))}
@@ -386,6 +478,8 @@ class Run:
             return [{**o, "kind": kind, "op": call["name"], "request": call["input"], "result": result}]
         if kind == "signal":
             return [{**o, "kind": kind, "op": call["name"], "key": call["name"], "result": result}]
+        if kind in _STATE_KINDS:
+            return [{**o, "kind": kind, "op": kind, "result": result}]
         return [{**o, "kind": kind, "op": call["op"], "request": call["request"], "result": result}]
 
 
@@ -418,36 +512,6 @@ def _pointer(value: Any, pointer: str) -> Any:
     return value
 
 
-def _mismatch(schema: dict[str, Any], value: Any, at: str = "") -> str | None:
-    """Say where a JSON value breaks a project schema, or None. The rules are the platform's."""
-    kind = schema["type"]
-    found = {dict: "object", list: "array", str: "string", bool: "boolean", type(None): "null"}.get(type(value), "number")
-    if kind == "integer" and found == "number" and value == int(value):
-        found = "integer"
-    if found != kind:
-        return f"{at or 'the value'} is not of type {kind}"
-    if "enum" in schema and not any(_key(x) == _key(value) for x in schema["enum"]):
-        return f"{at or 'the value'} is not one of the enum values"
-    if kind == "object":
-        for name in schema.get("required", []):
-            if name not in value:
-                return f"{at}/{name} is missing"
-        for name, item in value.items():
-            if name not in schema["properties"]:
-                return f"{at}/{name} is not a declared property"
-            if wrong := _mismatch(schema["properties"][name], item, f"{at}/{name}"):
-                return wrong
-    elif kind == "array":
-        if len(value) > schema.get("maxItems", len(value)):
-            return f"{at or 'the value'} has more than {schema['maxItems']} items"
-        for i, item in enumerate(value):
-            if wrong := _mismatch(schema["items"], item, f"{at}/{i}"):
-                return wrong
-    elif kind == "string" and len(value) > schema.get("maxLength", len(value)):
-        return f"{at or 'the value'} is longer than {schema['maxLength']} characters"
-    return None
-
-
 def _left_out(value: Any, parts: list[str], model: str) -> bool:
     """Whether an answer has nothing at a place that its model does not require"""
     shape: dict[str, Any] = {"$ref": f"#/$defs/{model}"}
@@ -470,7 +534,8 @@ def _projected(value: Any, pointers: list[str], model: str) -> dict[str, Any]:
     """Keep only a read's declared projection, which is all a flow or activity ever sees.
 
     A field that the operation may leave out, and this answer has not, is absent
-    there too, never null.
+    there too, never null. A list or object comes whole, less the members that are
+    named for a secret, such as ``auth_token``.
     """
     out: dict[str, Any] = {}
     for pointer in pointers:
@@ -480,13 +545,29 @@ def _projected(value: Any, pointers: list[str], model: str) -> dict[str, Any]:
         target = out
         for part in parts[:-1]:
             target = target.setdefault(part, {})
-        target[parts[-1]] = _pointer(value, pointer)
+        target[parts[-1]] = scrubbed(_pointer(value, pointer))
     return out
+
+
+def _node(project: "Project", at: dict[str, Any]) -> dict[str, Any]:
+    """The plan node of a step that ran. An ID can occur in several scopes, each with its own node"""
+    flow, scopes = _owner(project, at["path"])
+    return next(n for n in flow.steps[at["step_id"]] if n.get("scope", []) == scopes)
+
+
+def _polls(node: dict[str, Any]) -> bool:
+    """Whether a plan node is a ``w.poll``: a read that asks again until its answer is ready"""
+    return node["use"] == "read" and "every_s" in node["with"]
 
 
 def _key(value: Any) -> bytes:
     """Compare as JSON: 1 equals 1.0 and never True"""
     return canonical(value)
+
+
+def _place(at: dict[str, Any]) -> bytes:
+    """Where a step ran, whichever attempt it was"""
+    return _key([at["path"], at["step_id"]])
 
 
 def _owner(project: "Project", path: list[dict[str, Any]]) -> tuple["Project", list[str]]:
@@ -522,7 +603,7 @@ def _wrong_request(operation: str, args: dict[str, Any]) -> str | None:
         return "pass note_id alone to read that note, or page through the notes without it"
     if operation == "search.query@1" and args["start_ms"] >= args["end_ms"]:
         return "start_ms must be before end_ms"
-    return None
+    return wrong_template(args) if operation.startswith("http.") else None
 
 
 class _Session:
@@ -538,8 +619,8 @@ class _Session:
         self.logs: list[dict[str, Any]] = []
         self.effects: list[dict[str, Any]] = []
         self.unfaked: UnfakedCall | None = None
-        # What a real run would have refused, for Run.detail.
-        self.notes: list[str] = []
+        # Each signal that a wait took: when it came and when the wait opened.
+        self._signals_taken: list[tuple[int, int]] = []
         # Reads of one activity step by key: its retries reuse them.
         self._reads: dict[bytes, dict[str, dict[str, Any]]] = {}
         # How many bytes these reads gave the step.
@@ -568,7 +649,7 @@ class _Session:
 
     def _failed(self, fault: Fault, kind: str, message: dict[str, Any]) -> dict[str, Any]:
         operations = []
-        if kind in ("read", "effect"):
+        if kind in ("read", "poll", "effect"):
             operations = [message["op"]]
         elif kind == "activity":
             capabilities = _owner(self.project, message["at"]["path"])[0].manifest
@@ -607,6 +688,19 @@ class _Session:
         except ValueError as exc:
             raise WorkflowTestError(f"step {step_id!r}: {what} is not a {model}: {exc}") from None
 
+    def _answers(self, what: str, operation: str, value: Any, request: dict[str, Any], step_id: str) -> None:
+        """Refuse a fake that the platform could not answer this request with, naming the field"""
+        op = CATALOG["operations"][operation]
+        hint = f"\n  = hint: fakes.ok({operation!r}) answers it as the platform does" if op["kind"] == "effect" else ""
+        try:
+            self._conforms(what, op["outputs"], value, step_id)
+        except WorkflowTestError as exc:
+            raise WorkflowTestError(f"{exc}{hint}") from None
+        if wrong := wrong_answer(operation, value, request):
+            raise WorkflowTestError(
+                f"step {step_id!r}: {what} does not fit `{operation}` and this request: {wrong}{hint}"
+            )
+
     def _events(self, message):
         return {"result": self.events}
 
@@ -615,10 +709,8 @@ class _Session:
         try:
             value = self._fake("read", alias, message["request"], message)
         except Fault as fault:
-            return self._failed(fault, "read", message)
-        self._conforms(
-            f"fakes.reads[{alias!r}]", CATALOG["operations"][message["op"]]["outputs"], value, message["at"]["step_id"]
-        )
+            return self._failed(fault, "poll" if _polls(_node(self.project, message["at"])) else "read", message)
+        self._answers(f"fakes.reads[{alias!r}]", message["op"], value, message["request"], message["at"]["step_id"])
         return {"result": value}
 
     def _effect(self, message):
@@ -630,9 +722,7 @@ class _Session:
             return self._failed(fault, "effect", message)
         # An effect with a callback answers with the workflow's own output schema.
         if not message["request"].get("callback"):
-            self._conforms(
-                f"fakes.effects[{op!r}]", CATALOG["operations"][op]["outputs"], value, message["at"]["step_id"]
-            )
+            self._answers(f"fakes.effects[{op!r}]", op, value, message["request"], message["at"]["step_id"])
         return {"result": value}
 
     def _approval(self, message):
@@ -643,21 +733,80 @@ class _Session:
         return {"result": value in (True, "approve", "approved")}
 
     def _signal(self, message):
-        project, scopes = _owner(self.project, message["at"]["path"])
-        # A step ID can occur in several scopes, each with its own timeout.
-        node = next(n for n in project.steps[message["at"]["step_id"]] if n.get("scope", []) == scopes)
+        node = _node(self.project, message["at"])
         name, opened = message["name"], self._offset(message)
         taken = self.fakes.signals.take(name, opened, opened + node["timeout_seconds"] * 1000)
         if taken is None:
-            for at in self.fakes.signals.drop_early(name, opened):
-                self.notes.append(
-                    f"step {message['at']['step_id']!r} timed out: signal {name!r} came at {at} ms, before the step "
-                    f"waited for it ({opened} ms). A real run refuses such a signal."
-                )
             return self._failed(Fault("timed_out"), "signal", message)
         offset, value = taken
         value = self._wire("signals", name, value, message)
-        return {"result": value, **({} if offset is None else {"offset_ms": offset})}
+        size = len(canonical(value))
+        if size > LIMITS["early_signal_bytes"]:
+            raise WorkflowTestError(
+                f"step {message['at']['step_id']!r}: fakes.signals[{name!r}] is {size} bytes, over the limit of "
+                f"{LIMITS['early_signal_bytes']}"
+            )
+        if offset is None:
+            return {"result": value}
+        if offset < opened:
+            self._check_kept(name, offset, self.fakes.signals.waiting(self._signal_names(), offset))
+        self._signals_taken.append((offset, opened))
+        return {"result": value, "offset_ms": offset}
+
+    def check_left(self, clock_ms: int) -> None:
+        """Refuse a signal that no step took, when the run had no place for it before it ended at ``clock_ms``"""
+        names = self._signal_names()
+        for offset, name in self.fakes.signals.left(names):
+            if offset < clock_ms - self.start_ms:
+                self._check_kept(name, offset, self.fakes.signals.waiting(names, offset) - 1)
+
+    def _signal_names(self):
+        flows = [self.project, *self.project.children.values()]
+        nodes = [n for flow in flows for steps in flow.steps.values() for n in steps if n["use"] == "signal"]
+        return {n["with"]["name"]["literal"] for n in nodes}
+
+    def _check_kept(self, name, offset, kept):
+        """Refuse a signal that came when the run already kept as many as it can: ``kept`` not taken, and the taken"""
+        kept += sum(came <= offset < opened for came, opened in self._signals_taken)
+        if kept >= LIMITS["early_signals"]:
+            raise WorkflowTestError(
+                f"signal {name!r} came at {offset} ms, when the run already kept "
+                f"{kept} signals for steps that did not wait yet. A run keeps at most {LIMITS['early_signals']}, and "
+                "refuses the next one (TOO_MANY_WAITING). Send it later, once a step took one of the others"
+            )
+
+    def _claim(self, message):
+        step_id = message["at"]["step_id"]
+        if step_id not in self.fakes.claims:
+            return {"missing": True}  # no other run owns the key: the engine's own rule decides
+        try:
+            value = self._fake("claim", step_id, message.get("request"), message)
+        except Fault as fault:
+            return self._failed(fault, "claim", message)
+        what = f"fakes.claims[{step_id!r}]"
+        self._conforms(what, "ClaimResult", value, step_id)
+        if not value["joined"]:
+            raise WorkflowTestError(
+                f"step {step_id!r}: {what} has joined False: without a fake this run owns the key, so remove it"
+            )
+        return {"result": value}
+
+    def _reference(self, message):
+        step_id = message["at"]["step_id"]
+        if step_id not in self.fakes.references:
+            return {"missing": True}
+        try:
+            value = self._fake("reference", step_id, message.get("request"), message)
+        except Fault as fault:
+            return self._failed(fault, "reference", message)
+        if value is not None:
+            raise WorkflowTestError(
+                f"step {step_id!r}: fakes.references[{step_id!r}] must be None, or Fault(\"failed\", \"reference_in_use\")"
+            )
+        return {"result": None}
+
+    def _collect(self, message):
+        return {"missing": True}  # fakes.events are the queue, by the engine's own rules
 
     def _subflow(self, message):
         if message["name"] not in self.fakes.children:
@@ -705,6 +854,19 @@ class _Session:
         def refuse(why):
             return _Stop(error=WorkflowTestError(f"step {step_id!r}: ctx.read({alias!r}): {why}"))
 
+        # First of all, as the platform: it sends canonical JSON, so 1.0 is 1 from here on.
+        try:
+            args = _sandbox_json(args)
+            if _inexact(args):
+                self.failures.append((
+                    step_id,
+                    f"A number that activity `{message['alias']}` passed to ctx.read in step `{step_id}` is too large "
+                    "to send exactly; send it as text.",
+                ))
+                raise _Stop(fault={"status": "failed", "code": "number_too_large"})
+            args = loads(canonical(args))
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise refuse(f"the arguments are not JSON: {exc}") from None
         if alias not in activity["reads"]:
             raise refuse("list the alias in the activity's reads")
         if not isinstance(key, str) or not 0 < len(key.encode()) <= 128:
@@ -719,6 +881,8 @@ class _Session:
             raise refuse(f"the arguments are not a {operation['inputs']}: {exc}") from None
         if wrong := _wrong_request(read["operation"], args):
             raise refuse(wrong)
+        if read["operation"].startswith("http.") and args["path"] not in read.get("paths", []):
+            raise refuse(f"list {args['path']!r} in the paths of this read in workflow.toml")
         # A key is one request over all attempts of the step, and counts once.
         asked = self._asked.setdefault(slot, {})
         new = key not in asked
@@ -737,11 +901,14 @@ class _Session:
             except LookupError as exc:
                 raise refuse(f"the projection names a field the value lacks: {exc}") from None
 
+        if read["operation"].startswith("http.") and (wrong := wrong_values(args)):
+            self.failures.append((step_id, f"ctx.read({alias!r}): {wrong}"))
+            raise _Stop(fault={"status": "failed", "code": "invalid_request"})
         if key not in done:
             try:
                 value, offset = self._brokered(message, alias, args, key, read["operation"])
                 what = f"fakes.reads[{alias!r}]"
-                self._conforms(what, operation["outputs"], value, step_id)
+                self._answers(what, read["operation"], value, args, step_id)
                 size = len(canonical(value))
                 if size > LIMITS["result_bytes"]:
                     raise WorkflowTestError(
@@ -754,7 +921,7 @@ class _Session:
                 # The platform ends the attempt: the activity never sees it. A
                 # refusal ends the step, because a retry gets the same answer.
                 code = "user_error" if result["status"] == "denied" else "infrastructure"
-                if result["code"] == "conflict" or result["code"] in operation.get("refusals", ()):
+                if result["code"] in (*_REFUSED_FOR_GOOD, *operation.get("refusals", ())):
                     code = result["code"]
                 raise _Stop(fault={"status": "failed", "code": code}, offset_ms=fault.offset_ms) from None
             except WorkflowTestError as exc:
@@ -817,6 +984,7 @@ class _Session:
         module_name, _, function = project.activity_entry(message["alias"]).partition(":")
         # As the sandbox: whatever the code raises fails the attempt, even SystemExit.
         code = "import_error"
+        ctx = ActivityContext(self, message)
 
         def settled(offset_ms=0):
             # The step settles once its last read has arrived.
@@ -827,20 +995,25 @@ class _Session:
             with project.importable():
                 fn = getattr(importlib.import_module(module_name), function)
                 code = "user_error"
-                output = fn(ActivityContext(self, message), copy.deepcopy(message["input"]))
-            output = _sandbox_json(output)
-            size = len(canonical(output))
-        except _Stop as stop:
-            if stop.error is not None:
-                raise stop.error from None
-            return {"fault": stop.fault, "offset_ms": settled(stop.offset_ms)}
+                output = fn(ctx, copy.deepcopy(message["input"]))
+            if ctx._stop is None:
+                output = _sandbox_json(output)
+                size = len(canonical(output))
         except KeyboardInterrupt:
             raise
         except BaseException as exc:
             if _is_test_outcome(exc):
                 raise
-            self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8)))
-            return {"fault": {"status": "failed", "code": code}, "offset_ms": settled()}
+            if ctx._stop is None:
+                if isinstance(exc, MemoryError):
+                    code = "oom"
+                self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8)))
+                return {"fault": {"status": "failed", "code": code}, "offset_ms": settled()}
+        if ctx._stop is not None:
+            # Also when the code caught it, and then returned or raised something else.
+            if ctx._stop.error is not None:
+                raise ctx._stop.error from None
+            return {"fault": ctx._stop.fault, "offset_ms": settled(ctx._stop.offset_ms)}
         if size > LIMITS["max_result_bytes"]:
             why = f"the output is {size} bytes, over the limit of {LIMITS['max_result_bytes']}"
             self.failures.append((message["at"]["step_id"], why))
@@ -852,7 +1025,11 @@ class _Session:
 
 # 30 days, the longest offset the simulator takes: past any step's deadline.
 _LAST_OFFSET_MS = 2592000000
-_KINDS = {"events", "activity", "read", "effect", "approval", "signal", "subflow", "table_read", "table_write"}
+# Steps that concern other runs. Without an answer the engine's own rules decide.
+_STATE_KINDS = {"reference", "claim", "collect"}
+_KINDS = {
+    "events", "activity", "read", "effect", "approval", "signal", "subflow", "table_read", "table_write", *_STATE_KINDS,
+}
 
 
 def suite_of(suite_id: str, case: dict[str, Any]) -> dict[str, Any]:
@@ -869,15 +1046,20 @@ _MAX_DELAY_SECONDS = 604800
 
 def _start(trigger: dict[str, Any], now_ms: int) -> tuple[dict[str, Any], int]:
     """Split a trigger into what the flow sees and how long the start is held, in ms"""
-    seen = {"kind": "manual", **{k: v for k, v in trigger.items() if k in ("kind", "source_oid", "key", "rule")}}
+    seen = {"kind": "manual", **{k: v for k, v in trigger.items() if k in ("kind", "source_oid", "key", "rule", "late_ms")}}
     held = {k: v for k, v in trigger.items() if k in ("delay_seconds", "start_at_ms", "flush")}
     unknown = sorted(set(trigger) - set(seen) - set(held))
     if unknown:
         raise WorkflowTestError(
-            f"unknown trigger fields {unknown}: use kind, source_oid, key, rule, delay_seconds, start_at_ms or flush"
+            f"unknown trigger fields {unknown}: use kind, source_oid, key, rule, late_ms, "
+            "delay_seconds, start_at_ms or flush"
         )
     if "rule" in seen and seen["kind"] != "dr":
         raise WorkflowTestError('trigger.rule is the D&R rule of a start of kind "dr"')
+    if type(seen.get("late_ms")) is int and seen["late_ms"] == 0:
+        del seen["late_ms"]  # A start on time has no late_ms, and the flow reads 0.
+    if "late_ms" in seen and seen["kind"] not in ("dr", "schedule"):
+        raise WorkflowTestError('trigger.late_ms is how late a start of kind "dr" or "schedule" began')
     try:
         validate("CaseTrigger", seen)
     except ValueError as exc:
@@ -913,7 +1095,7 @@ class Project:
         children: Iterable["str | Path | Project"] = (),
     ):
         self.root = Path(directory).resolve()
-        self._wheels = wheels_dir
+        self._wheels = wheels_dir or (_DEFAULT_WHEELS[0] if _DEFAULT_WHEELS else None)
         self._tool = tool
         self._built: dict[str, Any] | None = None
         # The package of a local run, with the run's own case for a suite.
@@ -921,9 +1103,13 @@ class Project:
         self._schemas: dict[str, dict[str, Any]] = {}
         self._blobs: dict[str, bytes] | None = None
         self._steps: dict[str, list[dict[str, Any]]] | None = None
+        # The steps, by scope and ID, whose failure a handler took over. None before the first run.
+        self._handled: set[tuple[tuple[str, ...], str]] | None = None
         self._given = list(children)
         self._children: dict[str, Project] | None = None
         self._files: dict[str, str] = {}
+        # How many activities each suite case started that ran here.
+        self._activities: dict[str, int] = {}
         if package is not None:
             # A prebuilt Bundle (for example from `workflow build --out`).
             validate("Bundle", package)
@@ -1067,8 +1253,13 @@ class Project:
         return loads(self._blobs[blob["sha256"]])
 
     def _reads_run(self) -> bool:
-        """Whether the flow, or a child that can run here, reads ``w.run_id`` or ``w.org``"""
-        return any(b'"ref":"run"' in canonical(p._json(p.manifest["plan"])) for p in (self, *self.children.values()))
+        """Whether the flow, or a child that can run here, reads ``w.run_id`` or ``w.org``, or claims a key"""
+        # The value of a claim names the run.
+        return any(
+            b'"ref":"run"' in canonical(p._json(p.manifest["plan"]))
+            or any(n["use"] == "claim" for nodes in p.steps.values() for n in nodes)
+            for p in (self, *self.children.values())
+        )
 
     def activity_entry(self, alias: str) -> str:
         activities = self.manifest.get("activities", {})
@@ -1132,7 +1323,38 @@ class Project:
             raise WorkflowTestError(
                 f"case {case} did not run to its end:\n" + render_diagnostics(response["diagnostics"], self.root)
             )
+        self._note_handled(reports[0])
         return response
+
+    def _note_handled(self, report: dict[str, Any]) -> None:
+        """Keep which ``except Failed`` handlers ran, for :meth:`untried_handlers`"""
+        self._handled = _TRIED.setdefault(self.root, set())
+        self._handled |= {
+            (tuple(p["scope"] for p in s["at"]["path"]), s["at"]["step_id"]) for s in report["steps"] if s.get("failure")
+        }
+
+    def untried_handlers(self) -> list[str]:
+        """The steps of this flow with an ``except Failed`` that no run of this project reached.
+
+        It counts the runs of every object that this process opened on the
+        same directory, such as ``project(".")`` in each test file.
+
+        A step in the body of a ``w.map`` has the map's ID before it: ``each/check``.
+        Empty before the first run of this object.
+        """
+        if self._handled is None:
+            return []
+        out = []
+        for step_id, nodes in self.steps.items():
+            for n in nodes:
+                scope = tuple(n.get("scope", []))
+                targets = set(n.get("next", {}).values())
+                if any(
+                    c["id"] in targets and c["use"] == "caught" and tuple(c.get("scope", [])) == scope
+                    for found in self.steps.values() for c in found
+                ) and (scope, step_id) not in self._handled:
+                    out.append("/".join([*scope, step_id]))
+        return sorted(out)
 
     def _check_case(self, suite_id: str, case: dict[str, Any]) -> None:
         """Refuse a promoted case the build would refuse or that does not give the run's outcome"""
@@ -1142,10 +1364,10 @@ class Project:
         )
         codes = {d["code"] for d in response["diagnostics"]}
         if "invalid_suite" in codes:
+            shown = [{k: v for k, v in d.items() if k not in ("span", "pointer")} for d in response["diagnostics"]]
             raise ValueError(
-                f"{ref}: a fake gave an answer the platform could not give; a result must match its request "
-                "(sensor.get@1 returns the sid it was asked for, entity.resolve@1 returns its input, an effect's "
-                "receipt names its target)"
+                f"{ref}: a fake gave an answer the platform could not give; a result must match its request:\n"
+                + render_diagnostics(shown, self.root)
             )
         # The build's sandbox runs activities; everything else is checked here.
         if not response["ok"] and "isolated_runtime_unavailable" not in codes:
@@ -1167,11 +1389,12 @@ class Project:
         Args:
             workflow: The entry function or project name (checked when given).
             inputs: The start's inputs.
-            trigger: ``{kind, source_oid?, key?, rule?}``, which the flow sees, and
+            trigger: ``{kind, source_oid?, key?, rule?, late_ms?}``, which the flow sees, and
                 how the start is held: ``delay_seconds`` or ``start_at_ms``
                 (at most 7 days), or ``flush`` to start at once. Events in
                 ``fakes.events`` queue up while a keyed run is held; a flush
-                event starts it at once. ``rule`` is for kind ``dr`` only.
+                event starts it at once. ``rule`` is for kind ``dr`` only, and ``late_ms``
+                for ``dr`` and ``schedule``.
             config: Profile config for this run. Defaults to ``{}``. The rules
                 of a saved profile apply: no field with the name of a policy
                 setting, no null, and nothing that looks like a credential.
@@ -1231,6 +1454,12 @@ class Project:
         entry = manifest.get("entry", "")
         if workflow is not None and workflow not in (manifest.get("name"), entry.partition(":")[2]):
             raise WorkflowTestError(f"this project's flow is {entry!r}, not {workflow!r}")
+        kinds = manifest["capabilities"]["triggers"]
+        if case_trigger["kind"] not in kinds:
+            raise WorkflowTestError(
+                f"the trigger {case_trigger['kind']!r} is not one of this workflow: give the run one of {', '.join(kinds)}, "
+                f"such as trigger={{'kind': {kinds[0]!r}}}, or add it to triggers in workflow.toml"
+            )
         declared = manifest["capabilities"]["tables"]
         unknown = sorted(set(fakes.store.tables) - set(declared))
         if unknown:
@@ -1238,7 +1467,9 @@ class Project:
         session = _Session(self, fakes, start)
         session.events = events
         response = self._simulate(session, suite, f"{LOCAL_SUITE}/{LOCAL_CASE}", timeout)
-        fakes.now_ms = max(fakes.now_ms, response["reports"][0]["clock_ms"])
+        ended = response["reports"][0]["clock_ms"]
+        session.check_left(ended)
+        fakes.now_ms = max(fakes.now_ms, ended)
         run = Run(self, response, session, case, tables_seed)
         for step_id, tb in session.failures:
             print(f"activity at step {step_id!r} raised:\n{tb}", file=sys.stderr)
@@ -1258,7 +1489,8 @@ def project(
     Args:
         directory: Project root (activities are imported from here).
         wheels_dir: Directory with the project's locked wheels, and with those
-            of every child given as a directory.
+            of every child given as a directory. Defaults to that of
+            ``limacharlie workflow test --wheels-dir``.
         tool: A Toolchain; defaults to the installed workflow-tool.
         package: Use this prebuilt Bundle instead of compiling.
         children: The projects of child workflows (``w.subflow``), also of

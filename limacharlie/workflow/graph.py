@@ -1,9 +1,9 @@
 """Render a compiled plan as a graph model or Mermaid, offline.
 
 The model is the same one the console canvas draws: one node per step with
-its kind, scope and source location, edges labelled ``then``/``else`` for
-branches and ``error`` for error edges, and one container per ``map`` or
-``spawn`` scope. Mermaid output (``flowchart TD``) renders in GitHub PRs.
+its kind, scope and source location, a plain edge to the step that comes
+next, edges labelled ``then``/``else`` for branches, ``denied``, ``timed_out`` and ``error`` for the handlers of a ``try``, and one
+container per ``map`` or ``spawn`` scope. Mermaid output (``flowchart TD``) renders in GitHub PRs.
 """
 
 from __future__ import annotations
@@ -19,7 +19,10 @@ _SHAPES = {
     "read": ("[/", "/]"),
     "signal": ("[\\", "\\]"),
     "collect": ("[\\", "\\]"),
+    "sleep": ("([", "])"),
     "sleep_until": ("([", "])"),
+    "reference": ("[\\", "\\]"),
+    "claim": ("[\\", "\\]"),
     "table_read": ("[(", ")]"),
     "table_write": ("[(", ")]"),
     "intent": ("{{", "}}"),
@@ -33,6 +36,9 @@ _SHAPES = {
     "join": ("[", "]"),
     "return": ("((", "))"),
     "value": ("(", ")"),
+    "pick": ("(", ")"),
+    "caught": ("(", ")"),
+    "raise": ("((", "))"),
 }
 
 
@@ -47,6 +53,8 @@ def _detail(node: Mapping[str, Any]) -> str:
     w = node.get("with", {})
     if use == "python":
         return f"activity {node.get('activity', '')}"
+    if use == "read" and "every_s" in w:
+        return f"poll {_literal(w.get('alias'))} every {_literal(w['every_s'])}s"
     if use in ("read", "subflow"):
         name = _literal(w.get("alias")) or _literal(w.get("child"))
         return f"{use} {name}" if name else use
@@ -54,6 +62,10 @@ def _detail(node: Mapping[str, Any]) -> str:
         return f"signal {_literal(w.get('name')) or ''}".strip()
     if use == "collect":
         return f"collect ≤{_literal(w.get('max_items'))}"
+    if use == "sleep" and _literal(w.get("seconds")) is not None:
+        return f"sleep {_literal(w['seconds'])}s"
+    if use == "reference":
+        return f"reference {_literal(w.get('kind')) or ''}".strip()
     if use in ("table_read", "table_write"):
         tables = set()
         operand = w.get("keys") or w.get("ops")
@@ -111,12 +123,27 @@ def model(plan: Mapping[str, Any], source_map: Mapping[str, Any] | None = None,
             edges.append({"from": n["id"], "to": target, "label": "" if label == "next" else label})
         if n["use"] in ("map", "spawn"):
             scopes[n["id"]] = {"owner": n["id"], "scope": [*scope, n["id"]]}
+    # A step without an edge of its own goes on to the next one of its scope, in the order of the plan.
+    for n, following in _following(plan["nodes"]):
+        edges.append({"from": n["id"], "to": following["id"], "label": ""})
     for owner, info in scopes.items():
         child = first.get(tuple(info["scope"]))
         if child:
             edges.append({"from": owner, "to": child, "label": "each" if any(
                 x["id"] == owner and x["use"] == "map" for x in nodes) else "spawn"})
     return {"entry": plan["entry"], "nodes": nodes, "edges": edges, "scopes": list(scopes.values())}
+
+
+def _following(nodes: list[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Each step that goes on to the step after it, with that step"""
+    after: dict[tuple, dict[str, Any]] = {}
+    out = []
+    for n in reversed(nodes):
+        scope = tuple(n.get("scope", []))
+        if scope in after and n["use"] not in ("return", "raise", "branch") and "next" not in n.get("next", {}):
+            out.append((n, after[scope]))
+        after[scope] = n
+    return out[::-1]
 
 
 def _escape(text: str) -> str:

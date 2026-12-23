@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import difflib
 import functools
 import json
 import shlex
+from datetime import datetime, timezone
 from pathlib import Path
 
 import click
@@ -16,10 +18,15 @@ from ..discovery import register_explain
 from ..errors import LimaCharlieError
 from ..sdk.organization import Organization
 from ..sdk._workflow_packages import _wait
-from ..sdk.workflows import Workflows, WorkflowsError, render, webhook_headers
+from ..sdk._workflow_wire import RUN_FILTERS
+from ..sdk.workflows import LIVE_CONTROLS, Workflows, WorkflowsError, render, webhook_headers
 from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha256
-from ..workflow.contract import DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
+from ..workflow.check import check_policy, check_profile, check_rules, draft_policy, start_rules
+from ..workflow.contract import CATALOG, DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
+from ..workflow.describe import describe_operation
+from ..workflow.files import collect, toml
 from ..workflow.project import TEMPLATES, built_in
+from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note
 
@@ -52,9 +59,13 @@ class _Page(dict):
     problem = ""
 
 
+def _utc(ms):
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
-    rows, children, errors = [], [], []
+    rows, children, errors, answers, waits, polls, approvals = [], [], [], [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         path = [f"{p['scope']}[{p['key']}]" if isinstance(p, dict) else p for p in at["path"]]
@@ -69,18 +80,58 @@ def _output_steps(ctx, page):
             **{k: item[k] for k in ("reason", "detail", "job_id", "use", "queued", "attempts") if k in item},
             **({"child_run_id": ", ".join(ids)} if ids else {}),
         })
-        children += [(step, i) for i in ids]
+        names = item.get("child_workflows") or {item.get("child_run_id"): item.get("child_workflow")}
+        children += [(step, f"{i} ({names[i]})" if names.get(i) else i) for i in ids]
+        if "approval_expires_at_ms" in item:
+            voted = {True: ", you voted", False: ", you have not voted"}.get(item.get("voted"), "")
+            approvals.append((step, f"{_utc(item['approval_expires_at_ms'])}{voted}"))
+        answers += [
+            (step, f"{f['pointer'] or 'the whole answer'} ({'required' if f['required'] else 'optional'})")
+            for f in item.get("answer_fields", ())
+        ]
+        if again := item.get("resend"):
+            waits.append((step, f"{_utc(again['again_ms'])} (sent so far: {again['sends']})"))
+        if item.get("reason") == "not_ready" and "next_check_ms" in item:
+            polls.append((step, f"{_utc(item['next_check_ms'])} (check {at['attempt']})"))
         if count := (item.get("branches") or {}).get("error"):
             errors.append((step, count))
     command_output(ctx, rows)
     for column, title, values in (
         ("state", "Failed, then took the error route (times)", errors),
         ("child_run_id", "Child runs (limacharlie workflow run jobs --run-id ID)", children),
+        ("state", "Waits for an approval until", approvals),
+        ("reason", "To enter with run reconcile --outcome applied (--answer or --answer-file)", answers),
+        ("reason", "Refused for now, nothing was done. The service sends it again at", waits),
+        ("reason", "The answer was not ready. The step asks again at", polls),
     ):
         if values and not ctx.obj.quiet and column in (output._fields or [column]):
             click.echo(f"\n{title}:")
             for step, value in values:
                 click.echo(f"  {output.escape_control_chars(step)}  {value}")
+
+
+def _approval_lines(result):
+    """One line per approval on a sensor or of a child run: whose sensor it is, and which run to decide it with"""
+    if "approval_id" in result:
+        listed = [result]
+    else:
+        runs = result["items"] if isinstance(result.get("items"), list) else [result]
+        listed = [a for run in runs for a in run.get("pending_approvals") or []]
+    lines = []
+    for approval in listed:
+        said = []
+        if sensor := approval.get("target_sensor"):
+            # A sensor chooses its own name: beside its ID, never in place of it.
+            name = output.escape_control_chars(sensor.get("hostname") or "host name unknown")
+            said.append(f"{approval['operation']} on sensor {sensor['sid']} ({name})")
+        # get_approval is asked with the run's own ID already.
+        if approval is not result and "run_id" in approval:
+            said.append(f"of a child run, decide it with --run-id {approval['run_id']}")
+        if said:
+            lines.append(f"Approval {approval['approval_id']}: {', '.join(said)}")
+    if any(run.get("more_approvals") for run in ([] if "approval_id" in result else runs)):
+        lines.append("More approvals may wait than are listed (more_approvals).")
+    return lines
 
 
 def _counts(counts):
@@ -172,6 +223,8 @@ def _command(fn, *, discovery=False, model=None):
         except (ValueError, OSError, KeyError, RecursionError, TypeError) as exc:
             # Never echo input bytes, URLs, credentials or parser excerpts.
             message = str(exc) if type(exc) is ValueError else "invalid or unreadable workflow file"
+            if isinstance(exc, OSError) and exc.filename and exc.strerror:
+                message = f"cannot use the file {exc.filename}: {exc.strerror}"
             click.echo(
                 json.dumps(
                     {
@@ -298,12 +351,20 @@ def verify(ctx):
 @click.argument("name")
 @_command
 def schema(ctx, name):
-    """Show the schema for a named type or public operation."""
+    """Show a public operation, or the schema of a named type. Offline.
+
+    For an operation such as cases.create@1 (without a version: the newest) it
+    has the input and output types, the permissions of the API key, the
+    extension that the policy must grant, the limits, and why it can fail.
+    """
     if name in ROUTES:
         name = ROUTES[name]["request"]
-    if name not in DEFS:
-        raise ValueError("unknown schema or public operation")
-    return {**SCHEMA, "$ref": "#/$defs/" + name}
+    if name in DEFS:
+        return {**SCHEMA, "$ref": "#/$defs/" + name}
+    if "@" not in name and "." not in name:
+        near = difflib.get_close_matches(name, DEFS, 1, 0.7)
+        raise ValueError(f"{name!r} is not a named type" + (f": did you mean {near[0]}?" if near else ""))
+    return describe_operation(name)
 
 
 def _has_account(ctx):
@@ -343,6 +404,9 @@ def templates(ctx, offline):
 def init(ctx, directory, template, template_sha256):
     """Create a new project from a template, with synthetic cases and editor stubs.
 
+    Its deployment/grants.json is a start for render --policy-file: set identity
+    and monitor.channel in it to hear about failed runs, or delete them.
+
     The built-in templates need no account. Any other comes from the service,
     which takes an organization, its credentials and workflow.get.
     """
@@ -358,13 +422,62 @@ def init(ctx, directory, template, template_sha256):
     return {"project": str(directory)}
 
 
+_RULES_HELP = (
+    "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. "
+    "Repeatable. The project folder is always read."
+)
+
+
+def _findings(root, name, profile, policy, rules, *, granted=True):
+    """Compare a project with its profile, its policy and the rules that start it, offline"""
+    doc, files = collect(Path(root), locked=False, check_suite=False)
+    found = [] if profile is None else check_profile(doc, files, profile)
+    if policy is not None or not granted:
+        found += check_policy(doc, policy, profile)
+    return found + check_rules(doc, files, name or doc.get("name", ""), [Path(root), *rules], policy)
+
+
+def _check_around(root, wheels_dir, result, profile_file, policy_file, rules):
+    """Add what validate finds around the package to its result"""
+    if not result["ok"]:
+        return
+    profile = _doc(profile_file) if profile_file else None
+    policy = _doc(policy_file) if policy_file else None
+    if profile is not None or policy is not None:
+        # The rules of the records themselves, which render has too.
+        render(root, "check", profile or {}, policy=policy, wheels_dir=wheels_dir)
+    found = _findings(root, None, profile, policy, rules)
+    result["diagnostics"] = [*result.get("diagnostics", []), *found]
+    result["ok"] = not any(f["severity"] == "error" for f in found)
+
+
+def _note_starts(ctx, project):
+    """Print the next starts of the project's schedule to stderr"""
+    schedule = toml((project.root / "workflow.toml").read_bytes()).get("schedule")
+    if not schedule:
+        return
+    try:
+        starts = next_starts(schedule["cron"], schedule["timezone"])
+    except NoTimeZones as exc:
+        note(ctx, f"The time zone and the next starts of the schedule are not checked: {exc}")
+        return
+    zone = schedule["timezone"]
+    shown = [s.strftime("%a %Y-%m-%d %H:%M") + ("" if zone == "UTC" else f" ({s.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC)") for s in starts]
+    note(ctx, f"Next starts, in {zone}: {', '.join(shown)}")
+
+
 def _project_command(name, description):
-    def run(ctx, project, wheels_dir, locked=True, out=None):
+    def run(ctx, project, wheels_dir, locked=True, out=None, profile_file=None, policy_file=None, rules=()):
         p = WorkflowProject(project, wheels_dir=wheels_dir)
         if name == "lock":
-            return p.lock()
+            lock = p.lock()
+            _note_starts(ctx, p)
+            return lock
         if name in ("validate", "build"):
             result = p.validate() if name == "validate" else p.build(out)
+            if name == "validate":
+                _note_starts(ctx, p)
+                _check_around(p.root, wheels_dir, result, profile_file, policy_file, rules)
             _explain_diagnostics(ctx, result, p.root)
             return result
         if name == "vendor":
@@ -382,6 +495,12 @@ def _project_command(name, description):
                 ["--locked"], is_flag=True, default=True, help="Always require an exact lock."
             )
         )
+    if name == "validate":
+        params += [
+            click.Option(["--profile-file"], help="Also check this profile, as JSON, against the project."),
+            click.Option(["--policy-file"], help="Also check these grants, as JSON: they must cover what the package uses."),
+            click.Option(["--rules"], type=Path, multiple=True, help=_RULES_HELP),
+        ]
     if name in {"build", "vendor", "stubs"}:
         params.append(click.Option(["--out"], type=Path, required=True))
     _add(name, run, params, description)
@@ -413,7 +532,8 @@ def _explain_diagnostics(ctx, result, root):
 
     if (ctx.obj.output_format or detect_output_format()) != "table":
         return
-    if isinstance(result, dict) and not result.get("ok", True) and result.get("diagnostics"):
+    # Also of a build that passed: it can have warnings.
+    if isinstance(result, dict) and result.get("diagnostics"):
         if not ctx.obj.quiet:
             click.echo(render_diagnostics(result["diagnostics"], root), err=True)
 
@@ -434,24 +554,29 @@ def _explain_diagnostics(ctx, result, root):
     help="Project directory of a child workflow, to run it for the calls that no fake answers. Repeatable. "
     "It must build the package that the lock pins.",
 )
+@click.option("--wheels-dir", type=Path, help="Folder with the wheels of pylock.toml, of the project and its children.")
 @click.argument("pytest_args", nargs=-1, type=click.UNPROCESSED)
 @_command
-def test(ctx, project, package, case, junit, no_suite, children, pytest_args):
+def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, pytest_args):
     """Run the project's pytest tests and every JSON suite case, offline.
 
     Flows run in the installed workflow-tool's simulator (the regional build's)
     on a virtual clock; activities run in this Python, so coverage and fixtures
     work. Reads, effects, tables, signals and events come from in-memory fakes
     (limacharlie.workflow.testing). Nothing is uploaded. Extra arguments go to
-    pytest, for example: workflow test -- -k keyed --cov=. A suite case that
+    pytest, for example: workflow test -- -k keyed --cov=. With --wheels-dir,
+    install the same wheels in this Python too: activities run in it. A suite case that
     calls a child workflow without faking it runs the project given with
     --child. Without one it is reported as "not decided locally" and the
-    command does not succeed: the regional build runs the real child. Local
+    command does not succeed: the regional build runs the real child. A suite
+    that starts more activities than a build may start fails too. Local
     reports never confer release authority.
     """
     if package is not None:
         if children:
             raise ValueError("--child needs the project of the parent: use --project, not --package")
+        if wheels_dir:
+            raise ValueError("--wheels-dir is for --project: a package has its wheels in its lock")
         try:
             result = WorkflowProject().test(_doc(package), case=case, junit_path=junit)
             open_cases = [r for r in result.get("reports", []) if not r["passed"]]
@@ -464,10 +589,10 @@ def test(ctx, project, package, case, junit, no_suite, children, pytest_args):
 
                 write_file(junit, harness_report({"ok": False}))
             raise
-    return _run_pytest(project, case, junit, no_suite, list(pytest_args), children)
+    return _run_pytest(project, case, junit, no_suite, list(pytest_args), children, wheels_dir)
 
 
-def _run_pytest(project, case, junit, no_suite, extra, children=()):
+def _run_pytest(project, case, junit, no_suite, extra, children=(), wheels_dir=None):
     import importlib.util
     import subprocess
     import sys
@@ -488,6 +613,8 @@ def _run_pytest(project, case, junit, no_suite, extra, children=()):
     args.extend(["--workflow-project", str(root)])
     for child in children:
         args.extend(["--workflow-child", str(child.resolve())])
+    if wheels_dir:
+        args.extend(["--workflow-wheels-dir", str(wheels_dir.resolve())])
     if case:
         args.extend(["--workflow-case", case])
     elif not no_suite:
@@ -552,23 +679,36 @@ def profile_digest(ctx, file):
 @click.option("--profile", default="default", show_default=True)
 @click.option("--profile-file", required=True, help="One non-secret profile as JSON.")
 @click.option("--policy-file", help="JSON grants and controls. Defaults to no grants.")
+@click.option("--rules", type=Path, multiple=True, help=_RULES_HELP)
 @click.option("--out", required=True, help="Destination sync YAML with both enabled records.")
 @_command
-def render_command(ctx, name, project, wheels_dir, profile, profile_file, policy_file, out):
-    """Render two v3 Hive records offline. Pushing the enabled policy activates it."""
+def render_command(ctx, name, project, wheels_dir, profile, profile_file, policy_file, rules, out):
+    """Render two v3 Hive records offline. Pushing the enabled policy activates it.
+
+    What the service will refuse is a warning here, in diagnostics: a grant
+    that the package needs and the policy lacks, a config that does not fit
+    its schema, or a rule whose inputs do not fit. workflow validate makes the
+    first two errors.
+    """
     from ..sdk.configs import _dump_push_config
 
+    values = _doc(profile_file)
     config = render(
         project,
         name,
-        _doc(profile_file),
+        values,
         profile_name=profile,
         policy=_doc(policy_file) if policy_file else None,
         wheels_dir=wheels_dir,
     )
-    _write(out, _dump_push_config(config).encode())
     policy = config["hives"]["workflow_policy"][name]["data"]
-    return {k: policy[k] for k in ("package_sha256", "profile_sha256")}
+    found = [{**f, "severity": "warning"} for f in _findings(project, name, values, policy if policy_file else None, rules, granted=False)]
+    _write(out, _dump_push_config(config).encode())
+    result = {k: policy[k] for k in ("package_sha256", "profile_sha256")}
+    if found:
+        result["diagnostics"] = found
+        _explain_diagnostics(ctx, result, project)
+    return result
 
 
 @group.command("save")
@@ -587,6 +727,31 @@ def save(ctx, name, package_sha256, bindings_file, etag, expected_version):
     )
 
 
+@_parent("policy").command("draft")
+@click.option("--project", type=Path, default=".", show_default=True)
+@click.option("--profile-file", help="The profile that the policy will select, for the names of its records.")
+@click.option("--rules", type=Path, multiple=True, help="File or folder with the D&R rules that start it, for dr_rules. Repeatable.")
+@click.option("--out", type=Path, help="Write the policy to this new file.")
+@_command
+def draft_command(ctx, project, profile_file, rules, out):
+    """Write the smallest policy that a project needs, for render --policy-file. Offline.
+
+    It has only grants: what the package declares and nothing else. What only
+    you know has a placeholder, or a name taken from the project, and stderr
+    lists it.
+    """
+    doc, _ = collect(project, locked=False, check_suite=False)
+    profile = _doc(profile_file) if profile_file else None
+    started, _ = start_rules(doc.get("name", ""), [project, *rules])
+    policy, todo = draft_policy(doc, profile, [rule for _, rule, _ in started if rule])
+    if out is not None:
+        with open(out, "x", encoding="utf-8") as f:
+            f.write(json.dumps(policy, indent=2) + "\n")
+    for line in todo:
+        note(ctx, f"Set {line}")
+    return policy if out is None else {"policy": str(out)}
+
+
 @_parent("policy").command("set")
 @click.argument("name")
 @click.option("--file", required=True, help="Complete v3 policy data as JSON.")
@@ -600,6 +765,114 @@ def set_policy(ctx, name, file, etag, expected_version):
     return _get_workflows(ctx).save_policy(
         name, _doc(file), etag=etag, expected_version=expected_version
     )
+
+
+def _control_options():
+    """An option for each live control of a policy: (flag, control, field of monitor or queue, whether a duration)"""
+    policy = DEFS["Policy"]["properties"]
+
+    def kind(field):
+        return DEFS[field["$ref"].rsplit("/", 1)[-1]] if "$ref" in field else field
+
+    for key in LIVE_CONTROLS:
+        outer = kind(policy[key])
+        nested = outer.get("type") == "object"
+        for name, field in outer["properties"].items() if nested else [(key, outer)]:
+            field = kind(field)
+            if field["type"] not in ("boolean", "integer", "string"):
+                continue
+            timed = name.endswith("_seconds")
+            flag = "-".join([key] * nested + [name.removesuffix("_seconds")]).replace("_", "-")
+            yield flag, key, name if nested else None, field["type"], timed
+
+
+_CONTROL_HELP = {
+    "paused": "Start no runs. The runs that go on are not touched.",
+    "max-start-delay": "How late a run may still begin when the service was away: 2h by default, at most 6h, 0 for never late.",
+    "keep-releases": "How many releases rollback can go back to.",
+    "owner": "Who answers for the workflow.",
+    "queue-ttl": "How long an event for a key may wait.",
+    "monitor-channel": "The feedback channel that gets the messages below.",
+    "monitor-failures": "Send a message when runs fail.",
+    "monitor-approvals": "Send a message when a run starts to wait for an approval.",
+    "monitor-silence": "Send a message when nothing started for this long.",
+    "monitor-slow": "Send a message when a run takes longer than this.",
+    "monitor-volume-per-hour": "Send a message when more runs than this start in an hour.",
+    "monitor-backlog-runs": "Send a message when more runs than this wait for capacity.",
+    "monitor-queue-depth": "Send a message when more events than this are queued.",
+    "monitor-lag": "Send a message when runs start later than this after they were due.",
+}
+_CONTROLS = {flag.replace("-", "_"): (flag, *rest) for flag, *rest in _control_options()}
+
+
+def _update_policy(ctx, name, file, unset, **values):
+    controls = _doc(file) if file else {}
+    if not isinstance(controls, dict):
+        raise ValueError("expected an object with live controls")
+
+    def change(key, field, value):
+        if field is None:
+            if key in controls:
+                raise ValueError("control given twice")
+            controls[key] = value
+            return
+        inner = controls.setdefault(key, {})
+        if not isinstance(inner, dict) or field in inner:
+            raise ValueError("control given twice")
+        inner[field] = value
+
+    for option, value in values.items():
+        if value is not None:
+            _, key, field, _, timed = _CONTROLS[option]
+            change(key, field, parse_duration(value, most=None) if timed else value)
+    for flag in unset:
+        if flag in ("monitor", "queue", "source-orgs"):
+            change(flag.replace("-", "_"), None, None)
+        else:
+            _, key, field, _, _ = _CONTROLS[flag.replace("-", "_")]
+            change(key, field, None)
+    if not controls:
+        raise ValueError("give at least one control to change")
+    return _get_workflows(ctx).update_controls(name, controls)
+
+
+_add(
+    "policy update",
+    _update_policy,
+    [
+        click.Argument(["name"]),
+        *(
+            click.Option(
+                [f"--{flag}/--no-{flag}" if kind == "boolean" else f"--{flag}"],
+                default=None,
+                type={"integer": int, "string": str}.get(kind) if not timed else str,
+                metavar="DURATION" if timed else None,
+                help=_CONTROL_HELP.get(flag),
+            )
+            for flag, _, _, kind, timed in _CONTROLS.values()
+        ),
+        click.Option(
+            ["--unset"],
+            multiple=True,
+            type=click.Choice(sorted([flag for flag, *_ in _CONTROLS.values()] + ["monitor", "queue", "source-orgs"])),
+            metavar="CONTROL",
+            help="Remove this control, which brings its default back (repeat): max-start-delay, monitor, monitor-silence, ...",
+        ),
+        click.Option(["--file"], help="Controls as JSON, or - for stdin, such as {\"source_orgs\": [...]}. null removes one."),
+    ],
+    "Change live controls of a policy, and nothing else of it.",
+)
+register_explain(
+    "workflow.policy.update",
+    "Needs workflow_policy.get and workflow_policy.set. Changes only what you name of the live controls: paused, the "
+    "max_* limits, queue, source_orgs, keep_releases, max_start_delay_seconds, owner and monitor. The release stays the "
+    "same and needs no new review. A duration is 90, 90s, 15m, 2h or 1d. The write is conditional: when somebody changed the policy "
+    "in between it is refused with a conflict, and you run the command again. When Git Sync or sync push writes the "
+    "policy, change its file too, or the next push takes the change back. Examples: limacharlie workflow policy update triage "
+    "--monitor-channel soc --monitor-failures --monitor-approvals; limacharlie workflow policy update triage "
+    "--max-start-delay 30m; limacharlie workflow policy update triage --unset max-start-delay. For the messages the "
+    "policy also needs an identity and the extension grant ext-feedback/send_notification, which policy set changes.",
+)
 
 
 @_parent("webhook").command("sign")
@@ -799,6 +1072,7 @@ _COMMANDS = {
     "decide": "run decide",
     "cancel_run": "run cancel",
     "signal_run": "run signal",
+    "answer": "run answer",
     "recover_run": "run recover",
     "reconcile_run": "run reconcile",
     "list_obligations": "run obligations",
@@ -845,6 +1119,11 @@ _JOB_HELP = {
 _RUNS_HELP = {
     "from_ms": "Only runs created at this time or later, in Unix milliseconds.",
     "until_ms": "Only runs created before this time, in Unix milliseconds.",
+    "state": "Only runs in this state. needs_person: the top-level runs that wait for a person now, for an "
+    "approval, a signal or the outcome of an action, also in a child run. failed_any: the top-level runs that the "
+    "failure counts of health get count, also those that somebody resolved since.",
+    "failed_from_ms": "Only runs that first failed at this time or later, in Unix milliseconds. With --state failed_any.",
+    "failed_until_ms": "Only runs that first failed before this time, in Unix milliseconds. With --state failed_any.",
 }
 _HEALTH_HELP = {
     "recent_runs": "Also show this many of the latest runs of each workflow (1-20).",
@@ -866,23 +1145,47 @@ _USAGE_HELP = {
     "limit": "Read one page of at most this many sources (1-100, default 100). "
     "Needs --by source.",
 }
+_NEW_KEY = "Default: a new key, printed on stderr before the request is sent."
 _SIGNAL_HELP = {
-    "at": "Default: read from the run, with --job-id and --expected-revision.",
-    "expected_revision": "Decimal revision of the job. Default: read from the run.",
-    "idempotency_key": "Default: a new key, printed on stderr with the rest of the request before it is sent.",
-    "job_id": "The waiting job. Default: the only one that waits. Needed for one item of a map.",
+    "at": "The waiting step. Read from the run with --step or --job-id.",
+    "expected_revision": "Decimal revision of the job. Read from the run with --step or --job-id.",
+    "idempotency_key": _NEW_KEY,
+    "job_id": "Only this waiting job, for one item of a map. Default: the run's next wait for the name.",
     "name": "Required. The name that the flow waits for: w.signal(step, NAME).",
     "value": "Required. The answer that the flow gets.",
+}
+_ANSWER_HELP = {
+    "workflow": "Required. The workflow whose run waits.",
+    "kind": "Required. The kind that the flow bound: w.reference(step, KIND, value).",
+    "reference": "Required. The outside name that the flow bound, such as a ticket number.",
+    "idempotency_key": _NEW_KEY,
+    "name": _SIGNAL_HELP["name"],
+    "value": _SIGNAL_HELP["value"],
+}
+_RECONCILE_HELP = {
+    "answer": "What the action answered, as far as the flow reads it: the fields in the job's answer_fields. "
+    "With --outcome applied only.",
+    "at": "The step of the job. Read from the run by default.",
+    "effect_id": "The action. Read from the run by default.",
+    "evidence_ref": "Required. Where you found out: a ticket or a record. No credentials or contents.",
+    "expected_revision": "Decimal revision of the job. Read from the run by default.",
+    "idempotency_key": _NEW_KEY,
+    "job_id": "Only this job, for one item of a map. Default: the one action of the run that needs an answer.",
+    "note": "A note for the run's history (1-512 characters). With --outcome applied or not_applied only.",
+    "outcome": "Required. applied: it happened, and the run goes on. not_applied: it did not, and the step fails. "
+    "lookup: take the answer that came late. release_reservation: only free what the job holds.",
 }
 _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
     "release": "Release ownership of the key after this step.",
     "dry_run": "Run every check without changing anything.",
+    "handled_failures": "Only runs that ended without failing after an `except Failed` handler took over.",
+    "top_level": "No child runs. With --state failed_any or needs_person only, which set it by themselves.",
 }
 
 
-def parse_duration(text) -> int:
-    """Parse ``90``, ``90s``, ``15m``, ``1h30m`` or ``2d`` into whole seconds (0-604800)"""
+def parse_duration(text, most=604800) -> int:
+    """Parse ``90``, ``90s``, ``15m``, ``1h30m`` or ``2d`` into whole seconds, 7 days at most unless most says otherwise"""
     import re
 
     text = str(text).strip()
@@ -894,30 +1197,49 @@ def parse_duration(text) -> int:
             raise ValueError("invalid duration, use 90, 90s, 15m or 1h30m")
         d, h, m, sec = (int(x or 0) for x in parts.groups())
         seconds = ((d * 24 + h) * 60 + m) * 60 + sec
-    if not 0 <= seconds <= 604800:
+    if most is not None and seconds > most:
         raise ValueError("delay must be between 0 and 7 days")
     return seconds
 
 
-def _complete_signal(ctx, data, step):
-    """Read from the run what a signal needs beyond its name and value"""
+def _new_key(data):
+    """Give the request a key. It is shown before anything is sent, so it is known whatever happens next"""
     import uuid
 
-    derived = {"job_id", "at", "expected_revision"}
+    if "idempotency_key" not in data:
+        data["idempotency_key"] = uuid.uuid4().hex
+        click.echo(
+            f"To send this again after an uncertain outcome, add --idempotency-key {data['idempotency_key']}", err=True
+        )
+
+
+def _complete(ctx, op, data, step):
+    """Read from the run what a signal to one waiting step, or the outcome of an action, needs about its job"""
+    import uuid
+
+    signal = op == "signal_run"
+    derived = {"job_id", "at", "expected_revision"} | (set() if signal else {"effect_id"})
     if "run_id" not in data:
         raise ValueError("--run-id is required")
+    if signal and step is None and not derived & data.keys():
+        _new_key(data)
+        return
     if missing := derived - data.keys():
-        if "at" in data or "expected_revision" in data:
-            raise ValueError("give --job-id, --at-file and --expected-revision together, or let them be read from the run")
+        if derived - {"job_id"} & data.keys():
+            also = "" if signal else ", --effect-id"
+            raise ValueError(f"give --job-id, --at-file{also} and --expected-revision together, or let them be read from the run")
+        service = _get_workflows(ctx)
+        find = service.waiting_signal if signal else service.unsettled_action
         try:
-            found = _get_workflows(ctx).waiting_signal(data["run_id"], step_id=step, job_id=data.get("job_id"))
+            found = find(data["run_id"], step_id=step, job_id=data.get("job_id"))
         except ValueError as exc:
             if "idempotency_key" in data:
-                raise ValueError(f"{exc}. If you sent this signal before, it may have arrived: see run events") from None
+                what = "signal" if signal else "outcome"
+                raise ValueError(f"{exc}. If you sent this {what} before, it may have arrived: see run events") from None
             raise
         data.update({k: found[k] for k in missing})
     elif step is not None:
-        raise ValueError("--step is for finding the job: leave out --job-id, --at-file and --expected-revision")
+        raise ValueError("--step is for finding the job: leave out what names it, such as --job-id and --at-file")
     if missing or "idempotency_key" not in data:
         data.setdefault("idempotency_key", uuid.uuid4().hex)
         # Shown before anything is sent. Only this exact request gets the first receipt again:
@@ -994,6 +1316,10 @@ _REFUSED_HELP = {
 }
 
 
+# The lists with --all, whose pages can be short or empty and still go on.
+_FOLLOWED = {"list_jobs", "list_runs", "list_obligations"}
+
+
 def _remote(op, path):
     route = ROUTES[op]
     schema = DEFS[route["request"]]
@@ -1021,6 +1347,10 @@ def _remote(op, path):
             hint = _JOB_HELP.get(key, hint)
         elif op == "signal_run":
             hint = _SIGNAL_HELP.get(key, hint)
+        elif op == "answer":
+            hint = _ANSWER_HELP.get(key, hint)
+        elif op == "reconcile_run":
+            hint = _RECONCILE_HELP.get(key, hint)
         elif op == "list_runs":
             hint = _RUNS_HELP.get(key, hint)
         elif op == "list_health":
@@ -1051,20 +1381,32 @@ def _remote(op, path):
             names = [option + "-file", key]
             if key == "inputs":
                 names.insert(1, "--input-file")
-            params.append(click.Option(names, help=hint + " JSON file."))
+            params.append(click.Option(names, help=hint + (" JSON file, or - for stdin." if key == "answer" else " JSON file.")))
     if waitable:
         params.append(
             click.Option(["--wait"], type=click.IntRange(1, 3600), help="Maximum wait in seconds.")
         )
     if op == "signal_run":
-        params.append(click.Option(["--step"], help="The waiting step. Needed when several steps wait at once."))
-    if op == "list_jobs":
+        params.append(click.Option(["--step"], help="Only this step, which must wait now. Default: the run's next wait for the name."))
+    if op == "reconcile_run":
+        params.append(click.Option(["--step"], help="Only this step. Needed when the outcome of several actions is not known."))
+        params.append(click.Option(["--answer", "answer_json"], help="Like --answer-file, with the JSON itself."))
+    if op in _FOLLOWED:
         params.append(click.Option(["--all", "all_pages"], is_flag=True, help="Follow every page."))
+    if op == "catalog":
+        params.append(click.Option(["--offline"], is_flag=True, help="The catalog of this limacharlie. Never contacts the service."))
     params.append(
         click.Option(["--out"], required=private_slots, help="Write a private JSON response file.")
     )
 
-    def remote(ctx, file, out, wait=None, all_pages=False, step=None, **values):
+    def remote(ctx, file, out, wait=None, all_pages=False, step=None, answer_json=None, offline=False, **values):
+        if op == "catalog" and (offline or not _has_account(ctx)):
+            if not offline:
+                note(ctx, "This is the catalog of this limacharlie. To see that of the service, log in and set an organization.")
+            if out:
+                _write(out, canonical(CATALOG))
+                return {"saved": True}
+            return CATALOG
         data = _doc(file) if file else {}
         if not isinstance(data, dict):
             raise ValueError("expected a request object")
@@ -1086,14 +1428,25 @@ def _remote(op, path):
                 data[key] = _doc(value) if key in json_fields else value
         if op == "run_usage" and "by" not in data and {"cursor", "limit"} & data.keys():
             raise ValueError("--cursor and --limit need --by source")
-        if op == "signal_run":
-            _complete_signal(ctx, data, step)
+        if answer_json is not None:
+            if "answer" in data:
+                raise ValueError("give the answer once")
+            data["answer"] = loads(answer_json.encode())
+        if op == "list_runs" and data.get("state") in RUN_FILTERS:
+            # They list top-level runs only, and the service wants the request to say so.
+            data.setdefault("top_level", True)
+        if op in {"signal_run", "reconcile_run"}:
+            _complete(ctx, op, data, step)
+        elif op == "answer":
+            _new_key(data)
         validate(route["request"], data)
         service = _get_workflows(ctx)
         if op == "run_usage" and "by" in data and not {"cursor", "limit"} & data.keys():
             result = service.usage_by_source(data["period"], workflow=data.get("workflow"))
         elif all_pages:
             result = _all_pages(service.pages(op, max_pages=1000, **{"limit": 100, **data}))
+            if op == "list_runs":
+                result.more = "\n".join(_approval_lines(result))
         elif wait and op == "get_build":
             # The first read is a poll too: a lost answer does not end the wait.
             result = {"build_id": data["build_id"]}
@@ -1103,14 +1456,21 @@ def _remote(op, path):
             except WorkflowsError as exc:
                 exc.hint = _REFUSED_HELP.get((op, exc.error_code))
                 raise
-            if op in {
-                "list_jobs", "list_events", "get_run_graph", "preview_revocation", "list_revocations", "list_replays"
-            }:
+            if op in {"signal_run", "answer"} and result.get("kept"):
                 result = _Page(result)
+                result.more = f"Kept: no step waits for {data['name']} yet. The run's next wait for it takes the value."
+            if op in {"get_approval", "get_run", "list_runs"} and (lines := _approval_lines(result)):
+                result = _Page(result)
+                result.more = "\n".join(lines)
+            if op in _FOLLOWED | {
+                "list_events", "get_run_graph", "preview_revocation", "list_revocations", "list_replays"
+            }:
+                result = result if isinstance(result, _Page) else _Page(result)
                 if result.get("cursor"):
-                    # The step someone looks for may be on a later page.
-                    follow = "add --all, or repeat the command" if op == "list_jobs" else "repeat the command"
-                    result.more = f"There is more: {follow} with --cursor={shlex.quote(result['cursor'])}"
+                    # What someone looks for may be on a later page.
+                    follow = "add --all, or repeat the command" if op in _FOLLOWED else "repeat the command"
+                    said = f"There is more: {follow} with --cursor={shlex.quote(result['cursor'])}"
+                    result.more = "\n".join(filter(None, (result.more, said)))
         if wait:
             result = _waited(ctx, _wait(service, result, wait, data.get("artifact_sha256")), wait)
         if out:
@@ -1154,7 +1514,8 @@ for _operation, _path in [
     _explain = getattr(Workflows, _operation).__doc__
     if _operation == "add_review":
         _explain = (
-            "Use review target first. Check can_review, author and package, then supply the "
+            "Use review target first. Check can_review (approve) or can_deny (deny, revoke), author, package and "
+            "http_calls, the outside services that the release can call. Then supply the "
             "exact release_sha256, proof_sha256 and expected_revision. The command sets the "
             "decision. Use a stable idempotency key. The release author cannot approve."
         )
@@ -1166,11 +1527,29 @@ for _operation, _path in [
         )
     elif _operation == "signal_run":
         _explain = (
-            "Needs workflow.run.get and workflow.exec. Supply --run-id, --name and --value-file. The job, its step "
-            "and its revision are read from the run. Use --step or --job-id when several steps wait. A signal is "
-            "refused before its step waits: send it when run jobs --state signal shows the step. After an uncertain "
-            "outcome repeat it with --run-id, --name, --value-file and --file with the JSON that it printed on "
-            "stderr: the same request gets the first receipt."
+            "Needs workflow.run.get and workflow.exec. Supply --run-id, --name and --value-file. The run's next wait "
+            "for the name takes the value. When no step waits for it yet, the run keeps it (kept is true in the "
+            "receipt): at most 8 at once, and the ninth is refused with TOO_MANY_WAITING. A name that the run does not wait for any more is refused "
+            "with NO_SUCH_WAIT. To choose one of several waiting steps or items use --step or --job-id: the step must "
+            "wait now, see run jobs --state signal. After an uncertain outcome send the same request again with the "
+            "key, or the JSON, that it printed on stderr: it gets the first receipt."
+        )
+    elif _operation == "answer":
+        _explain = (
+            "Needs workflow.run.get and workflow.exec. Answers a waiting run by an outside name, such as a ticket "
+            "number, that its flow bound with w.reference. Supply --workflow, --kind, --reference, --name and "
+            "--value-file. The next w.signal of that name in the run gets the value. When it does not wait yet, the "
+            "run keeps the value (kept is true in the receipt), at most 8 at once. When no live run "
+            "holds the reference, or it does not wait for the name any more, the answer is refused with NO_SUCH_WAIT. It never decides an approval: use run decide. "
+            "Example: limacharlie workflow run answer --workflow ticket-watch --kind ticket --reference SEC-42 "
+            "--name ticket_update --value-file reply.json. A service without a LimaCharlie key sends a signed request "
+            "instead: see answer_headers in the Python SDK."
+        )
+    elif _operation in ("get_activation_status", "list_activation_status"):
+        _explain += (
+            "\n\n        For a blocked release, lift says what brings it back: approve (another person approves it), "
+            "save (save the policy again) or release (only a new release helps). With blocking_child it is about "
+            "that child workflow. A revocation must be cleared first."
         )
     elif _operation == "preview_revocation":
         _explain = (
@@ -1386,7 +1765,8 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, a
     as unknown with SITE_UNAVAILABLE. Needs workflow_policy.get in each org.
 
     A result with a cursor is not complete: pass it back with --cursor, or
-    use --all. If a site stops answering in the middle of an org, --all asks
+    use --all. For a blocked release lift says what brings it back: approve,
+    save (the policy again) or release (a new one). If a site stops answering in the middle of an org, --all asks
     again for some seconds, then lists the org as unknown and goes on. If a
     later page fails, it prints what it read with the error and the cursor to
     resume from, and exits 4. With a user API key or a login, every org of

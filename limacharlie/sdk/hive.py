@@ -8,10 +8,17 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Any, Callable, Iterator, TYPE_CHECKING
 from urllib.parse import quote as urlescape
 
-from ..errors import HIVE_LISTING_TOO_LARGE, ApiError, PermissionDeniedError
+from ..errors import (
+    HIVE_LISTING_TOO_LARGE,
+    ApiError,
+    AuthenticationError,
+    LimaCharlieError,
+    PermissionDeniedError,
+)
 
 if TYPE_CHECKING:
     from ..client import Client
@@ -54,6 +61,34 @@ def is_record_not_found(exc: Exception) -> bool:
         bool: True only for a missing-record answer.
     """
     return _lc_error_code(exc) == "RECORD_NOT_FOUND"
+
+
+class RestartOutcomeUnknown(ApiError):
+    """Raised when it is not known whether the restart of a cloud adapter was asked for."""
+
+    def __init__(self, status_code: int | None = None) -> None:
+        super().__init__(
+            "It is not known whether the adapter was asked to restart.",
+            status_code=status_code,
+            suggestion="Do not send it again. Run 'limacharlie cloud-adapter lease': "
+            "the adapter restarted when it is held by another holder than before.",
+        )
+
+
+def _restart_not_sent(exc: Exception) -> bool:
+    """Whether a failed restart certainly left the adapter alone"""
+    if isinstance(exc, AuthenticationError):
+        # There was no token to send it with, or the API refused the token.
+        return True
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        return False  # the connection broke
+    if status == 503:
+        # The API gateway says that it did not pass it on. Another 503 can come from
+        # anything on the way, also after the restart was asked for.
+        body = getattr(exc, "response_body", None)
+        return isinstance(body, dict) and body.get("retry") is True
+    return 400 <= status < 500 and status != 408  # an answer: refused
 
 
 def is_permission_denied(exc: Exception) -> bool:
@@ -517,6 +552,64 @@ class Hive:
             "DELETE",
             f"hive/{self._hive_name}/{self._partition_key}/{urlescape(record_name, safe='')}",
         )
+
+    def get_lease(self, record_name: str) -> dict[str, Any]:
+        """Read who runs a cloud adapter, with ``cloudsensor.get.mtd``. For the hive ``cloud_sensor`` only.
+
+        Args:
+            record_name: Record key of the cloud adapter.
+
+        Returns:
+            dict: ``name``, ``is_enabled``, ``is_held`` (whether a host runs it
+                now), ``holder`` and ``held_since``. ``holder`` is an opaque
+                text, a new one at every start of the adapter.
+
+        Raises:
+            PermissionDeniedError: The caller lacks the permission.
+            ApiError: No such record, or a hive without leases.
+        """
+        lease = self.client.request("GET", self._record_action(record_name, "lease"))
+        if not isinstance(lease, dict) or lease.get("name") != record_name:
+            raise ApiError(f"The answer about the lease of {record_name!r} cannot be read.")
+        return lease
+
+    def restart(self, record_name: str) -> dict[str, Any]:
+        """Restart a cloud adapter that stays enabled. For the hive ``cloud_sensor`` only.
+
+        Needs ``cloudsensor.get.mtd`` and ``cloudsensor.set.mtd``. The host that
+        runs the adapter lets go of it, and a host takes it again. The answer
+        says only that this was asked for: it is done once :meth:`get_lease`
+        shows ``is_held`` with another ``holder`` than ``holder_before``. A few
+        events may arrive twice meanwhile. The request is sent once.
+
+        Args:
+            record_name: Record key of the cloud adapter.
+
+        Returns:
+            dict: ``name``, ``holder_before`` and ``requested_at``.
+
+        Raises:
+            PermissionDeniedError: The caller lacks a permission.
+            ApiError: Refused, for example because the adapter is disabled or
+                has just started. The adapter was not touched.
+            RestartOutcomeUnknown: No clear answer came. Do not send it again:
+                compare the holder in :meth:`get_lease` with the one before.
+        """
+        try:
+            reply = self.client.request(
+                "POST", self._record_action(record_name, "restart"),
+                retry_quota_errors=False, retry_gateway_timeout=False,
+            )
+        except (LimaCharlieError, OSError, HTTPException) as exc:
+            if _restart_not_sent(exc):
+                raise
+            raise RestartOutcomeUnknown(getattr(exc, "status_code", None)) from exc
+        if not isinstance(reply, dict) or reply.get("name") != record_name:
+            raise RestartOutcomeUnknown()  # an empty answer, or one about something else
+        return reply
+
+    def _record_action(self, record_name: str, action: str) -> str:
+        return f"hive/{self._hive_name}/{self._partition_key}/{urlescape(record_name, safe='')}/{action}"
 
     def validate(self, record: HiveRecord) -> dict[str, Any]:
         """Validate a record without saving it.

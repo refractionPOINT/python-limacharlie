@@ -15,7 +15,7 @@ The plan runs in the installed workflow-tool's simulator, the same one the
 regional build uses, on a virtual clock. Activities run in this process.
 """
 
-from .fakes import DEFAULT_CLOCK_MS, Events, Fakes, Fault, Signals, TableView
+from .fakes import DEFAULT_CLOCK_MS, Applied, Events, Fakes, Fault, Signals, TableView
 from .run import (
     ActivityContext,
     NotDecidedLocally,
@@ -29,6 +29,7 @@ from .run import (
 )
 
 __all__ = [
+    "Applied",
     "ActivityContext",
     "DEFAULT_CLOCK_MS",
     "Events",

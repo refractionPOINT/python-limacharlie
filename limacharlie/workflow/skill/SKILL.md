@@ -47,7 +47,9 @@ The compiler accepts only this, and refuses anything else with a located error:
   start with a docstring.
 - Statements: `x = await w.<op>("step_id", ...)`, `await w.<op>(...)`,
   `x = <expression>`, `if w.branch("step_id", <condition>): ... else: ...`
-  (also `elif w.branch(...)`) and `return <expression>` (not `return await`).
+  (also `elif w.branch(...)`), `try:` around one awaited step with
+  `except Denied:`, `except NoAnswer:` or `except Failed as failure:`, and `return <expression>` (not
+  `return await`).
 - Expressions: literals, names, `a["key"]` / `a.key` with **literal** keys
   (a list index is text too: `rows["0"]`),
   `a.get("key", <literal default>)`, dicts with literal string keys, lists,
@@ -59,13 +61,14 @@ The compiler accepts only this, and refuses anything else with a located error:
   and table names are literals.
 - Three names are always in scope: the input parameter, `config` (the release's
   frozen profile config) and `trigger` (`trigger["kind"]`, `trigger.get("key", "")`,
-  `trigger.get("source_oid", "")`, `trigger.get("rule", "")`). Compare an
+  `trigger.get("source_oid", "")`, `trigger.get("rule", "")`, `trigger["late_ms"]`). Compare an
   optional one with `""`: `trigger.get("key", "") != ""` is true only in a
   keyed run.
 - No loops, no arithmetic, no function calls other than `w.<op>` and `.get`, no
-  rebinding a name inside a branch that was bound before it, no `return` inside
-  a branch body (return after the `if`). A name bound inside a branch does not
-  exist after it. Iterate with `w.map`; compute in an activity.
+  rebinding a name inside a branch that was bound before it. A branch side or an
+  `except` handler may `return`. A name that both sides of a branch assign, or
+  the only side that goes on, exists after the `if`; any other name of a
+  branch does not. Iterate with `w.map`, wait for an answer with `w.poll`, compute in an activity.
 - `w.run_id` and `w.org` are the IDs of this run and its organization, to name the run
   in what it writes. In tests `w.org` is all zeros and `run.run_id` has the other.
 - The body of a `w.map`, `w.spawn` or `w.group` sees only its own input,
@@ -79,8 +82,14 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Name a value / branch | `w.value`, `w.branch` |
 | Run Python | `await w.activity("step", "alias", inputs, retry={...})` |
 | Read platform data | `await w.read("step", "alias", args={...})` |
+| Ask until something is ready | `await w.poll("step", "alias", args={...}, until=lambda answer: answer["json"]["state"] == "done", every_s=30, timeout_s=1800)` |
 | Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(...)` when reviewed |
-| Wait | `await w.signal(...)`, `await w.sleep_until(...)` |
+| Call another service | the operations `http.get@1` (a read) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
+| Wait | `await w.signal(...)`, `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
+| Go on when a person denies, or nobody answers | `try:` / `except Denied:` / `except NoAnswer:` |
+| Go on, or tell somebody, when a step fails | `try:` / `except Failed as failure:`, with `raise` at its end when the run should fail |
+| Let an outside system answer by its own name, such as a ticket number | `await w.reference("step", "ticket", ticket_id)` before the `w.signal` |
+| Let one run handle what belongs together | `group = await w.claim("step", key=...)`, then `group.joined` |
 | Fan out / sub-flows | `w.map`, `w.spawn` + `w.join`, `w.group`, `w.subflow`. `w.map` returns `[{"state": "completed", "value": ...}]` (a failed item has `reason` instead of `value`), the others the plain value |
 | Batch events for one key | `await w.collect("step", max_items=..., timeout_s=...)` |
 | Live config and flags | `await w.flags("step", table="runtime_config")` |
@@ -123,10 +132,11 @@ def test_low_priority_waits_then_scores():
 - Reads, effects and approvals never reach the network. An unfaked one fails
   the test with its step ID (`UnfakedCall`). Fake reads by alias
   (`fakes.reads["sensor"] = lambda args: {...}`), effects by operation
-  (`fakes.effects["cases.create@1"] = {...}`), approvals by step ID. A read or
-  effect fake returns the operation's **full** result and must match its
-  request (`limacharlie workflow schema SensorOutput` prints a shape); the
-  flow sees only the declared `projection`.
+  (`fakes.ok("cases.create@1", case_number=7)`, for every effect), approvals by
+  step ID. Do not write a receipt by hand. A read or `fakes.effects[operation]`
+  fake returns the operation's **full** result and must match its request
+  (`limacharlie workflow schema sensor.get@1` prints it, offline); the error names
+  the wrong field. The flow sees only the declared `projection`.
 - A child workflow (`w.subflow`) runs when its project is given:
   `project(".", children=["../enrich"])`, or `workflow test --child ../enrich`
   for the JSON suite. It must build the package that the lock pins, and uses the
@@ -139,7 +149,7 @@ def test_low_priority_waits_then_scores():
   run: check `run.state` and `run.step(id).reason`. A step that reads a
   missing value fails without running. When that ends the run, `run.detail`
   names the value. It is empty when the run does not end as `failed`, for
-  example because an error edge or a map that tolerates failures let it go on.
+  example because a map that tolerates failures let it go on.
 - Tables are in memory with the engine's TTL, preconditions, `merge`/`incr`
   and `max_records`. Seed with `fakes.tables[alias][key] = value`, give
   types with `fakes.tables.define(alias, {"columns": {...}, ...})`, and read
@@ -173,7 +183,9 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
    the API): `workflow/NAME` (package and profiles: `config`, `tables`,
    `connections`, `targets`, `children`) and `workflow_policy/NAME` (package,
    profile, grants and live controls). `limacharlie workflow render NAME ...`
-   writes both offline. **Writing an enabled policy activates the release.**
+   writes both offline. `limacharlie workflow policy draft --project .` prints the smallest
+   policy for the project, and `workflow validate --profile-file F --policy-file F --rules DIR`
+   says what a policy, a profile or a rule's `inputs` lacks. **Writing an enabled policy activates the release.**
 4. Check: `limacharlie workflow status get NAME`. States: `ready`,
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
    (read `reason`).
@@ -181,18 +193,25 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),
 `dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
-`cases.create@1` (`ext-cases/create_case`), `cases.note@1` (`ext-cases/add_case_note`) and
-`notify.person@1` (`ext-feedback/send_notification`): without it the policy is refused
-with `GRANT_EXCEEDED`. Live controls
+`cases.create@1` (`ext-cases/create_case`), `cases.note@1` (`ext-cases/add_case_note`),
+`notify.person@1` and `notify.person@2` (`ext-feedback/send_notification`): without it the policy is refused
+with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1` and `http.send@1`
+may call. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
 `max_events_per_source_hour`, `queue`, `source_orgs`, `keep_releases`,
-`owner`, `monitor`) change without a new release.
+`max_start_delay_seconds`, `owner`, `monitor`) change without a new release: in the policy's file, or
+for a policy that no file is the source of with `limacharlie workflow policy update NAME --monitor-channel soc
+--monitor-failures --monitor-approvals --max-start-delay 30m`.
 
 ## Operate
 
 - Start: `limacharlie workflow run start NAME --input-file e.json --key HOST --delay 15m [--flush]`.
   The receipt's `outcome` is `started`, `queued` (added to the run that owns
   the key) or `pending` (waiting for capacity).
+- Answer a run that waits: `limacharlie workflow run signal --run-id ID --name NAME --value-file F`,
+  or by the outside name that the flow bound with `w.reference`:
+  `limacharlie workflow run answer --workflow NAME --kind ticket --reference SEC-42 --name ticket_update --value-file F`.
+  `kept: true` in the receipt says that no step waits for it yet: the run keeps the value for its next wait.
 - Backlog: `limacharlie workflow queue list NAME`, `limacharlie workflow health get NAME`.
 - Flags (not a release): `limacharlie workflow records merge --table runtime_config --key flags --set shadow=true`.
   It prints its idempotency key on stderr first: pass it back with `--idempotency-key` if the outcome was uncertain.
