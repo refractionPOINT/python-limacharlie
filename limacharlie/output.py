@@ -210,6 +210,26 @@ def format_yaml(data: Any) -> str:
     return yaml.dump(data, Dumper=_YamlDumper, default_flow_style=False, allow_unicode=True).rstrip("\n")
 
 
+class _ReadingDumper(_YamlDumper):
+    """Shows a text of several lines as lines. PyYAML quotes it all the same when it has a character to escape."""
+
+
+def _represent_lines(dumper: yaml.Dumper, data: str) -> yaml.Node:
+    if "\n" in data and "\x85" not in data:
+        return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
+    return _represent_str(dumper, data)
+
+
+_ReadingDumper.add_representer(str, _represent_lines)
+
+
+def format_for_reading(data: Any) -> str:
+    """Format nested data for a person: YAML in the order of the data, where nothing is cut or folded."""
+    return yaml.dump(
+        data, Dumper=_ReadingDumper, default_flow_style=False, allow_unicode=True, sort_keys=False, width=float("inf")
+    ).rstrip("\n")
+
+
 def format_toon(data: Any) -> str:
     """Format data as TOON (Token-Oriented Object Notation).
 

@@ -605,7 +605,9 @@ def _verify(op, oid, req, out):
         _require(out["denied"] == (op == "revoke"))
     elif model == "ReadSession" and op != "get_read_session":
         _require(out["state"] == ("open" if op == "create_read_session" else "closed"))
-    elif model in {"Inspection", "ApprovalDetail", "Sample"}:
+    elif model == "Inspection":
+        # An approval and a sample may show lists and objects too, such as the
+        # tags of a sensor or the query of a request.
         _scalars(out["fields"])
     if op not in {"close_read_session", "delete_evidence", "search_records", "list_replays"}:
         for row in [out, *rows]:
