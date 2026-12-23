@@ -48,6 +48,14 @@ def changed(n, operation="sensor.isolate@1", isolated=True, state="applied", **m
     }
 
 
+def reach(asked=5, not_allowed=(), count=None):
+    """What a first page says of the organizations that it is about"""
+    return {
+        "asked": asked, "not_allowed": [org(n) for n in not_allowed],
+        "not_allowed_count": len(not_allowed) if count is None else count,
+    }
+
+
 def left(*items, later=False, unknown=(), not_allowed=(), ending=False, at_least=False, **more):
     """A page of what a stop leaves behind"""
     hosts = sum(row["change"].get("host_isolated", False) for row in items)
@@ -55,7 +63,7 @@ def left(*items, later=False, unknown=(), not_allowed=(), ending=False, at_least
     first = {} if later else {
         "totals": {**totals, "at_least": at_least, "ending": ending},
         "orgs": [{"oid": items[0]["oid"], "name": "Tenant", **totals}] if items else [],
-        "not_allowed": [org(n) for n in not_allowed],
+        **reach(not_allowed=not_allowed),
     }
     return 200, {
         **first, "items": list(items), "unknown": [{"oid": org(n), "reason": reason} for n, reason in unknown], **more,
@@ -493,6 +501,30 @@ def test_where_nobody_looked_hosts_may_be_isolated(gateway, missing, code, said)
     assert said in run(*STOP_IT, "--group", GROUP, "--dry-run").stderr
 
 
+def test_what_stays_behind_where_too_many_organizations_refuse_to_name_them_all(gateway):
+    many = 200, {**left()[1], **reach(2, range(10, 1010), 1298)}
+    gateway.left = [many, many, many]
+    said = "You cannot see what stays behind in 1298 organizations, where you lack workflow.run.get."
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP)
+    assert result.exit_code == 4 and said in result.stderr and f"{org(14)} and 1293 more" in result.stderr
+    assert json.loads(result.stdout)["not_allowed_count"] == 1298
+    assert said in run(*STOP_IT, "--group", GROUP, "--dry-run").stderr
+    # A gateway from before the limit names all of them and has no number.
+    older = left(not_allowed=[4, 5])
+    del older[1]["asked"], older[1]["not_allowed_count"]
+    gateway.left = [older]
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP)
+    assert result.exit_code == 4 and "in 2 organizations, where you lack workflow.run.get" in result.stderr
+
+
+def test_nothing_stays_behind_is_not_said_when_nobody_was_asked(gateway):
+    gateway.left = [left(**reach(0)), left(**reach(0))]
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP)
+    assert result.exit_code == 4 and "Nothing was asked" in result.stderr and "Nothing stays behind" not in result.stderr
+    dry = run(*STOP_IT, "--group", GROUP, "--dry-run")
+    assert "Nothing was asked" in dry.stderr and "Nothing stays behind" not in dry.stderr
+
+
 def test_a_silent_region_is_waited_for_once_and_not_on_every_page(gateway):
     down = [(2, "SITE_UNAVAILABLE")]
     gateway.left = [
@@ -556,7 +588,7 @@ def needs(kind, at, n, **more):
 def look(*items, unknown=(), **more):
     totals = {} if more.pop("later", False) else {
         "totals": {"failed": 1, "waiting": 1, "unclear": 0, "at_least": False},
-        "orgs": [{"oid": org(1), "failed": 1, "waiting": 1, "unclear": 0}],
+        "orgs": [{"oid": org(1), "failed": 1, "waiting": 1, "unclear": 0}], **reach(),
     }
     return 200, {
         "items": list(items), "unknown": [{"oid": org(n), "reason": reason} for n, reason in unknown],
@@ -577,6 +609,70 @@ def test_what_needs_a_person_over_all_pages(gateway):
     assert "1 failed since 1970-01-01 00:00:01 UTC, 1 waiting for a person" in result.stderr
     asked = {"since_ms": 1000, "group_id": GROUP}
     assert gateway.sent("attention") == [asked, {**asked, "cursor": "c1"}, {**asked, "cursor": "c2"}]
+
+
+ATTENTION = ("attention", "--since-ms", "1000")
+OLDER = "This service does not say where you lack "
+
+
+@pytest.mark.parametrize("command, permission", [(ATTENTION, "workflow.run.get"), (("status",), "workflow_policy.get")])
+def test_a_list_says_which_organizations_nobody_asked(gateway, monkeypatch, command, permission):
+    none = {"failed": 0, "waiting": 0, "unclear": 0, "at_least": False}
+
+    def shown(first, *args):
+        page = look(cursor="c1", totals=none, orgs=[])[1] if command == ATTENTION else {"items": [], "cursor": "c1"}
+        last = look(later=True)[1] if command == ATTENTION else {"items": []}
+        pages = [{**{k: v for k, v in page.items() if k not in reach()}, **first}, last]
+        monkeypatch.setattr(gateway, "answer", lambda path, form: (200, pages.pop(0)))
+        result = run(*command, *args)
+        assert not pages or "--all" not in args
+        return result, json.loads(result.stdout)
+
+    # Later pages do not have the numbers: those of the first page stay.
+    for args, code in (((), 0), (("--group", GROUP), 4), (("--oid", org(4)), 4)):
+        refused = reach(3, [4])
+        result, page = shown(refused, "--all", *args)
+        assert result.exit_code == code, result.stderr
+        assert {k: page[k] for k in refused} == refused and "cursor" not in page
+        assert f"The list says nothing about 1 organization, where you lack {permission}: {org(4)}" in result.stderr
+        assert OLDER not in result.stderr
+    result, page = shown(reach(2, range(10, 1010), 1298), "--all")
+    assert result.exit_code == 0 and len(page["not_allowed"]) == 1000
+    assert "nothing about 1298 organizations" in result.stderr and f"{org(14)} and 1293 more" in result.stderr
+
+    # Nobody was asked: no number reads as an all-clear.
+    result, _ = shown(reach(0, [1, 2]), "--all")
+    assert result.exit_code == 4 and " 0 " not in result.stderr
+    assert f"Nothing was asked, because you lack {permission} in 2 organizations: {org(1)}, {org(2)}" in result.stderr
+    result, _ = shown(reach(0), "--all")
+    assert result.exit_code == 4 and " 0 " not in result.stderr
+    assert "Nothing was asked: there is no organization that you can access." in result.stderr
+
+    # Everybody was asked, a gateway that cannot tell, and a page that is not the first.
+    result, _ = shown(reach(5), "--all")
+    assert result.exit_code == 0 and "nothing" not in result.stderr.lower() and OLDER not in result.stderr
+    result, page = shown({}, "--all")
+    assert result.exit_code == 0 and f"{OLDER}{permission}." in result.stderr and "asked" not in page
+    monkeypatch.setattr(gateway, "answer", lambda path, form: look(later=True) if command == ATTENTION else (200, {"items": []}))
+    assert OLDER not in run(*command, "--cursor", "c1").stderr
+
+
+@pytest.mark.parametrize("bad", [
+    {"asked": -1}, {"asked": True}, {"asked": None}, {"not_allowed": None}, {"not_allowed": ["x"]}, {"not_allowed": [org(3)]},
+    {"not_allowed": [org(2)] * 2}, {"not_allowed_count": 0}, {"not_allowed_count": "1"}, {"not_allowed": []},
+])
+def test_what_a_page_says_of_its_organizations_is_checked(gateway, sdk, monkeypatch, bad):  # noqa: F811
+    named, good = [org(1), org(2)], reach(1, [2])
+    calls = {
+        sdk.fleet_attention: look()[1], sdk.fleet_activations: {"items": []},
+        lambda oids: sdk.fleet_stop_changes(stop_id=STOP, oids=oids): left()[1],
+    }
+    for call, page in calls.items():
+        monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {**page, **good}))
+        assert call(oids=named)["not_allowed"] == [org(2)]
+        monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {**page, **good, **bad}))
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            call(oids=named)
 
 
 def test_a_count_that_stopped_is_never_none(gateway):

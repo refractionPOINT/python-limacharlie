@@ -129,7 +129,7 @@ def test_unknown_field_never_decides_the_exit_status(cli_sdk, send):
         (["replays", "get", "--replay-id", ID], {"replay_id": ID, "state": "failed", "revision": "2"}, 4),
         (["replays", "list"], {"items": []}, 0),
         (["records", "list", "--table", "t"], {"table": "t", "items": []}, 0),
-        (["fleet", "status"], {"items": []}, 0),
+        (["fleet", "status"], {"items": [], "asked": 1, "not_allowed": [], "not_allowed_count": 0}, 0),
         (["builds", "get", "--build-id", ID, "--wait", "1"], DONE, 0),
         (["builds", "get", "--build-id", ID, "--wait", "1"], {**QUEUED, "state": "failed"}, 4),
         (["builds", "get", "--build-id", ID], QUEUED, 0),

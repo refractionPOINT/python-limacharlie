@@ -114,9 +114,11 @@ def _shown(row):
     return output.format_line_for_reading(row["name"]) if row.get("name") else row["oid"]
 
 
-def _names(rows):
+def _names(rows, count=None):
+    """The first names of rows. count is how many there are when rows does not have all"""
     names = [f"{_shown(row)} ({row['oid']})" if row.get("name") else row["oid"] for row in rows[:_NAMES]]
-    return ", ".join(names) + (f" and {len(rows) - _NAMES} more" if len(rows) > _NAMES else "")
+    more = (len(rows) if count is None else count) - len(names)
+    return ", ".join(names) + (f" and {more} more" if more else "")
 
 
 def _many(count, one, many=None):
@@ -162,6 +164,38 @@ def _approved(yes, question):
 # ---- look ----
 
 
+def _refused(page):
+    """How many organizations a first page left out for lack of the permission, and some of their names"""
+    rows = [{"oid": oid} for oid in page.get("not_allowed", ())]
+    count = page.get("not_allowed_count", len(rows))
+    return count, _names(rows, count)
+
+
+def _left_out(page, permission, cursor):
+    """What people must know of the organizations that nobody asked, so that no list reads as an all-clear for them
+
+    Only a first page can tell: it is the one that no cursor asked for.
+    """
+    if cursor is not None:
+        return ""
+    if "asked" not in page:
+        return (
+            f"This service does not say where you lack {permission}. It leaves those organizations out, so the list "
+            "may not be about all of them."
+        )
+    count, names = _refused(page)
+    if page["asked"]:
+        return f"The list says nothing about {_orgs(count)}, where you lack {permission}: {names}" if count else ""
+    if count:
+        return f"Nothing was asked, because you lack {permission} in {_orgs(count)}: {names}"
+    return "Nothing was asked: there is no organization that you can access."
+
+
+def _fails(page, selected):
+    """Whether the list is not about what was asked for: nothing at all, or not every organization that was named"""
+    return page.get("asked") == 0 or selected and page.get("not_allowed_count", 0) > 0
+
+
 def _attention_row(row):
     until = f" (until {cli._utc(row['expires_at_ms'])})" if "expires_at_ms" in row else ""
     return {
@@ -177,7 +211,8 @@ def _attention_row(row):
 
 def _attention_lines(page):
     lines = []
-    if totals := page.get("totals"):
+    # With nobody asked, a 0 would read as an all-clear.
+    if (totals := page.get("totals")) and page.get("asked") != 0:
         # Where counting stopped, each number can be higher, a 0 as well.
         few = "at least " if totals["at_least"] else ""
         lines.append(
@@ -203,7 +238,10 @@ def attention(ctx, kinds, workflow, since, since_ms, group_id, oids, oids_file, 
     failed are the runs that failed since --since. waiting are those that wait
     for an approval or an answer, and unclear those with a change of which
     nobody knows whether it happened, however old. Needs workflow.run.get in
-    each organization. Those without it are left out, unless you name them.
+    each organization. stderr says how many are left out because you lack it.
+    The exit status is then 4 if you named organizations or a group, or if
+    nothing is left to ask. Members of a group that you cannot access at all
+    are not mentioned.
 
     When the region of an organization does not answer, stderr names it and the
     exit status is 3: the list says nothing about it.
@@ -239,9 +277,9 @@ def attention(ctx, kinds, workflow, since, since_ms, group_id, oids, oids_file, 
         if all_pages or exc.error_code != "page_limit_reached":
             failure = exc
     result = cli._Page({**whole, "unknown": [unknown[oid] for oid in sorted(unknown)]})
-    result.failed = False
     result.rows = [_attention_row(row) for row in whole["items"]]
-    said, problems = _attention_lines(whole), []
+    said, problems = _attention_lines(whole), list(filter(None, (_left_out(whole, "workflow.run.get", cursor),)))
+    result.failed = _fails(whole, bool(group_id or named))
     if "cursor" in whole:
         go_on = f"with --since-ms {since_ms} --cursor={shlex.quote(whole['cursor'])}"
         if failure is None:
@@ -297,7 +335,9 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
 
     Filtering happens server side. An org whose site cannot answer is listed
     as unknown with SITE_UNAVAILABLE, and one whose region does not have
-    Workflows with NOT_SUPPORTED. Needs workflow_policy.get in each org.
+    Workflows with NOT_SUPPORTED. Needs workflow_policy.get in each org. stderr
+    says how many orgs are left out because you lack it. The exit status is
+    then 4 if you named orgs or a group, or if nothing is left to ask.
 
     A result with a cursor is not complete: pass it back with --cursor, or
     use --all. For a blocked release lift says what brings it back: approve,
@@ -309,9 +349,10 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
     command lists only the orgs named.
     """
     service = cli._get_workflows(ctx)
+    named = _selected(oids, oids_file)
     query = dict(
         workflow=workflow, package_sha256=package_sha256, group_id=group_id,
-        oids=_selected(oids, oids_file), cursor=cursor, limit=limit, **({"health": True} if health else {}),
+        oids=named, cursor=cursor, limit=limit, **({"health": True} if health else {}),
     )
     if all_pages:
         page = cli._all_pages(service.fleet_pages(**query))
@@ -323,6 +364,9 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
     if not all_pages and "cursor" in page:
         lines.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(page['cursor'])}")
     page.more = "\n".join(filter(None, (page.more, *lines)))
+    page.problem = "\n".join(filter(None, (_left_out(page, "workflow_policy.get", cursor), page.problem)))
+    if _fails(page, bool(group_id or named)):
+        page.failed = True
     return page
 
 
@@ -505,7 +549,9 @@ def _left_totals(left, made):
             f"What stays behind: {few}{_many(totals['changes'], 'change')} by {few}{_many(totals['runs'], 'run')}. "
             f"Hosts that stay isolated: {few}{totals['hosts_isolated']}."
         )
-    elif not (left["unknown"] or left["not_allowed"] or totals["ending"] or left["items"]):
+    elif not (
+        left["unknown"] or left["not_allowed"] or left.get("asked") == 0 or totals["ending"] or left["items"]
+    ):
         lines.append(f"Nothing stays behind: the runs that it {'ended' if made else 'would end'} changed nothing.")
     if totals["ending"]:
         lines.append("The stop is still ending runs, so more may follow: look again.")
@@ -522,11 +568,14 @@ def _left_problems(left, failure):
             f"Nothing is known of what stays behind in {_orgs(len(rows))}, whose region did not answer or cannot tell. "
             f"Hosts may be isolated there: {_names(rows)}"
         )
-    if oids := left.get("not_allowed"):
+    count, names = _refused(left)
+    if count:
         lines.append(
-            f"You cannot see what stays behind in {_orgs(len(oids))}, where you lack workflow.run.get. Hosts may be "
-            f"isolated there: {_names([{'oid': oid} for oid in oids])}"
+            f"You cannot see what stays behind in {_orgs(count)}, where you lack workflow.run.get. Hosts may be "
+            f"isolated there: {names}"
         )
+    elif left.get("asked") == 0:
+        lines.append("Nothing was asked: there is no organization that you can access.")
     return lines
 
 

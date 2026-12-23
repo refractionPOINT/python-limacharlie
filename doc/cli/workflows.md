@@ -989,6 +989,8 @@ walks the same way and yields each page. If a request fails, it raises the error
 after the last page, so keep the items and the cursor of each page as it comes.
 With a user API key or a login, both cover every org of the user, not only the
 selected one. An org API key covers its own org.
+An org where you lack `workflow_policy.get` is left out: stderr says how many there are, and the first page has
+`asked`, `not_allowed` and `not_allowed_count`, as in `fleet attention` below.
 
 With `--health`, each row also has `last_run_ms`, `last_state` and `open_alerts`. That needs `workflow.run.get` in the
 organization: without it the row has `health_withheld`. `health_unsupported` means that the region cannot tell yet, so
@@ -1015,6 +1017,17 @@ are listed however old they are. `subject` says what the run is about: its subje
 number of each kind. `at_least` says that counting stopped, so there may be more, also when a number is 0. When the
 region of an organization does not answer, the command asks again for some seconds. Then it names the organization, lists
 it in `unknown` and exits 3, because its rows and numbers are missing. It needs `workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
+
+An empty list is not an all-clear for the organizations that nobody asked. The first page says which those are, and
+`--all` keeps it:
+
+- `asked` is how many organizations the list is about, also those in `unknown`. When it is 0, nothing was asked: the
+  command says so, prints no totals and exits 4.
+- `not_allowed` has the organizations where you lack `workflow.run.get`, at most 1,000 of them, and `not_allowed_count`
+  the number of all of them. stderr says how many are left out. The exit status is then 4 if you named organizations or
+  a group, and 0 for the list of every organization.
+- Members of a group that you cannot access at all are not mentioned.
+- An older service has none of the three, and the command says that it cannot tell.
 
 To stop a workflow in an emergency:
 
@@ -1057,7 +1070,8 @@ limacharlie workflow fleet stop-changes --workflow contain-host --group "$GROUP"
 run to open. `totals` and `orgs` count them. `at_least` says that counting stopped, so there may be more, also when a
 number is 0. With `ending: true` the stop is still ending runs, so ask again. Hosts may
 also be isolated in the organizations in `unknown`, whose region did not answer (exit 3), and in `not_allowed`, where
-you lack `workflow.run.get` (exit 4). Without `workflow.approve` a change has `targets_withheld`.
+you lack `workflow.run.get` (exit 4). `not_allowed` ends at 1,000 organizations: `not_allowed_count` has the number
+of all of them, and with `asked: 0` nothing was asked. Without `workflow.approve` a change has `targets_withheld`.
 
 In the SDK these are `fleet_stop`, `fleet_lift`, `fleet_stop_changes` and `fleet_stop_changes_pages`.
 

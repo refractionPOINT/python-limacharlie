@@ -1425,7 +1425,10 @@ def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):
 
 
 def test_cli_fleet_status_all_pages(cli_sdk, send):
-    first = {"items": [{"oid": OID, "workflow": "score", "state": "ready"}], "cursor": OID}
+    first = {
+        "items": [{"oid": OID, "workflow": "score", "state": "ready"}], "cursor": OID,
+        "asked": 2, "not_allowed": [], "not_allowed_count": 0,
+    }
     last = {"items": [{"oid": OTHER, "workflow": "score", "state": "paused"}]}
     send.side_effect = [(200, canonical(first)), (200, canonical(last))]
     result = invoke("fleet", "status", "--workflow", "score", "--all")

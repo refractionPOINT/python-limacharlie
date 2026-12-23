@@ -231,6 +231,8 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   answer is listed as `unknown` with `SITE_UNAVAILABLE` (`NOT_SUPPORTED`: its region does not
   have Workflows), and the exit status is still 0. If a later page fails, it exits 4 with the items it has and a
   `cursor` to resume from. `fleet attention --all` lists the runs that failed or wait for a person.
+  Both leave out the organizations where you lack the permission. An empty list is good news only when `asked` is above
+  0, and only for those: `not_allowed_count` says how many are left out. Without `asked` the service cannot tell.
 - Emergency: `limacharlie workflow fleet stop --workflow NAME --group G --reason "..."` ends the running runs and
   refuses new ones until `fleet lift --stop-id ID`. Look first with `--dry-run`. A stop, a cancel, a revocation and
   the deadline of a run take nothing back: hosts that the workflow isolated stay isolated until someone reconnects

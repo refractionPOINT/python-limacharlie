@@ -52,6 +52,11 @@ These need a workflow service of generation 4. An organization in an older regio
 - `workflow run changes` names the run that made a change before (`made_by_run_id`) in its table, and says when nobody
   knows whether the run made a change that is there (`maker_unknown`).
 - Where counting stopped early, `fleet attention` and `fleet stop-changes` say "at least" at every number, also at 0.
+- `fleet attention`, `fleet status` and `fleet stop-changes` say how many organizations they leave out because you lack
+  the permission, and that nothing was asked when you lack it everywhere. They exit 4 then. For the list of every
+  organization, which names none, `fleet attention` and `fleet status` exit 4 only when nothing was asked. The first
+  page has `asked`, `not_allowed` (at most 1,000) and `not_allowed_count` (all of them), also in the SDK. An older
+  service cannot tell, and the first two commands say so.
 
 ### Workflows: ask an AI, say what a run is about and why an approval is asked
 

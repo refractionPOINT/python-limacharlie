@@ -20,7 +20,7 @@ from urllib.parse import unquote_plus, urlencode
 from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, unknown_fields, validate
 from ..workflow.project import CHANNEL_PLACEHOLDER, IDENTITY_PLACEHOLDER
 from ..workflow.source import package_sha256, profile_sha256
-from ._workflow_fleet import _CREATE_ONLY, Fleet
+from ._workflow_fleet import _CREATE_ONLY, Fleet, _reached
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
 from ._workflow_wire import (
@@ -1317,7 +1317,12 @@ class Workflows(Fleet, Packages):
 
         Returns:
             dict: ``{"items": [FleetActivation + optional name], "cursor"?}``.
-                An unknown item has no workflow unless one was requested.
+                An unknown item has no workflow unless one was requested. The
+                first page also has ``asked``, how many orgs the list is about,
+                ``not_allowed``, the orgs that were left out because the caller
+                lacks workflow_policy.get there, at most 1000, and
+                ``not_allowed_count``, the number of all of them. An older
+                service has none of the three, so it cannot tell.
 
         Raises:
             ValueError: Invalid filter.
@@ -1376,13 +1381,14 @@ class Workflows(Fleet, Packages):
                 _require(workflow is None or row["workflow"] == workflow)
                 _require(package_sha256 is None or unknown or row.get("package_sha256") == package_sha256)
                 _require(requested is None or row["oid"] in requested)
+            _reached(out, requested)
             page = {**{k: v for k, v in out.items() if k != "cursor"}, "items": items}
             following = out.get("cursor") or None
             if following is not None:
                 _require(_fleet_cursor(following))
                 _require(following != cursor)
                 page["cursor"] = following
-        except ValueError:
+        except (TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None
         return page
 

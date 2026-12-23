@@ -65,6 +65,16 @@ def _named(row, model):
     return row
 
 
+def _reached(page, requested):
+    """Check what a first page says of the organizations that were left out. An older service does not say it"""
+    refused = [_oid(oid) for oid in page.get("not_allowed", ())]
+    _require(len(set(refused)) == len(refused) and (requested is None or requested.issuperset(refused)))
+    if "asked" in page or "not_allowed_count" in page:
+        _require("not_allowed" in page and all(type(page.get(k)) is int for k in ("asked", "not_allowed_count")))
+        # The list of them ends somewhere, but it is never empty when there are some.
+        _require(page["asked"] >= 0 and page["not_allowed_count"] >= len(refused) >= min(page["not_allowed_count"], 1))
+
+
 def _silent(page, given_up=()):
     """The organizations of a page whose region may answer when it is asked again"""
     return {row["oid"] for row in page["unknown"] if row["reason"] == "SITE_UNAVAILABLE"}.difference(given_up)
@@ -125,9 +135,10 @@ class Fleet:
         One kind follows the other: ``failed``, then ``waiting`` (for an
         approval or an answer), then ``unclear`` (a change whose outcome a
         person must settle), each with the newest first. Organizations without
-        the permission are left out. Those whose region did not answer are in
-        ``unknown``: their rows and numbers are missing, which does not mean
-        that nothing is wrong there.
+        the permission are left out, and the first page says how many: with
+        ``asked`` 0 an empty list says nothing about any organization. Those
+        whose region did not answer are in ``unknown``: their rows and numbers
+        are missing, which does not mean that nothing is wrong there.
 
         Args:
             kinds: Only these of failed, waiting and unclear.
@@ -147,7 +158,12 @@ class Fleet:
                 ``cursor`` when more may follow, even after an empty page. The
                 first page also has ``totals`` and ``orgs`` with the numbers of
                 each organization, for all kinds. ``at_least`` says that there
-                are more than were counted.
+                are more than were counted. And it has ``asked``, how many
+                organizations the list is about, also those in ``unknown``,
+                ``not_allowed``, those without the permission, at most 1000,
+                and ``not_allowed_count``, the number of all of them. An older
+                service has none of the three, so it cannot tell. Members of
+                the group that you cannot access at all are not mentioned.
 
         Raises:
             ValueError: Invalid filter.
@@ -194,6 +210,7 @@ class Fleet:
                 _named(row, "AttentionCounts")
             for row in (*out["items"], *out["unknown"], *out.get("orgs", [])):
                 _require(requested is None or row["oid"] in requested)
+            _reached(out, requested)
             _require(all(type(out[k]) is int for k in ("since_ms", "as_of_ms")))
             if cursor is None:
                 _require(all(type(out["totals"][k]) is int for k in ATTENTION_KINDS))
@@ -396,10 +413,12 @@ class Fleet:
                 ``change``, ``unknown`` and a ``cursor`` when more may follow,
                 even after an empty page. The first page also has ``totals``,
                 ``orgs`` with the numbers of each organization, and
-                ``not_allowed``. ``at_least`` says that there are more than
-                were counted, and ``ending`` that the stop is still ending
-                runs: ask again. Without workflow.approve in an organization
-                its changes have ``targets_withheld``.
+                ``asked``, ``not_allowed`` and ``not_allowed_count`` as in
+                fleet_attention: ``not_allowed`` ends at 1000. An older service
+                has only ``not_allowed``, with all of them. ``at_least`` says
+                that there are more than were counted, and ``ending`` that the
+                stop is still ending runs: ask again. Without workflow.approve
+                in an organization its changes have ``targets_withheld``.
 
         Raises:
             ValueError: Invalid or missing selection.
@@ -442,9 +461,9 @@ class Fleet:
                 _require(isinstance(row, dict) and isinstance(row.get("reason"), str) and _oid(row.get("oid")))
             for row in out.get("orgs", []):
                 _named(row, "StopChangeCounts")
-            refused = [_oid(oid) for oid in out.get("not_allowed", [])]
-            for oid in (*(row["oid"] for row in (*out["items"], *out["unknown"], *out.get("orgs", []))), *refused):
-                _require(requested is None or oid in requested)
+            for row in (*out["items"], *out["unknown"], *out.get("orgs", [])):
+                _require(requested is None or row["oid"] in requested)
+            _reached(out, requested)
             if cursor is None:
                 _require("orgs" in out and "not_allowed" in out)
                 _require(all(type(out["totals"][k]) is int for k in ("runs", "hosts_isolated", "changes")))
