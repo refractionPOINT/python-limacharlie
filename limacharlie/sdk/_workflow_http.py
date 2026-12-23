@@ -23,6 +23,8 @@ _MISSING = re.compile(r"unauthorized: missing permission ([a-z][a-z0-9_.]{0,63})
 _INVALID = re.compile(r"lc_error_code:(?:INVALID|INVALID_RECORD)\b[ :-]*")
 # An earlier record store named the kind of record twice, and showed values.
 _OLD_VERDICT = re.compile(r": workflow(?:_[a-z]+)?: ")
+# What a service says about a field that came after it.
+_NOT_KNOWN = re.compile(r"\S+ is not a known field\b")
 _HINTS = {
     "outcome_unknown": "Check the current state and revision before resubmitting with the original key.",
     "invalid": "Correct the request or the record and try again.",
@@ -170,6 +172,9 @@ def _error(op, status, data, mutation):
     try:
         data, reason, sentence, unknown = _contract_error(data)
         code = data["error_code"]
+        if reason == "REQUEST_INVALID" and data.get("field") and _NOT_KNOWN.match(sentence or ""):
+            # Every request is checked against the contract of this version before it is sent.
+            sentence = f"this region does not support {data['field']} yet"
         if is_refusal(code, status):
             failure = WorkflowsError(
                 code,

@@ -1124,6 +1124,8 @@ _RUNS_HELP = {
     "failure counts of health get count, also those that somebody resolved since.",
     "failed_from_ms": "Only runs that first failed at this time or later, in Unix milliseconds. With --state failed_any.",
     "failed_until_ms": "Only runs that first failed before this time, in Unix milliseconds. With --state failed_any.",
+    "waits_for": "Only runs that wait for a person with this: an approval, a signal, or the outcome of an action. "
+    "Sets --state needs_person.",
 }
 _HEALTH_HELP = {
     "recent_runs": "Also show this many of the latest runs of each workflow (1-20).",
@@ -1181,6 +1183,8 @@ _FLAG_HELP = {
     "dry_run": "Run every check without changing anything.",
     "handled_failures": "Only runs that ended without failing after an `except Failed` handler took over.",
     "top_level": "No child runs. With --state failed_any or needs_person only, which set it by themselves.",
+    "wait_counts": "Also count the runs that wait for a person, for each kind of wait. Sets --state needs_person. "
+    "--waits-for and --limit do not change the counts.",
 }
 
 
@@ -1253,10 +1257,15 @@ def _complete(ctx, op, data, step):
 
 
 def _all_pages(pages):
-    """Join the items of all pages. After a later failure, keep what was read and where to resume"""
-    items, cursor = [], None
+    """Join the items of all pages, with the other fields of the first one, such as its counts
+
+    After a later failure, keep what was read and where to resume.
+    """
+    items, cursor, first = [], None, None
     try:
         for page in pages:
+            if first is None:
+                first = {k: v for k, v in page.items() if k not in ("items", "cursor")}
             items.extend(page["items"])
             cursor = page.get("cursor")
     except WorkflowsError as exc:
@@ -1264,13 +1273,32 @@ def _all_pages(pages):
         if not cursor:
             raise
         why = exc.reason_code or exc.error_code
-        page = _Page(
-            ok=False, error_code=exc.error_code, reason_code=exc.reason_code, items=items, cursor=cursor
-        )
+        page = _Page({
+            **first, "ok": False, "error_code": exc.error_code, "reason_code": exc.reason_code,
+            "items": items, "cursor": cursor,
+        })
         page.failed = True
         page.problem = f"The list is incomplete ({why}): resume with --cursor={shlex.quote(cursor)}"
         return page
-    return _Page(items=items, **({"cursor": cursor} if cursor else {}))
+    return _Page({**(first or {}), "items": items, **({"cursor": cursor} if cursor else {})})
+
+
+def _run_lines(result):
+    """What stderr says about a run or a list of runs: the approvals to decide, and how many runs wait for what"""
+    lines = _approval_lines(result)
+    if counts := result.get("wait_counts"):
+        said = {k: ("at least " if v.get("incomplete") else "") + str(v["runs"]) for k, v in counts.items()}
+        lines.append(
+            f"Runs that wait for a person: {said['approval']} for an approval, {said['signal']} for a signal, "
+            f"{said['outcome']} for the outcome of an action. {said['approval_or_outcome']} for an approval or an "
+            "outcome: a run with both counts once there."
+        )
+        if counts["unknown"]["runs"]:
+            lines.append(
+                f"{said['unknown']} of them wait for an approval or a signal, and the service does not know which: "
+                "they count as both."
+            )
+    return lines
 
 
 def _go_on(ctx, build_id):
@@ -1324,7 +1352,7 @@ def _remote(op, path):
     route = ROUTES[op]
     schema = DEFS[route["request"]]
     params = [click.Option(["--file"], help=f"Complete {route['request']} JSON, or - for stdin.")]
-    json_fields = set()
+    json_fields, repeated = set(), set()
     private_slots = op == "create_upload"
     waitable = op in {"test_package", "compile_project", "get_build"}
     decision = path.split()[-1] if op == "add_review" else None
@@ -1376,6 +1404,11 @@ def _remote(op, path):
             allowed = field.get("enum") or ([field["const"]] if "const" in field else None)
             kind = click.Choice(allowed) if allowed else str
             params.append(click.Option([option], type=kind, help=hint))
+        elif field.get("type") == "array" and "enum" in field["items"]:
+            repeated.add(key)
+            params.append(
+                click.Option([option], type=click.Choice(field["items"]["enum"]), multiple=True, help=f"{hint} Repeatable.")
+            )
         else:
             json_fields.add(key)
             names = [option + "-file", key]
@@ -1421,6 +1454,9 @@ def _remote(op, path):
             if data.get("decision", decision) != decision:
                 raise ValueError("decision conflicts with review command")
             data["decision"] = decision
+        for key in repeated:
+            # Naming one twice asks for the same. Not given at all is an empty tuple.
+            values[key] = list(dict.fromkeys(values[key])) or None
         for key, value in values.items():
             if value is not None:
                 if key in data:
@@ -1432,6 +1468,9 @@ def _remote(op, path):
             if "answer" in data:
                 raise ValueError("give the answer once")
             data["answer"] = loads(answer_json.encode())
+        if op == "list_runs" and {"waits_for", "wait_counts"} & data.keys():
+            # The only state that the service takes them with.
+            data.setdefault("state", "needs_person")
         if op == "list_runs" and data.get("state") in RUN_FILTERS:
             # They list top-level runs only, and the service wants the request to say so.
             data.setdefault("top_level", True)
@@ -1446,7 +1485,7 @@ def _remote(op, path):
         elif all_pages:
             result = _all_pages(service.pages(op, max_pages=1000, **{"limit": 100, **data}))
             if op == "list_runs":
-                result.more = "\n".join(_approval_lines(result))
+                result.more = "\n".join(_run_lines(result))
         elif wait and op == "get_build":
             # The first read is a poll too: a lost answer does not end the wait.
             result = {"build_id": data["build_id"]}
@@ -1459,7 +1498,7 @@ def _remote(op, path):
             if op in {"signal_run", "answer"} and result.get("kept"):
                 result = _Page(result)
                 result.more = f"Kept: no step waits for {data['name']} yet. The run's next wait for it takes the value."
-            if op in {"get_approval", "get_run", "list_runs"} and (lines := _approval_lines(result)):
+            if op in {"get_approval", "get_run", "list_runs"} and (lines := _run_lines(result)):
                 result = _Page(result)
                 result.more = "\n".join(lines)
             if op in _FOLLOWED | {

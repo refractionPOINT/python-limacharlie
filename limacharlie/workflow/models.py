@@ -1001,6 +1001,7 @@ Health = TypedDict("Health", {
     'active': 'str',
     'alert_details': NotRequired['list[HealthAlert]'],
     'alerts': "list[Literal['backlog', 'lag', 'queue_full', 'max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']]",
+    'blocking_child': NotRequired['str'],
     'counted_since_ms': NotRequired['int'],
     'day_counted_since_ms': NotRequired['int'],
     'events_last_hour': 'str',
@@ -1308,6 +1309,8 @@ ListRunsRequest = TypedDict("ListRunsRequest", {
     'state': NotRequired['str'],
     'top_level': NotRequired['bool'],
     'until_ms': NotRequired['int'],
+    'wait_counts': NotRequired['bool'],
+    'waits_for': NotRequired["list[Literal['approval', 'signal', 'outcome']]"],
     'workflow': NotRequired['str'],
 })
 
@@ -2503,6 +2506,7 @@ Run = TypedDict("Run", {
     'started_ms': NotRequired['int'],
     'state': 'str',
     'trigger': "Literal['manual', 'dr', 'webhook', 'schedule', 'key', 'subflow']",
+    'waits_for': NotRequired["list[Literal['approval', 'signal', 'outcome', 'unknown']]"],
     'workflow': 'str',
 })
 
@@ -2536,6 +2540,7 @@ RunOrigin = TypedDict("RunOrigin", {
 RunPage = TypedDict("RunPage", {
     'cursor': NotRequired['str'],
     'items': 'list[Run]',
+    'wait_counts': NotRequired['WaitCounts'],
 })
 
 RunUsageRequest = TypedDict("RunUsageRequest", {
@@ -3032,6 +3037,19 @@ ValueOp = TypedDict("ValueOp", {
 })
 
 Value = ValueLiteral | ValueRef | ValueOp
+
+WaitCount = TypedDict("WaitCount", {
+    'incomplete': NotRequired['bool'],
+    'runs': 'int',
+})
+
+WaitCounts = TypedDict("WaitCounts", {
+    'approval': 'WaitCount',
+    'approval_or_outcome': 'WaitCount',
+    'outcome': 'WaitCount',
+    'signal': 'WaitCount',
+    'unknown': 'WaitCount',
+})
 
 WorkflowConnection = TypedDict("WorkflowConnection", {
     'header': NotRequired['str'],

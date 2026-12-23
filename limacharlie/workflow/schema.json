@@ -3671,6 +3671,9 @@
           },
           "type": "array"
         },
+        "blocking_child": {
+          "$ref": "#/$defs/id"
+        },
         "counted_since_ms": {
           "$ref": "#/$defs/u"
         },
@@ -4806,6 +4809,22 @@
         },
         "until_ms": {
           "$ref": "#/$defs/epoch"
+        },
+        "wait_counts": {
+          "$ref": "#/$defs/b"
+        },
+        "waits_for": {
+          "items": {
+            "enum": [
+              "approval",
+              "signal",
+              "outcome"
+            ]
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
         },
         "workflow": {
           "$ref": "#/$defs/s"
@@ -9195,6 +9214,20 @@
             "subflow"
           ]
         },
+        "waits_for": {
+          "items": {
+            "enum": [
+              "approval",
+              "signal",
+              "outcome",
+              "unknown"
+            ]
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
         "workflow": {
           "$ref": "#/$defs/s"
         }
@@ -9322,6 +9355,9 @@
             "$ref": "#/$defs/Run"
           },
           "type": "array"
+        },
+        "wait_counts": {
+          "$ref": "#/$defs/WaitCounts"
         }
       },
       "required": [
@@ -11108,6 +11144,49 @@
           "type": "object"
         }
       ]
+    },
+    "WaitCount": {
+      "additionalProperties": false,
+      "properties": {
+        "incomplete": {
+          "$ref": "#/$defs/b"
+        },
+        "runs": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "runs"
+      ],
+      "type": "object"
+    },
+    "WaitCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/WaitCount"
+        },
+        "approval_or_outcome": {
+          "$ref": "#/$defs/WaitCount"
+        },
+        "outcome": {
+          "$ref": "#/$defs/WaitCount"
+        },
+        "signal": {
+          "$ref": "#/$defs/WaitCount"
+        },
+        "unknown": {
+          "$ref": "#/$defs/WaitCount"
+        }
+      },
+      "required": [
+        "approval",
+        "signal",
+        "outcome",
+        "approval_or_outcome",
+        "unknown"
+      ],
+      "type": "object"
     },
     "WorkflowConnection": {
       "additionalProperties": false,
