@@ -1009,7 +1009,7 @@ _CONTROL_HELP = {
     "owner": "Who answers for the workflow.",
     "queue-ttl": "How long an event for a key may wait.",
     "monitor-channel": "The feedback channel that gets the messages below.",
-    "monitor-failures": "Send a message when runs fail.",
+    "monitor-failures": "Send a message when runs fail, or when a person has to settle an action whose outcome nobody knows.",
     "monitor-approvals": "Send a message when a run starts to wait for an approval.",
     "monitor-approval-channel": "Another feedback channel for the messages about approvals and questions.",
     "monitor-silence": "Send a message when nothing started for this long.",
@@ -1351,10 +1351,11 @@ _RUNS_HELP = {
     "from_ms": "Only runs created at this time or later, in Unix milliseconds.",
     "until_ms": "Only runs created before this time, in Unix milliseconds.",
     "state": "Only runs in this state. needs_person: the top-level runs that wait for a person now, for an "
-    "approval, a signal or the outcome of an action, also in a child run. failed_any: the top-level runs that the "
-    "failure counts of health get count, also those that somebody resolved since.",
-    "failed_from_ms": "Only runs that first failed at this time or later, in Unix milliseconds. With --state failed_any.",
-    "failed_until_ms": "Only runs that first failed before this time, in Unix milliseconds. With --state failed_any.",
+    "approval, a signal or the outcome of an action, also in a child run. failed_any: the top-level runs that "
+    "ended failed, timed_out or blocked, which the failure counts of health get count. A run with an action whose "
+    "outcome nobody knows is in needs_person, and in failed_any only if it fails after somebody settled the action.",
+    "failed_from_ms": "Only runs that failed at this time or later, in Unix milliseconds. With --state failed_any.",
+    "failed_until_ms": "Only runs that failed before this time, in Unix milliseconds. With --state failed_any.",
     "waits_for": "Only runs that wait for a person with this: an approval, a signal, or the outcome of an action. "
     "Sets --state needs_person.",
     "order": "wait_oldest: the run that waits longest for a person first. wait_newest: the run that began to wait last "

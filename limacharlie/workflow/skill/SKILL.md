@@ -258,6 +258,9 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   --parent-run-id ID --all` lists all the runs that a run started). Then `run graph`
   (per-step counts), `run io` (step values, only inside the policy's inspect
   window), `run events`.
+- A run in `needs_resolution` has not failed: a person has to say whether an action happened. `run list --state
+  needs_person` lists it, `--state failed_any` and a D&R rule on `workflow_run_failed` do not. Add
+  `workflow_run_unclear` to that rule.
 - A failed build: `limacharlie workflow builds get --build-id ID` and
   `builds report`; the diagnostic `step_id` names the phase.
 - Reproduce locally: write a pytest test with the same inputs and fakes, or

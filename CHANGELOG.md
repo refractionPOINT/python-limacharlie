@@ -67,6 +67,8 @@ These need a workflow service of generation 4. Run `limacharlie workflow lock` i
 - New operations: `mail.message@3`, `mail.copies@1`, `mail.copies_action@1`, `mail.quarantine_copies@1`,
   `event.around@2`, `cases.list@1`, `cases.find_by_entity@1`, `cases.add_entity@1`, `cases.merge@1`, `notify.fleet@1`,
   and version 2 of `cases.receipt` and `cases.note_receipt`.
+- `mail.quarantine_copies@1` needs `decided_on`, the message whose verdict you read and its `updated_at` then. A run
+  ends with `decision_outdated` when the list of copies has another version of it: nobody is asked, nothing is sent.
 - `changed` in the answers of `cases.merge@1` and `cases.add_entity@1` is missing when nobody knows who made the change.
   Read it with `result.get("changed", default)`. In a test, `Fakes().ok("cases.merge@1", changed=None)` leaves it out.
 - A project can include `.md` and `.txt` files, such as the instructions of a question. They were refused before.
@@ -176,7 +178,8 @@ before you use them.
 - The schema of an activity's inputs may have open objects (`"additionalProperties": true`) below its top
   level, such as for what a service said when it refused.
 - `workflow run list --state failed_any --top-level` lists the runs that the failure counts of the health
-  numbers count, with `--failed-from-ms` and `--failed-until-ms` for the time of the failure.
+  numbers count, with `--failed-from-ms` and `--failed-until-ms` for the time of the failure. A run with an action whose
+  outcome nobody knows has not failed: `--state needs_person` lists it.
 - `workflow run list --state needs_person` lists the top-level runs that wait for a person now: for an approval, a
   signal or the outcome of an action, also in a child run. `--all` follows every page of `run list` and `run
   obligations`, and without it a line on stderr says when there is more.

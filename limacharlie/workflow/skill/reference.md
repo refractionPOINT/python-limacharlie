@@ -296,6 +296,12 @@ in that run or its children: the step fails with `denied_by_person`. The approve
 `workflow.approve` that neither started the run nor gave it input. A user's
 API keys count as that user; an org API key is its own person.
 
+`mail.quarantine_copies@1` also takes `decided_on`: the `msg_uuid` and `updated_at` of the message whose verdict you
+read. `mail.copies@1` lists no verdicts and is read later. If the list does not have that message at exactly that
+version, the run ends at the intent with `decision_outdated`. Nobody is asked and nothing is sent, in a deployed run
+and in a test, where `run.detail` says why. You cannot catch it. To go on, compare the two versions in an activity
+first, and read the message again when they differ.
+
 A cancel, a stop, a revocation and the deadline of the run take nothing back. A step that would reconnect a host
 later does not run any more, so the host stays isolated until someone reconnects it. `w.on_cancel("undo", intent)`
 and `await w.restore("restore", intent, timeout_s=...)` are for an intent with `restore`, which no operation of
