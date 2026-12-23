@@ -126,6 +126,7 @@ AgentAnswer = TypedDict("AgentAnswer", {
     'provider': NotRequired['str'],
     'retry_after_ms': NotRequired['int'],
     'usage': NotRequired['AgentUsage'],
+    'usage_unknown': NotRequired['bool'],
 })
 
 AgentQuestion = TypedDict("AgentQuestion", {
@@ -3264,7 +3265,7 @@ Span = TypedDict("Span", {
 })
 
 StaleReference = TypedDict("StaleReference", {
-    'kind': "Literal['connection', 'table', 'secret']",
+    'kind': "Literal['connection', 'table', 'secret', 'ai_agent']",
     'name': 'str',
 })
 

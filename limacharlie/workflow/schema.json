@@ -436,6 +436,9 @@
         },
         "usage": {
           "$ref": "#/$defs/AgentUsage"
+        },
+        "usage_unknown": {
+          "$ref": "#/$defs/b"
         }
       },
       "required": [],
@@ -12019,7 +12022,8 @@
           "enum": [
             "connection",
             "table",
-            "secret"
+            "secret",
+            "ai_agent"
           ]
         },
         "name": {

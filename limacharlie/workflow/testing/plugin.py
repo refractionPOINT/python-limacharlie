@@ -28,7 +28,7 @@ import pytest
 
 from ..contract import LIMITS, canonical, loads
 from ..diagnostics import render as render_diagnostics
-from .fakes import ASKS_AGAIN, Fakes, Fault
+from .fakes import ASK, ASKS_AGAIN, Fakes, Fault
 from .run import (
     _DEFAULT_WHEELS,
     _TRIED,
@@ -397,6 +397,9 @@ class CaseSession(_Session):
         if skipped and last and result["status"] == "failed" and result.get("code") in ASKS_AGAIN:
             return {"fault": {"status": "timed_out", "code": "not_ready"}, "offset_ms": o["offset_ms"]}
         return self._reply(o)
+
+    def _ask(self, message):
+        return self._answer({**message, "call": "read"}, ASK, request={"data": message["request"]})
 
     def _later_check(self, message, place):
         """Whether the case has the answer to a later check of this poll"""

@@ -350,7 +350,12 @@ def operations() -> str:
             if o["kind"] != kind:
                 continue
             out += ["", f"### `{name}`", "", o["description"], ""]
+            if name == "ai.ask@1":
+                out.append("- it is `w.ask` of a question under `[asks]`, never `w.read` (see `reference.md`)")
             for label, model in (("args", o["inputs"]), ("result", o["outputs"])):
+                if "properties" not in DEFS[model]:
+                    out.append(f"- {label}: the fields of the project's own schema")
+                    continue
                 fields = DEFS[model]["properties"]
                 required = DEFS[model].get("required", ())
                 out.append(f"- {label}: " + ", ".join(f"`{f}`" + ("" if f in required else "?") for f in fields))

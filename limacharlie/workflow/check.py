@@ -19,14 +19,21 @@ from .contract import CATALOG
 from .project import IDENTITY_PLACEHOLDER
 from .shape import mismatch
 
+# The operation of the questions under [asks]. No connection has it.
+_ASK = "ai.ask@1"
+# What a question may use besides its files, its data and its answer, and the data that a drafted limit has room for.
+_ASK_ADDED_TOKENS, _ASK_DATA_TOKENS = 2048, 16384
 # Adapters that act with the policy's identity. Any other takes a connection record of the profile.
 PLATFORM_ADAPTERS = ("lc@1", "cases@1", "feedback@1")
 _EXTENSIONS = {
     "cases.create@1": "ext-cases/create_case",
     "cases.receipt@1": "ext-cases/get_create_case_receipt",
+    "cases.receipt@2": "ext-cases/get_create_case_receipt",
     "cases.note@1": "ext-cases/add_case_note",
     "cases.note_receipt@1": "ext-cases/get_case_note_receipt",
+    "cases.note_receipt@2": "ext-cases/get_case_note_receipt",
     "jira.sync@1": "ext-cases/add_case_note",
+    "notify.fleet@1": "ext-feedback/send_notification",
     "notify.person@1": "ext-feedback/send_notification",
     "notify.person@2": "ext-feedback/send_notification",
 }
@@ -63,8 +70,18 @@ def _connections(doc: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def operations(doc: Mapping[str, Any]) -> list[str]:
-    """The operations that a workflow.toml declares"""
-    return sorted({op for c in _connections(doc).values() for op in c.get("operations", []) if isinstance(op, str)})
+    """The operations that a workflow.toml declares, with that of its questions to an AI"""
+    asked = {_ASK} if _asks(doc) else set()
+    return sorted(asked | {op for c in _connections(doc).values() for op in c.get("operations", []) if isinstance(op, str)})
+
+
+def _asks(doc: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    return {k: v for k, v in _table(doc, "asks").items() if isinstance(v, dict)}
+
+
+def _agents(doc: Mapping[str, Any]) -> list[str]:
+    """The agents that the questions name, which the profile binds to records"""
+    return sorted({a["agent"] for a in _asks(doc).values() if isinstance(a.get("agent"), str)})
 
 
 def _classes(doc: Mapping[str, Any]) -> list[str]:
@@ -125,6 +142,17 @@ def check_profile(doc: Mapping[str, Any], files: Mapping[str, bytes], profile: M
                     f"profile: tables must name the workflow_table record for {alias}, a table of the package",
                 )
             )
+    agents = _table(profile, "agents")
+    for alias in _agents(doc):
+        if not agents.get(alias):
+            out.append(
+                _finding(
+                    "reference_invalid",
+                    f"profile: agents must name the ai_agent record for {alias}, an AI agent that the package asks",
+                )
+            )
+    for alias in sorted(agents.keys() - set(_agents(doc))):
+        out.append(_finding("reference_invalid", f"profile: agents has {alias}, which no question of the package names"))
     for alias in doc.get("targets", []):
         if not _table(profile, "targets").get(alias):
             out.append(_finding("reference_invalid", f"profile: targets must name the organization of {alias}"))
@@ -186,6 +214,14 @@ def check_policy(
             gaps.append(f"shared_connections has {shared[alias]} for {alias}, and the profile has {names[alias]}")
         if adapter == "http@1" and not policy.get("http_hosts"):
             gaps.append(f"http_hosts must include the host of the connection {alias}")
+    if _asks(doc):
+        platform.append("the questions to an AI")
+        if not _table(policy, "limits").get("ai_tokens"):
+            gaps.append("limits.ai_tokens must say how many tokens one run may use, because the package asks an AI")
+    for alias in _agents(doc):
+        record = _table(profile or {}, "agents").get(alias)
+        if not policy.get("ai_agents") or record and record not in policy["ai_agents"]:
+            gaps.append(f"ai_agents must include {record or 'the ai_agent record'}, which the package asks as {alias}")
     if platform and not policy.get("identity"):
         gaps.append(f"identity must name the secret with the workflow's API key, for {' and '.join(sorted(set(platform)))}")
     for alias, access in _table(doc, "tables").items():
@@ -356,8 +392,24 @@ def check_rules(
 # ---- The smallest policy ----
 
 
+def _ask_tokens(doc: Mapping[str, Any], files: Mapping[str, bytes]) -> int:
+    """The most that a run may use which asks each question once, with some room for data.
+
+    The service counts a byte of what is sent as a token, before it asks.
+    """
+    total = 0
+    for ask in _asks(doc).values():
+        sent = sum(len(files.get(str(ask.get(k)), b"")) for k in ("instructions", "answer"))
+        answer = ask.get("max_output_tokens")
+        total += sent + _ASK_ADDED_TOKENS + _ASK_DATA_TOKENS + (answer if type(answer) is int else 0)
+    return -(-total // 1000) * 1000
+
+
 def draft_policy(
-    doc: Mapping[str, Any], profile: Mapping[str, Any] | None = None, rules: Iterable[str] = ()
+    doc: Mapping[str, Any],
+    profile: Mapping[str, Any] | None = None,
+    rules: Iterable[str] = (),
+    files: Mapping[str, bytes] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """The smallest grants with which this project runs, and what its author still has to fill in.
 
@@ -365,6 +417,7 @@ def draft_policy(
         doc: The parsed workflow.toml.
         profile: The profile that the policy selects, for the names of its records.
         rules: The rules that may start it, as ``general.my-rule``.
+        files: The files of the project, for how many tokens its questions to an AI can use.
     """
     policy: dict[str, Any] = {}
     todo = []
@@ -379,7 +432,7 @@ def draft_policy(
         todo.append("webhook_secret: the secret that the sender signs with")
     used = operations(doc)
     connections = _connections(doc)
-    if any(c.get("adapter") in PLATFORM_ADAPTERS for c in connections.values()):
+    if _asks(doc) or any(c.get("adapter") in PLATFORM_ADAPTERS for c in connections.values()):
         policy["identity"] = IDENTITY_PLACEHOLDER
         needed = sorted({p for op in used for p in CATALOG["operations"].get(op, {}).get("permissions", [])})
         todo.append(f"identity: a secret with an API key that has {', '.join(needed)}")
@@ -390,7 +443,17 @@ def draft_policy(
     if classes := _classes(doc):
         policy["activity_classes"] = classes
     bound = profile or {}
-    external = {a: c.get("adapter") for a, c in connections.items() if c.get("adapter") not in PLATFORM_ADAPTERS}
+    if agents := _agents(doc):
+        records = _table(bound, "agents")
+        policy["ai_agents"] = sorted({records.get(a, a) for a in agents})
+        if missing := [a for a in agents if a not in records]:
+            todo.append(f"ai_agents: the names of the ai_agent records for {', '.join(missing)}")
+        policy["limits"] = {"ai_tokens": _ask_tokens(doc, files or {})}
+        todo.append(
+            "limits.ai_tokens: the most tokens that one run may use, which your AI provider bills. It is enough to ask "
+            f"each question once with {_ASK_DATA_TOKENS} bytes of data: raise it for more data, more items or retries"
+        )
+    external ={a: c.get("adapter") for a, c in connections.items() if c.get("adapter") not in PLATFORM_ADAPTERS}
     if external:
         policy["shared_connections"] = {a: _table(bound, "connections").get(a, a) for a in external}
         if missing := [a for a in external if a not in _table(bound, "connections")]:

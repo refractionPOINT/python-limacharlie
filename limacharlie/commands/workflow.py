@@ -836,10 +836,10 @@ def draft_command(ctx, project, profile_file, rules, out):
     you know has a placeholder, or a name taken from the project, and stderr
     lists it.
     """
-    doc, _ = collect(project, locked=False, check_suite=False)
+    doc, files = collect(project, locked=False, check_suite=False)
     profile = _doc(profile_file) if profile_file else None
     started, _ = start_rules(doc.get("name", ""), [project, *rules])
-    policy, todo = draft_policy(doc, profile, [rule for _, rule, _ in started if rule])
+    policy, todo = draft_policy(doc, profile, [rule for _, rule, _ in started if rule], files)
     if out is not None:
         with open(out, "x", encoding="utf-8") as f:
             f.write(json.dumps(policy, indent=2) + "\n")

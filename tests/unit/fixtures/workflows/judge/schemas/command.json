@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"command":{"type":"string"}},"required":["command"],"type":"object"}

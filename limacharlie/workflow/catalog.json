@@ -28,7 +28,20 @@
     "NoAnswer": "timed_out"
   },
   "limits": {
+    "about_bytes": 160,
+    "about_value_bytes": 100,
     "activity_log_bytes": 16384,
+    "approval_fact_bytes": 100,
+    "approval_facts": 8,
+    "approval_reason_bytes": 300,
+    "approval_reason_result_bytes": 1000,
+    "ask_answer_bytes": 16384,
+    "ask_data_bytes": 65536,
+    "ask_instructions_bytes": 16384,
+    "ask_output_tokens": 32768,
+    "ask_schema_bytes": 8192,
+    "ask_timeout_seconds": 60,
+    "asks": 16,
     "assertions": 100,
     "cases": 200,
     "cases_per_suite": 50,
@@ -81,7 +94,9 @@
   "nodes": {
     "approval": {
       "optional": [
-        "quorum"
+        "quorum",
+        "reason",
+        "facts"
       ],
       "required": [
         "intent"
@@ -348,6 +363,55 @@
       ],
       "version": "1"
     },
+    "ai.ask@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Ask the organization's own AI agent record one question and get an answer in the form of the package's schema. It uses the record's provider, key and model.",
+      "inputs": "AskInput",
+      "kind": "read",
+      "outputs": "AskAnswer",
+      "permissions": [
+        "ai_agent.exec"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "agent_changed",
+        "agent_disabled",
+        "agent_not_found",
+        "ai_answer_cut",
+        "ai_answer_invalid",
+        "ai_key_rejected",
+        "ai_limit_reached",
+        "ai_refused",
+        "ai_request_refused",
+        "ai_unavailable",
+        "rate_limited"
+      ],
+      "version": "1"
+    },
+    "cases.add_entity@1": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "Add an entity to a case. One that the case already has stays as it is, with changed: false.",
+      "inputs": "CaseEntityInput",
+      "kind": "effect",
+      "outputs": "CaseEntityResult",
+      "permissions": [
+        "investigation.get",
+        "investigation.set"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "case_merged",
+        "case_not_found",
+        "destination_busy",
+        "invalid_request",
+        "request_refused"
+      ],
+      "version": "1"
+    },
     "cases.create@1": {
       "adapter": "cases",
       "approval": false,
@@ -360,6 +424,23 @@
         "ext.request"
       ],
       "receipt": "atomic",
+      "version": "1"
+    },
+    "cases.find_by_entity@1": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "List up to 100 cases that hold an entity, such as an IP, a hash or a user, newest first. more: true means there may be older ones.",
+      "inputs": "CaseEntityQuery",
+      "kind": "read",
+      "outputs": "CaseEntityHits",
+      "permissions": [
+        "investigation.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "invalid_request"
+      ],
       "version": "1"
     },
     "cases.get@1": {
@@ -398,6 +479,48 @@
         "destination_busy",
         "detection_not_found",
         "invalid_request"
+      ],
+      "version": "1"
+    },
+    "cases.list@1": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "List one page of the cases created in a time range, newest first; pass the cursor back for the next. Merged cases are left out. A long page ends early.",
+      "inputs": "CaseListInput",
+      "kind": "read",
+      "outputs": "CasePage",
+      "permissions": [
+        "investigation.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "invalid_request",
+        "request_refused"
+      ],
+      "version": "1"
+    },
+    "cases.merge@1": {
+      "adapter": "cases",
+      "approval": true,
+      "description": "Move the detections of up to 20 cases into one case and close them. Notes, entities and files stay in the closed cases. This cannot be undone.",
+      "inputs": "CaseMergeInput",
+      "kind": "effect",
+      "outputs": "CaseMergeResult",
+      "permissions": [
+        "investigation.get",
+        "investigation.set"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "case_closed",
+        "case_merged",
+        "case_not_found",
+        "destination_busy",
+        "invalid_request",
+        "merge_too_large",
+        "request_refused"
       ],
       "version": "1"
     },
@@ -440,6 +563,19 @@
       "receipt": "none",
       "version": "1"
     },
+    "cases.note_receipt@2": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "Read the receipt of a case note by its operation key. found: false when nothing is stored under the key now.",
+      "inputs": "CaseLookup",
+      "kind": "read",
+      "outputs": "CaseNoteReceiptRecord",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "none",
+      "version": "1"
+    },
     "cases.notes@1": {
       "adapter": "cases",
       "approval": false,
@@ -464,6 +600,19 @@
       "inputs": "CaseLookup",
       "kind": "read",
       "outputs": "CaseLookupResult",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "none",
+      "version": "1"
+    },
+    "cases.receipt@2": {
+      "adapter": "cases",
+      "approval": false,
+      "description": "Read the receipt of a case creation by its operation key. found: false when nothing is stored under the key now.",
+      "inputs": "CaseLookup",
+      "kind": "read",
+      "outputs": "CaseReceiptRecord",
       "permissions": [
         "ext.request"
       ],
@@ -554,6 +703,23 @@
         "insight.evt.get"
       ],
       "receipt": "none",
+      "version": "1"
+    },
+    "event.around@2": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Read the sensor's events closest to a detection, up to 10 minutes on each side. complete_from_ms and complete_until_ms say how far the rows reach.",
+      "inputs": "EventAroundInput2",
+      "kind": "read",
+      "outputs": "EventWindow2",
+      "permissions": [
+        "insight.det.get",
+        "insight.evt.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied"
+      ],
       "version": "1"
     },
     "http.get@1": {
@@ -656,6 +822,41 @@
       "receipt": "none",
       "version": "1"
     },
+    "mail.copies@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "List up to 200 copies of one email in the mailboxes of the organization. more: true means there are more.",
+      "inputs": "MailInput",
+      "kind": "read",
+      "outputs": "MailCopies",
+      "permissions": [
+        "mailsec.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "mail_not_enabled",
+        "request_refused"
+      ],
+      "version": "1"
+    },
+    "mail.copies_action@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Read what a quarantine of copies has done so far, for each copy.",
+      "inputs": "MailCopiesActionInput",
+      "kind": "read",
+      "outputs": "MailCopiesAction",
+      "permissions": [
+        "mailsec.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "mail_not_enabled"
+      ],
+      "version": "1"
+    },
     "mail.message@1": {
       "adapter": "lc",
       "approval": false,
@@ -685,6 +886,22 @@
       ],
       "version": "1"
     },
+    "mail.message@3": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Read an email's verdict, mailbox, sender and subject, as the message claims them. Never the body.",
+      "inputs": "MailInput",
+      "kind": "read",
+      "outputs": "MailRecord3",
+      "permissions": [
+        "mailsec.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied"
+      ],
+      "version": "1"
+    },
     "mail.quarantine@1": {
       "adapter": "lc",
       "approval": true,
@@ -696,6 +913,48 @@
         "mailsec.act"
       ],
       "receipt": "none",
+      "version": "1"
+    },
+    "mail.quarantine_copies@1": {
+      "adapter": "lc",
+      "approval": true,
+      "description": "Quarantine exactly the listed copies of one email. A copy that changed since it was listed is left alone. mail.copies_action@1 tells the outcome.",
+      "inputs": "MailCopiesQuarantineInput",
+      "kind": "effect",
+      "outputs": "MailCopiesDispatch",
+      "permissions": [
+        "mailsec.act",
+        "mailsec.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "destination_busy",
+        "invalid_request",
+        "mail_not_enabled",
+        "not_one_group",
+        "request_refused",
+        "too_many_copies"
+      ],
+      "version": "1"
+    },
+    "notify.fleet@1": {
+      "adapter": "feedback",
+      "approval": false,
+      "description": "Send a fixed notice that a workflow needs attention in one or more organizations, with a link to the page of all organizations.",
+      "inputs": "NotifyFleetInput",
+      "kind": "effect",
+      "outputs": "NotifyResult",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "destination_busy",
+        "invalid_request",
+        "request_refused"
+      ],
       "version": "1"
     },
     "notify.person@1": {

@@ -31,7 +31,7 @@ from ..files import CHILD_CONFIGS
 from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
 from .answers import wrong_answer
-from .fakes import Fakes, Fault
+from .fakes import ASK, Fakes, Fault
 from .http import wrong_template, wrong_values
 from .protected import scrubbed
 
@@ -68,11 +68,11 @@ class NotDecidedLocally(WorkflowTestError):
 
 
 class UnfakedCall(WorkflowTestError):
-    """A read, effect, approval or child had no fake. Local runs never reach the network."""
+    """A read, question, effect, approval or child had no fake. Local runs never reach the network."""
 
     def __init__(self, kind: str, name: str, step_id: str):
         super().__init__(
-            f"step {step_id!r}: {kind} {name!r} has no fake; set fakes.{_registry(kind)}[{name!r}]"
+            f"step {step_id!r}: {'question' if kind == 'ask' else kind} {name!r} has no fake; set fakes.{_registry(kind)}[{name!r}]"
             + (", or run the real one with project(..., children=[DIR])" if kind == "child" else "")
         )
         self.kind = kind
@@ -232,6 +232,8 @@ class Step:
         self.output = trace.get("output")
         self.intent = trace.get("intent")
         self.receipt = trace.get("receipt")
+        # What the person who decides reads, for an approval with a ``reason``.
+        self.approval_reason = trace.get("approval_reason", {}).get("text")
         self.clock_ms = trace["clock_ms"]
         self.attempts = attempts
 
@@ -250,6 +252,11 @@ class Run:
         self.detail = self.report.get("detail", "")
         self.output = self.report.get("output")
         self.steps = self.report["steps"]
+        # Its one line for people and the links to a sensor, detection, case and event, as [about] says them.
+        self.about = self.report.get("about") or {}
+        self.subject = self.about.get("subject")
+        # What it changed outside, with the state of each change and of its undo, as `run changes` shows it.
+        self.changes = self.report.get("changes") or []
         self.calls = session.calls
         self.failures = session.failures
         self.logs = session.logs
@@ -406,6 +413,12 @@ class Run:
         assertions.extend(
             {"kind": "handled", "at": s["at"], "equals": s["failure"]} for s in self.steps if s.get("failure")
         )
+        assertions.extend(
+            {"kind": "approval_reason", "at": s["at"], "equals": s["approval_reason"]["text"]}
+            for s in self.steps if s.get("approval_reason")
+        )
+        if self.about.get("subject_from") == "workflow":
+            assertions.append({"kind": "subject", "equals": self.subject})
         assertions.append({"kind": "intent_count", "equals": len(self.intents)})
         case["expect"] = {"state": self.state, "assertions": assertions}
         if self._project._reads_run():
@@ -480,6 +493,9 @@ class Run:
             return [{**o, "kind": kind, "op": call["name"], "key": call["name"], "result": result}]
         if kind in _STATE_KINDS:
             return [{**o, "kind": kind, "op": kind, "result": result}]
+        if kind == "ask":
+            # In a plan a question is a read of its own operation.
+            return [{**o, "kind": "read", "op": ASK, "request": {"data": call["request"]}, "result": result}]
         return [{**o, "kind": kind, "op": call["op"], "request": call["request"], "result": result}]
 
 
@@ -711,6 +727,27 @@ class _Session:
         except Fault as fault:
             return self._failed(fault, "poll" if _polls(_node(self.project, message["at"])) else "read", message)
         self._answers(f"fakes.reads[{alias!r}]", message["op"], value, message["request"], message["at"]["step_id"])
+        return {"result": value}
+
+    def _ask(self, message):
+        alias, step_id = message["alias"], message["at"]["step_id"]
+        try:
+            value = self._fake("ask", alias, message["request"], message)
+        except Fault as fault:
+            return self._failed(fault, "ask", message)
+        project, _ = _owner(self.project, message["at"]["path"])
+        path = project.manifest["capabilities"]["asks"][alias]["answer"]
+        size = len(canonical(value))
+        wrong = _mismatch(project.schema(path), loads(canonical(value)))
+        if wrong is not None:
+            wrong = f"does not match {path}: {wrong}"
+        elif size > LIMITS["ask_answer_bytes"]:
+            wrong = f"is {size} bytes, over the limit of {LIMITS['ask_answer_bytes']}"
+        if wrong:
+            raise WorkflowTestError(
+                f"step {step_id!r}: fakes.asks[{alias!r}] {wrong}\n"
+                '  = hint: for an AI whose answer does not fit, use Fault("failed", "ai_answer_invalid")'
+            )
         return {"result": value}
 
     def _effect(self, message):
@@ -1028,7 +1065,7 @@ _LAST_OFFSET_MS = 2592000000
 # Steps that concern other runs. Without an answer the engine's own rules decide.
 _STATE_KINDS = {"reference", "claim", "collect"}
 _KINDS = {
-    "events", "activity", "read", "effect", "approval", "signal", "subflow", "table_read", "table_write", *_STATE_KINDS,
+    "events", "activity", "read", "ask", "effect", "approval", "signal", "subflow", "table_read", "table_write", *_STATE_KINDS,
 }
 
 
@@ -1383,6 +1420,7 @@ class Project:
         fakes: Fakes | None = None,
         seed: int = _SEED,
         timeout: float = 300,
+        cause: dict[str, Any] | None = None,
     ) -> Run:
         """Run the flow once against fakes, offline.
 
@@ -1401,6 +1439,10 @@ class Project:
             fakes: The outside world. Defaults to empty fakes.
             seed: Activity random seed.
             timeout: Wall-clock bound on the whole run.
+            cause: What the platform knows of the event that started a run of
+                kind ``dr``: any of ``sid``, ``hostname``, ``detect_id``, ``event_id``
+                and ``event_time_ms``. The flow does not see it. It gives
+                ``run.about`` its links, and a subject when ``[about]`` has none.
 
         Returns:
             Run: State, output, steps, intents and every callback.
@@ -1448,7 +1490,15 @@ class Project:
             "observations": observations,
             "expect": {"state": "completed", "assertions": []},
         }
-        suite = suite_of(LOCAL_SUITE, case)
+        if cause is not None:
+            if case_trigger["kind"] != "dr":
+                raise WorkflowTestError('cause is the event of a start of kind "dr": add trigger={"kind": "dr"}')
+            try:
+                validate("RunCause", cause)
+            except ValueError as exc:
+                raise WorkflowTestError(f"invalid cause: {exc}") from None
+            case["cause"] = copy.deepcopy(cause)
+        suite =suite_of(LOCAL_SUITE, case)
         self._build_for(suite)
         manifest = self.manifest
         entry = manifest.get("entry", "")

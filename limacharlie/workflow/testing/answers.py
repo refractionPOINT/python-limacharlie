@@ -94,6 +94,63 @@ def _case_note_receipt(value, request, args):
     return None if "receipt" in value else "receipt is missing"
 
 
+def _look(inner):
+    """A look at a receipt that says found: false when there is none"""
+
+    def check(value, request, args):
+        if value["found"]:
+            if missing := [k for k in ("receipt", "resource_state") if k not in value]:
+                return f"{' and '.join(missing)} must be there when found is true"
+            return inner(value) if inner else None
+        given = [k for k in ("receipt", "resource_state") if k in value]
+        return f"{' and '.join(given)} must be left out when found is false" if given else None
+
+    return check
+
+
+def entity_value(kind: str, value: str) -> str:
+    """An entity's value as Cases stores and compares it"""
+    return value.lower() if kind in ("ip", "domain", "hash", "email") else value
+
+
+_STORED = "the one of the request, as a case keeps it"
+
+
+def _case_merge(value, request, args):
+    missing = [n for n in args["source_case_numbers"] if n not in value["merged"]]
+    return _first(
+        _same_case(value, request, args),
+        f"merged must be all the source_case_numbers of the request: {missing} is not there" if missing else None,
+        "merged must have only the source_case_numbers of the request"
+        if len(value["merged"]) != len(args["source_case_numbers"]) else None,
+    )
+
+
+def _case_find(value, request, args):
+    if value["more"] and len(value["items"]) != 100:
+        return f"items must have 100 cases when more is true, not {len(value['items'])}"
+    return _same(value, "value", entity_value(args["type"], args["value"]), _STORED)
+
+
+def _case_add_entity(value, request, args):
+    if value["changed"] and value.get("verdict") != args.get("verdict"):
+        return "verdict must be the one of the request when changed is true"
+    return _first(
+        _same_case(value, request, args),
+        _same(value, "type", args["type"]),
+        _same(value, "value", entity_value(args["type"], args["value"]), _STORED),
+    )
+
+
+def _case_list(value, request, args):
+    if len(value["items"]) > args.get("limit", 100):
+        return f"items must have at most the limit of the request: {args.get('limit', 100)}, not {len(value['items'])}"
+    for item in value["items"]:
+        if not args["created_from_ms"] <= item["created_ms"] < args["created_until_ms"]:
+            return f"created_ms of case {item['case_number']} must be in the time range of the request"
+    return None
+
+
 def _same_case(value, request, args):
     return _same(value, "case_number", args["case_number"])
 
@@ -204,6 +261,26 @@ def _event_around(value, request, args):
     return f"{' and '.join(given)} must be empty when found is false" if given else None
 
 
+def _event_around2(value, request, args):
+    if not value["found"]:
+        if not value.get("reason"):
+            return "reason must be there when found is false"
+        given = [k for k in ("sid", "detected_ms", "rows") if value.get(k)]
+        return f"{' and '.join(given)} must be left out or empty when found is false" if given else None
+    if missing := [k for k in ("sid", "detected_ms") if not value.get(k)]:
+        return f"{' and '.join(missing)} must be there when found is true"
+    if value.get("reason"):
+        return "reason must be left out when found is true"
+    order = ("start_ms", "complete_from_ms", "detected_ms", "complete_until_ms", "end_ms")
+    for a, b in zip(order, order[1:]):
+        if value[a] > value[b]:
+            return f"{a} must not be after {b}"
+    limit = args.get("limit", 100)
+    if len(value["rows"]) > limit:
+        return f"rows must have at most the limit of the request: {limit}, not {len(value['rows'])}"
+    return None
+
+
 def _entity(value, request, args):
     return _same(value, "input", args)
 
@@ -216,7 +293,12 @@ def _mail_message(value, request, args):
     if wrong := _same_mail(value, request, args):
         return wrong
     if value.get("found") is False:
-        given = [k for k in ("provider", "mailbox_id", "updated_at", "verdict") if value.get(k)]
+        given = [
+            k for k in (
+                "provider", "mailbox_id", "updated_at", "verdict", "sender", "sender_domain", "subject", "subject_cut",
+            )
+            if value.get(k)
+        ]
         return f"{' and '.join(given)} must be left out when found is false" if given else None
     if not str(value.get("mailbox_id", "")).strip():
         return "mailbox_id must not be empty"
@@ -224,7 +306,63 @@ def _mail_message(value, request, args):
         return f"{' and '.join(missing)} must be there when found is true"
     if not _mail_time(value.get("updated_at")):
         return "updated_at must be a time in UTC such as 2026-01-31T10:00:00Z, with no zero at the end of a fraction"
+    if value.get("subject_cut") and len(value.get("subject", "")) != 500:
+        return f"subject must have 500 characters when subject_cut is true, not {len(value.get('subject', ''))}"
     return None
+
+
+def _wrong_copies(copies):
+    """Say what is wrong in a list of copies of an email, or None"""
+    seen = set()
+    for m in copies:
+        if m["msg_uuid"] in seen:
+            return f"items must have the copy {m['msg_uuid']} once"
+        seen.add(m["msg_uuid"])
+        if not m["mailbox_id"].strip():
+            return "mailbox_id of a copy must not be empty"
+        if not _mail_time(m["updated_at"]):
+            return (
+                "updated_at of a copy must be a time in UTC such as 2026-01-31T10:00:00Z, with no zero at the end of "
+                "a fraction"
+            )
+    return None
+
+
+def _mail_copies(value, request, args):
+    if not value["found"]:
+        given = [k for k in ("group_id", "items", "total", "more") if value.get(k)]
+        return f"{' and '.join(given)} must be left out or empty when found is false" if given else None
+    if wrong := _wrong_copies(value["items"]):
+        return wrong
+    if value["total"] < len(value["items"]) or value["more"] != (value["total"] > len(value["items"])):
+        return "total must be the number of items, and more than that exactly when more is true"
+    if not value.get("group_id") and value["total"] != 1:
+        return "group_id must be there when the email has more than one copy"
+    if all(m["msg_uuid"] != args["msg_uuid"] for m in value["items"]):
+        return f"items must have the email of the request: {args['msg_uuid']!r}"
+    return None
+
+
+def _mail_copies_action(value, request, args):
+    if wrong := _same(value, "bulk_id", args["bulk_id"]):
+        return wrong
+    given = [k for k in ("state", "counts", "items") if value.get(k)]
+    if not value["found"]:
+        return f"{' and '.join(given)} must be left out or empty when found is false" if given else None
+    if missing := [k for k in ("state", "counts") if k not in value]:
+        return f"{' and '.join(missing)} must be there when found is true"
+    return _same(value, "counts", count_copies(value["items"]), "how many items have each result")
+
+
+def count_copies(items) -> dict[str, int]:
+    """The ``counts`` of ``mail.copies_action@1`` for its items"""
+    results = [i["result"] for i in items]
+    names = ("pending", "ok", "skipped", "changed", "failed", "alert_only", "not_found")
+    return {"total": len(results), **{n: results.count(n) for n in names}}
+
+
+def _mail_copies_quarantine(value, request, args):
+    return _same(value, "accepted", True, "true, or give a Fault")
 
 
 def _mail_action(value, request, args):
@@ -343,24 +481,35 @@ _CHECKS: dict[str, Callable[..., str | None]] = {
     "adapter.disable@1": _adapter(False),
     "adapter.enable@1": _adapter(True),
     "adapter.restart@1": _same_adapter,
+    "cases.add_entity@1": _case_add_entity,
     "cases.create@1": _case_create,
+    "cases.find_by_entity@1": _case_find,
     "cases.get@1": _case_get,
     "cases.link@1": _same_case,
+    "cases.list@1": _case_list,
+    "cases.merge@1": _case_merge,
     "cases.note@1": _case_note,
     "cases.note_receipt@1": _case_note_receipt,
+    "cases.note_receipt@2": _look(None),
     "cases.receipt@1": _case_receipt,
+    "cases.receipt@2": _look(lambda value: _receipt(value, created=False)),
     "cases.update@1": _same_case,
     "cases.update@2": _same_case,
     "entity.resolve@1": _entity,
     "event.around@1": _event_around,
+    "event.around@2": _event_around2,
     "http.get@1": _http("http.get@1"),
     "http.send@1": _http("http.send@1"),
     "jira.inspect@1": _ticket_plan,
     "jira.sync@1": _ticket_sync,
     "mail.action@1": _mail_action,
+    "mail.copies@1": _mail_copies,
+    "mail.copies_action@1": _mail_copies_action,
     "mail.message@1": _mail_message,
     "mail.message@2": _mail_message,
+    "mail.message@3": _mail_message,
     "mail.quarantine@1": _same_mail,
+    "mail.quarantine_copies@1": _mail_copies_quarantine,
     "okta.suspend@1": _okta_suspend,
     "okta.user@1": _okta_user,
     "quota.sensor_plan@1": _quota_plan,
@@ -465,6 +614,28 @@ def _ok_case_link(intent, now_ms, state, *, changed=True):
     return {"case_number": intent["args"]["case_number"], "linked": True, "changed": changed}
 
 
+def _ok_case_merge(intent, now_ms, state, *, last_updated_at=None, changed=True):
+    args = intent["args"]
+    return {
+        "case_number": args["case_number"],
+        "merged": list(args["source_case_numbers"]),
+        "changed": changed,
+        "last_updated_at": last_updated_at or _rfc3339(now_ms),
+    }
+
+
+def _ok_case_add_entity(intent, now_ms, state, *, changed=True, verdict=None):
+    args = intent["args"]
+    said = args.get("verdict") if changed or verdict is None else verdict
+    return {
+        "case_number": args["case_number"],
+        "type": args["type"],
+        "value": entity_value(args["type"], args["value"]),
+        "changed": changed,
+        **({"verdict": said} if said else {}),
+    }
+
+
 _NOTHING = object()
 
 
@@ -512,6 +683,10 @@ def _ok_mail_quarantine(intent, now_ms, state, *, action_id=None, result="pendin
     }
 
 
+def _ok_mail_quarantine_copies(intent, now_ms, state, *, bulk_id=None):
+    return {"bulk_id": bulk_id or _id(intent, "bulk")[:32], "accepted": True}
+
+
 def _ok_okta_suspend(intent, now_ms, state):
     args = intent["args"]
     return {
@@ -549,14 +724,18 @@ READY: dict[str, Callable[..., dict[str, Any]]] = {
     "adapter.disable@1": _ok_adapter(False),
     "adapter.enable@1": _ok_adapter(True),
     "adapter.restart@1": _ok_adapter_restart,
+    "cases.add_entity@1": _ok_case_add_entity,
     "cases.create@1": _ok_case_create,
     "cases.link@1": _ok_case_link,
+    "cases.merge@1": _ok_case_merge,
     "cases.note@1": _ok_case_note,
     "cases.update@1": _ok_case_update,
     "cases.update@2": _ok_case_update,
     "http.send@1": _ok_http_send,
     "jira.sync@1": _ok_jira_sync,
     "mail.quarantine@1": _ok_mail_quarantine,
+    "mail.quarantine_copies@1": _ok_mail_quarantine_copies,
+    "notify.fleet@1": _ok_notify,
     "notify.person@1": _ok_notify,
     "notify.person@2": _ok_notify,
     "okta.suspend@1": _ok_okta_suspend,

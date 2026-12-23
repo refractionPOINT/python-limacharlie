@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"command":{"type":"string"},"host":{"type":"string"}},"required":["command","host"],"type":"object"}

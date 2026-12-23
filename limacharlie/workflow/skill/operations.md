@@ -14,6 +14,25 @@ List one page of adapters (cloud sensors) and whether each is enabled. No last-s
 - result: `cursor`, `items`
 - permissions of the key: `cloudsensor.get.mtd`
 
+### `ai.ask@1`
+
+Ask the organization's own AI agent record one question and get an answer in the form of the package's schema. It uses the record's provider, key and model.
+
+- it is `w.ask` of a question under `[asks]`, never `w.read` (see `reference.md`)
+- args: `data`
+- result: the fields of the project's own schema
+- permissions of the key: `ai_agent.exec`
+- can refuse with: `access_denied`, `agent_changed`, `agent_disabled`, `agent_not_found`, `ai_answer_cut`, `ai_answer_invalid`, `ai_key_rejected`, `ai_limit_reached`, `ai_refused`, `ai_request_refused`, `ai_unavailable`, `rate_limited`
+
+### `cases.find_by_entity@1`
+
+List up to 100 cases that hold an entity, such as an IP, a hash or a user, newest first. more: true means there may be older ones.
+
+- args: `type`, `value`
+- result: `items`, `more`, `value`
+- permissions of the key: `investigation.get`
+- can refuse with: `access_denied`, `invalid_request`
+
 ### `cases.get@1`
 
 Read a case: status, severity, classification, assignees, summary, conclusion, tags and version. found: false when there is no such case. A merged case names merged_into, unless none survives.
@@ -23,12 +42,29 @@ Read a case: status, severity, classification, assignees, summary, conclusion, t
 - permissions of the key: `investigation.get`
 - can refuse with: `access_denied`
 
+### `cases.list@1`
+
+List one page of the cases created in a time range, newest first; pass the cursor back for the next. Merged cases are left out. A long page ends early.
+
+- args: `created_from_ms`, `created_until_ms`, `cursor`?, `limit`?, `severity`?, `status`?, `tag`?
+- result: `cursor`, `items`
+- permissions of the key: `investigation.get`
+- can refuse with: `access_denied`, `invalid_request`, `request_refused`
+
 ### `cases.note_receipt@1`
 
 Read the receipt of a case note by its operation key.
 
 - args: `operation_key`
 - result: `receipt`, `resource_state`
+- permissions of the key: `ext.request`
+
+### `cases.note_receipt@2`
+
+Read the receipt of a case note by its operation key. found: false when nothing is stored under the key now.
+
+- args: `operation_key`
+- result: `found`, `receipt`?, `resource_state`?
 - permissions of the key: `ext.request`
 
 ### `cases.notes@1`
@@ -46,6 +82,14 @@ Read the receipt of a case creation by its operation key.
 
 - args: `operation_key`
 - result: `receipt`, `resource_state`
+- permissions of the key: `ext.request`
+
+### `cases.receipt@2`
+
+Read the receipt of a case creation by its operation key. found: false when nothing is stored under the key now.
+
+- args: `operation_key`
+- result: `found`, `receipt`?, `resource_state`?
 - permissions of the key: `ext.request`
 
 ### `detection.get@1`
@@ -71,6 +115,15 @@ Read the sensor's events from before to after a detection (each side up to 10 mi
 - args: `after_s`?, `before_s`?, `detection_id`, `limit`?
 - result: `end_ms`, `found`, `partial`, `reason`?, `rows`, `sid`?, `start_ms`
 - permissions of the key: `insight.det.get`, `insight.evt.get`
+
+### `event.around@2`
+
+Read the sensor's events closest to a detection, up to 10 minutes on each side. complete_from_ms and complete_until_ms say how far the rows reach.
+
+- args: `after_s`?, `before_s`?, `detection_id`, `event_types`?, `limit`?
+- result: `complete_from_ms`, `complete_until_ms`, `detected_ms`?, `end_ms`, `found`, `partial`, `reason`?, `rows`, `sid`?, `start_ms`
+- permissions of the key: `insight.det.get`, `insight.evt.get`
+- can refuse with: `access_denied`
 
 ### `http.get@1`
 
@@ -112,6 +165,24 @@ Read the outcome of a quarantine action.
 - result: `action_id`, `completed_at`, `msg_uuid`, `placement`, `result`
 - permissions of the key: `mailsec.get`
 
+### `mail.copies@1`
+
+List up to 200 copies of one email in the mailboxes of the organization. more: true means there are more.
+
+- args: `msg_uuid`
+- result: `found`, `group_id`?, `items`, `more`, `total`
+- permissions of the key: `mailsec.get`
+- can refuse with: `access_denied`, `mail_not_enabled`, `request_refused`
+
+### `mail.copies_action@1`
+
+Read what a quarantine of copies has done so far, for each copy.
+
+- args: `bulk_id`
+- result: `bulk_id`, `counts`?, `found`, `items`, `state`?
+- permissions of the key: `mailsec.get`
+- can refuse with: `access_denied`, `mail_not_enabled`
+
 ### `mail.message@1`
 
 Read an email's verdict and mailbox, without its content.
@@ -126,6 +197,15 @@ Read an email's verdict and mailbox, without its content. found: false when the 
 
 - args: `msg_uuid`
 - result: `found`, `mailbox_id`?, `msg_uuid`, `provider`?, `updated_at`?, `verdict`?
+- permissions of the key: `mailsec.get`
+- can refuse with: `access_denied`
+
+### `mail.message@3`
+
+Read an email's verdict, mailbox, sender and subject, as the message claims them. Never the body.
+
+- args: `msg_uuid`
+- result: `found`, `mailbox_id`?, `msg_uuid`, `provider`?, `sender`?, `sender_domain`?, `subject`?, `subject_cut`?, `updated_at`?, `verdict`?
 - permissions of the key: `mailsec.get`
 - can refuse with: `access_denied`
 
@@ -221,6 +301,15 @@ Restart a cloud adapter: its host lets go of it and a host takes it again; never
 - permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
 - can refuse with: `access_denied`, `adapter_changing`, `adapter_disabled`, `adapter_not_found`, `adapter_runs_once`, `destination_busy`, `gateway_refused`, `just_started`, `not_applied`
 
+### `cases.add_entity@1`
+
+Add an entity to a case. One that the case already has stays as it is, with changed: false.
+
+- args: `case_number`, `note`?, `type`, `value`, `verdict`?
+- result: `case_number`, `changed`, `type`, `value`, `verdict`?
+- permissions of the key: `investigation.get`, `investigation.set`
+- can refuse with: `access_denied`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `request_refused`
+
 ### `cases.create@1`
 
 Open a case, or return the case that already holds the detection.
@@ -237,6 +326,16 @@ Link a detection to a case. A detection can be in several cases; one already in 
 - result: `case_number`, `changed`, `linked`
 - permissions of the key: `insight.det.get`, `investigation.get`, `investigation.set`
 - can refuse with: `access_denied`, `case_merged`, `case_not_found`, `destination_busy`, `detection_not_found`, `invalid_request`
+
+### `cases.merge@1`
+
+Move the detections of up to 20 cases into one case and close them. Notes, entities and files stay in the closed cases. This cannot be undone.
+
+- args: `case_number`, `source_case_numbers`
+- result: `case_number`, `changed`, `last_updated_at`, `merged`
+- needs an approval
+- permissions of the key: `investigation.get`, `investigation.set`
+- can refuse with: `access_denied`, `case_closed`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `merge_too_large`, `request_refused`
 
 ### `cases.note@1`
 
@@ -290,6 +389,25 @@ Move an email to quarantine under the organization's mail policy.
 - result: `action_id`, `msg_uuid`, `result`
 - needs an approval
 - permissions of the key: `mailsec.act`
+
+### `mail.quarantine_copies@1`
+
+Quarantine exactly the listed copies of one email. A copy that changed since it was listed is left alone. mail.copies_action@1 tells the outcome.
+
+- args: `copies`, `event_id`, `group_id`, `reason`
+- result: `accepted`, `bulk_id`
+- needs an approval
+- permissions of the key: `mailsec.act`, `mailsec.get`
+- can refuse with: `access_denied`, `destination_busy`, `invalid_request`, `mail_not_enabled`, `not_one_group`, `request_refused`, `too_many_copies`
+
+### `notify.fleet@1`
+
+Send a fixed notice that a workflow needs attention in one or more organizations, with a link to the page of all organizations.
+
+- args: `channel`, `kind`, `workflow`
+- result: `notification_id`
+- permissions of the key: `ext.request`
+- can refuse with: `access_denied`, `destination_busy`, `invalid_request`, `request_refused`
 
 ### `notify.person@1`
 

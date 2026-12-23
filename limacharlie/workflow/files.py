@@ -37,6 +37,8 @@ EXCLUDED = {
 }
 SPECIAL = {"workflow.toml", "pyproject.toml", "workflow.lock", "pylock.toml"}
 CHILD_CONFIGS = "workflow.test-children.json"
+# What a project may have besides its own files. The last two hold instructions to an AI ([asks]).
+_SOURCES = (".py", ".json", ".pyi", ".toml", ".md", ".txt")
 
 
 def check_path(name: str) -> None:
@@ -137,8 +139,11 @@ def collect(root: Path, *, locked: bool, check_suite: bool = True) -> tuple[dict
                 if name.casefold() in seen:
                     raise ValueError("case-folding path collision")
                 seen.add(name.casefold())
-                if name not in required and not name.endswith((".py", ".json", ".pyi", ".toml")):
-                    raise ValueError("unsupported source file in include")
+                if name not in required and not name.endswith(_SOURCES):
+                    raise ValueError(
+                        f"include matches {name}: a project has files that end in {', '.join(_SOURCES)}. "
+                        "Make the pattern in include narrower"
+                    )
                 if name == suite:
                     limit = LIMITS["suite_bytes"]
                 elif name in {"pylock.toml", "workflow.lock"}:
