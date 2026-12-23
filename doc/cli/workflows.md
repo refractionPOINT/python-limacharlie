@@ -669,7 +669,8 @@ could not count this time, and the list is good all the same. The counts follow 
 
 `run jobs --run-id ID --state approval` shows until when the step waits for an approval and, to a
 caller with `workflow.approve`, whether they voted already (`voted`). `run approval` shows what to
-approve, and `run decide` decides it. For a signal see `run signal`, and for an action whose outcome
+approve, and `run decide` decides it. In a terminal, the values of the action (`fields`) are below the table, and
+nothing of them is cut. For a signal see `run signal`, and for an action whose outcome
 nobody knows see [below](#say-what-happened-when-nobody-knows).
 
 ### Find the step that failed
