@@ -543,7 +543,7 @@ def needs(kind, at, n, **more):
 
 def look(*items, unknown=(), **more):
     totals = {} if more.pop("later", False) else {
-        "totals": {"failed": 1, "waiting": 1, "unclear": 0},
+        "totals": {"failed": 1, "waiting": 1, "unclear": 0, "at_least": False},
         "orgs": [{"oid": org(1), "failed": 1, "waiting": 1, "unclear": 0}],
     }
     return 200, {
@@ -561,10 +561,25 @@ def test_what_needs_a_person_over_all_pages(gateway):
     assert result.exit_code == 0, result.stderr
     shown = json.loads(result.stdout)
     assert [row["kind"] for row in shown["items"]] == ["failed", "waiting"] and "cursor" not in shown
-    assert shown["totals"] == {"failed": 1, "waiting": 1, "unclear": 0} and shown["unknown"] == []
+    assert shown["totals"] == {"failed": 1, "waiting": 1, "unclear": 0, "at_least": False} and shown["unknown"] == []
     assert "1 failed since 1970-01-01 00:00:01 UTC, 1 waiting for a person" in result.stderr
     asked = {"since_ms": 1000, "group_id": GROUP}
     assert gateway.sent("attention") == [asked, {**asked, "cursor": "c1"}, {**asked, "cursor": "c2"}]
+
+
+def test_a_count_that_stopped_is_never_none(gateway):
+    # Counting stopped in an organization before it found anything: there may be more of each kind.
+    numbers = {"failed": 0, "waiting": 0, "unclear": 0, "at_least": True}
+    gateway.attention = [look(totals=numbers, orgs=[{"oid": org(1), **numbers}], unknown=[(2, "ORG_NOT_IN_REGION")])]
+    result = run("attention", "--since-ms", "1000")
+    assert "at least 0 failed since" in result.stderr and "UTC, at least 0 waiting for a person" in result.stderr
+    assert "at least 0 with an outcome that nobody knows" in result.stderr
+    assert result.exit_code == 3 and f"Nothing is known of 1 organization" in result.stderr and org(2) in result.stderr
+
+    gateway.left = [left(at_least=True)]
+    result = run("stop-changes", "--stop-id", STOP, "--oid", org(1))
+    assert "What stays behind: at least 0 changes by at least 0 runs. Hosts that stay isolated: at least 0." in result.stderr
+    assert "Nothing stays behind" not in result.stderr
 
 
 def test_each_run_that_needs_a_person_says_what_it_is_about(gateway):

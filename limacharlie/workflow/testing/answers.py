@@ -133,8 +133,8 @@ def _case_find(value, request, args):
 
 
 def _case_add_entity(value, request, args):
-    if value["changed"] and value.get("verdict") != args.get("verdict"):
-        return "verdict must be the one of the request when changed is true"
+    if value.get("changed", True) and value.get("verdict") != args.get("verdict"):
+        return "verdict must be the one of the request, unless changed is false"
     return _first(
         _same_case(value, request, args),
         _same(value, "type", args["type"]),
@@ -614,24 +614,29 @@ def _ok_case_link(intent, now_ms, state, *, changed=True):
     return {"case_number": intent["args"]["case_number"], "linked": True, "changed": changed}
 
 
+def _made(changed):
+    # Without an answer to its request, the service finds the result but not who made it.
+    return {} if changed is None else {"changed": changed}
+
+
 def _ok_case_merge(intent, now_ms, state, *, last_updated_at=None, changed=True):
     args = intent["args"]
     return {
         "case_number": args["case_number"],
         "merged": list(args["source_case_numbers"]),
-        "changed": changed,
+        **_made(changed),
         "last_updated_at": last_updated_at or _rfc3339(now_ms),
     }
 
 
 def _ok_case_add_entity(intent, now_ms, state, *, changed=True, verdict=None):
     args = intent["args"]
-    said = args.get("verdict") if changed or verdict is None else verdict
+    said = verdict if changed is False and verdict is not None else args.get("verdict")
     return {
         "case_number": args["case_number"],
         "type": args["type"],
         "value": entity_value(args["type"], args["value"]),
-        "changed": changed,
+        **_made(changed),
         **({"verdict": said} if said else {}),
     }
 

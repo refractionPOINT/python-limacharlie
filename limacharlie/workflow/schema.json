@@ -976,6 +976,12 @@
           "minItems": 0,
           "type": "array"
         },
+        "missing_oids": {
+          "items": {
+            "$ref": "#/$defs/oid"
+          },
+          "type": "array"
+        },
         "through": {
           "$ref": "#/$defs/AttentionPosition"
         }
@@ -1726,8 +1732,7 @@
       "required": [
         "case_number",
         "type",
-        "value",
-        "changed"
+        "value"
       ],
       "type": "object"
     },
@@ -1910,7 +1915,6 @@
       "required": [
         "case_number",
         "merged",
-        "changed",
         "last_updated_at"
       ],
       "type": "object"
@@ -11011,6 +11015,9 @@
         },
         "made_by_run_id": {
           "$ref": "#/$defs/hash"
+        },
+        "maker_unknown": {
+          "$ref": "#/$defs/b"
         },
         "operation": {
           "$ref": "#/$defs/s"

@@ -203,6 +203,7 @@ def _change_row(change):
         "state": change["state"]
         + (f" ({change['reason']})" if change.get("reason") else "")
         + (", says a person" if change.get("by_person") else "")
+        + (", maybe not made by this run" if change.get("maker_unknown") else "")
         + (", stays isolated" if change.get("host_isolated") else ""),
         "target": _target_shown(change),
         "undo": undo.get("state", "-") + due,

@@ -757,8 +757,9 @@ limacharlie workflow run changes --run-id "$RUN_ID" --all
 
 It lists every action that the run and the runs below it sent out, the oldest first. `state` is `applied`,
 `not_applied`, `in_progress`, `unclear` (nobody knows whether it happened) or `already_done` (another run did it, named
-in `made_by_run_id`). `by_person` says that somebody settled it. `undo` is the promised action that takes the change
-back: `owed` with its time in `due_ms`, `running`, `done`, `needs_person` or `not_needed`. `ai_asks` names the AI
+in `made_by_run_id`). `by_person` says that somebody settled it. `maker_unknown` says that the change is there, but that
+the reply to the request was lost, so nobody knows whether this run made it. `undo` is the promised action that takes
+the change back: `owed` with its time in `due_ms`, `running`, `done`, `needs_person` or `not_needed`. `ai_asks` names the AI
 questions that the change may depend on. `counts` are those of the whole run on every page. `complete: false` means
 that the run began before the service kept this list, so there may be more. Without `workflow.approve` a change has
 `targets_withheld` in place of its target.
@@ -1010,9 +1011,10 @@ limacharlie workflow fleet attention --since 7d --all --output json
 
 `failed` are the runs that failed in the last 24 hours, or since `--since` (up to 90 days). `waiting` are the runs that
 wait for an approval or an answer, and `unclear` those with a change of which nobody knows whether it happened: both
-are listed however old they are. `subject` says what the run is about: its subject, or else its host. When the region of an organization does not answer, the command asks again for some
-seconds. Then it names the organization, lists it in `unknown` and exits 3, because its rows are missing. It needs
-`workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
+are listed however old they are. `subject` says what the run is about: its subject, or else its host. `totals` has the
+number of each kind. `at_least` says that counting stopped, so there may be more, also when a number is 0. When the
+region of an organization does not answer, the command asks again for some seconds. Then it names the organization, lists
+it in `unknown` and exits 3, because its rows and numbers are missing. It needs `workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
 
 To stop a workflow in an emergency:
 
@@ -1052,7 +1054,8 @@ limacharlie workflow fleet stop-changes --workflow contain-host --group "$GROUP"
 ```
 
 `items` has the hosts that stay isolated first, over all organizations, and then every other change. `top_run_id` is the
-run to open. `totals` and `orgs` count them. With `ending: true` the stop is still ending runs, so ask again. Hosts may
+run to open. `totals` and `orgs` count them. `at_least` says that counting stopped, so there may be more, also when a
+number is 0. With `ending: true` the stop is still ending runs, so ask again. Hosts may
 also be isolated in the organizations in `unknown`, whose region did not answer (exit 3), and in `not_allowed`, where
 you lack `workflow.run.get` (exit 4). Without `workflow.approve` a change has `targets_withheld`.
 

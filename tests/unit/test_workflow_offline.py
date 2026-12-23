@@ -64,6 +64,18 @@ def test_every_effect_has_a_ready_answer():
     assert sorted(seen) == EFFECTS
 
 
+@pytest.mark.parametrize("operation", ["cases.merge@1", "cases.add_entity@1"])
+def test_an_answer_may_not_know_who_made_the_change(operation):
+    request = next(a[3] for a in ANSWERS if a[0] == operation and a[1])
+    _, value = Fakes().ok(operation, changed=None).answer("effect", operation, request)
+    validate(CATALOG["operations"][operation]["outputs"], value)
+    assert "changed" not in value and wrong_answer(operation, value, request) is None
+    if operation == "cases.add_entity@1":
+        # The entity was found with what the request asked for: another verdict would be another change.
+        other = next(v for v in ("malicious", "benign") if v != request["args"].get("verdict"))
+        assert "verdict" in wrong_answer(operation, {**value, "verdict": other}, request)
+
+
 def test_a_ready_case_has_its_own_number():
     fakes = Fakes().ok("cases.create@1")
     first, second = ({"args": {"summary": s}} for s in "ab")

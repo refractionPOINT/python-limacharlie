@@ -36,7 +36,9 @@ These need a workflow service of generation 4. An organization in an older regio
 - In the SDK: `fleet_attention`, `fleet_attention_pages`, `fleet_stop`, `fleet_lift`, `fleet_stop_changes`,
   `fleet_stop_changes_pages`, `group_orgs`, `for_org`, `secret_etag`, `set_secret`, `policies_above` and
   `save_policy_again` of `Workflows`, and `health` of `fleet_activations`.
-- `workflow run changes` names the run that made a change before (`made_by_run_id`) in its table.
+- `workflow run changes` names the run that made a change before (`made_by_run_id`) in its table, and says when nobody
+  knows whether the run made a change that is there (`maker_unknown`).
+- Where counting stopped early, `fleet attention` and `fleet stop-changes` say "at least" at every number, also at 0.
 
 ### Workflows: ask an AI, say what a run is about and why an approval is asked
 
@@ -52,6 +54,8 @@ These need a workflow service of generation 4. Run `limacharlie workflow lock` i
 - New operations: `mail.message@3`, `mail.copies@1`, `mail.copies_action@1`, `mail.quarantine_copies@1`,
   `event.around@2`, `cases.list@1`, `cases.find_by_entity@1`, `cases.add_entity@1`, `cases.merge@1`, `notify.fleet@1`,
   and version 2 of `cases.receipt` and `cases.note_receipt`.
+- `changed` in the answers of `cases.merge@1` and `cases.add_entity@1` is missing when nobody knows who made the change.
+  Read it with `result.get("changed", default)`. In a test, `Fakes().ok("cases.merge@1", changed=None)` leaves it out.
 - A project can include `.md` and `.txt` files, such as the instructions of a question. They were refused before.
 - `workflow run events` lists each question that a run asked, with its agent, model and tokens (`ask` of an event), and
   `run jobs` the last one of a step.

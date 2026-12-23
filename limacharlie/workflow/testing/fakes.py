@@ -431,6 +431,9 @@ class Fakes:
         - ``cases.update@1``, ``@2``, ``cases.merge@1``: ``last_updated_at``, ``changed``
         - ``cases.add_entity@1``: ``changed``, and ``verdict``, the one that an entity
           which was there already had
+        - ``changed=None`` of ``cases.merge@1`` and ``cases.add_entity@1`` leaves it out: the
+          reply was lost, and the result is there, but nobody knows whether this request
+          made it. A flow reads it with ``result.get("changed", default)``
         - ``http.send@1``: ``status`` (default 200), ``json``, ``text``
         - ``sensor.isolate@1``, ``sensor.rejoin@1``: ``isolated``, ``changed``
         - ``sensor.tag@1``: ``tags``, those the sensor had before

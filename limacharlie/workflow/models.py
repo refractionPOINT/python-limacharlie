@@ -268,6 +268,7 @@ AttentionPage = TypedDict("AttentionPage", {
     'as_of_ms': 'int',
     'counts': NotRequired['list[AttentionCounts]'],
     'items': 'list[AttentionItem]',
+    'missing_oids': NotRequired['list[str]'],
     'through': NotRequired['AttentionPosition'],
 })
 
@@ -456,7 +457,7 @@ CaseEntityQuery = TypedDict("CaseEntityQuery", {
 
 CaseEntityResult = TypedDict("CaseEntityResult", {
     'case_number': 'int',
-    'changed': 'bool',
+    'changed': NotRequired['bool'],
     'type': "Literal['ip', 'domain', 'hash', 'url', 'user', 'email', 'file', 'process', 'registry', 'other']",
     'value': 'str',
     'verdict': NotRequired["Literal['malicious', 'suspicious', 'benign', 'unknown', 'informational']"],
@@ -507,7 +508,7 @@ CaseMergeInput = TypedDict("CaseMergeInput", {
 
 CaseMergeResult = TypedDict("CaseMergeResult", {
     'case_number': 'int',
-    'changed': 'bool',
+    'changed': NotRequired['bool'],
     'last_updated_at': 'str',
     'merged': 'list[int]',
 })
@@ -2978,6 +2979,7 @@ RunChange = TypedDict("RunChange", {
     'connection': NotRequired['str'],
     'host_isolated': NotRequired['bool'],
     'made_by_run_id': NotRequired['str'],
+    'maker_unknown': NotRequired['bool'],
     'operation': 'str',
     'reason': NotRequired['str'],
     'run_id': 'str',

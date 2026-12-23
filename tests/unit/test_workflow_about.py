@@ -97,6 +97,10 @@ def test_the_changes_of_a_run_and_of_the_runs_below_it(cli_sdk, send):  # noqa: 
     assert f"sensor {SID} (ws-14\\U0000202E)" in table.stdout and "needs workflow.approve" in table.stdout
     assert re.search(r"cases\.update@2 +applied +case 7 ", table.stdout)
     assert "owed at 1970-01-01 00:00:03 UTC" in table.stdout and "applied, says a person" in table.stdout
+    assert "maybe not made" not in table.stdout
+    send.side_effect = pages(changes(change(operation="cases.merge@1", target_label="7", maker_unknown=True)))
+    table = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", *CHANGES])
+    assert re.search(r"cases\.merge@1 +applied, maybe not made by this run +case 7 ", table.stdout), table.stdout
 
 
 def test_a_list_that_may_miss_changes_says_so(cli_sdk, send):  # noqa: F811

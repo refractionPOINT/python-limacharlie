@@ -306,7 +306,7 @@ Restart a cloud adapter: its host lets go of it and a host takes it again; never
 Add an entity to a case. One that the case already has stays as it is, with changed: false.
 
 - args: `case_number`, `note`?, `type`, `value`, `verdict`?
-- result: `case_number`, `changed`, `type`, `value`, `verdict`?
+- result: `case_number`, `changed`?, `type`, `value`, `verdict`?
 - permissions of the key: `investigation.get`, `investigation.set`
 - can refuse with: `access_denied`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `request_refused`
 
@@ -332,7 +332,7 @@ Link a detection to a case. A detection can be in several cases; one already in 
 Move the detections of up to 20 cases into one case and close them. Notes, entities and files stay in the closed cases. This cannot be undone.
 
 - args: `case_number`, `source_case_numbers`
-- result: `case_number`, `changed`, `last_updated_at`, `merged`
+- result: `case_number`, `changed`?, `last_updated_at`, `merged`
 - needs an approval
 - permissions of the key: `investigation.get`, `investigation.set`
 - can refuse with: `access_denied`, `case_closed`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `merge_too_large`, `request_refused`

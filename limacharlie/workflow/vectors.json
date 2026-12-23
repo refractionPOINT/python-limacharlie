@@ -842,8 +842,7 @@
           "memory_mib_ms": "14745600000",
           "provider_calls": 4096,
           "storage_bytes": "1073741824",
-          "egress_bytes": "1073741824",
-          "ai_tokens": 1000000
+          "egress_bytes": "1073741824"
         }
       },
       "policy_sha256": "b6747c179af913e50f65e830a5497fb70d0a128718b937a1550829e2abdd1ced"
@@ -1112,6 +1111,66 @@
           "a.example.com",
           "b.example.com"
         ],
+        "inspect_seconds": 3600,
+        "inspect_fields": [
+          "input.a",
+          "input.b"
+        ],
+        "limits": {
+          "ai_tokens": 1000000
+        }
+      },
+      "policy_sha256": "bbb602f0e5e69a6aa8d5b7712d09de484539fa894f3e375010841c835945d6ee"
+    },
+    {
+      "group": 6,
+      "policy": {
+        "version": 3,
+        "package_sha256": "68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969",
+        "profile": "standard",
+        "profile_sha256": "be8300af44dbab2d00683c6e11dc4db9d6264eaf0effd60d7d1987907177a8ae",
+        "allow_manual": true,
+        "activity_classes": [
+          "small"
+        ],
+        "operations": [
+          "cases.create@1",
+          "okta.user@1"
+        ],
+        "http_hosts": [
+          "a.example.com",
+          "b.example.com"
+        ],
+        "inspect_seconds": 3600,
+        "inspect_fields": [
+          "input.a",
+          "input.b"
+        ],
+        "limits": {
+          "ai_tokens": 3000000
+        }
+      },
+      "policy_sha256": "8b80db1eafaa5d190e8f1921f1e62a9c8a83dc69fee10df6836298a390fbb5fd"
+    },
+    {
+      "group": 7,
+      "policy": {
+        "version": 3,
+        "package_sha256": "68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969",
+        "profile": "standard",
+        "profile_sha256": "be8300af44dbab2d00683c6e11dc4db9d6264eaf0effd60d7d1987907177a8ae",
+        "allow_manual": true,
+        "activity_classes": [
+          "small"
+        ],
+        "operations": [
+          "cases.create@1",
+          "okta.user@1"
+        ],
+        "http_hosts": [
+          "a.example.com",
+          "b.example.com"
+        ],
         "inspect_seconds": 7200,
         "inspect_fields": [
           "input.a",
@@ -1121,7 +1180,7 @@
       "policy_sha256": "d3e211245774a0d74b0ef69875cdd1c2e848a203509e614323bd677e6f4320be"
     },
     {
-      "group": 6,
+      "group": 8,
       "policy": {
         "version": 3,
         "package_sha256": "68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969",
@@ -1147,7 +1206,7 @@
       "policy_sha256": "400877248655e93960d9f3eda6e28f3ae89a31b3a57210f3611f1ca3d1cbff55"
     },
     {
-      "group": 7,
+      "group": 9,
       "policy": {
         "version": 3,
         "package_sha256": "68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969",
@@ -1181,7 +1240,7 @@
       "policy_sha256": "7ed1aec7565b753bed215742f6ce27f05f1f874eb52cbbf586d94b389f464e81"
     },
     {
-      "group": 8,
+      "group": 10,
       "policy": {
         "version": 3,
         "package_sha256": "68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969",

@@ -178,10 +178,11 @@ def _attention_row(row):
 def _attention_lines(page):
     lines = []
     if totals := page.get("totals"):
-        few = "at least " if any(org.get("at_least") for org in page.get("orgs", ())) else ""
+        # Where counting stopped, each number can be higher, a 0 as well.
+        few = "at least " if totals["at_least"] else ""
         lines.append(
-            f"{few}{totals['failed']} failed since {cli._utc(page['since_ms'])}, {totals['waiting']} waiting for a "
-            f"person, {totals['unclear']} with an outcome that nobody knows."
+            f"{few}{totals['failed']} failed since {cli._utc(page['since_ms'])}, {few}{totals['waiting']} waiting for a "
+            f"person, {few}{totals['unclear']} with an outcome that nobody knows."
         )
     return lines
 
@@ -488,7 +489,7 @@ def _left_totals(left, made):
         return []  # a later page
     totals, lines = left["totals"], []
     few = "at least " if totals["at_least"] else ""
-    if totals["changes"] or totals["hosts_isolated"]:
+    if totals["changes"] or totals["hosts_isolated"] or totals["at_least"]:
         lines.append(
             f"What stays behind: {few}{_many(totals['changes'], 'change')} by {few}{_many(totals['runs'], 'run')}. "
             f"Hosts that stay isolated: {few}{totals['hosts_isolated']}."
