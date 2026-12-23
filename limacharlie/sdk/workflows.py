@@ -699,6 +699,8 @@ class Workflows(Packages):
     ) -> Iterator[dict[str, Any]]:
         """Follow opaque result cursors without inferring completeness from page length.
 
+        With ``wait_counts`` of ``list_runs``, only the first page has the counts: they are the same for every page.
+
         Args:
             operation: A paginated read method name. Requires its documented grants.
             max_pages: Safety limit before raising an incomplete result.
@@ -743,6 +745,8 @@ class Workflows(Packages):
             if not cursor:
                 return
             query["cursor"] = cursor
+            # The service counts all runs again for each request that asks.
+            query.pop("wait_counts", None)
         raise WorkflowsError("page_limit_reached")
 
     def _hive_path(self, hive):

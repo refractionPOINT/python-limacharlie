@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Workflows: what a run waits for
+
+- `workflow run list --waits-for approval` lists only the runs that wait for a person's approval. `signal` and
+  `outcome` (of an action that nobody knows) work the same, and the option can be repeated. `--wait-counts` adds how
+  many runs wait for each kind. Both set `--state needs_person`. A run has its kinds in `waits_for`, also in
+  `run get`. In the SDK they are `waits_for` and `wait_counts` of `Workflows.list_runs`.
+- `blocking_child` of the health numbers names the child workflow that keeps the release from running.
+- With `--all`, a list keeps the fields that its first page has beside the items, such as the counts.
+- When a region's service is older than a field of the request, the error says `this region does not support
+  waits_for yet`, with the name of the field.
+
 ### Workflows: go on after a failed step
 
 These need a workflow service of generation 3. Run `limacharlie workflow lock` in a project

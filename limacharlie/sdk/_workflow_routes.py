@@ -1444,6 +1444,8 @@ class WorkflowRoutes:
         state: str | None = None,
         top_level: bool | None = None,
         until_ms: int | None = None,
+        wait_counts: bool | None = None,
+        waits_for: list[Literal['approval', 'signal', 'outcome']] | None = None,
         workflow: str | None = None,
     ) -> m.RunPage:
         """List runs with workflow.run.get.
@@ -1460,6 +1462,8 @@ class WorkflowRoutes:
             state: State.
             top_level: Top level.
             until_ms: Only runs created before this time, in Unix milliseconds.
+            wait_counts: Also count the runs that wait, for each kind of wait. Needs state needs_person. Ask with the first page alone.
+            waits_for: Only runs that wait for a person with one of these. Needs state needs_person.
             workflow: Workflow.
 
         Returns:
@@ -1481,6 +1485,8 @@ class WorkflowRoutes:
             **({"state": state} if state is not None else {}),
             **({"top_level": top_level} if top_level is not None else {}),
             **({"until_ms": until_ms} if until_ms is not None else {}),
+            **({"wait_counts": wait_counts} if wait_counts is not None else {}),
+            **({"waits_for": waits_for} if waits_for is not None else {}),
             **({"workflow": workflow} if workflow is not None else {}),
         })
 

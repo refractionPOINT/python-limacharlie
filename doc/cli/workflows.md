@@ -650,6 +650,23 @@ outcome of an action is to be settled. A run is listed once, and leaves the list
 answered or expires. `--workflow`, `--source-oid`, `--from-ms` and `--until-ms` narrow the list. A page
 can be short or empty and still have a `cursor`: `--all` follows them.
 
+`waits_for` of each run says what it waits for: `approval`, `signal` or `outcome`, or several of them.
+`unknown` is an approval or a signal that began to wait before the service kept the kind. `run get` has
+the field too. To list only some of them, and to count them all:
+
+```bash
+limacharlie workflow run list --waits-for approval --waits-for outcome --all
+limacharlie workflow run list --wait-counts --limit 1
+```
+
+Both options set `--state needs_person` by themselves. A run with a wait of `unknown` kind is in the list
+for `approval` and in the one for `signal`. `wait_counts` has the number of `runs` for each kind, and
+`approval_or_outcome` counts a run with both once. `incomplete` there means that there are at least that
+many, so 0 with `incomplete` does not say that there are none. Without `wait_counts` in the answer, the service
+could not count this time, and the list is good all the same. The counts follow `--workflow`, `--release-sha256`, `--source-oid`, `--from-ms` and `--until-ms`, but not
+`--waits-for` or `--limit`. In a region whose service is older, the command fails with
+`this region does not support waits_for yet` (or `wait_counts`): it never lists runs that you did not ask for.
+
 `run jobs --run-id ID --state approval` shows until when the step waits for an approval and, to a
 caller with `workflow.approve`, whether they voted already (`voted`). `run approval` shows what to
 approve, and `run decide` decides it. For a signal see `run signal`, and for an action whose outcome
@@ -778,7 +795,8 @@ failures of the last day, the latest runs (`recent_runs`; for `health list` add
 `--recent-runs N`), what can start the workflow now (`triggers`) and
 `rebuild_required`: the release was built for a version that the region no longer
 supports, or supports only until `rebuild_by_ms`, so build and release it again.
-With `rebuild_by_ms`, its runs go on as before until that time. The policy's `queue`,
+With `rebuild_by_ms`, its runs go on as before until that time. `blocking_child` names the child
+workflow that keeps the release from running: `status get NAME` says why. The policy's `queue`,
 `max_events_per_hour` and `max_events_per_source_hour` bound it; a start over
 a limit is refused with a reason, never dropped silently.
 

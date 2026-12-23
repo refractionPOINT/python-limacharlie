@@ -170,6 +170,15 @@ def _error(op, status, data, mutation):
     try:
         data, reason, sentence, unknown = _contract_error(data)
         code = data["error_code"]
+        # The fields of every request are checked against the contract of this version before it
+        # is sent, so this one came after the service. A name inside a field can be a typo.
+        field = data.get("field") or ""
+        if (
+            reason == "REQUEST_INVALID"
+            and field.isidentifier()
+            and (sentence or "").startswith(f"{field} is not a known field")
+        ):
+            sentence = f"this region does not support {field} yet"
         if is_refusal(code, status):
             failure = WorkflowsError(
                 code,

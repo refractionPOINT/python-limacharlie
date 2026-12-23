@@ -48,6 +48,9 @@ REVOCATION_HINTS = {
 RUN_HINTS = {
     "from_ms": "Only runs created at this time or later, in Unix milliseconds.",
     "until_ms": "Only runs created before this time, in Unix milliseconds.",
+    "waits_for": "Only runs that wait for a person with one of these. Needs state needs_person.",
+    "wait_counts": "Also count the runs that wait, for each kind of wait. Needs state needs_person. Ask with the "
+    "first page alone.",
 }
 
 HEALTH_HINTS = {
