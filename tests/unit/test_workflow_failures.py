@@ -2,9 +2,13 @@
 
 Every reason that a fake can give is decided here by hand, from the rules of the service. A test of an author must not
 pass on a path that a live run does not take.
+
+CI has no native tool. There, the retries and the handlers are those of workflow_standin.py, so this shows only that the
+stand-in and the table agree. Run it with LC_TEST_WORKFLOW_TOOL to check the table against the service's own rules.
 """
 
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -156,7 +160,7 @@ def test_a_module_that_does_not_load(ran, monkeypatch, error, expected):
     def load(name):
         raise error
 
-    monkeypatch.setattr("limacharlie.workflow.testing.run.importlib.import_module", load)
+    monkeypatch.setattr("limacharlie.workflow.testing.run.importlib", SimpleNamespace(import_module=load))
     assert ran("work") == ("failed", expected, 1)
 
 
