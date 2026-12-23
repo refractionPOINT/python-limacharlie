@@ -8,8 +8,14 @@ config = "schemas/config.json"
 suite = "tests/workflow.json"
 runtime = "cpython-3.13-linux-amd64"
 target = "linux-amd64"
-triggers = ["dr", "manual"]
+triggers = ["dr", "manual", "schedule"]
 effects = ["http.send@1"]
+
+[schedule]
+cron = "0 7 * * 1-5"
+timezone = "UTC"
+missed = "once"
+inputs = {id = "daily", host = "ws1", title = "Daily check"}
 
 [connections.lc]
 adapter = "lc@1"

@@ -742,6 +742,17 @@
     "response": "Receipt",
     "success_status": 202
   },
+  "refresh_policies": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow_policy.set"
+    ],
+    "request": "RefreshPoliciesRequest",
+    "response": "RefreshPoliciesReply",
+    "success_status": 200
+  },
   "revoke": {
     "method": "POST",
     "mutation": true,

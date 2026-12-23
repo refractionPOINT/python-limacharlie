@@ -79,7 +79,8 @@ before you use them.
   `project(".")` in the tests. A JSON suite that is not valid is one failed test, and the project's own tests still run.
 - `late_ms` of a run says how much later than its rule or its schedule asked it began, because the service was
   away. The policy control `max_start_delay_seconds` says how late a run may still begin.
-- New optional fields: `branch`, `failure` and `message` of a step in a build report, `due_ms` of a
+- New optional fields: `ends_as` of a run that is being cancelled or waits for a person, which says the end it will
+  have, `branch`, `failure` and `message` of a step in a build report, `due_ms` of a
   step in the graph that sleeps, `rebuild_required` and `rebuild_by_ms` of an activation, and `lift`
   and `blocking_child` of a release in the review list. `child_workflow`, `approval_expires_at_ms` and `voted` (whether
   you voted already) of a job, which `run jobs` shows, `child_workflows` of a step in the graph, and `workflow`,

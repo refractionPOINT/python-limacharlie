@@ -2218,6 +2218,14 @@ RecoverRunRequest = TypedDict("RecoverRunRequest", {
     'run_id': 'str',
 })
 
+RefreshPoliciesReply = TypedDict("RefreshPoliciesReply", {
+    'accepted': 'bool',
+})
+
+RefreshPoliciesRequest = TypedDict("RefreshPoliciesRequest", {
+    'workflows': 'list[str]',
+})
+
 Release = TypedDict("Release", {
     'artifact_sha256': 'str',
     'author': 'str',
@@ -2474,6 +2482,7 @@ Run = TypedDict("Run", {
     'created_ms': 'int',
     'deadline_ms': 'int',
     'ended_ms': NotRequired['int'],
+    'ends_as': NotRequired["Literal['completed', 'failed', 'blocked', 'partial', 'timed_out', 'cancelled']"],
     'failed_step': NotRequired['str'],
     'findings': NotRequired['Findings'],
     'handled_failures': NotRequired['HandledFailures'],

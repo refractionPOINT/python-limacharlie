@@ -1454,6 +1454,12 @@ class Project:
         entry = manifest.get("entry", "")
         if workflow is not None and workflow not in (manifest.get("name"), entry.partition(":")[2]):
             raise WorkflowTestError(f"this project's flow is {entry!r}, not {workflow!r}")
+        kinds = manifest["capabilities"]["triggers"]
+        if case_trigger["kind"] not in kinds:
+            raise WorkflowTestError(
+                f"the trigger {case_trigger['kind']!r} is not one of this workflow: give the run one of {', '.join(kinds)}, "
+                f"such as trigger={{'kind': {kinds[0]!r}}}, or add it to triggers in workflow.toml"
+            )
         declared = manifest["capabilities"]["tables"]
         unknown = sorted(set(fakes.store.tables) - set(declared))
         if unknown:

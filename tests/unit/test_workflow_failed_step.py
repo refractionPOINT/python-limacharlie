@@ -145,6 +145,11 @@ def test_a_flow_reads_how_late_it_started(tickets, trigger, tracked_in):
     assert replayed(tickets, run)["passed"]
 
 
+def test_a_trigger_that_the_workflow_does_not_have_is_named(tickets):
+    with pytest.raises(WorkflowTestError, match="'webhook' is not one of this workflow: give the run one of dr, manual, schedule"):
+        tickets.run(inputs=EVENT, trigger={"kind": "webhook"}, fakes=answers())
+
+
 def test_handlers_that_nothing_ran(tickets):
     assert tickets.untried_handlers() == []  # nothing ran at all
     tickets.run(inputs=EVENT, fakes=answers())

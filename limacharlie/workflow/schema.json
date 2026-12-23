@@ -8099,6 +8099,36 @@
       ],
       "type": "object"
     },
+    "RefreshPoliciesReply": {
+      "additionalProperties": false,
+      "properties": {
+        "accepted": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "type": "object"
+    },
+    "RefreshPoliciesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "workflows": {
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "workflows"
+      ],
+      "type": "object"
+    },
     "Release": {
       "additionalProperties": false,
       "properties": {
@@ -9082,6 +9112,16 @@
         },
         "ended_ms": {
           "$ref": "#/$defs/epoch"
+        },
+        "ends_as": {
+          "enum": [
+            "completed",
+            "failed",
+            "blocked",
+            "partial",
+            "timed_out",
+            "cancelled"
+          ]
         },
         "failed_step": {
           "$ref": "#/$defs/id"
