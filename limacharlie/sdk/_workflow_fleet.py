@@ -86,9 +86,6 @@ def _followed(ask, query, max_pages):
             if len(_silent(again)) <= len(_silent(page)):
                 page = again
         given_up |= _silent(page)
-        if "since_ms" in page:
-            # The other pages belong to the same time as the first.
-            query["since_ms"] = page["since_ms"]
         yield page
         if "cursor" not in page:
             return
@@ -140,8 +137,9 @@ class Fleet:
             group_id: Add the members of this organization group.
             oids: Explicit organization IDs, at most 10000. Without group_id
                 and oids, every organization that the caller can read.
-            cursor: Previous page's opaque cursor, sent with the same filters,
-                also the same since_ms.
+            cursor: Previous page's opaque cursor, sent with the same
+                arguments. Leave since_ms out when the first page had none: the
+                cursor keeps its time.
             limit: Rows per page, up to 500.
 
         Returns:

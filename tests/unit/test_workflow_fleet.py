@@ -567,6 +567,13 @@ def test_what_needs_a_person_over_all_pages(gateway):
     assert gateway.sent("attention") == [asked, {**asked, "cursor": "c1"}, {**asked, "cursor": "c2"}]
 
 
+def test_the_other_pages_are_asked_for_as_the_first_was(sdk, gateway):  # noqa: F811
+    """The cursor belongs to the arguments as they were sent, and keeps the time that the service chose"""
+    gateway.attention = [look(needs("failed", 1500, 1), cursor="c1"), look(later=True)]
+    assert len(list(sdk.fleet_attention_pages(workflow="contain"))) == 2
+    assert gateway.sent("attention") == [{"workflow": "contain"}, {"workflow": "contain", "cursor": "c1"}]
+
+
 def test_a_page_that_a_region_did_not_answer_for_is_asked_for_again(gateway):
     down = [(2, "SITE_UNAVAILABLE")]
     gateway.attention = [
