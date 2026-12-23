@@ -462,6 +462,11 @@ class Fleet:
         answer, as in fleet_attention_pages. Add up ``unknown`` over all pages
         before you call the list complete.
 
+        All pages show the moment of the first, for less than an hour. After
+        that the cursor is refused as ``invalid`` with field ``cursor``. Start
+        again without it, and drop the rows you have: they are from another
+        moment.
+
         Args:
             max_pages: The most pages to yield.
             **query: The arguments of fleet_stop_changes.

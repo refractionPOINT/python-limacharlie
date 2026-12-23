@@ -1141,6 +1141,17 @@ def test_fleet_activations(sdk, send):
 
 
 UNKNOWN = {"oid": OID, "state": "unknown", "reason": "SITE_UNAVAILABLE"}
+
+
+@pytest.mark.parametrize("reason", ["NOT_SUPPORTED", "ORG_NOT_IN_REGION"])
+def test_fleet_pages_do_not_ask_again_for_an_org_that_cannot_answer(sdk, monkeypatch, reason):
+    row = {**UNKNOWN, "reason": reason}
+    pages = [{"items": [], "cursor": "c1"}, {"items": [row], "cursor": "c2"}, {"items": []}]
+    waits, asked = [], []
+    monkeypatch.setattr("limacharlie.sdk.workflows.time.sleep", waits.append)
+    monkeypatch.setattr(sdk, "fleet_activations", lambda **query: asked.append(query.get("cursor")) or pages[len(asked) - 1])
+    assert [item for page in sdk.fleet_pages() for item in page["items"]] == [row]
+    assert asked == [None, "c1", "c2"] and not waits
 READY = {"oid": OID, "workflow": "score", "state": "ready", "package_sha256": ID}
 
 

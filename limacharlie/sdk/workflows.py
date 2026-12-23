@@ -1270,7 +1270,9 @@ class Workflows(Fleet, Packages):
         or every org the caller holds workflow_policy.get in) and filters by
         workflow and package. Items are sorted by org, then workflow. An org
         whose site cannot answer comes back as state unknown with reason
-        SITE_UNAVAILABLE, never silently omitted.
+        SITE_UNAVAILABLE, never silently omitted. NOT_SUPPORTED means that its
+        region does not have Workflows, and ORG_NOT_IN_REGION that the region
+        does not have the org: asking again does not help.
 
         A page may end inside an org's policies, and may be empty while still
         carrying a cursor: only a page without one is the last. When the rest

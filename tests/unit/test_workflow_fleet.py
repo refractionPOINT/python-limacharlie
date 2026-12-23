@@ -511,6 +511,18 @@ def test_a_list_of_what_stays_behind_that_breaks_off(gateway):
     assert "The list is incomplete (budget_exceeded)" in result.stderr and "--cursor=c1" in result.stderr
 
 
+def test_a_list_of_what_stays_behind_that_is_too_old_starts_again(gateway):
+    old = refused(400, "invalid", field="cursor")
+    gateway.left = [left(changed(1), cursor="c1"), old]
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--all")
+    shown = json.loads(result.stdout)
+    assert result.exit_code == 4 and shown["ok"] is False and "cursor" not in shown and len(shown["items"]) == 1
+    assert "Start it again, without --cursor" in result.stderr and "--cursor=" not in result.stderr
+    gateway.left = [old]
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--cursor", "c1")
+    assert result.exit_code == 4 and "Start it again, without --cursor" in json.loads(result.stderr)["hint"]
+
+
 @pytest.mark.parametrize("args, said", [
     (("--group", GROUP), "say what to stop"), (("--stop-id", STOP), "name the organizations"),
     (("--stop-id", STOP, "--workflow", "a", "--group", GROUP), "not both"),

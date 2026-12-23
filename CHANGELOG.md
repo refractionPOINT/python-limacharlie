@@ -31,6 +31,8 @@ These need a workflow service of generation 4. An organization in an older regio
 - `workflow fleet set-secret` writes a new value of a Secret in many organizations, from a file or stdin.
 - `workflow fleet save-policies` saves the policy of a workflow and of those that start it again, to accept a changed
   record.
+- `workflow fleet status` lists an organization whose region does not have Workflows as `unknown` with `NOT_SUPPORTED`.
+  Before, it was missing.
 - `workflow fleet status --health` adds the last run and the open alerts. In a terminal the command now shows a table,
   and it says who stopped a workflow and why. `--oids FILE` reads the organizations from a file.
 - In the SDK: `fleet_attention`, `fleet_attention_pages`, `fleet_stop`, `fleet_lift`, `fleet_stop_changes`,

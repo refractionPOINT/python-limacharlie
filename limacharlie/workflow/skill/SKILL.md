@@ -228,8 +228,8 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   re-published from its commit.
 - Fleet: `limacharlie workflow fleet status --workflow NAME --all` shows which
   release each org runs. Look for `unknown` items: an org whose site does not
-  answer is listed as `unknown` with `SITE_UNAVAILABLE`, and the exit status is
-  still 0. If a later page fails, it exits 4 with the items it has and a
+  answer is listed as `unknown` with `SITE_UNAVAILABLE` (`NOT_SUPPORTED`: its region does not
+  have Workflows), and the exit status is still 0. If a later page fails, it exits 4 with the items it has and a
   `cursor` to resume from. `fleet attention --all` lists the runs that failed or wait for a person.
 - Emergency: `limacharlie workflow fleet stop --workflow NAME --group G --reason "..."` ends the running runs and
   refuses new ones until `fleet lift --stop-id ID`. Look first with `--dry-run`. A stop, a cancel, a revocation and

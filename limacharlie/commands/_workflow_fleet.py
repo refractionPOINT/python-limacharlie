@@ -296,7 +296,8 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
     """Show which release each org runs, across every org you can read.
 
     Filtering happens server side. An org whose site cannot answer is listed
-    as unknown with SITE_UNAVAILABLE. Needs workflow_policy.get in each org.
+    as unknown with SITE_UNAVAILABLE, and one whose region does not have
+    Workflows with NOT_SUPPORTED. Needs workflow_policy.get in each org.
 
     A result with a cursor is not complete: pass it back with --cursor, or
     use --all. For a blocked release lift says what brings it back: approve,
@@ -446,6 +447,14 @@ def _stop_page(results, action, stop_id, dry_run, again=None, failure=None):
     return page
 
 
+_TOO_OLD = "The list is too old to go on from there. Start it again, without --cursor"
+
+
+def _too_old(failure):
+    """Whether the service refused the cursor: the list shows one moment, and is kept for less than an hour"""
+    return failure is not None and (failure.error_code, failure.field) == ("invalid", "cursor")
+
+
 def _left(service, *, max_pages, hosts_only=False, **query):
     """What a stop leaves behind, as one page, and the error that ended the walk early, or None
 
@@ -469,6 +478,8 @@ def _left(service, *, max_pages, hosts_only=False, **query):
         failure = exc
     if whole:
         whole["unknown"] = [unknown[oid] for oid in sorted(unknown)]
+        if _too_old(failure):
+            whole.pop("cursor", None)
     return whole, failure
 
 
@@ -687,8 +698,9 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
 
     A stop takes nothing back. The hosts that stay isolated until someone
     reconnects them come first, over all organizations, then every other change
-    of the runs that the stop ended. Name a stop with --stop-id, or a target to
-    see it before you stop. Needs workflow.run.get in each organization, and
+    of the runs that the stop ended. Every page shows the moment of the first,
+    so --cursor works for less than an hour. Name a stop with --stop-id, or a
+    target to see it before you stop. Needs workflow.run.get in each organization, and
     workflow.approve to see the targets.
 
     The exit status is 3 when the region of an organization did not answer, and
@@ -707,6 +719,8 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
         group_id=group_id, oids=named, cursor=cursor, limit=limit,
     )
     if not left:
+        if _too_old(failure):
+            failure.hint = _TOO_OLD
         raise failure
     if failure is not None and failure.error_code == "page_limit_reached" and not all_pages:
         failure = None
@@ -720,6 +734,8 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
     if failure is not None:
         page.update(ok=False, error_code=failure.error_code, reason_code=failure.reason_code)
         problems.insert(0, f"The list is incomplete ({failure.reason_code or failure.error_code}).")
+        if _too_old(failure):
+            problems.insert(1, f"{_TOO_OLD}.")
     if problems:
         page.failed = True
         page.exit_code = _NOT_SURE if left["unknown"] else _INCOMPLETE
