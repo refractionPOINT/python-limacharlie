@@ -51,6 +51,10 @@ RUN_HINTS = {
     "waits_for": "Only runs that wait for a person with one of these. Needs state needs_person.",
     "wait_counts": "Also count the runs that wait, for each kind of wait. Needs state needs_person. Ask with the "
     "first page alone.",
+    "order": "wait_oldest or wait_newest list the runs by when their wait began, and need state needs_person. created, "
+    "the default, lists the newest run first. A cursor belongs to one order.",
+    "parent_run_id": "Only the runs that this run started, in the order of its history. Goes with no other filter. A "
+    "page can be short or empty and still have a cursor: continue while there is one.",
 }
 
 HEALTH_HINTS = {

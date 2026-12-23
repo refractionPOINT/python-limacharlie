@@ -700,6 +700,9 @@ class Workflows(Packages):
         """Follow opaque result cursors without inferring completeness from page length.
 
         With ``wait_counts`` of ``list_runs``, only the first page has the counts: they are the same for every page.
+        ``not_kept`` of ``list_runs`` is about its own page: add up those of all pages. With ``parent_run_id``, the
+        reason ``HISTORY_GONE`` can come on a later page. The runs before it are not the whole list then, and no
+        cursor has the rest.
 
         Args:
             operation: A paginated read method name. Requires its documented grants.

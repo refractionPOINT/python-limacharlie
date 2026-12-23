@@ -19,7 +19,7 @@ _ECHOES = frozenset(
     """
     artifact_sha256 bindings_sha256 release_sha256 proof_sha256 sha256 offset approval_id job_id run_id
     evidence_id export_id replay_id revocation_id build_id session_id
-    step_id workflow period table key action connection delivery_id at from_ms until_ms
+    step_id workflow period table key action connection delivery_id at from_ms until_ms parent_run_id
 """.split()
 )
 

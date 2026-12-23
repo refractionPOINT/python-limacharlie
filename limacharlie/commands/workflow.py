@@ -64,9 +64,19 @@ def _utc(ms):
     return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def _address(job):
+    """The address of a request whose outcome is not known, on one line, or why it is not shown"""
+    if job.get("address_withheld"):
+        return "not shown: it needs the permission workflow.approve"
+    if job.get("address_omitted"):
+        return "too large to show here: add --all --limit 1"
+    # The service hides what is secret in it.
+    return output.format_line_for_reading("".join(part["text"] for part in job.get("address", ())))
+
+
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
-    rows, children, errors, answers, waits, polls, approvals = [], [], [], [], [], [], []
+    rows, children, errors, answers, waits, polls, approvals, addresses = [], [], [], [], [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         path = [f"{p['scope']}[{p['key']}]" if isinstance(p, dict) else p for p in at["path"]]
@@ -83,6 +93,13 @@ def _output_steps(ctx, page):
         })
         names = item.get("child_workflows") or {item.get("child_run_id"): item.get("child_workflow")}
         children += [(step, f"{i} ({names[i]})" if names.get(i) else i) for i in ids]
+        if (started := item.get("child_runs", 0)) > len(ids):
+            # The service names only a few of them here, and lists none of a run whose oldest history is gone.
+            children.append((step, f"at least {started} in all" if page.get("incomplete") else (
+                f"{started} in all: limacharlie workflow run list --parent-run-id {page['run_id']} --all"
+            )))
+        if address := _address(item):
+            addresses.append((step, address))
         if "approval_expires_at_ms" in item:
             voted = {True: ", you voted", False: ", you have not voted"}.get(item.get("voted"), "")
             approvals.append((step, f"{_utc(item['approval_expires_at_ms'])}{voted}"))
@@ -101,6 +118,7 @@ def _output_steps(ctx, page):
         ("state", "Failed, then took the error route (times)", errors),
         ("child_run_id", "Child runs (limacharlie workflow run jobs --run-id ID)", children),
         ("state", "Waits for an approval until", approvals),
+        ("state", "Address of the request whose outcome is not known", addresses),
         ("reason", "To enter with run reconcile --outcome applied (--answer or --answer-file)", answers),
         ("reason", "Refused for now, nothing was done. The service sends it again at", waits),
         ("reason", "The answer was not ready. The step asks again at", polls),
@@ -1138,6 +1156,9 @@ _RUNS_HELP = {
     "failed_until_ms": "Only runs that first failed before this time, in Unix milliseconds. With --state failed_any.",
     "waits_for": "Only runs that wait for a person with this: an approval, a signal, or the outcome of an action. "
     "Sets --state needs_person.",
+    "order": "wait_oldest: the run that waits longest for a person first. wait_newest: the run that began to wait last "
+    "first. Both set --state needs_person. created, the default: the newest run first.",
+    "parent_run_id": "Only the runs that this run started itself, in the order of its history. Not with another filter.",
 }
 _HEALTH_HELP = {
     "recent_runs": "Also show this many of the latest runs of each workflow (1-20).",
@@ -1278,11 +1299,18 @@ def _all_pages(pages):
         for page in pages:
             if first is None:
                 first = {k: v for k, v in page.items() if k not in ("items", "cursor")}
+            else:
+                # These two are about one page each.
+                if "not_kept" in page:
+                    first["not_kept"] = first.get("not_kept", 0) + page["not_kept"]
+                if page.get("incomplete"):
+                    first["incomplete"] = True
             items.extend(page["items"])
             cursor = page.get("cursor")
     except WorkflowsError as exc:
-        # The items read so far are good: the cursor says where to resume.
-        if not cursor:
+        # The items read so far are good: the cursor says where to resume. But without the history that named
+        # them, they are not the whole list, and no cursor has the rest.
+        if not cursor or exc.reason_code == "HISTORY_GONE":
             raise
         why = exc.reason_code or exc.error_code
         page = _Page({
@@ -1315,6 +1343,13 @@ def _run_lines(result, counted=False):
             )
     elif counted and not getattr(result, "failed", False):
         lines.append("The service could not count the runs that wait this time. That changes nothing in the list.")
+    if gone := result.get("not_kept"):
+        lines.append(f"Child runs that are not in the list, because their record is no longer kept: {gone}")
+    if "items" in result and result.get("incomplete"):
+        lines.append(
+            "More runs wait than the service sorts, so some of those created first are not in the list. Narrow it with "
+            "--workflow, --from-ms or --until-ms."
+        )
     return lines
 
 
@@ -1358,7 +1393,28 @@ _REFUSED_HELP = {
     ("create_replay", "not_found"): f"Check the run ID. {_RECORDED}",
     ("create_replay", "denied"): f"Possible causes: the run has not ended, its workflow_policy is disabled, or "
     f"--candidate-sha256 is not the package of the live release. {_RECORDED}",
+    # Without a reason the service does not say which: the approval may well wait still.
+    ("get_approval", "denied"): "Possible causes: the approval no longer waits, or you may not see it. That needs "
+    "workflow.run.get and workflow.approve, and a workflow_policy that still allows the run. To see which steps wait: "
+    "run jobs --state approval",
 }
+# The same for a reason, which says more than the code.
+_REASON_HELP = {
+    ("get_approval", "APPROVAL_DECIDED"): "To see how: run jobs, and run events",
+    ("get_approval", "APPROVAL_EXPIRED"): "Nobody can decide it any more. To see what the run did next: run get",
+    ("get_approval", "RUN_CANCELLED"): "There is nothing to decide any more. To see the run: run get",
+    ("get_approval", "RUN_ENDED"): "There is nothing to decide any more. To see how the run ended: run get",
+    ("list_runs", "HISTORY_GONE"): "The list of child runs is no longer available. run graph still says at least how "
+    "many runs each step started.",
+}
+
+
+def _refused_help(op, exc):
+    if help_text := _REASON_HELP.get((op, exc.reason_code)):
+        return help_text
+    if op == "get_approval" and exc.reason_code is not None:
+        return None  # The reason is the cause.
+    return _REFUSED_HELP.get((op, exc.error_code))
 
 
 # The lists with --all, whose pages can be short or empty and still go on.
@@ -1485,7 +1541,9 @@ def _remote(op, path):
             if "answer" in data:
                 raise ValueError("give the answer once")
             data["answer"] = loads(answer_json.encode())
-        if op == "list_runs" and {"waits_for", "wait_counts"} & data.keys():
+        if op == "list_runs" and (
+            {"waits_for", "wait_counts"} & data.keys() or data.get("order") in ("wait_oldest", "wait_newest")
+        ):
             # The only state that the service takes them with.
             data.setdefault("state", "needs_person")
         if op == "list_runs" and data.get("state") in RUN_FILTERS:
@@ -1500,7 +1558,11 @@ def _remote(op, path):
         if op == "run_usage" and "by" in data and not {"cursor", "limit"} & data.keys():
             result = service.usage_by_source(data["period"], workflow=data.get("workflow"))
         elif all_pages:
-            result = _all_pages(service.pages(op, max_pages=1000, **{"limit": 100, **data}))
+            try:
+                result = _all_pages(service.pages(op, max_pages=1000, **{"limit": 100, **data}))
+            except WorkflowsError as exc:
+                exc.hint = _refused_help(op, exc)
+                raise
             if op == "list_runs":
                 result.more = "\n".join(_run_lines(result, data.get("wait_counts")))
         elif wait and op == "get_build":
@@ -1510,7 +1572,7 @@ def _remote(op, path):
             try:
                 result = getattr(service, op)(**data)
             except WorkflowsError as exc:
-                exc.hint = _REFUSED_HELP.get((op, exc.error_code))
+                exc.hint = _refused_help(op, exc)
                 raise
             if op in {"signal_run", "answer"} and result.get("kept"):
                 result = _Page(result)
@@ -1524,6 +1586,11 @@ def _remote(op, path):
                 "list_events", "get_run_graph", "preview_revocation", "list_revocations", "list_replays"
             }:
                 result = result if isinstance(result, _Page) else _Page(result)
+                if op == "get_run_graph" and result.get("incomplete"):
+                    result.more = (
+                        "The run began more than 90 days ago, and its oldest events may be gone: every count is at "
+                        "least what it says."
+                    )
                 if result.get("cursor"):
                     # What someone looks for may be on a later page.
                     follow = "add --all, or repeat the command" if op in _FOLLOWED else "repeat the command"
