@@ -3550,6 +3550,12 @@
           "minItems": 0,
           "type": "array"
         },
+        "child_workflows": {
+          "additionalProperties": {
+            "$ref": "#/$defs/id"
+          },
+          "type": "object"
+        },
         "due_ms": {
           "$ref": "#/$defs/u"
         },
@@ -4322,6 +4328,9 @@
           },
           "type": "array"
         },
+        "approval_expires_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "approval_id": {
           "$ref": "#/$defs/hash"
         },
@@ -4336,6 +4345,9 @@
         },
         "child_run_id": {
           "$ref": "#/$defs/hash"
+        },
+        "child_workflow": {
+          "$ref": "#/$defs/id"
         },
         "decided_by": {
           "$ref": "#/$defs/s"
@@ -4405,6 +4417,9 @@
         },
         "timing": {
           "$ref": "#/$defs/JobTiming"
+        },
+        "voted": {
+          "$ref": "#/$defs/b"
         }
       },
       "required": [
@@ -4804,6 +4819,9 @@
       "properties": {
         "activity": {
           "$ref": "#/$defs/Definition"
+        },
+        "added": {
+          "$ref": "#/$defs/b"
         },
         "callsites": {
           "items": {
@@ -6479,6 +6497,9 @@
         "obligation_id": {
           "$ref": "#/$defs/s"
         },
+        "operation": {
+          "$ref": "#/$defs/s"
+        },
         "revision": {
           "$ref": "#/$defs/dec"
         },
@@ -6487,6 +6508,15 @@
         },
         "state": {
           "$ref": "#/$defs/s"
+        },
+        "target_label": {
+          "$ref": "#/$defs/s"
+        },
+        "target_sensor": {
+          "$ref": "#/$defs/TargetSensor"
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
         }
       },
       "required": [
@@ -9990,6 +10020,9 @@
     "SourceMap": {
       "additionalProperties": false,
       "properties": {
+        "added_known": {
+          "$ref": "#/$defs/b"
+        },
         "nodes": {
           "items": {
             "$ref": "#/$defs/Location"

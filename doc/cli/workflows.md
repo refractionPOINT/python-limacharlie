@@ -426,6 +426,26 @@ data object. These create-only examples preserve Hive metadata on edits
 when you supply the observed `sys_mtd.etag` and `sys_mtd.write_version`
 from `get decision` or `policy get decision` in place of the creation values.
 
+To change one setting of a live policy, use `policy update`. It reads the policy, changes only what
+you name, and writes it conditionally. The release stays the same and needs no new review:
+
+```bash
+# Messages about failed runs and waiting approvals, in the feedback channel soc.
+limacharlie workflow policy update decision --monitor-channel soc --monitor-failures --monitor-approvals
+# How late a run may still begin after the service was away. 0 is for never late.
+limacharlie workflow policy update decision --max-start-delay 30m
+limacharlie workflow policy update decision --unset max-start-delay   # the default again
+```
+
+It covers all live controls: `paused`, the `max_*` limits, `queue`, `source_orgs` (with `--file`),
+`keep_releases`, `max_start_delay_seconds`, `owner` and `monitor`. It needs `workflow_policy.get` and
+`workflow_policy.set`. The output has the controls as they are now, and `write` is `null` when nothing
+had to change. When somebody else changed the policy in between, it is refused as a conflict: run it
+again. The messages also need an `identity` and the grant `ext-feedback/send_notification` in the
+policy, as `workflow init` writes them. When a file is the source of the policy (`sync push`, Git
+Sync), change the file: the next push writes its values again. In the SDK this is
+`Workflows.update_controls`.
+
 A record that the service refuses is not written. The answer names the field
 and what is allowed there, and repeats no value of the record (an older service
 may repeat one, and `hive` and `sync push` show its answer as it came):
@@ -571,6 +591,22 @@ this is `Workflows.answer`. A service without a LimaCharlie key posts the answer
 `/v1/workflows/OID/answers/webhook`, signed with the webhook secret of the policy:
 `limacharlie.sdk.workflows.answer_headers` makes the headers.
 
+### Find the runs that wait for a person
+
+```bash
+limacharlie workflow run list --state needs_person --all
+```
+
+These are the top-level runs in which, at any depth, a step waits for an approval or a signal, or the
+outcome of an action is to be settled. A run is listed once, and leaves the list when its last wait is
+answered or expires. `--workflow`, `--source-oid`, `--from-ms` and `--until-ms` narrow the list. A page
+can be short or empty and still have a `cursor`: `--all` follows them.
+
+`run jobs --run-id ID --state approval` shows until when the step waits for an approval and, to a
+caller with `workflow.approve`, whether they voted already (`voted`). `run approval` shows what to
+approve, and `run decide` decides it. For a signal see `run signal`, and for an action whose outcome
+nobody knows see [below](#say-what-happened-when-nobody-knows).
+
 ### Find the step that failed
 
 The step that failed is not always the last one: it can be in a map item or in
@@ -594,7 +630,8 @@ limacharlie workflow run jobs --run-id "$RUN_ID" --state failed --all
 with `handled_failures`: how many, and the step and reason of the first. `run list
 --handled-failures` finds these runs, and `health list` counts them apart from the failed
 ones. `run list --state failed_any --top-level` lists the runs that the failure counts of
-`health get` count, newest failure first, also those that somebody resolved since. With
+`health get` count, newest failure first, also those that somebody resolved since (`--top-level` may be
+left out). With
 `--failed-from-ms` set to `day_counted_since_ms` it has the runs of `failures_last_day`.
 A job or event of a call to an outside service has the host, method, path, status and duration in `call`. A step that
 started a child run (`w.subflow`) has the ID of that run in `child_run_id`, and
@@ -640,21 +677,24 @@ An action whose answer never came leaves its job in `needs_resolution` with the 
 
 ```bash
 limacharlie workflow run jobs --run-id "$RUN_ID" --state needs_resolution
-limacharlie workflow run reconcile --run-id "$RUN_ID" --job-id "$JOB_ID" --at-file at.json \
-  --effect-id "$EFFECT_ID" --expected-revision "$REVISION" --idempotency-key "$KEY" \
-  --outcome applied --answer-file - --evidence-ref SEC-42 --note "Found the ticket" < answer.json
+limacharlie workflow run reconcile --run-id "$RUN_ID" --outcome not_applied --evidence-ref SEC-42
+limacharlie workflow run reconcile --run-id "$RUN_ID" --step send_ticket --outcome applied \
+  --answer '{"json": {"id": "7"}}' --evidence-ref SEC-42 --note "Found the ticket"
 ```
 
 - `--outcome not_applied`: it did not happen. The step ends as `failed` with the reason `not_applied`,
   and an `except Failed` around it takes over. Without one the run fails.
 - `--outcome applied`: it happened, and the run goes on. When the flow reads the answer later, enter
-  it with `--answer-file`: a JSON object in the shape of the action's result, such as
+  it with `--answer` or `--answer-file`: a JSON object in the shape of the action's result, such as
   `{"json": {"id": "7"}}`, or the callback's value for an action with a callback. The job's
   `answer_fields` lists what the flow reads: the `pointer` of each field, whether it is `required`, and
   its `schema`. The pointer `""` means the whole answer. Without `answer_fields`, `applied` needs none.
 - `--note` is for either one, and the run's history shows it.
 
-`run reconcile` takes the values from the job, as `run jobs --output json` shows them. The command never
+`run reconcile` reads the job, its revision and the action from the run. When several actions are open,
+choose one with `--step`, or with `--job-id` for an item of a map. In a script that already has the job,
+give `--job-id`, `--at-file`, `--effect-id` and `--expected-revision` instead. What it sends about the job is printed on
+stderr first: after an uncertain outcome send exactly that again with `--file`. The command never
 prints the answer, and the history has only the names of its fields: `finding` of the job and the event
 says who found what, when and with which `evidence_ref`. `contradicted` there means that the
 destination answered later and said otherwise, and `findings` of the run counts both.

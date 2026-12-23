@@ -226,6 +226,9 @@ def _keyed_start(request):
             _keyed_inputs(request["inputs"])
 
 
+# What list_runs takes as a state and no run is in: its runs have states of their own.
+RUN_FILTERS = ("failed_any", "needs_person")
+
 # The service's bound on the reason of revoke and clear_revocation.
 REVOCATION_REASON_BYTES = 256
 
@@ -456,7 +459,7 @@ def _verify(op, oid, req, out):
         if "cursor" in row:
             _text(row["cursor"], 4096)
             _require(row["cursor"] != req.get("cursor"))
-        if op in ("list_runs", "list_jobs") and "state" in req and row is not out:
+        if op in ("list_runs", "list_jobs") and req.get("state") not in (None, *RUN_FILTERS) and row is not out:
             _require(row["state"] == req["state"])
         if op == "list_releases" and row is not out:
             _require(row["review"] == req.get("state", "awaiting_review"))

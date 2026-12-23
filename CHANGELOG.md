@@ -4,7 +4,7 @@
 
 ### Workflows: go on after a failed step
 
-These need a workflow service of generation 4. Run `limacharlie workflow lock` in a project
+These need a workflow service of generation 3. Run `limacharlie workflow lock` in a project
 before you use them.
 
 - `except Failed as failure:` in a `try:` around one awaited step catches a step that failed
@@ -20,7 +20,8 @@ before you use them.
   `workflow run reconcile --outcome not_applied` fails the step, and its `except Failed` takes
   over. `--outcome applied` goes on, with the fields that the flow reads in `--answer-file` (or
   `answer` in `Workflows.reconcile_run`). `answer_fields` of the job lists them, and `workflow run
-  jobs` shows them. `--note` adds a note. `finding` of a job and an event, and `findings` of a run,
+  jobs` shows them. `--answer` takes the JSON itself, and `--note` adds a note. The command reads the job, its
+  revision and the action from the run (SDK `Workflows.unsettled_action`): `--step` chooses one of several. `finding` of a job and an event, and `findings` of a run,
   say who found what. The permissions are the same as before.
 - In a workflow test, `Applied({...})` as the fake of an effect is an action that a person says was
   applied, and `Fault("failed", "not_applied")` one that was not. A fake can also fail with the
@@ -48,11 +49,19 @@ before you use them.
   level, such as for what a service said when it refused.
 - `workflow run list --state failed_any --top-level` lists the runs that the failure counts of the health
   numbers count, with `--failed-from-ms` and `--failed-until-ms` for the time of the failure.
+- `workflow run list --state needs_person` lists the top-level runs that wait for a person now: for an approval, a
+  signal or the outcome of an action, also in a child run. `--all` follows every page of `run list` and `run
+  obligations`, and without it a line on stderr says when there is more.
+- `workflow policy update NAME` (SDK `Workflows.update_controls`) changes live controls of a policy and nothing else,
+  such as `--monitor-approvals --monitor-channel soc`, `--max-start-delay 30m`, `--paused` or `--unset max-active`.
 - `late_ms` of a run says how much later than its rule asked it began, because the service was
   away. The policy control `max_start_delay_seconds` says how late a run may still begin.
 - New optional fields: `branch`, `failure` and `message` of a step in a build report, `due_ms` of a
   step in the graph that sleeps, `rebuild_required` and `rebuild_by_ms` of an activation, and `lift`
-  and `blocking_child` of a release in the review list.
+  and `blocking_child` of a release in the review list. `child_workflow`, `approval_expires_at_ms` and `voted` (whether
+  you voted already) of a job, which `run jobs` shows, `child_workflows` of a step in the graph, and `workflow`,
+  `operation`, `target_label` and `target_sensor` of an obligation. `added` marks a step that the compiler added,
+  when `added_known` of the source map is true.
 
 ### Workflows: answers from outside, calls to other services, and flows that go on without an answer
 

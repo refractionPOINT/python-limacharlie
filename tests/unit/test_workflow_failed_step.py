@@ -20,6 +20,7 @@ from tests.unit.test_workflow_project import install  # noqa: F401
 from tests.unit.test_workflow_project import project as local_project  # noqa: F401
 from tests.unit.test_workflow_testing import OWNER, PROJECTS, package, raising, replayed, tool  # noqa: F401
 from tests.unit.test_workflow_wave2 import cli_sdk, invoke, sdk, send  # noqa: F401
+from tests.unit.test_workflow_wave3 import RUN
 
 EVENT = {"id": "d1", "host": "ws1", "title": "Odd login"}
 REFUSED = {"status": 422, "json": {"error": "no such queue"}}  # The members that send_ticket names.
@@ -324,6 +325,165 @@ def test_cli_sends_what_a_person_found(cli_sdk, send, tmp_path):  # noqa: F811
     send.reset_mock()
     for bad in (("--note", ""), ("--note", "x" * 513), ("--note", "a\x07b")):
         assert reconcile(*given, *bad).exit_code == 4
-    broken = reconcile(*given, "--answer-file", "-", input=b'{"json": secret-7')
-    assert broken.exit_code == 4 and "secret-7" not in broken.output
+    for broken in (
+        reconcile(*given, "--answer-file", "-", input=b'{"json": secret-7'),
+        reconcile(*given, "--answer", '{"json": secret-7'),
+        reconcile(*given, "--answer", '{"json": 1}', "--answer-file", "-", input=b'{"json": 1}'),
+    ):
+        assert broken.exit_code == 4 and "secret-7" not in broken.output
     assert not send.called
+
+
+def settle(*more):
+    return invoke("run", "reconcile", "--run-id", "c" * 64, "--evidence-ref", "SEC-42", *more)
+
+
+def test_cli_reads_from_the_run_what_a_person_settles(cli_sdk, send):  # noqa: F811
+    other = {**JOB, "job_id": "d" * 64, "effect_id": "e" * 64, "at": {**JOB["at"], "step_id": "tell"}, "revision": "9"}
+    no_action = {**other, "job_id": "f" * 64}
+    del no_action["effect_id"]
+    listed, receipt = (200, canonical({"items": [JOB, other, no_action]})), (200, canonical({"state": "applied"}))
+
+    send.side_effect = [listed, receipt]
+    sent = settle("--step", "send_ticket", "--outcome", "applied", "--answer", '{"json": {"id": "secret-7"}}')
+    assert sent.exit_code == 0 and "secret-7" not in sent.output, sent.output
+    assert json.loads(send.call_args_list[0].args[2])["state"] == "needs_resolution"
+    request = json.loads(send.call_args.args[2])
+    assert request["answer"] == {"json": {"id": "secret-7"}} and request["expected_revision"] == "4"
+    # What was printed sends the same request again, without another look at the run.
+    again = next(line for line in sent.output.splitlines() if line.startswith('{"at"'))
+    path = "/effects/" + JOB["effect_id"] + "/reconcile"
+    assert path in send.call_args.args[0]
+    send.reset_mock(side_effect=True)
+    send.side_effect = [receipt]
+    repeated = CliRunner().invoke(
+        cli, ["workflow", "run", "reconcile", "--run-id", "c" * 64, "--evidence-ref", "SEC-42", "--outcome", "applied",
+              "--answer", '{"json": {"id": "secret-7"}}', "--file", "-"], input=again)
+    assert repeated.exit_code == 0, repeated.output
+    assert path in send.call_args.args[0] and json.loads(send.call_args.args[2]) == request
+
+    for more, why in (
+        ((), "2 actions need an answer (steps: send_ticket, tell). Choose a step"),
+        (("--step", "gone"), "no action of this run needs an answer there"),
+        (("--job-id", "f" * 64), "no action of this run needs an answer there"),
+    ):
+        send.reset_mock(side_effect=True)
+        send.side_effect = [listed]
+        refused = settle("--outcome", "not_applied", *more)
+        assert refused.exit_code == 4 and why in refused.output, refused.output
+    send.reset_mock(side_effect=True)
+    assert settle("--outcome", "not_applied", "--effect-id", "e" * 64).exit_code == 4
+    assert not send.called
+
+
+def test_cli_lists_the_runs_that_wait_for_a_person(cli_sdk, send):  # noqa: F811
+    # An empty page is not the last one.
+    send.side_effect = [(200, canonical(p)) for p in ({"items": [], "cursor": "c1"}, {"items": [RUN]})]
+    result = invoke("run", "list", "--state", "needs_person", "--workflow", RUN["workflow"], "--all")
+    assert result.exit_code == 0, result.output
+    assert [r["run_id"] for r in json.loads(result.output)["items"]] == [RUN["run_id"]]
+    asked = [json.loads(call.args[2]) for call in send.call_args_list]
+    assert all(a["top_level"] is True and a["state"] == "needs_person" and a["workflow"] == RUN["workflow"] for a in asked)
+    assert asked[1]["cursor"] == "c1"
+    send.reset_mock(side_effect=True)
+    send.return_value = 200, canonical({"items": [], "cursor": "c1"})
+    assert "add --all" in invoke("run", "list", "--state", "needs_person").output
+    send.return_value = 200, canonical({"items": [RUN]})
+    # The runs behind the failure counts are in states of their own too. A real state is checked.
+    assert invoke("run", "list", "--state", "failed_any").exit_code == 0
+    assert json.loads(send.call_args.args[2])["top_level"] is True
+    assert invoke("run", "list", "--state", "failed").exit_code == 1
+    assert "top_level" not in json.loads(send.call_args.args[2])
+
+
+def test_cli_shows_how_long_an_approval_waits_and_whose_child_it_is(cli_sdk, send):  # noqa: F811
+    def job(step, **more):
+        return {"job_id": "a" * 64, "at": {"step_id": step, "path": [], "attempt": 1}, "revision": "1", **more}
+
+    asks = {"state": "approval", "approval_expires_at_ms": 1_800_000_000_000}
+    send.return_value = 200, canonical({"items": [
+        job("mine", **asks, voted=True), job("open", **asks, voted=False), job("not_said", **asks),
+        job("child", state="subflow", child_run_id="b" * 64, child_workflow="notify"),
+    ]})
+    shown = CliRunner().invoke(cli, ["--output", "table", "workflow", "run", "jobs", "--run-id", "c" * 64])
+    assert shown.exit_code == 0, shown.output
+    lines = shown.output.splitlines()
+    assert "  mine  2027-01-15 08:00:00 UTC, you voted" in lines
+    assert "  open  2027-01-15 08:00:00 UTC, you have not voted" in lines
+    assert "  not_said  2027-01-15 08:00:00 UTC" in lines
+    assert f"  child  {'b' * 64} (notify)" in lines
+
+
+# ---- the settings of a live policy ----
+
+LIVE = {
+    "version": 3, "package_sha256": "a" * 64, "profile": "default", "profile_sha256": "b" * 64, "allow_manual": True,
+    "max_active": 5, "monitor": {"channel": "ops", "failures": True, "silence_seconds": 600},
+}
+
+
+@pytest.fixture
+def update(cli_sdk, monkeypatch):  # noqa: F811
+    def run(*args, **kwargs):
+        written = []
+        record = {"data": LIVE, "sys_mtd": {"etag": "e1", "write_version": "w1"}}
+        monkeypatch.setattr(cli_sdk, "get_record", lambda hive, name: record)
+        monkeypatch.setattr(cli_sdk, "_write", lambda *a: written.append(a) or {"name": a[1]})
+        result = invoke("policy", "update", "score", *args, **kwargs)
+        return result, written
+
+    return run
+
+
+def test_policy_update_changes_only_what_it_names(update):
+    result, written = update(
+        "--monitor-approvals", "--no-monitor-failures", "--monitor-channel", "soc", "--max-start-delay", "30m", "--paused",
+        "--unset", "max-active", "--unset", "monitor-silence",
+    )
+    assert result.exit_code == 0, result.output
+    want = {k: v for k, v in LIVE.items() if k != "max_active"} | {
+        "monitor": {"channel": "soc", "failures": False, "approvals": True}, "max_start_delay_seconds": 1800, "paused": True,
+    }
+    assert written == [("workflow_policy", "score", want, "e1", "w1")]
+    assert json.loads(result.output) == {
+        "controls": {k: want[k] for k in ("paused", "max_start_delay_seconds", "monitor")}, "write": {"name": "score"}}
+
+
+def test_policy_update_with_other_values(update):
+    for args, stdin, want in (
+        (("--max-start-delay", "0"), None, {"max_start_delay_seconds": 0}),
+        (("--monitor-silence", "30d"), None, {"monitor": {**LIVE["monitor"], "silence_seconds": 2592000}}),
+        (("--queue-ttl", "1h", "--file", "-"), '{"source_orgs": ["00000000-0000-4000-8000-000000000001"]}',
+         {"queue": {"ttl_seconds": 3600}, "source_orgs": ["00000000-0000-4000-8000-000000000001"]}),
+    ):
+        result, written = update(*args, input=stdin)
+        assert result.exit_code == 0, result.output
+        assert written[0][2] == {**LIVE, **want}
+    result, written = update("--unset", "monitor")
+    assert result.exit_code == 0 and "monitor" not in written[0][2]
+    result, written = update("--max-active", "5", "--unset", "queue", "--unset", "owner")
+    assert result.exit_code == 0 and not written and json.loads(result.output)["write"] is None
+
+
+def test_policy_update_refuses(update):
+    for args, stdin in (
+        ((), None),
+        (("--max-start-delay", "7h"), None),
+        (("--max-start-delay", "soon"), None),
+        (("--max-active", "0"), None),
+        (("--monitor-channel", "a", "--unset", "monitor"), None),
+        (("--monitor-channel", "a", "--unset", "monitor-channel"), None),
+        (("--paused", "--file", "-"), '{"paused": false}'),
+        (("--file", "-"), '{"allow_manual": false}'),
+        (("--file", "-"), "[]"),
+    ):
+        result, written = update(*args, input=stdin)
+        assert result.exit_code == 4 and not written, (args, result.output)
+
+
+def test_policy_update_has_every_live_control():
+    from limacharlie.commands.workflow import _CONTROLS
+    from limacharlie.sdk.workflows import LIVE_CONTROLS
+
+    # The one list goes in with --file.
+    assert {key for _, key, *_ in _CONTROLS.values()} == set(LIVE_CONTROLS) - {"source_orgs"}

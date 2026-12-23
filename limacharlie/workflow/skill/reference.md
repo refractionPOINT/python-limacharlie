@@ -794,7 +794,10 @@ workflow status get NAME | status list
 workflow run start NAME --input-file F [--key K] [--delay 15m] [--flush]
 workflow run get|events|graph|io|signal|cancel ...
 workflow run answer --workflow W --kind K --reference R --name N --value-file F
+workflow run list --state needs_person --all               # runs that wait for an approval, a signal or an answer
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
+workflow run reconcile --run-id ID --outcome applied|not_applied --evidence-ref REF [--answer JSON] [--note TEXT]
+workflow policy update NAME [--max-start-delay 30m] [--monitor-approvals] [--unset CONTROL]
 workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...
 workflow history NAME           workflow rollback NAME --back N | --to SHA

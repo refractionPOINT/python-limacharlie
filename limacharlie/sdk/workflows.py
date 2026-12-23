@@ -1024,12 +1024,7 @@ class Workflows(Packages):
             ValueError: No step waits, or more than one does.
             WorkflowsError: Access refused, or an incomplete listing.
         """
-        waiting = [
-            job
-            for page in self.pages("list_jobs", max_pages=1000, run_id=run_id, state="signal", limit=100)
-            for job in page["items"]
-            if step_id in (None, job["at"]["step_id"]) and job_id in (None, job["job_id"])
-        ]
+        waiting = self._jobs_in(run_id, "signal", step_id, job_id)
         named = "job" if job_id is not None else "step"
         what = "no step of this run waits" if step_id is job_id is None else f"that {named} does not wait"
         _require(
@@ -1043,10 +1038,103 @@ class Workflows(Packages):
             f"{len(waiting)} jobs wait for a signal (steps: {', '.join(steps)}). "
             + ("Choose a step" if len(steps) > 1 else "Choose a job ID from run jobs --state signal"),
         )
-        job = waiting[0]
-        # A request may hold known fields only.
-        at, _ = project("Occurrence", job["at"])
-        return {"job_id": job["job_id"], "at": at, "expected_revision": job["revision"]}
+        return _job_ref(waiting[0])
+
+    def _jobs_in(self, run_id, state, step_id, job_id):
+        return [
+            job
+            for page in self.pages("list_jobs", max_pages=1000, run_id=run_id, state=state, limit=100)
+            for job in page["items"]
+            if step_id in (None, job["at"]["step_id"]) and job_id in (None, job["job_id"])
+        ]
+
+    def unsettled_action(
+        self, run_id: str, *, step_id: str | None = None, job_id: str | None = None
+    ) -> dict[str, Any]:
+        """Find the action of a run whose outcome nobody knows, with workflow.run.get.
+
+        The result completes a call of reconcile_run, after you looked at the
+        destination yourself::
+
+            service.reconcile_run(
+                run_id=run_id, outcome="not_applied", evidence_ref="SEC-42",
+                idempotency_key=key, **service.unsettled_action(run_id),
+            )
+
+        Keep the result, and send the same request again after an uncertain
+        outcome. An action of a child run is settled with the ID of that run.
+
+        Args:
+            run_id: The run that sent the action.
+            step_id: Only this step. Needed when several actions are open.
+            job_id: Only this job, for one item of a ``w.map``.
+
+        Returns:
+            dict: ``job_id``, ``at``, ``expected_revision`` and ``effect_id``.
+
+        Raises:
+            ValueError: No action is open, or more than one is.
+            WorkflowsError: Access refused, or an incomplete listing.
+        """
+        found = [job for job in self._jobs_in(run_id, "needs_resolution", step_id, job_id) if "effect_id" in job]
+        _require(
+            bool(found),
+            "no action of this run needs an answer there: see run jobs --state needs_resolution, and run jobs --state "
+            "subflow for a child run that may have it",
+        )
+        steps = sorted({job["at"]["step_id"] for job in found})
+        _require(
+            len(found) == 1,
+            f"{len(found)} actions need an answer (steps: {', '.join(steps)}). "
+            + ("Choose a step" if len(steps) > 1 else "Choose a job ID from run jobs --state needs_resolution"),
+        )
+        return {**_job_ref(found[0]), "effect_id": found[0]["effect_id"]}
+
+    def update_controls(self, workflow: str, controls: dict[str, Any]) -> dict[str, Any]:
+        """Change live controls of a policy, with workflow_policy.get and workflow_policy.set.
+
+        Everything else of the policy stays as it is, so the release does not
+        change and needs no new review. The write is conditional on the record
+        that was read: a change by somebody else in between is a conflict, and
+        nothing is written. When a file is the source of the policy (Git Sync,
+        ``sync push``), change it there: the next push writes its values again.
+
+        Args:
+            workflow: Policy name.
+            controls: The controls to change, by name (see LIVE_CONTROLS). None
+                removes one, which brings its default back. ``monitor`` and
+                ``queue`` change only the fields that are given.
+
+        Returns:
+            dict: ``controls``, all the live controls as they are now, and
+                ``write``, the receipt. Without a change nothing is written,
+                and ``write`` is None.
+
+        Raises:
+            ValueError: Not a live control, or a value that the policy cannot have.
+            WorkflowsError: Write refused, conflict or uncertain outcome.
+        """
+        _require(isinstance(controls, dict) and bool(controls), "give at least one control")
+        for key in controls:
+            _require(key in LIVE_CONTROLS, f"not a live control. They are: {', '.join(LIVE_CONTROLS)}")
+        current = self.get_record("workflow_policy", workflow)
+        before = current["data"] or {}
+        policy = dict(before)
+        for key, value in controls.items():
+            if key in ("monitor", "queue") and isinstance(value, dict):
+                merged = {**(before.get(key) or {}), **value}
+                value = {k: v for k, v in merged.items() if v is not None} or None
+            if value is None:
+                policy.pop(key, None)
+            else:
+                policy[key] = value
+        write = None
+        if canonical(policy) != canonical(before):
+            system = current["sys_mtd"]
+            write = self.save_policy(
+                workflow, policy, etag=system.get("etag", ""), expected_version=system.get("write_version", "")
+            )
+        return {"controls": {k: policy[k] for k in LIVE_CONTROLS if k in policy}, "write": write}
 
     def rollback_policy(
         self,
@@ -1368,6 +1456,12 @@ class Workflows(Packages):
             # progress.
             yield {"items": [held], "cursor": query["cursor"]}
         raise WorkflowsError("page_limit_reached")
+
+
+def _job_ref(job):
+    # A request may hold known fields only.
+    at, _ = project("Occurrence", job["at"])
+    return {"job_id": job["job_id"], "at": at, "expected_revision": job["revision"]}
 
 
 # The policy fields that never change a release.

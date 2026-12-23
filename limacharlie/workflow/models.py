@@ -975,6 +975,7 @@ GraphNode = TypedDict("GraphNode", {
     'attempts': 'int',
     'branches': NotRequired['dict[str, int]'],
     'child_run_ids': NotRequired['list[str]'],
+    'child_workflows': NotRequired['dict[str, str]'],
     'due_ms': NotRequired['int'],
     'first_start_ms': NotRequired['int'],
     'handled_failures': NotRequired['dict[str, int]'],
@@ -1157,11 +1158,13 @@ Issue = TypedDict("Issue", {
 
 Job = TypedDict("Job", {
     'answer_fields': NotRequired['list[AnswerField]'],
+    'approval_expires_at_ms': NotRequired['int'],
     'approval_id': NotRequired['str'],
     'at': 'Occurrence',
     'blocking_child': NotRequired['BlockingChild'],
     'call': NotRequired['OutsideCall'],
     'child_run_id': NotRequired['str'],
+    'child_workflow': NotRequired['str'],
     'decided_by': NotRequired['str'],
     'decided_by_label': NotRequired['str'],
     'denied_at': NotRequired['Occurrence'],
@@ -1183,6 +1186,7 @@ Job = TypedDict("Job", {
     'revision': 'str',
     'state': 'str',
     'timing': NotRequired['JobTiming'],
+    'voted': NotRequired['bool'],
 })
 
 JobFailure = TypedDict("JobFailure", {
@@ -1309,6 +1313,7 @@ ListRunsRequest = TypedDict("ListRunsRequest", {
 
 Location = TypedDict("Location", {
     'activity': NotRequired['Definition'],
+    'added': NotRequired['bool'],
     'callsites': 'list[Span]',
     'description': NotRequired['str'],
     'scope': 'list[str]',
@@ -1789,9 +1794,13 @@ Obligation = TypedDict("Obligation", {
     'deadline_ms': 'int',
     'effect_id': 'str',
     'obligation_id': 'str',
+    'operation': NotRequired['str'],
     'revision': 'str',
     'run_id': 'str',
     'state': 'str',
+    'target_label': NotRequired['str'],
+    'target_sensor': NotRequired['TargetSensor'],
+    'workflow': NotRequired['str'],
 })
 
 ObligationPage = TypedDict("ObligationPage", {
@@ -2730,6 +2739,7 @@ SourceLine = TypedDict("SourceLine", {
 })
 
 SourceMap = TypedDict("SourceMap", {
+    'added_known': NotRequired['bool'],
     'nodes': 'list[Location]',
     'plan_sha256': 'str',
     'version': 'Literal[1]',
