@@ -667,10 +667,17 @@ could not count this time, and the list is good all the same. The counts follow 
 `--waits-for` or `--limit`. In a region whose service is older, the command fails with
 `this region does not support waits_for yet` (or `wait_counts`): it never lists runs that you did not ask for.
 
+`--order wait_oldest` lists the run that waits longest first, and `--order wait_newest` the one that began to wait
+last. Both set `--state needs_person` too. `waiting_since_ms` of a run then says since when. The service sorts a
+limited number of waits, those of the runs created last. When there are more, the answer has `incomplete: true` and
+stderr says so: narrow the list with `--workflow`, `--from-ms` or `--until-ms`. A cursor belongs to one order.
+
 `run jobs --run-id ID --state approval` shows until when the step waits for an approval and, to a
 caller with `workflow.approve`, whether they voted already (`voted`). `run approval` shows what to
-approve, and `run decide` decides it. In a terminal, the values of the action (`fields`) are below the table, and
-nothing of them is cut. For a signal see `run signal`, and for an action whose outcome
+approve, and `run decide` decides it. When the approval no longer waits, the refusal (`denied`) has the
+`reason_code` `APPROVAL_DECIDED`, `APPROVAL_EXPIRED`, `RUN_CANCELLED` or `RUN_ENDED`. Without a `reason_code`
+the service does not say which it is: the approval no longer waits, or you may not see it. In a terminal,
+the values of the action (`fields`) are below the table, and nothing of them is cut. For a signal see `run signal`, and for an action whose outcome
 nobody knows see [below](#say-what-happened-when-nobody-knows).
 
 ### Find the step that failed
@@ -707,7 +714,19 @@ full `job_id`: a table cuts it, so add `-W` or `--output json`. With `--step-id`
 it reads another step of the same job. The reason `not_evaluated` means that the
 step has no value there: it did not run, or did not end with one. `run graph` gives at most 5
 `child_run_ids` per step: first the children behind a failed step, then those
-still going.
+still going. `child_runs` says how many runs the step started. To list all the runs that a run started
+itself, in the order of its history:
+
+```bash
+limacharlie workflow run list --parent-run-id "$RUN_ID" --all
+```
+
+The option goes with no other filter. `not_kept` counts the child runs whose own record is no longer kept: they are not
+in the list. The history of a run is kept for 90 days. For an older run the list is refused with `HISTORY_GONE`
+(`not_found`), and `run graph` has `incomplete: true`: every count there is at least what it says.
+In Python use `service.pages("list_runs", parent_run_id=run_id)`: a page can be empty and still have a `cursor`, and
+`not_kept` is about its own page. `HISTORY_GONE` can come after the first page: then the list is not whole.
+
 Reading a child run needs the same `workflow.run.get`.
 
 A job that waits for a child run, or ended with it, says in `blocking_child`
@@ -747,6 +766,11 @@ limacharlie workflow run reconcile --run-id "$RUN_ID" --outcome not_applied --ev
 limacharlie workflow run reconcile --run-id "$RUN_ID" --step send_ticket --outcome applied \
   --answer '{"json": {"id": "7"}}' --evidence-ref SEC-42 --note "Found the ticket"
 ```
+
+For an `http.send@1`, `address` of the job is the path and query that went out, in parts, and the table shows it on one
+line. `filled` marks what the run filled in, and a credential is `[REDACTED]` (`hidden`). It needs `workflow.approve`:
+without it the job has `address_withheld`. `address_omitted` means that the page was full: add `--all --limit 1`.
+`ended_ms` of a job says when its step ended.
 
 - `--outcome not_applied`: it did not happen. The step ends as `failed` with the reason `not_applied`,
   and an `except Failed` around it takes over. Without one the run fails.
@@ -854,7 +878,11 @@ org whose site cannot answer is listed as `unknown` with
 `policy_sha256`, which is equal for two orgs whose policies grant the same; use
 it only to compare, not to decide that an org needs a write. When a child
 workflow is what keeps this one `blocked` or `revoked`, `blocking_child` names
-it: look at that workflow next. A page can be empty and still have a `cursor`: only a page
+it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_reference` names the record (`kind` and
+`name`) that changed, was removed or was disabled since the release was prepared: enable or restore it, or save the
+policy again to accept the change. With the state `disabled`, `disabled_because` is `turned_off`, or `expired`
+with the time in `expired_at_ms`. `status get` and `status list` have these fields too.
+A page can be empty and still have a `cursor`: only a page
 without one is the last. `--all` follows them. If the site of an org that a
 page ended inside does not answer, `--all` asks again after 1, 2 and 4 seconds,
 then lists the org as `unknown` and goes on with the others; the exit status is

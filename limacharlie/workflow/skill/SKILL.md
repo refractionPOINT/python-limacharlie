@@ -242,7 +242,8 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   `run jobs --run-id ID --state failed --all` (also `blocked`, `timed_out` and
   `needs_resolution`) finds the step. If all four are empty, look in `subflow`
   (the step waits for a child run that needs resolution) and `cancelled`. When
-  the step has a `child_run_id`, repeat with that run ID. Then `run graph`
+  the step has a `child_run_id`, repeat with that run ID (`run list
+  --parent-run-id ID --all` lists all the runs that a run started). Then `run graph`
   (per-step counts), `run io` (step values, only inside the policy's inspect
   window), `run events`.
 - A failed build: `limacharlie workflow builds get --build-id ID` and

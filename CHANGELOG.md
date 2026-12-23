@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Workflows: child runs, the longest wait first, and why something is blocked, disabled or closed
+
+- `workflow run list --parent-run-id ID` lists the runs that one run started. `--order wait_oldest` and `--order
+  wait_newest` sort the runs that wait for a person by when their wait began, and set `--state needs_person`. In the SDK
+  they are `parent_run_id` and `order` of `Workflows.list_runs`. New optional fields: `waiting_since_ms` of a run, and
+  `incomplete` and `not_kept` of the list. With `--all`, `not_kept` is the sum of all pages.
+- `run graph` has how many runs a step started (`child_runs`), and `incomplete` when the oldest history of the run is no
+  longer kept.
+- A blocked release names the record that changed in `stale_reference`, and a disabled policy says in
+  `disabled_because` and `expired_at_ms` whether somebody turned it off or it expired. Both are in `status get`,
+  `status list` and `fleet status`; `release get` has `stale_reference`.
+- A job has `ended_ms`. For a request to another service whose outcome is not known, `address` is the path and query that
+  went out, and `run jobs` shows it below the table. It needs `workflow.approve`.
+- When an approval no longer waits, `run approval` says why: `APPROVAL_DECIDED`, `APPROVAL_EXPIRED`,
+  `RUN_CANCELLED` or `RUN_ENDED`. A refusal without a reason can also be a missing permission, and the hint says so.
+  `HISTORY_GONE` means that the list of child runs is no longer available.
+
 ### Workflows: every value of an approval
 
 - `workflow run approval` and `Workflows.get_approval` show the approval of an outside request, a change of sensor tags,

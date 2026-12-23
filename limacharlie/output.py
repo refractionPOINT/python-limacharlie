@@ -219,6 +219,10 @@ def _invisible(text: str) -> bool:
     return not text.isascii() and any(unicodedata.category(c) == "Cf" for c in text)
 
 
+def _escape_invisible(text: str) -> str:
+    return "".join(f"\\U{ord(c):08X}" if unicodedata.category(c) == "Cf" else c for c in text)
+
+
 def _represent_lines(dumper: yaml.Dumper, data: str) -> yaml.Node:
     if _invisible(data):
         return dumper.represent_scalar("tag:yaml.org,2002:str", data, style='"')
@@ -240,8 +244,13 @@ def format_for_reading(data: Any) -> str:
     ).rstrip("\n")
     if _invisible(shown):
         # Every text that has one is in double quotes, where YAML knows the escape.
-        shown = "".join(f"\\U{ord(c):08X}" if unicodedata.category(c) == "Cf" else c for c in shown)
+        shown = _escape_invisible(shown)
     return shown
+
+
+def format_line_for_reading(text: str) -> str:
+    """Format a text for a person on one line, with its control and invisible characters escaped"""
+    return _escape_invisible(escape_control_chars(text))
 
 
 def format_toon(data: Any) -> str:

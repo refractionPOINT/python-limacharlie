@@ -13,6 +13,15 @@
         "blocking_child": {
           "$ref": "#/$defs/id"
         },
+        "disabled_because": {
+          "enum": [
+            "turned_off",
+            "expired"
+          ]
+        },
+        "expired_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "intent_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -36,6 +45,9 @@
         },
         "revision": {
           "$ref": "#/$defs/dec"
+        },
+        "stale_reference": {
+          "$ref": "#/$defs/StaleReference"
         },
         "state": {
           "enum": [
@@ -361,6 +373,24 @@
         "proof_sha256",
         "expected_revision",
         "idempotency_key"
+      ],
+      "type": "object"
+    },
+    "AddressPart": {
+      "additionalProperties": false,
+      "properties": {
+        "filled": {
+          "$ref": "#/$defs/b"
+        },
+        "hidden": {
+          "$ref": "#/$defs/b"
+        },
+        "text": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "text"
       ],
       "type": "object"
     },
@@ -3080,6 +3110,15 @@
         "blocking_child": {
           "$ref": "#/$defs/id"
         },
+        "disabled_because": {
+          "enum": [
+            "turned_off",
+            "expired"
+          ]
+        },
+        "expired_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "lift": {
           "$ref": "#/$defs/release_lift"
         },
@@ -3115,6 +3154,9 @@
         },
         "selected_ms": {
           "$ref": "#/$defs/u"
+        },
+        "stale_reference": {
+          "$ref": "#/$defs/StaleReference"
         },
         "state": {
           "enum": [
@@ -3549,6 +3591,9 @@
           "maxItems": 5,
           "minItems": 0,
           "type": "array"
+        },
+        "child_runs": {
+          "$ref": "#/$defs/u"
         },
         "child_workflows": {
           "additionalProperties": {
@@ -4325,6 +4370,18 @@
     "Job": {
       "additionalProperties": false,
       "properties": {
+        "address": {
+          "items": {
+            "$ref": "#/$defs/AddressPart"
+          },
+          "type": "array"
+        },
+        "address_omitted": {
+          "$ref": "#/$defs/b"
+        },
+        "address_withheld": {
+          "$ref": "#/$defs/b"
+        },
         "answer_fields": {
           "items": {
             "$ref": "#/$defs/AnswerField"
@@ -4375,6 +4432,9 @@
         },
         "effect_id": {
           "$ref": "#/$defs/hash"
+        },
+        "ended_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "failure": {
           "$ref": "#/$defs/JobFailure"
@@ -4794,6 +4854,16 @@
         },
         "limit": {
           "$ref": "#/$defs/page"
+        },
+        "order": {
+          "enum": [
+            "created",
+            "wait_oldest",
+            "wait_newest"
+          ]
+        },
+        "parent_run_id": {
+          "$ref": "#/$defs/hash"
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
@@ -8215,6 +8285,9 @@
         "revision": {
           "$ref": "#/$defs/dec"
         },
+        "stale_reference": {
+          "$ref": "#/$defs/StaleReference"
+        },
         "state": {
           "enum": [
             "ready",
@@ -9214,6 +9287,9 @@
             "subflow"
           ]
         },
+        "waiting_since_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "waits_for": {
           "items": {
             "enum": [
@@ -9267,6 +9343,9 @@
       "properties": {
         "cursor": {
           "$ref": "#/$defs/s"
+        },
+        "incomplete": {
+          "$ref": "#/$defs/b"
         },
         "items": {
           "items": {
@@ -9350,11 +9429,17 @@
         "cursor": {
           "$ref": "#/$defs/s"
         },
+        "incomplete": {
+          "$ref": "#/$defs/b"
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/Run"
           },
           "type": "array"
+        },
+        "not_kept": {
+          "$ref": "#/$defs/u"
         },
         "wait_counts": {
           "$ref": "#/$defs/WaitCounts"
@@ -10160,6 +10245,28 @@
         "file_sha256",
         "start_byte",
         "end_byte"
+      ],
+      "type": "object"
+    },
+    "StaleReference": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "connection",
+            "table",
+            "secret"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/s",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "name"
       ],
       "type": "object"
     },
@@ -11953,7 +12060,12 @@
         "ENGINE_OLDER_THAN_PACKAGE",
         "NO_SUCH_WAIT",
         "TOO_MANY_WAITING",
-        "NEWER_ENGINE"
+        "NEWER_ENGINE",
+        "APPROVAL_DECIDED",
+        "APPROVAL_EXPIRED",
+        "RUN_CANCELLED",
+        "RUN_ENDED",
+        "HISTORY_GONE"
       ],
       "type": "string"
     },

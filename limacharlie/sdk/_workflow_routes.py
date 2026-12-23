@@ -1439,6 +1439,8 @@ class WorkflowRoutes:
         from_ms: int | None = None,
         handled_failures: bool | None = None,
         limit: int | None = None,
+        order: Literal['created', 'wait_oldest', 'wait_newest'] | None = None,
+        parent_run_id: str | None = None,
         release_sha256: str | None = None,
         source_oid: str | None = None,
         state: str | None = None,
@@ -1457,6 +1459,8 @@ class WorkflowRoutes:
             from_ms: Only runs created at this time or later, in Unix milliseconds.
             handled_failures: Handled failures.
             limit: Page size up to 100, or a decimal string for a monthly budget.
+            order: wait_oldest or wait_newest list the runs by when their wait began, and need state needs_person. created, the default, lists the newest run first. A cursor belongs to one order.
+            parent_run_id: Only the runs that this run started, in the order of its history. Goes with no other filter. A page can be short or empty and still have a cursor: continue while there is one.
             release_sha256: Release sha256.
             source_oid: Source oid.
             state: State.
@@ -1480,6 +1484,8 @@ class WorkflowRoutes:
             **({"from_ms": from_ms} if from_ms is not None else {}),
             **({"handled_failures": handled_failures} if handled_failures is not None else {}),
             **({"limit": limit} if limit is not None else {}),
+            **({"order": order} if order is not None else {}),
+            **({"parent_run_id": parent_run_id} if parent_run_id is not None else {}),
             **({"release_sha256": release_sha256} if release_sha256 is not None else {}),
             **({"source_oid": source_oid} if source_oid is not None else {}),
             **({"state": state} if state is not None else {}),
