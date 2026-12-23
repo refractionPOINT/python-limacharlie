@@ -2,11 +2,12 @@
 
 import json
 from copy import deepcopy
+from urllib.parse import parse_qs
 
 import pytest
 
 from limacharlie.commands import workflow
-from limacharlie.sdk.workflows import WorkflowsError
+from limacharlie.sdk.workflows import WorkflowsError, rollback_policy_document
 from limacharlie.workflow.contract import canonical, loads
 from tests.unit.test_sdk_workflows import (  # noqa: F401
     DONE, FUTURE, ID, OID, QUEUED, TARGET, _release, sdk, send,
@@ -260,6 +261,37 @@ def test_unknown_field_of_a_policy_refuses_the_release(sdk, send):
     send.return_value = 200, canonical(_later(release, ("policy",)))
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.get_release(release_sha256=release["release_sha256"])
+
+
+def test_unknown_field_of_a_policy_is_never_lost(cli_sdk, sdk, send, tmp_path):
+    # An older command line that changes a policy keeps what a later service can set in it, or sends nothing.
+    policy = _release()["policy"]
+    receipt = {
+        "record_id": {"hive": {"name": "workflow_policy", "partition": OID}, "name": "demo", "guid": "g"},
+        "etag": "e2", "write_version": "w2",
+    }
+
+    for later in (_later(policy), _later({**policy, "monitor": {"failures": True}}, ("monitor",))):
+        record = {"data": later, "usr_mtd": {"enabled": True}, "sys_mtd": {"etag": "e1", "write_version": "w1"}}
+        file = tmp_path / "policy.json"
+        file.write_bytes(canonical(later))
+        send.side_effect = lambda path, method, *a, **k: (200, canonical(receipt if method == "POST" else record))
+        send.reset_mock()
+        shown = invoke("policy", "get", "demo")
+        assert shown.exit_code == 0 and json.loads(shown.output)["data"] == later
+        for args in (
+            ("policy", "set", "demo", "--file", str(file), "--etag", "e1", "--expected-version", "w1"),
+            ("policy", "update", "demo", "--paused"),
+        ):
+            assert invoke(*args).exit_code == 4, args
+        with pytest.raises(ValueError):
+            rollback_policy_document(policy, later)
+        assert all(call.args[1] == "GET" for call in send.call_args_list)
+        # Saved again as it is, it goes out complete.
+        assert sdk.save_policy_again("demo", etag="e1", expected_version="w1") == receipt
+        assert loads(parse_qs(send.call_args.args[2].decode())["data"][0]) == later
+    with pytest.raises(ValueError, match="new_field"):
+        rollback_policy_document(policy, _later(policy))
 
 
 def test_unknown_field_of_a_request_is_refused(sdk, send):

@@ -36,6 +36,8 @@ These need a workflow service of generation 4. An organization in an older regio
 - In the SDK: `fleet_attention`, `fleet_attention_pages`, `fleet_stop`, `fleet_lift`, `fleet_stop_changes`,
   `fleet_stop_changes_pages`, `group_orgs`, `for_org`, `secret_etag`, `set_secret`, `policies_above` and
   `save_policy_again` of `Workflows`, and `health` of `fleet_activations`.
+- `workflow rollback` and `rollback_policy_document` refuse when the current policy has a field that this version does
+  not know, and name it. Before, a rollback removed such a field without a word.
 - `workflow run changes` names the run that made a change before (`made_by_run_id`) in its table, and says when nobody
   knows whether the run made a change that is there (`maker_unknown`).
 - Where counting stopped early, `fleet attention` and `fleet stop-changes` say "at least" at every number, also at 0.

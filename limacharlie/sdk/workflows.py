@@ -1523,9 +1523,17 @@ def rollback_policy_document(release_policy: dict, live_policy: dict) -> dict[st
         dict: A complete version 3 policy ready for save_policy.
 
     Raises:
-        ValueError: The result is not a valid policy.
+        ValueError: The result is not a valid policy, or the current one has
+            a field that this version does not know. It may be a live control,
+            such as who may decide, that the rollback would lose.
     """
     _require(isinstance(release_policy, dict) and isinstance(live_policy, dict), "invalid policy")
+    later = sorted(live_policy.keys() - DEFS["Policy"]["properties"].keys())
+    _require(
+        not later,
+        "the current policy has fields that this version does not know, and a rollback could lose them: "
+        f"{', '.join(later)}. Update the limacharlie package first",
+    )
     policy = {k: v for k, v in release_policy.items() if k not in LIVE_CONTROLS}
     policy.update({k: live_policy[k] for k in LIVE_CONTROLS if k in live_policy})
     policy.setdefault("version", 3)
