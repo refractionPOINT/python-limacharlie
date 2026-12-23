@@ -20,6 +20,7 @@ from urllib.parse import unquote_plus, urlencode
 from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, validate
 from ..workflow.project import CHANNEL_PLACEHOLDER, IDENTITY_PLACEHOLDER
 from ..workflow.source import package_sha256, profile_sha256
+from ._workflow_fleet import _CREATE_ONLY, Fleet
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
 from ._workflow_wire import (
@@ -48,7 +49,6 @@ _HIVES = {
     "workflow_library",
     "workflow_table",
 }
-_CREATE_ONLY = "create-only: the record must not exist"
 # Seconds before each new try of an org whose site did not answer. The service
 # moves on after its third retry. When that page lists only the org, it looks
 # like another retry, and one more request, without a wait, tells them apart.
@@ -648,7 +648,7 @@ def answer_headers(
 _SIGNED = frozenset({"start_webhook_run", "answer_webhook"})
 
 
-class Workflows(Packages):
+class Workflows(Fleet, Packages):
     """Use an organization's explicit grants for the public Workflows APIs"""
 
     def __init__(self, org: Organization):
@@ -1256,6 +1256,7 @@ class Workflows(Packages):
         oids: list[str] | None = None,
         cursor: str | None = None,
         limit: int | None = None,
+        health: bool = False,
     ) -> dict[str, Any]:
         """List activation status across every org the caller can read, with workflow_policy.get in each.
 
@@ -1284,6 +1285,11 @@ class Workflows(Packages):
             oids: Explicit org IDs (at most 10000).
             cursor: Previous page's opaque cursor, sent with the same filters.
             limit: Orgs per page, up to 2048.
+            health: Add ``last_run_ms``, ``last_state`` and ``open_alerts`` to
+                each item. This also needs workflow.run.get in the org: without
+                it the item has ``health_withheld``. An item with
+                ``health_unsupported`` is in a region that cannot tell yet, so
+                a missing last run does not mean that it never ran.
 
         Returns:
             dict: ``{"items": [FleetActivation + optional name], "cursor"?}``.
@@ -1311,6 +1317,8 @@ class Workflows(Packages):
         if limit is not None:
             _require(type(limit) is int and 1 <= limit <= 2048, "limit is 1-2048")
             body["limit"] = limit
+        if health:
+            body["health"] = True
         out = _request(
             self._fleet_client(),
             "fleet_activations",

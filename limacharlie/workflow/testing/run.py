@@ -1498,7 +1498,7 @@ class Project:
             except ValueError as exc:
                 raise WorkflowTestError(f"invalid cause: {exc}") from None
             case["cause"] = copy.deepcopy(cause)
-        suite =suite_of(LOCAL_SUITE, case)
+        suite = suite_of(LOCAL_SUITE, case)
         self._build_for(suite)
         manifest = self.manifest
         entry = manifest.get("entry", "")

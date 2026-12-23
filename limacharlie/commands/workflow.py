@@ -55,7 +55,9 @@ class _Page(dict):
     """Items of a list, with what stderr says after them"""
 
     failed = None  # whether the command failed. None: the document says so
+    exit_code = 4  # of a command that failed
     steps = False  # jobs or graph steps: a table has a row for each
+    rows = None  # what a table shows in place of the items
     more = ""  # left out by --quiet
     problem = ""
 
@@ -167,6 +169,8 @@ def _change_row(change):
         "sent": _utc(change["sent_ms"]),
         "ai_asks": ", ".join(change.get("ai_asks", ())) or "-",
         "run_id": change["run_id"],
+        # Another run made this change before.
+        **({"made_by_run_id": change["made_by_run_id"]} if "made_by_run_id" in change else {}),
     }
 
 
@@ -225,6 +229,28 @@ def _approval_lines(result):
     return lines
 
 
+def _stop_lines(items):
+    """One line for each stop that holds in a list of activations, with how to lift it"""
+    stops = {}
+    for item in items:
+        if isinstance(stop := item.get("stop"), dict):
+            stops.setdefault(stop["stop_id"], []).append(item)
+    lines = []
+    for stop_id, held in stops.items():
+        stop = held[0]["stop"]
+        name = held[0].get("workflow", "a workflow")
+        what = {"package": f"One version of {name}", "workflow": name}.get(stop["scope"], "Every workflow")
+        orgs = {item["oid"] for item in held if "oid" in item}
+        where = f" in {len(orgs)} organizations" if len(orgs) > 1 else ""
+        by = output.format_line_for_reading(stop.get("by_label") or stop["by"])
+        lines.append(
+            f"{what} is stopped{where} since {_utc(stop['at_ms'])} by {by}: "
+            f"{output.format_line_for_reading(stop['reason'])}\n"
+            f"  Lift it with workflow fleet lift --stop-id {stop_id}"
+        )
+    return lines
+
+
 def _counts(counts):
     # What went wrong first: a narrow table cuts the end.
     return ", ".join(f"{k}: {counts[k]}" for k in sorted(counts, key=lambda k: k == "completed"))
@@ -264,6 +290,8 @@ def _output(ctx, result, *, discovery=False, model=None):
     table = not output._filter_expr and (ctx.obj.output_format or output.detect_output_format()) == "table"
     if page.steps and table:
         _output_steps(ctx, result)
+    elif page.rows is not None and table and not output._fields:
+        command_output(ctx, page.rows)
     elif model in {"ApprovalDetail", "Sample"} and table and not output._fields and "fields" in result:
         _output_shown(ctx, result)
     elif model in _ROWS and table and not output._fields and "items" in result:
@@ -279,7 +307,7 @@ def _output(ctx, result, *, discovery=False, model=None):
     if failed is None:
         failed = isinstance(result, dict) and _failed(result, model)
     if failed and not discovery:
-        ctx.exit(4)
+        ctx.exit(page.exit_code)
 
 
 def _command(fn, *, discovery=False, model=None):
@@ -1680,6 +1708,11 @@ def _remote(op, path):
             if op == "list_run_changes":
                 result = _Page(result)
                 result.more = "\n".join(_change_lines(result))
+            if op in {"get_activation_status", "list_activation_status"} and (
+                lines := _stop_lines(result["items"] if "items" in result else [result])
+            ):
+                result = _Page(result)
+                result.more = "\n".join(lines)
             if op in _FOLLOWED | {
                 "list_events", "get_run_graph", "preview_revocation", "list_revocations", "list_replays"
             }:
@@ -1973,46 +2006,6 @@ def rollback(ctx, name, to, back):
     }
 
 
-@_parent("fleet").command("status")
-@click.option("--workflow", help="Only this workflow.")
-@click.option("--package", "package_sha256", help="Only policies on this package_sha256.")
-@click.option("--group", "group_id", help="Add the orgs of this group.")
-@click.option("--oid", "oids", multiple=True, help="Only these orgs (repeat).")
-@click.option("--cursor")
-@click.option("--limit", type=click.IntRange(1, 2048), help="Orgs per page.")
-@click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
-@_command
-def fleet_status(ctx, workflow, package_sha256, group_id, oids, cursor, limit, all_pages):
-    """Show which release each org runs, across every org you can read.
-
-    Filtering happens server side. An org whose site cannot answer is listed
-    as unknown with SITE_UNAVAILABLE. Needs workflow_policy.get in each org.
-
-    A result with a cursor is not complete: pass it back with --cursor, or
-    use --all. For a blocked release lift says what brings it back: approve,
-    save (the policy again) or release (a new one). If a site stops answering in the middle of an org, --all asks
-    again for some seconds, then lists the org as unknown and goes on. If a
-    later page fails, it prints what it read with the error and the cursor to
-    resume from, and exits 4. With a user API key or a login, every org of
-    the user is covered, whatever the global `limacharlie --oid` is. The --oid of this
-    command lists only the orgs named.
-    """
-    service = _get_workflows(ctx)
-    query = dict(
-        workflow=workflow,
-        package_sha256=package_sha256,
-        group_id=group_id,
-        oids=list(oids) or None,
-        cursor=cursor,
-        limit=limit,
-    )
-    if not all_pages:
-        page = _Page(service.fleet_activations(**query))
-        page.failed = False
-        return page
-    return _all_pages(service.fleet_pages(**query))
-
-
 @group.command("graph")
 @click.option("--project", type=Path, default=".", show_default=True)
 @click.option("--package", help="Render this bundle instead of compiling the project.")
@@ -2069,7 +2062,9 @@ register_explain(
     "Use workflow history NAME to see retained releases, then rollback NAME --back 1 or --to SHA.",
 )
 _parent("records").help = "Read and change workflow table records (live config and flags, counters)."
-_parent("fleet").help = "Activation status across orgs."
 _parent("skill").help = "AI agent skill for Workflows."
 _parent("queue").help = "Key queues and pending keys of keyed (batched) starts."
 _parent("health").help = "Workflow health numbers: backlog, lag, failures and refusals."
+
+# The commands of another file, which use what is defined above.
+from . import _workflow_fleet  # noqa: E402, F401

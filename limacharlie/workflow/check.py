@@ -453,7 +453,7 @@ def draft_policy(
             "limits.ai_tokens: the most tokens that one run may use, which your AI provider bills. It is enough to ask "
             f"each question once with {_ASK_DATA_TOKENS} bytes of data: raise it for more data, more items or retries"
         )
-    external ={a: c.get("adapter") for a, c in connections.items() if c.get("adapter") not in PLATFORM_ADAPTERS}
+    external = {a: c.get("adapter") for a, c in connections.items() if c.get("adapter") not in PLATFORM_ADAPTERS}
     if external:
         policy["shared_connections"] = {a: _table(bound, "connections").get(a, a) for a in external}
         if missing := [a for a in external if a not in _table(bound, "connections")]:

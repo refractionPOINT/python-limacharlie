@@ -1,0 +1,543 @@
+"""Workflows over many organizations: what needs a person, stop and lift, secrets and policies."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Iterator
+from typing import Any
+from urllib.parse import quote, urlencode
+
+from ..errors import AuthenticationError
+from ..workflow.contract import canonical, project, validate
+from ._workflow_http import WorkflowsError, _request
+from ._workflow_wire import _oid, _require, _text
+from .organization import Organization
+
+ATTENTION_KINDS = ("failed", "waiting", "unclear")
+FLEET_ORGS = 10_000
+# Seconds before each new request for a page that a region did not answer for.
+_RETRY_WAITS = (1, 2, 4)
+_CREATE_ONLY = "create-only: the record must not exist"
+_REFRESH = threading.Lock()
+
+
+class _OrgAuth:
+    """The client's credentials, with a token for another organization."""
+
+    _on_refresh_auth = None
+
+    def __init__(self, client, oid):
+        self._client = client
+        self.oid = oid
+        # The caller chose this identity: it covers the organizations that it names, and is never replaced.
+        self._jwt = client._given_jwt
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+    def refresh_jwt(self, timeout=None):
+        if self._client._given_jwt is not None:
+            raise AuthenticationError("The given JWT was refused.")
+        if self._client._oauth_creds is not None:
+            # A login has one refresh token, and many organizations are read at the same time.
+            with _REFRESH:
+                self._client._refreshed_oauth_id_token(timeout)
+        self._jwt = self._client.mint_jwt(oid=self.oid, timeout=timeout)
+
+
+def _selection(group_id, oids):
+    body: dict[str, Any] = {}
+    if group_id is not None:
+        body["group_id"] = _oid(group_id)
+    if oids is not None:
+        _require(0 < len(oids) <= FLEET_ORGS and len(set(oids)) == len(oids), "1-10000 unique oids")
+        body["oids"] = [_oid(oid) for oid in oids]
+    return body
+
+
+def _cursor(out, sent):
+    """The cursor of a reply, or None at the end"""
+    following = out.get("cursor") or None
+    _require(following is None or isinstance(following, str) and len(following) <= 4096 and following != sent)
+    return following
+
+
+def _named(row, model):
+    """Check a row that the gateway gave the name of its organization"""
+    _require(isinstance(row, dict) and isinstance(row.get("name", ""), str))
+    project(model, {k: v for k, v in row.items() if k != "name"})
+    _oid(row["oid"])
+    return row
+
+
+def _silent(page):
+    """The organizations of an attention page whose region may answer when it is asked again"""
+    return [row for row in page["unknown"] if row["reason"] == "SITE_UNAVAILABLE"]
+
+
+class Fleet:
+    """Read and act on many organizations. Every one is checked for the caller's permission."""
+
+    def fleet_attention(
+        self,
+        *,
+        kinds: list[str] | None = None,
+        workflow: str | None = None,
+        since_ms: int | None = None,
+        group_id: str | None = None,
+        oids: list[str] | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """List the runs that need a person across organizations, with workflow.run.get in each.
+
+        One kind follows the other: ``failed``, then ``waiting`` (for an
+        approval or an answer), then ``unclear`` (a change whose outcome a
+        person must settle), each with the newest first. Organizations without
+        the permission are left out. Those whose region did not answer are in
+        ``unknown``: their rows and numbers are missing, which does not mean
+        that nothing is wrong there.
+
+        Args:
+            kinds: Only these of failed, waiting and unclear.
+            workflow: Only this workflow name.
+            since_ms: Runs that failed since this time, by default in the last
+                24 hours. What waits or is unclear is listed however old it is.
+            group_id: Add the members of this organization group.
+            oids: Explicit organization IDs, at most 10000. Without group_id
+                and oids, every organization that the caller can read.
+            cursor: Previous page's opaque cursor, sent with the same filters,
+                also the same since_ms.
+            limit: Rows per page, up to 500.
+
+        Returns:
+            dict: ``items``, ``unknown``, ``since_ms``, ``as_of_ms`` and a
+                ``cursor`` when more may follow, even after an empty page. The
+                first page also has ``totals`` and ``orgs`` with the numbers of
+                each organization, for all kinds. ``at_least`` says that there
+                are more than were counted.
+
+        Raises:
+            ValueError: Invalid filter.
+            WorkflowsError: Access refused or invalid response.
+        """
+        body = _selection(group_id, oids)
+        if kinds is not None:
+            _require(
+                0 < len(kinds) == len(set(kinds)) and set(kinds) <= set(ATTENTION_KINDS),
+                "kinds are failed, waiting and unclear, each at most once",
+            )
+            body["kinds"] = list(kinds)
+        if workflow is not None:
+            validate("id", workflow)
+            body["workflow"] = workflow
+        if since_ms is not None:
+            _require(type(since_ms) is int and since_ms > 0, "since_ms is a time in milliseconds since 1970")
+            body["since_ms"] = since_ms
+        if cursor is not None:
+            _text(cursor, 4096)
+            body["cursor"] = cursor
+        if limit is not None:
+            _require(type(limit) is int and 1 <= limit <= 500, "limit is 1-500")
+            body["limit"] = limit
+        out = _request(
+            self._fleet_client(), "fleet_attention", "POST", "workflows-fleet/attention", canonical(body),
+            mutation=False, limit=8 << 20,
+        )
+        try:
+            _require(isinstance(out, dict) and isinstance(out.get("items"), list) and isinstance(out.get("unknown"), list))
+            _require(len(out["items"]) <= (limit or 500))
+            requested = set(oids) if oids is not None and group_id is None else None
+            wanted = [k for k in ATTENTION_KINDS if kinds is None or k in kinds]
+            previous = None
+            for row in out["items"]:
+                _named(row, "AttentionItem")
+                _require(row["kind"] in wanted and (workflow is None or row["workflow"] == workflow))
+                position = (wanted.index(row["kind"]), -row["at_ms"], row["oid"], row["run_id"])
+                _require(previous is None or previous < position)
+                previous = position
+            for row in out["unknown"]:
+                _require(isinstance(row, dict) and isinstance(row.get("reason"), str) and _oid(row.get("oid")))
+            for row in out.get("orgs", []):
+                _named(row, "AttentionCounts")
+            for row in (*out["items"], *out["unknown"], *out.get("orgs", [])):
+                _require(requested is None or row["oid"] in requested)
+            _require(all(type(out[k]) is int for k in ("since_ms", "as_of_ms")))
+            if cursor is None:
+                _require(all(type(out["totals"][k]) is int for k in ATTENTION_KINDS))
+            following = _cursor(out, cursor)
+        except (KeyError, TypeError, ValueError):
+            raise WorkflowsError("invalid_response") from None
+        page = {k: v for k, v in out.items() if k != "cursor"}
+        return page if following is None else {**page, "cursor": following}
+
+    def fleet_attention_pages(self, *, max_pages: int = 1000, **query: Any) -> Iterator[dict[str, Any]]:
+        """Follow the cursor of fleet_attention to the last page, with workflow.run.get in each organization.
+
+        When the region of an organization does not answer, the page is asked
+        for again after 1, 2 and 4 seconds, because the next one starts after
+        the rows that it may still have. An organization that stays silent is
+        in ``unknown`` of that page, and can answer on the next: add up
+        ``unknown`` over all pages before you call the list complete.
+
+        Args:
+            max_pages: The most pages to yield.
+            **query: The arguments of fleet_attention.
+
+        Yields:
+            dict: One page of fleet_attention.
+
+        Raises:
+            ValueError: Invalid filter.
+            WorkflowsError: ``page_limit_reached`` or a failed request. The
+                last page's cursor resumes the walk.
+        """
+        for _ in range(max_pages):
+            page = self.fleet_attention(**query)
+            for wait in _RETRY_WAITS:
+                if not _silent(page):
+                    break
+                time.sleep(wait)
+                try:
+                    again = self.fleet_attention(**query)
+                except WorkflowsError:
+                    break  # the page that is there says what is missing
+                if len(_silent(again)) <= len(_silent(page)):
+                    page = again
+            # The other pages belong to the same time as the first.
+            query["since_ms"] = page["since_ms"]
+            yield page
+            if "cursor" not in page:
+                return
+            query["cursor"] = page["cursor"]
+        raise WorkflowsError("page_limit_reached")
+
+    def fleet_stop(
+        self,
+        stop_id: str,
+        reason: str,
+        *,
+        package_sha256: str | None = None,
+        workflow: str | None = None,
+        everything: bool = False,
+        group_id: str | None = None,
+        oids: list[str] | None = None,
+        dry_run: bool = False,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Stop a package, a workflow or everything in many organizations, with workflow.revoke in each.
+
+        A stop ends the open runs and refuses new ones until fleet_lift. Undo
+        steps that a run promised still run. Each organization is one step of
+        its own: read every result. ``unknown`` without a reason or with
+        SITE_UNAVAILABLE means that nobody knows. Send the same call with the
+        same stop_id again: nothing is done twice. With another reason nothing
+        was done there, and the same call does not help.
+
+        Args:
+            stop_id: A UUID that you choose for a new stop.
+            reason: Why. Everybody who can see the status of the workflow sees it.
+            package_sha256: Stop every workflow made from this package.
+            workflow: Stop all versions of this workflow.
+            everything: Stop every workflow.
+            group_id: The members of this organization group. One that joins the
+                group later is not covered.
+            oids: Explicit organization IDs, at most 10000.
+            dry_run: Change nothing. Each result is what it would be, and
+                ``runs`` is how many runs would end.
+            cursor: Previous page's opaque cursor, sent with the same arguments.
+                Nothing was done yet in the organizations that follow it.
+            limit: Organizations per call, up to 2048.
+
+        Returns:
+            dict: ``stop_id``, ``results`` with one entry for each organization
+                (``stopped``, ``already_stopped``, ``lifted``, ``not_allowed``
+                or ``unknown``) and a ``cursor`` when more organizations
+                follow. ``already_stopped`` can be an earlier stop: ``stop``
+                says which one holds, and only its ID lifts it. ``lifted``
+                means that this stop_id was used and lifted before: take a new
+                one.
+
+        Raises:
+            ValueError: Invalid or missing selection.
+            WorkflowsError: Request refused. After ``outcome_unknown`` send the
+                same call again.
+        """
+        named = [package_sha256 is not None, workflow is not None, bool(everything)]
+        _require(sum(named) == 1, "say what to stop: one of package_sha256, workflow or everything")
+        body: dict[str, Any] = {"action": "stop"}
+        if package_sha256 is not None:
+            validate("hash", package_sha256)
+            body["package_sha256"] = package_sha256
+        elif workflow is not None:
+            validate("id", workflow)
+            body["workflow"] = workflow
+        else:
+            body["scope"] = "everything"
+        return self._stops(body, stop_id, reason, group_id, oids, dry_run, cursor, limit)
+
+    def fleet_lift(
+        self,
+        stop_id: str,
+        reason: str,
+        *,
+        group_id: str | None = None,
+        oids: list[str] | None = None,
+        dry_run: bool = False,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Lift one stop in many organizations, with workflow.revoke in each.
+
+        New runs start at once, on the same release. Runs that the stop ended
+        do not come back. No other stop is lifted.
+
+        Args:
+            stop_id: The stop to lift.
+            reason: Why.
+            group_id: The members of this organization group.
+            oids: Explicit organization IDs, at most 10000.
+            dry_run: Change nothing. Each result is what it would be.
+            cursor: Previous page's opaque cursor, sent with the same arguments.
+            limit: Organizations per call, up to 2048.
+
+        Returns:
+            dict: ``stop_id``, ``results`` with one entry for each organization
+                (``lifted``, ``not_stopped``, ``other_stop`` when another stop
+                still holds, ``not_allowed`` or ``unknown``) and a ``cursor``
+                when more organizations follow.
+
+        Raises:
+            ValueError: Invalid or missing selection.
+            WorkflowsError: Request refused. After ``outcome_unknown`` send the
+                same call again.
+        """
+        return self._stops({"action": "lift"}, stop_id, reason, group_id, oids, dry_run, cursor, limit)
+
+    def _stops(self, body, stop_id, reason, group_id, oids, dry_run, cursor, limit):
+        validate("oid", stop_id)
+        try:
+            validate("stop_reason", reason)
+            _text(reason, 1000)
+        except ValueError:
+            raise ValueError("the reason is one line of 1 to 1000 bytes") from None
+        _require(group_id is not None or oids is not None, "name the organizations: group_id, oids or both")
+        body = {**body, "stop_id": stop_id, "reason": reason, **_selection(group_id, oids)}
+        if dry_run:
+            body["dry_run"] = True
+        if cursor is not None:
+            _text(cursor, 4096)
+            body["cursor"] = cursor
+        if limit is not None:
+            _require(type(limit) is int and 1 <= limit <= 2048, "limit is 1-2048")
+            body["limit"] = limit
+        out = _request(
+            self._fleet_client(), "fleet_stop", "POST", "workflows-fleet/stops", canonical(body),
+            mutation=not dry_run, limit=8 << 20,
+        )
+        try:
+            _require(isinstance(out, dict) and out.get("stop_id") == stop_id and isinstance(out.get("results"), list))
+            requested = set(oids) if oids is not None and group_id is None else None
+            previous = ""
+            for row in out["results"]:
+                _named(row, "FleetStopResult")
+                _require(previous < row["oid"] and (requested is None or row["oid"] in requested))
+                previous = row["oid"]
+            following = _cursor(out, cursor)
+        except (KeyError, TypeError, ValueError):
+            raise WorkflowsError("invalid_response" if dry_run else "outcome_unknown") from None
+        page = {k: v for k, v in out.items() if k != "cursor"}
+        return page if following is None else {**page, "cursor": following}
+
+    def group_orgs(self, group_id: str) -> dict[str, str]:
+        """Read the organizations of a group, as a member or owner of the group.
+
+        Args:
+            group_id: Organization group ID.
+
+        Returns:
+            dict: The name of each organization by its ID.
+
+        Raises:
+            WorkflowsError: Access refused or invalid response.
+        """
+        out = _request(
+            self._fleet_client(), "group", "GET", f"groups/{_oid(group_id)}", None, mutation=False, limit=8 << 20
+        )
+        try:
+            return {_oid(org["org_id"]): str(org.get("org_name", "")) for org in out["group"]["orgs"] or []}
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise WorkflowsError("invalid_response") from None
+
+    def for_org(self, oid: str) -> Any:
+        """Use the same credentials for another organization.
+
+        A user API key or a login works for every organization of the user, and
+        a given JWT for those that it names. An organization API key works for
+        its own organization only.
+
+        Args:
+            oid: Organization ID.
+
+        Returns:
+            Workflows: Bound to that organization.
+
+        Raises:
+            ValueError: The credentials are for one other organization.
+        """
+        if _oid(oid) == self.oid:
+            return self
+        client = self._org.client
+        _require(
+            client._given_jwt is not None or client._oauth_creds is not None or client._uid is not None,
+            "an API key of an organization works in that organization only: use a user API key or log in",
+        )
+        return type(self)(Organization(_OrgAuth(client, oid)))
+
+    def _secret_path(self, name):
+        _text(name, 512)
+        return f"hive/secret/{self.oid}/{quote(name, safe='')}"
+
+    def secret_etag(self, name: str) -> str | None:
+        """Read the etag of a Secret, with secret.get.mtd. The value is not read.
+
+        Args:
+            name: Name of the Secret.
+
+        Returns:
+            str | None: The etag, or None when there is no such Secret.
+
+        Raises:
+            WorkflowsError: Access refused or invalid response.
+        """
+        try:
+            out = _request(
+                self._org.client, "hive", "GET", self._secret_path(name) + "/mtd", None, mutation=False
+            )
+        except WorkflowsError as exc:
+            if exc.error_code == "not_found":
+                return None
+            raise
+        system = out.get("sys_mtd")
+        etag = system.get("etag") if isinstance(system, dict) else None
+        if not isinstance(etag, str) or not etag:
+            raise WorkflowsError("invalid_response")
+        return etag
+
+    def set_secret(self, name: str, value: str, *, etag: str | None) -> None:
+        """Write the value of a Secret, with secret.set. Its tags, comment and expiry stay.
+
+        A workflow uses the new value from its next request on, without a new
+        release.
+
+        Args:
+            name: Name of the Secret.
+            value: New value. It is in no error.
+            etag: Etag that secret_etag read, or None to create the Secret.
+
+        Raises:
+            ValueError: Empty value.
+            WorkflowsError: ``conflict`` when the Secret changed since the etag
+                was read, access refused or uncertain outcome.
+        """
+        _require(isinstance(value, str) and value != "", "the value of the secret is empty")
+        fields = {"data": canonical({"secret": value}), "etag": _CREATE_ONLY if etag is None else etag}
+        if etag is None:
+            # A Secret that is created without this is turned off.
+            fields["usr_mtd"] = canonical({"enabled": True})
+        try:
+            _request(
+                self._org.client, "hive", "POST", self._secret_path(name) + "/data", urlencode(fields).encode(),
+                mutation=True,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+        except WorkflowsError as exc:
+            # Whatever the service said about the record stays out: it can quote what was sent.
+            raise WorkflowsError(exc.error_code, exc.status_code, retryable=exc.retryable) from None
+
+    def policies_above(self, workflow: str) -> list[dict[str, Any]]:
+        """List the policy of a workflow and those of the workflows that start it, children first.
+
+        This is the order in which to save them again after a shared record
+        changed. Needs workflow.get and workflow_policy.get.
+
+        Args:
+            workflow: Workflow name.
+
+        Returns:
+            list: ``name``, ``etag``, ``write_version`` and ``enabled`` of each
+                policy. Empty when the workflow has none.
+
+        Raises:
+            WorkflowsError: Access refused or invalid response.
+        """
+        validate("id", workflow)
+        policies, sources = self._all_records("workflow_policy"), self._all_records("workflow")
+        if workflow not in policies:
+            return []
+
+        def children(name):
+            data = policies[name]["data"] or {}
+            source = (sources.get(name) or {}).get("data") or {}
+            packages = set(source.get("profiles", {}).get(data.get("profile"), {}).get("children", {}).values())
+            return {n for n, p in policies.items() if n != name and (p["data"] or {}).get("package_sha256") in packages}
+
+        below = {name: children(name) for name in policies}
+        order, waiting = [workflow], {workflow}
+        # Each round adds what starts something that is in the list.
+        while True:
+            more = {n for n, kids in below.items() if n not in waiting and kids & waiting}
+            if not more:
+                break
+            waiting |= more
+        rest = waiting - {workflow}
+        while rest:
+            ready = sorted(n for n in rest if not below[n] & rest)
+            _require(bool(ready), "workflows that start each other")
+            order += ready
+            rest -= set(ready)
+        return [
+            {
+                "name": name,
+                "etag": policies[name]["sys_mtd"].get("etag"),
+                "write_version": policies[name]["sys_mtd"].get("write_version"),
+                "enabled": policies[name]["usr_mtd"].get("enabled") is True,
+            }
+            for name in order
+        ]
+
+    def _all_records(self, hive):
+        records: dict[str, Any] = {}
+        cursor = None
+        for _ in range(1000):
+            page = self.list_records(hive, cursor=cursor)
+            records.update(page["records"])
+            cursor = page.get("cursor")
+            if not cursor:
+                return records
+        raise WorkflowsError("page_limit_reached")
+
+    def save_policy_again(self, name: str, *, etag: str, expected_version: str) -> dict[str, Any]:
+        """Write a policy back as it is, with workflow_policy.get and workflow_policy.set.
+
+        That accepts what changed in the records that the policy uses, such as
+        the host of a shared connection. Its content, tags and comment stay.
+
+        Args:
+            name: Workflow name.
+            etag: Etag of the policy as it was read before.
+            expected_version: Write version that was read with it.
+
+        Returns:
+            dict: Committed record identity, etag and write_version.
+
+        Raises:
+            WorkflowsError: ``conflict`` when the policy changed since it was
+                read, write refused or uncertain outcome.
+        """
+        record = self.get_record("workflow_policy", name)
+        if (record["sys_mtd"].get("etag"), record["sys_mtd"].get("write_version")) != (etag, expected_version):
+            raise WorkflowsError("conflict", 409)
+        return self._write("workflow_policy", name, record["data"], etag, expected_version)

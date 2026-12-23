@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+### New permissions: Workflows in many organizations, and AI questions
+
+- `workflow fleet attention` and `fleet status --health` need `workflow.run.get` in each organization. `fleet stop` and
+  `fleet lift` need `workflow.revoke`, `fleet set-secret` needs `secret.get.mtd` and `secret.set`, and `fleet
+  save-policies` needs `workflow.get`, `workflow_policy.get` and `workflow_policy.set`.
+- A workflow that uses `w.ask` needs `ai_agent.exec` on the API key in the `identity` of its policy.
+
+### Workflows: look at, stop and change many organizations
+
+These need a workflow service of generation 4. An organization in an older region is `unknown` with `NOT_SUPPORTED`.
+
+- `workflow fleet attention` lists the runs that failed, wait for a person or have an unclear outcome, in every
+  organization that you can read.
+- `workflow fleet stop` stops a workflow, one version of it or everything in many organizations, and `workflow fleet
+  lift` ends that stop. They show first what would happen, ask, report each organization, and can be repeated.
+- `workflow fleet set-secret` writes a new value of a Secret in many organizations, from a file or stdin.
+- `workflow fleet save-policies` saves the policy of a workflow and of those that start it again, to accept a changed
+  record.
+- `workflow fleet status --health` adds the last run and the open alerts. In a terminal the command now shows a table,
+  and it says who stopped a workflow and why. `--oids FILE` reads the organizations from a file.
+- In the SDK: `fleet_attention`, `fleet_attention_pages`, `fleet_stop`, `fleet_lift`, `group_orgs`, `for_org`,
+  `secret_etag`, `set_secret`, `policies_above` and `save_policy_again` of `Workflows`, and `health` of
+  `fleet_activations`.
+- `workflow run changes` names the run that made a change before (`made_by_run_id`) in its table.
+
+### Workflows: ask an AI, say what a run is about and why an approval is asked
+
+These need a workflow service of generation 4. Run `limacharlie workflow lock` in a project before you use them.
+
+- `w.ask` in a flow sends one question to an AI agent record of the organization, and gets an answer in the form of a
+  schema of the project. `[asks]` in `workflow.toml` declares it. The profile names the record in `agents`, and the
+  policy allows it in `ai_agents` and `limits.ai_tokens`. `policy draft`, `validate` and `stubs` know them.
+- `[about]` in `workflow.toml` gives each run a subject, and its sensor, detection and case.
+- `w.approval` takes `reason`, the author's words with places for values, and `facts`, the values.
+- In a workflow test, `fakes.asks` answers the questions. `run.subject`, `run.about`, `run.changes` and
+  `approval_reason` of a step are what people see of the run. `cause` of `Project.run` is the event that started it.
+- New operations: `mail.message@3`, `mail.copies@1`, `mail.copies_action@1`, `mail.quarantine_copies@1`,
+  `event.around@2`, `cases.list@1`, `cases.find_by_entity@1`, `cases.add_entity@1`, `cases.merge@1`, `notify.fleet@1`,
+  and version 2 of `cases.receipt` and `cases.note_receipt`.
+- A project can include `.md` and `.txt` files, such as the instructions of a question. They were refused before.
+
 ### Workflows: find a run by its subject, and see what it changed
 
 These need a workflow service of generation 4. An older region says that it does not support them yet.
