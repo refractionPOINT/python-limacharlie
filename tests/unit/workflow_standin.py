@@ -129,7 +129,7 @@ class Interp:
         self.host = host
         self.now = self.start = case["clock_ms"]
         self.env = {
-            "input": case["inputs"], "config": case["config"], "trigger": case.get("trigger", {"kind": "manual"}),
+            "input": case["inputs"], "config": case["config"], "trigger": {"late_ms": 0, **case.get("trigger", {"kind": "manual"})},
             "run": case.get("run") or {
                 "run_id": hashlib.sha256(self.ref.encode()).hexdigest(), "org": "00000000-0000-0000-0000-000000000000",
             },
@@ -156,6 +156,7 @@ class Interp:
         if op == "object":
             return {args[i]: args[i + 1] for i in range(0, len(args), 2)}
         return {"array": lambda: args, "eq": lambda: args[0] == args[1], "ne": lambda: args[0] != args[1],
+                "gt": lambda: args[0] > args[1],
                 "not": lambda: not args[0], "and": lambda: args[0] and args[1]}[op]()
 
     def run(self):
@@ -356,7 +357,7 @@ def evaluate(req, callback):
     suite_id, _, case_id = req["case"].partition("/")
     case = next(c for s in suite["suites"] if s["id"] == suite_id for c in s["cases"] if c["id"] == case_id)
     trigger = case.get("trigger", {})
-    if "rule" in trigger and trigger["kind"] != "dr":
+    if trigger.keys() & {"rule", "late_ms"} and trigger["kind"] != "dr":
         return refused("invalid_suite")
     host = Callbacks() if callback else Observations(case)
     interp = Interp(package, suite_id, case, host, req.get("files"))

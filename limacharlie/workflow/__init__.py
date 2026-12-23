@@ -44,7 +44,7 @@ __all__ = [
 # ``trigger`` is a reserved name in a flow, next to the input parameter and
 # ``config``: ``trigger["kind"]``, ``trigger.get("source_oid")``,
 # ``trigger.get("key")`` and ``trigger.get("rule")`` describe how this run
-# started. Read it with literal keys only. Project stubs declare it as
+# started, and ``trigger["late_ms"]`` how late: 0 when on time. Read it with literal keys only. Project stubs declare it as
 # ``trigger: m.TriggerEnv``.
 
 

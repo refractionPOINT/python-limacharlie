@@ -25,8 +25,16 @@ before you use them.
 - In a workflow test, `Applied({...})` as the fake of an effect is an action that a person says was
   applied, and `Fault("failed", "not_applied")` one that was not. A fake can also fail with the
   reasons `send_window_passed`, `destination_busy`, `gateway_refused` and `request_refused`.
+- `trigger["late_ms"]` is how many milliseconds later than its rule asked the run began, and 0
+  when it was on time. In a workflow test, `trigger={"kind": "dr", "late_ms": 600000}` sets it.
+- The policy control `monitor.approvals: true` sends a message to `monitor.channel` when a run
+  starts to wait for a person's approval.
 - `workflow init` writes `deployment/grants.json`, a start for the policy that also says which
-  feedback channel hears about a failed run. `workflow render` refuses its placeholders.
+  feedback channel hears about a failed run and a waiting approval. `workflow render` refuses
+  its placeholders.
+- New optional fields: `branch`, `failure` and `message` of a step in a build report, `due_ms` of a
+  step in the graph that sleeps, `rebuild_required` and `rebuild_by_ms` of an activation, and `lift`
+  and `blocking_child` of a release in the review list.
 
 ### Workflows: answers from outside, calls to other services, and flows that go on without an answer
 

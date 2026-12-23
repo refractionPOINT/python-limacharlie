@@ -305,7 +305,7 @@ grants and controls. It is not a part of the package.
   "allow_manual": true,
   "identity": "hive://secret/change-me",
   "extensions": ["ext-feedback/send_notification"],
-  "monitor": {"failures": true, "channel": "change-me"}
+  "monitor": {"failures": true, "approvals": true, "channel": "change-me"}
 }
 ```
 

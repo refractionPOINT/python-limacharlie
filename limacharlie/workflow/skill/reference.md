@@ -230,7 +230,8 @@ except Failed as failure:
   `run.handled("open_ticket")` is what the handler got, or None. `workflow test` names the
   handlers that no test or case ran.
 - The policy's `monitor: {failures: true, channel: ...}` tells a channel about a run that failed.
-  It covers what no handler catches, so set both.
+  It covers what no handler catches, so set both. `approvals: true` there tells it that a run
+  waits for a person's approval.
 
 ## Calls to another service
 
@@ -532,6 +533,17 @@ successor started by leftover events) or `subflow`. `key`, `source_oid` and
 `rule` are set only when they apply: read them with `trigger.get("key", "")`
 and compare with `""`.
 
+`trigger["late_ms"]` is how many milliseconds later than its rule asked the run
+began. It is always a number: 0 for a run on time, for every start that is not a
+D&R start, and in a child run. With it a flow leaves out what nobody needs any more:
+
+```python
+if w.branch("fresh", trigger["late_ms"] < 600000):
+    await w.effect("page", message, timeout_s=30)
+```
+
+Read it by that name: a flow that passes on the whole `trigger` does not find it there.
+
 ## Testing API (`limacharlie.workflow.testing`)
 
 | Name | Use |
@@ -582,8 +594,8 @@ Read and effect fakes return the operation's full result, checked against its
 model, not the projection. Tables a test seeds must be declared under
 `[tables]`.
 
-`trigger` takes `kind`, `source_oid`, `key` and `rule` (`kind: "dr"` only),
-which the flow sees, and
+`trigger` takes `kind`, `source_oid`, `key`, and `rule` and `late_ms` (`kind: "dr"`
+only), which the flow sees, and
 `delay_seconds` or `start_at_ms` (at most 7 days) or `flush`, which say how long
 the start is held. An activity's output, real or
 faked, must match its output schema and stay within 128 KiB.

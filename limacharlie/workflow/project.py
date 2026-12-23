@@ -133,12 +133,12 @@ CHANNEL_PLACEHOLDER = "change-me"
 
 
 def _grants(files):
-    """The first grants of a project: who hears about a failed run is in sight from the start"""
+    """The first grants of a project: who hears about a failed run or a waiting approval is in sight from the start"""
     grants: dict[str, Any] = {"allow_manual": True} if "manual" in toml(files["workflow.toml"]).get("triggers", []) else {}
     grants |= {
         "identity": IDENTITY_PLACEHOLDER,
         "extensions": ["ext-feedback/send_notification"],
-        "monitor": {"failures": True, "channel": CHANNEL_PLACEHOLDER},
+        "monitor": {"failures": True, "approvals": True, "channel": CHANNEL_PLACEHOLDER},
     }
     return (json.dumps(grants, indent=2) + "\n").encode()
 

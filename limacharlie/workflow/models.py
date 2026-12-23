@@ -11,6 +11,8 @@ ActivationStatus = TypedDict("ActivationStatus", {
     'lift': NotRequired["Literal['approve', 'save', 'release']"],
     'package_sha256': NotRequired['str'],
     'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING']"],
+    'rebuild_by_ms': NotRequired['int'],
+    'rebuild_required': NotRequired['bool'],
     'release_sha256': NotRequired['str'],
     'revision': NotRequired['str'],
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
@@ -417,13 +419,23 @@ CaseReport = TypedDict("CaseReport", {
     'passed': 'bool',
     'phase': "Literal['authored', 'bound']",
     'state': 'str',
-    'steps': 'list[Step]',
+    'steps': 'list[CaseStep]',
     'suite_id': 'str',
+})
+
+CaseStep = TypedDict("CaseStep", {
+    'at': 'Occurrence',
+    'branch': NotRequired['str'],
+    'failure': NotRequired['str'],
+    'message': NotRequired['str'],
+    'reason': NotRequired['str'],
+    'state': 'str',
 })
 
 CaseTrigger = TypedDict("CaseTrigger", {
     'key': NotRequired['str'],
     'kind': "Literal['manual', 'dr', 'webhook', 'schedule', 'key', 'subflow']",
+    'late_ms': NotRequired['int'],
     'rule': NotRequired['str'],
     'source_oid': NotRequired['str'],
 })
@@ -963,6 +975,7 @@ GraphNode = TypedDict("GraphNode", {
     'attempts': 'int',
     'branches': NotRequired['dict[str, int]'],
     'child_run_ids': NotRequired['list[str]'],
+    'due_ms': NotRequired['int'],
     'first_start_ms': NotRequired['int'],
     'handled_failures': NotRequired['dict[str, int]'],
     'job_ids': 'list[str]',
@@ -1389,6 +1402,7 @@ Manifest = TypedDict("Manifest", {
 })
 
 Monitor = TypedDict("Monitor", {
+    'approvals': NotRequired['bool'],
     'backlog_runs': NotRequired['int'],
     'channel': NotRequired['str'],
     'failures': NotRequired['bool'],
@@ -2266,11 +2280,13 @@ ReleaseSummary = TypedDict("ReleaseSummary", {
     'author_label': NotRequired['str'],
     'bindings_sha256': 'str',
     'blockers': 'list[str]',
+    'blocking_child': NotRequired['str'],
     'can_deny': NotRequired['bool'],
     'can_review': 'bool',
     'frozen_ms': 'int',
     'grant_changes': NotRequired['GrantChanges'],
     'intent_sha256': 'str',
+    'lift': NotRequired["Literal['approve', 'save', 'release']"],
     'package_sha256': 'str',
     'profile': 'str',
     'proof_sha256': 'str',
@@ -2927,6 +2943,7 @@ Trace = TypedDict("Trace", {
 TriggerEnv = TypedDict("TriggerEnv", {
     'key': NotRequired['str'],
     'kind': "Literal['manual', 'dr', 'webhook', 'schedule', 'key', 'subflow']",
+    'late_ms': NotRequired['int'],
     'rule': NotRequired['str'],
     'source_oid': NotRequired['str'],
 })

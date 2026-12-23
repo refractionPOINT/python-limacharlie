@@ -25,6 +25,12 @@
         "reason": {
           "$ref": "#/$defs/reason"
         },
+        "rebuild_by_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "rebuild_required": {
+          "$ref": "#/$defs/b"
+        },
         "release_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -1562,7 +1568,7 @@
         },
         "steps": {
           "items": {
-            "$ref": "#/$defs/Step"
+            "$ref": "#/$defs/CaseStep"
           },
           "maxItems": 256,
           "type": "array"
@@ -1585,6 +1591,34 @@
       ],
       "type": "object"
     },
+    "CaseStep": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Occurrence"
+        },
+        "branch": {
+          "$ref": "#/$defs/s"
+        },
+        "failure": {
+          "$ref": "#/$defs/s"
+        },
+        "message": {
+          "$ref": "#/$defs/s"
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
+        },
+        "state": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "at",
+        "state"
+      ],
+      "type": "object"
+    },
     "CaseTrigger": {
       "additionalProperties": false,
       "properties": {
@@ -1600,6 +1634,9 @@
             "key",
             "subflow"
           ]
+        },
+        "late_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "rule": {
           "$ref": "#/$defs/s"
@@ -3513,6 +3550,9 @@
           "minItems": 0,
           "type": "array"
         },
+        "due_ms": {
+          "$ref": "#/$defs/u"
+        },
         "first_start_ms": {
           "$ref": "#/$defs/u"
         },
@@ -5119,6 +5159,9 @@
     "Monitor": {
       "additionalProperties": false,
       "properties": {
+        "approvals": {
+          "$ref": "#/$defs/b"
+        },
         "backlog_runs": {
           "$ref": "#/$defs/backlog_n"
         },
@@ -8312,6 +8355,9 @@
           "maxItems": 4,
           "type": "array"
         },
+        "blocking_child": {
+          "$ref": "#/$defs/id"
+        },
         "can_deny": {
           "$ref": "#/$defs/b"
         },
@@ -8326,6 +8372,9 @@
         },
         "intent_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "lift": {
+          "$ref": "#/$defs/release_lift"
         },
         "package_sha256": {
           "$ref": "#/$defs/hash"
@@ -10727,6 +10776,9 @@
             "key",
             "subflow"
           ]
+        },
+        "late_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "rule": {
           "$ref": "#/$defs/s"

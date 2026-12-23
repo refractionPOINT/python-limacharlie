@@ -61,7 +61,7 @@ The compiler accepts only this, and refuses anything else with a located error:
   and table names are literals.
 - Three names are always in scope: the input parameter, `config` (the release's
   frozen profile config) and `trigger` (`trigger["kind"]`, `trigger.get("key", "")`,
-  `trigger.get("source_oid", "")`, `trigger.get("rule", "")`). Compare an
+  `trigger.get("source_oid", "")`, `trigger.get("rule", "")`, `trigger["late_ms"]`). Compare an
   optional one with `""`: `trigger.get("key", "") != ""` is true only in a
   keyed run.
 - No loops, no arithmetic, no function calls other than `w.<op>` and `.get`, no

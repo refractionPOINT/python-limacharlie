@@ -48,7 +48,7 @@ def answers(ticket=None, page=None, owner=None):
 
 def test_the_suite_of_the_project_passes(tickets):
     refs = suite_refs(tickets)
-    assert sorted(refs) == ["loop/found", "loop/nobody", "loop/opened", "loop/paged"]
+    assert sorted(refs) == ["loop/found", "loop/nobody", "loop/opened", "loop/paged", "loop/stale"]
     for name in refs:
         assert suite_case(tickets, name)["passed"], name
 
@@ -126,6 +126,20 @@ def test_an_answer_of_a_person_that_does_not_fit(tickets):
             tickets.run(inputs=EVENT, fakes=fakes)
 
 
+@pytest.mark.parametrize("trigger, tracked_in", [
+    ({"kind": "manual"}, "pager"),
+    ({"kind": "manual", "late_ms": 0}, "pager"),
+    ({"kind": "dr", "late_ms": 3_600_000}, "pager"),
+    ({"kind": "dr", "late_ms": 3_600_001}, "nobody"),
+])
+def test_a_flow_reads_how_late_it_started(tickets, trigger, tracked_in):
+    run = tickets.run(inputs=EVENT, trigger=trigger, fakes=answers(Fault("failed", "not_sent")))
+    assert run.output["tracked_in"] == tracked_in
+    late = {k: v for k, v in trigger.items() if v}
+    assert run.to_case("loop/late")["case"]["trigger"] == late
+    assert replayed(tickets, run)["passed"]
+
+
 def test_handlers_that_nothing_ran(tickets):
     assert tickets.untried_handlers() == []  # nothing ran at all
     tickets.run(inputs=EVENT, fakes=answers())
@@ -170,20 +184,20 @@ def test_graph_of_a_handler():
 # ---- who hears about a failed run ----
 
 
-def test_init_writes_who_hears_about_a_failed_run(local_project):  # noqa: F811
+def test_init_writes_who_hears_about_a_run(local_project):  # noqa: F811
     root = local_project.root
     grants = json.loads((root / GRANTS).read_bytes())
     assert grants == {
         "allow_manual": True, "identity": "hive://secret/change-me", "extensions": ["ext-feedback/send_notification"],
-        "monitor": {"failures": True, "channel": "change-me"},
+        "monitor": {"failures": True, "approvals": True, "channel": "change-me"},
     }
     before = package_sha256(root)
     for ready in ({"identity": "hive://secret/key"}, {"monitor": {"failures": True, "channel": "soc"}}):
         with pytest.raises(ValueError, match="placeholders of workflow init"):
             render(root, "demo", {}, policy={**grants, **ready})
-    policy = {**grants, "identity": "hive://secret/key", "monitor": {"failures": True, "channel": "soc"}}
+    policy = {**grants, "identity": "hive://secret/key", "monitor": {"failures": True, "approvals": True, "channel": "soc"}}
     given = render(root, "demo", {}, policy=policy)["hives"]["workflow_policy"]["demo"]["data"]
-    assert given["monitor"] == {"failures": True, "channel": "soc"}
+    assert given["monitor"] == {"failures": True, "approvals": True, "channel": "soc"}
     render(root, "demo", {}, policy={"allow_manual": True})
     (root / GRANTS).unlink()
     assert package_sha256(root) == before  # no part of the package

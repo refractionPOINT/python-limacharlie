@@ -994,15 +994,20 @@ _MAX_DELAY_SECONDS = 604800
 
 def _start(trigger: dict[str, Any], now_ms: int) -> tuple[dict[str, Any], int]:
     """Split a trigger into what the flow sees and how long the start is held, in ms"""
-    seen = {"kind": "manual", **{k: v for k, v in trigger.items() if k in ("kind", "source_oid", "key", "rule")}}
+    seen = {"kind": "manual", **{k: v for k, v in trigger.items() if k in ("kind", "source_oid", "key", "rule", "late_ms")}}
     held = {k: v for k, v in trigger.items() if k in ("delay_seconds", "start_at_ms", "flush")}
     unknown = sorted(set(trigger) - set(seen) - set(held))
     if unknown:
         raise WorkflowTestError(
-            f"unknown trigger fields {unknown}: use kind, source_oid, key, rule, delay_seconds, start_at_ms or flush"
+            f"unknown trigger fields {unknown}: use kind, source_oid, key, rule, late_ms, "
+            "delay_seconds, start_at_ms or flush"
         )
     if "rule" in seen and seen["kind"] != "dr":
         raise WorkflowTestError('trigger.rule is the D&R rule of a start of kind "dr"')
+    if type(seen.get("late_ms")) is int and seen["late_ms"] == 0:
+        del seen["late_ms"]  # A start on time has no late_ms, and the flow reads 0.
+    if "late_ms" in seen and seen["kind"] != "dr":
+        raise WorkflowTestError('trigger.late_ms is how late a start of kind "dr" began')
     try:
         validate("CaseTrigger", seen)
     except ValueError as exc:
@@ -1329,11 +1334,11 @@ class Project:
         Args:
             workflow: The entry function or project name (checked when given).
             inputs: The start's inputs.
-            trigger: ``{kind, source_oid?, key?, rule?}``, which the flow sees, and
+            trigger: ``{kind, source_oid?, key?, rule?, late_ms?}``, which the flow sees, and
                 how the start is held: ``delay_seconds`` or ``start_at_ms``
                 (at most 7 days), or ``flush`` to start at once. Events in
                 ``fakes.events`` queue up while a keyed run is held; a flush
-                event starts it at once. ``rule`` is for kind ``dr`` only.
+                event starts it at once. ``rule`` and ``late_ms`` are for kind ``dr`` only.
             config: Profile config for this run. Defaults to ``{}``. The rules
                 of a saved profile apply: no field with the name of a policy
                 setting, no null, and nothing that looks like a credential.

@@ -421,8 +421,8 @@ def render(
             policy.get("identity") != IDENTITY_PLACEHOLDER
             and not (isinstance(monitor, dict) and monitor.get("channel") == CHANNEL_PLACEHOLDER),
             "the policy still has the placeholders of workflow init: set identity to the secret with the "
-            "workflow's API key and monitor.channel to a feedback channel. To be told nothing when a run fails, "
-            "delete monitor, and what else you do not need of identity and extensions",
+            "workflow's API key and monitor.channel to a feedback channel. To be told nothing when a run fails "
+            "or waits for an approval, delete monitor, and what else you do not need of identity and extensions",
         )
         grant.update(policy)
     validate("Policy", grant)

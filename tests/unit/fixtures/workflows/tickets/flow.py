@@ -3,7 +3,10 @@ from limacharlie.workflow import Failed, Flow, workflow
 
 @workflow
 async def open_ticket(w: Flow, event: dict) -> dict:
-    """Open a ticket. Without one, page somebody, and fail when that does not work either."""
+    """Open a ticket. Without one, page somebody, and fail when that does not work either.
+
+    A run that begins over an hour late pages nobody.
+    """
     try:
         await w.read("owner", "owner", args={"type": "hostname", "value": event["host"]}, timeout_s=30)
     except Failed:
@@ -19,6 +22,8 @@ async def open_ticket(w: Flow, event: dict) -> dict:
     try:
         sent = await w.effect("send_ticket", ticket, timeout_s=60)
     except Failed as failure:
+        if w.branch("stale", trigger["late_ms"] > 3600000):
+            return {"tracked_in": "nobody", "why": failure.reason, "status": failure.status}
         page = w.intent(
             "describe_page",
             "http.send@1",
