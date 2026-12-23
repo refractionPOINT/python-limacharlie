@@ -3510,6 +3510,9 @@
     "Event": {
       "additionalProperties": false,
       "properties": {
+        "ask": {
+          "$ref": "#/$defs/JobAsk"
+        },
         "at": {
           "$ref": "#/$defs/Occurrence"
         },

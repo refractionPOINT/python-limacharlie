@@ -53,6 +53,8 @@ These need a workflow service of generation 4. Run `limacharlie workflow lock` i
   `event.around@2`, `cases.list@1`, `cases.find_by_entity@1`, `cases.add_entity@1`, `cases.merge@1`, `notify.fleet@1`,
   and version 2 of `cases.receipt` and `cases.note_receipt`.
 - A project can include `.md` and `.txt` files, such as the instructions of a question. They were refused before.
+- `workflow run events` lists each question that a run asked, with its agent, model and tokens (`ask` of an event), and
+  `run jobs` the last one of a step.
 
 ### Workflows: find a run by its subject, and see what it changed
 
@@ -67,7 +69,8 @@ These need a workflow service of generation 4. An older region says that it does
 - `workflow policy update NAME --approver EMAIL` says who may decide the approvals of a workflow, and
   `--monitor-approval-channel` sends their messages to another channel. `approvers` is a live control: a rollback keeps
   the current list.
-- In a terminal `workflow run list` now shows a table of the runs. It only said how many there are.
+- In a terminal `workflow run list` and `run events` now show a table of the runs and of the events. They only said how
+  many there are.
 - The SDK takes the AI questions (`asks`, `agents`), reminders and escalation, and stops of a later service.
 
 ### Workflows: child runs, the longest wait first, and why something is blocked, disabled or closed

@@ -280,6 +280,11 @@ each question once, and `validate` says what is missing. The answer is an opinio
 tries to steer it: put an approval before an action that matters. The `reference.md` of the skill has every limit
 and every reason for which a question can fail.
 
+`run events` lists each question of a run below its table, also one that failed or was asked again: the agent, the
+model and the tokens. It says "at most" when the provider did not say how many. In JSON this is `ask` of an event,
+with `estimated`. `run jobs` shows the last question of the step that a job is at. Neither has the data, the
+instructions or the answer.
+
 ### Project inputs and outputs
 
 - `workflow.toml` declares the entry, runtime, target, include patterns,

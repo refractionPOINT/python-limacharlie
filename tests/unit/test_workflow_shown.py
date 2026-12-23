@@ -144,3 +144,40 @@ def test_what_is_still_refused(sdk, send):  # noqa: F811
     send.return_value = 200, canonical({**inspection, "fields": {"tags": ["vip"]}})
     with pytest.raises(WorkflowsError):
         sdk.inspect_run(run_id=ID)
+
+
+def test_the_history_shows_each_question_to_an_ai(cli_sdk, send):  # noqa: F811
+    def event(state, attempt=1, **more):
+        at = {"step_id": "judge", "path": [{"scope": "each", "key": "2"}], "attempt": attempt}
+        return {"job_id": ID, "seq": "1", "at": at, "state": state, "committed_at": "2026-12-23T18:04:05.123456789Z", **more}
+
+    asked = {"alias": "verdict", "agent": "soc-analyst", "model": "m\x1b[2J", "input_tokens": 210, "output_tokens": 30}
+    guessed = {"alias": "verdict", "agent": "soc-analyst", "input_tokens": 3248, "output_tokens": 400, "estimated": True}
+    page = {"items": [
+        event("ready", reason="ai_unavailable", ask=guessed), event("completed", 2, ask=asked),
+        event("approval", decided_by_label="ana@example.com"),
+    ]}
+    send.return_value = 200, canonical(page)
+
+    def events(*options):
+        result = CliRunner(mix_stderr=False).invoke(cli, [*options, "workflow", "run", "events", "--run-id", ID])
+        assert result.exit_code == 0, result.stderr
+        return result.stdout
+
+    table, below = events("--output", "table", "-W").split("\nQuestions to an AI:\n")
+    assert "2026-12-23T18:04:05Z" in table and "ready (ai_unavailable)" in table and "ana@example.com" in table
+    assert below == (
+        "  each[2]/judge  verdict: agent soc-analyst, at most 3248 tokens in and at most 400 out\n"
+        "  each[2]/judge  verdict: agent soc-analyst, model m\\x1b[2J, 210 tokens in and 30 out\n"
+    )
+    assert json.loads(events("--output", "json")) == page
+    assert events("--output", "table", "--quiet") == ""
+
+    send.return_value = 200, canonical({"items": [event("approval")]})
+    assert "Questions" not in events("--output", "table")
+
+    # A job knows only the question of the step that it is at.
+    job = {"job_id": ID, "at": page["items"][0]["at"], "state": "failed", "revision": "3", "ask": guessed}
+    send.return_value = 200, canonical({"items": [job]})
+    result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "table", "workflow", "run", "jobs", "--run-id", ID])
+    assert "\n  each[2]/judge  verdict: agent soc-analyst, at most 3248 tokens in and at most 400 out\n" in result.stdout

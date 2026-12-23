@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import functools
 import json
+import re
 import shlex
 import textwrap
 from datetime import datetime, timezone
@@ -76,13 +77,35 @@ def _address(job):
     return output.format_line_for_reading("".join(part["text"] for part in job.get("address", ())))
 
 
+def _step(at):
+    """A step as text, with the items of the maps around it"""
+    path = [f"{p['scope']}[{p['key']}]" if isinstance(p, dict) else p for p in at["path"]]
+    return "/".join([*path, at["step_id"]])
+
+
+def _question(ask):
+    """A question to an AI: who answered it, and the tokens that it used"""
+    most = "at most " if ask.get("estimated") else ""
+    said = [f"{ask['alias']}: agent {ask['agent']}", *([f"model {ask['model']}"] if ask.get("model") else [])]
+    said.append(f"{most}{ask['input_tokens']} tokens in and {most}{ask['output_tokens']} out")
+    return output.format_line_for_reading(", ".join(said))
+
+
+def _below(ctx, column, title, values):
+    """Print pairs of a step and a text below a table, where nothing is cut"""
+    if values and not ctx.obj.quiet and column in (output._fields or [column]):
+        click.echo(f"\n{title}:")
+        for step, value in values:
+            click.echo(f"  {output.escape_control_chars(step)}  {value}")
+
+
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
     rows, children, errors, answers, waits, polls, approvals, addresses = [], [], [], [], [], [], [], []
+    questions = []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
-        path = [f"{p['scope']}[{p['key']}]" if isinstance(p, dict) else p for p in at["path"]]
-        step = "/".join([*path, at["step_id"]])
+        step = _step(at)
         ids = item.get("child_run_ids") or [i for i in (item.get("child_run_id"),) if i]
         state = item.get("state") or _counts(item["states"])
         if item.get("branches"):
@@ -100,6 +123,8 @@ def _output_steps(ctx, page):
             children.append((step, f"at least {started} in all" if page.get("incomplete") else (
                 f"{started} in all: limacharlie workflow run list --parent-run-id {page['run_id']} --all"
             )))
+        if ask := item.get("ask"):
+            questions.append((step, _question(ask)))
         if address := _address(item):
             addresses.append((step, address))
         if "approval_expires_at_ms" in item:
@@ -124,11 +149,9 @@ def _output_steps(ctx, page):
         ("reason", "To enter with run reconcile --outcome applied (--answer or --answer-file)", answers),
         ("reason", "Refused for now, nothing was done. The service sends it again at", waits),
         ("reason", "The answer was not ready. The step asks again at", polls),
+        ("state", "Last question of the step to an AI (run events has all of them)", questions),
     ):
-        if values and not ctx.obj.quiet and column in (output._fields or [column]):
-            click.echo(f"\n{title}:")
-            for step, value in values:
-                click.echo(f"  {output.escape_control_chars(step)}  {value}")
+        _below(ctx, column, title, values)
 
 
 def _sensor(sensor):
@@ -193,6 +216,20 @@ def _change_row(change):
     }
 
 
+def _event_row(event):
+    """One line of the history of a run"""
+    return {
+        # Without the fraction of the second.
+        "committed": re.sub(r"\.\d+", "", event["committed_at"]),
+        "step": _step(event["at"]),
+        "state": event["state"] + (f" ({event['reason']})" if event.get("reason") else ""),
+        **{k: event[k] for k in ("detail", "failure") if k in event},
+        **({"by": by} if (by := event.get("decided_by_label") or event.get("decided_by")) else {}),
+        "attempt": event["at"]["attempt"],
+        "job_id": event["job_id"],
+    }
+
+
 def _change_lines(result):
     counts = result["counts"]
     said = ", ".join(
@@ -239,7 +276,7 @@ def _isolated_lines(service, run):
 
 
 # Lists that a table shows as rows with the columns a person needs. Without: the reply's own fields.
-_ROWS = {"RunPage": _run_row, "RunChanges": _change_row}
+_ROWS = {"RunPage": _run_row, "RunChanges": _change_row, "EventPage": _event_row}
 
 
 def _output_shown(ctx, result):
@@ -346,6 +383,10 @@ def _output(ctx, result, *, discovery=False, model=None):
         _output_shown(ctx, result)
     elif model in _ROWS and table and not output._fields and "items" in result:
         command_output(ctx, [_ROWS[model](item) for item in result["items"]])
+        if model == "EventPage":
+            _below(ctx, "state", "Questions to an AI", [
+                (_step(item["at"]), _question(item["ask"])) for item in result["items"] if "ask" in item
+            ])
     else:
         command_output(ctx, result)
     # Below the list: a long one would scroll these away.

@@ -940,6 +940,7 @@ Escalation = TypedDict("Escalation", {
 })
 
 Event = TypedDict("Event", {
+    'ask': NotRequired['JobAsk'],
     'at': 'Occurrence',
     'call': NotRequired['OutsideCall'],
     'committed_at': 'str',
