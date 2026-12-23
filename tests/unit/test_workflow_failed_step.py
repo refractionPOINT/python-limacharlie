@@ -8,7 +8,7 @@ import pytest
 from click.testing import CliRunner
 
 from limacharlie.cli import cli
-from limacharlie.sdk.workflows import render
+from limacharlie.sdk.workflows import render, rollback_policy_document
 from limacharlie.workflow import WorkflowProject, graph, package_sha256
 from limacharlie.workflow.contract import canonical, loads, validate
 from limacharlie.workflow.project import GRANTS, collect
@@ -463,6 +463,33 @@ def test_policy_update_with_other_values(update):
     assert result.exit_code == 0 and "monitor" not in written[0][2]
     result, written = update("--max-active", "5", "--unset", "queue", "--unset", "owner")
     assert result.exit_code == 0 and not written and json.loads(result.output)["write"] is None
+
+
+def test_a_policy_goes_out_when_the_service_accepts_it(sdk, monkeypatch):  # noqa: F811
+    # The service's own cases, unchanged. The SDK must not refuse a name that the service takes; what the service
+    # refuses, it says itself.
+    accepted = json.loads((PROJECTS / "capture_fields.json").read_bytes())["accepted"]
+    assert "create.json.webUrl" in accepted
+    written = []
+    monkeypatch.setattr(sdk, "_write", lambda *a: written.append(a) or {"name": a[1]})
+    base = {k: v for k, v in LIVE.items() if k not in ("max_active", "monitor")}
+    for extra in (
+        {"capture": {"fields": accepted, "retention_seconds": 60, "required": False}},
+        {"monitor": {"approvals": True}}, {"monitor": {"lag_seconds": 10}}, {"monitor": {"volume_per_hour": 1000000}},
+        {"max_active": 50000, "max_starts_per_hour": 1000000}, {"inspect_seconds": 60, "inspect_step_values": True},
+        {"max_start_delay_seconds": 0}, {"max_start_delay_seconds": 21600},
+    ):
+        policy = {**base, **extra}
+        assert rollback_policy_document(policy, policy) == policy
+        sdk.save_policy("score", policy, etag="e1", expected_version="w1")
+        assert written.pop() == ("workflow_policy", "score", policy, "e1", "w1")
+    for delay in (-1, 21601, 1.5, None, "0", False):
+        with pytest.raises(ValueError):
+            validate("Policy", {**base, "max_start_delay_seconds": delay})
+    # 0 is never late, and absent the default: a rollback turns neither into the other.
+    assert rollback_policy_document({**base, "max_start_delay_seconds": 60}, {"max_start_delay_seconds": 0}) == {
+        **base, "max_start_delay_seconds": 0}
+    assert rollback_policy_document({**base, "max_start_delay_seconds": 0}, {}) == base
 
 
 def test_policy_update_refuses(update):
