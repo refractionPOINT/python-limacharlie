@@ -434,7 +434,7 @@ def evaluate(req, callback):
     suite_id, _, case_id = req["case"].partition("/")
     case = next(c for s in suite["suites"] if s["id"] == suite_id for c in s["cases"] if c["id"] == case_id)
     trigger = case.get("trigger", {})
-    if trigger.keys() & {"rule", "late_ms"} and trigger["kind"] != "dr":
+    if "rule" in trigger and trigger["kind"] != "dr" or "late_ms" in trigger and trigger["kind"] not in ("dr", "schedule"):
         return refused("invalid_suite")
     host = Callbacks() if callback else Observations(case)
     interp = Interp(package, suite_id, case, host, req.get("files"))

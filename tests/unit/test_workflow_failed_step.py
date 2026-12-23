@@ -135,6 +135,7 @@ def test_an_answer_of_a_person_that_does_not_fit(tickets):
     ({"kind": "manual", "late_ms": 0}, "pager"),
     ({"kind": "dr", "late_ms": 3_600_000}, "pager"),
     ({"kind": "dr", "late_ms": 3_600_001}, "nobody"),
+    ({"kind": "schedule", "late_ms": 3_600_001}, "nobody"),
 ])
 def test_a_flow_reads_how_late_it_started(tickets, trigger, tracked_in):
     run = tickets.run(inputs=EVENT, trigger=trigger, fakes=answers(Fault("failed", "not_sent")))

@@ -786,6 +786,7 @@ a limit is refused with a reason, never dropped silently.
 
 When the workflow service of a region is away, the starts of D&R rules wait for it. A run that began
 later than its rule asked has `late_ms`, in milliseconds, and the flow reads it as `trigger["late_ms"]`.
+A scheduled run has it too: how much later than the time of its schedule it began.
 The policy's `max_start_delay_seconds` says how late a run may still begin: 7200 by default, at most
 21600, and 0 for never late. An older start does not run, and the events `workflow_starts_late`
 (`too_old`) and `workflow_trigger_refused` say so.

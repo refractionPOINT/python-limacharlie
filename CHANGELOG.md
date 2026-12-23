@@ -30,8 +30,9 @@ before you use them.
   `gateway_refused` or `request_refused` ends the step with that reason, and is not tried again. An activity that
   raises `MemoryError` fails with `oom`, and is not tried again. Code that catches everything (`except:`) can no
   longer go on after a failed `ctx.read`. A fake of an activity can fail with these two reasons too.
-- `trigger["late_ms"]` is how many milliseconds later than its rule asked the run began, and 0
-  when it was on time. In a workflow test, `trigger={"kind": "dr", "late_ms": 600000}` sets it.
+- `trigger["late_ms"]` is how many milliseconds later than its rule asked, or than the time of its
+  schedule, the run began, and 0 when it was on time. In a workflow test,
+  `trigger={"kind": "dr", "late_ms": 600000}` sets it, also with the kind `schedule`.
 - The policy control `monitor.approvals: true` sends a message to `monitor.channel` when a run
   starts to wait for a person's approval.
 - `workflow init` writes `deployment/grants.json`, a start for the policy that also says which
@@ -76,7 +77,7 @@ before you use them.
 - `workflow graph` connects each step to the next one.
 - The note of `workflow test` about `except Failed` handlers that nothing ran counts the runs of every
   `project(".")` in the tests. A JSON suite that is not valid is one failed test, and the project's own tests still run.
-- `late_ms` of a run says how much later than its rule asked it began, because the service was
+- `late_ms` of a run says how much later than its rule or its schedule asked it began, because the service was
   away. The policy control `max_start_delay_seconds` says how late a run may still begin.
 - New optional fields: `branch`, `failure` and `message` of a step in a build report, `due_ms` of a
   step in the graph that sleeps, `rebuild_required` and `rebuild_by_ms` of an activation, and `lift`

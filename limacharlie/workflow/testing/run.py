@@ -1058,8 +1058,8 @@ def _start(trigger: dict[str, Any], now_ms: int) -> tuple[dict[str, Any], int]:
         raise WorkflowTestError('trigger.rule is the D&R rule of a start of kind "dr"')
     if type(seen.get("late_ms")) is int and seen["late_ms"] == 0:
         del seen["late_ms"]  # A start on time has no late_ms, and the flow reads 0.
-    if "late_ms" in seen and seen["kind"] != "dr":
-        raise WorkflowTestError('trigger.late_ms is how late a start of kind "dr" began')
+    if "late_ms" in seen and seen["kind"] not in ("dr", "schedule"):
+        raise WorkflowTestError('trigger.late_ms is how late a start of kind "dr" or "schedule" began')
     try:
         validate("CaseTrigger", seen)
     except ValueError as exc:
@@ -1393,7 +1393,8 @@ class Project:
                 how the start is held: ``delay_seconds`` or ``start_at_ms``
                 (at most 7 days), or ``flush`` to start at once. Events in
                 ``fakes.events`` queue up while a keyed run is held; a flush
-                event starts it at once. ``rule`` and ``late_ms`` are for kind ``dr`` only.
+                event starts it at once. ``rule`` is for kind ``dr`` only, and ``late_ms``
+                for ``dr`` and ``schedule``.
             config: Profile config for this run. Defaults to ``{}``. The rules
                 of a saved profile apply: no field with the name of a policy
                 setting, no null, and nothing that looks like a credential.

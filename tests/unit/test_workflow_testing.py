@@ -233,7 +233,8 @@ def test_a_start_is_held_as_the_service_holds_it(scoring, trigger, held_ms):
 
 @pytest.mark.parametrize("trigger, why", [
     ({"kind": "manual", "rule": "r1"}, "trigger.rule is the D&R rule"),
-    ({"kind": "schedule", "late_ms": 5}, "trigger.late_ms is how late"),
+    ({"kind": "manual", "late_ms": 5}, "trigger.late_ms is how late"),
+    ({"kind": "schedule", "rule": "r1"}, "trigger.rule is the D&R rule"),
     ({"kind": "dr", "late_ms": -1}, "invalid trigger"),
     ({"kind": "dr", "late_ms": True}, "invalid trigger"),
     ({"kind": "dr", "delay": 5}, r"unknown trigger fields \['delay'\]"),
