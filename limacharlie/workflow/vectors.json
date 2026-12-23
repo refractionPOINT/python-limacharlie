@@ -604,6 +604,7 @@
         "max_events_per_hour": 5000000,
         "max_events_per_source_hour": 1000,
         "keep_releases": 20,
+        "max_start_delay_seconds": 0,
         "queue": {
           "max_per_key": 10,
           "max_total": 1000,
@@ -872,6 +873,7 @@
         "max_events_per_hour": 5000000,
         "max_events_per_source_hour": 1000,
         "keep_releases": 20,
+        "max_start_delay_seconds": 0,
         "queue": {
           "max_per_key": 10,
           "max_total": 1000,

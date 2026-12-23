@@ -32,6 +32,17 @@ before you use them.
 - `workflow init` writes `deployment/grants.json`, a start for the policy that also says which
   feedback channel hears about a failed run and a waiting approval. `workflow render` refuses
   its placeholders.
+- `w.effect(..., projection=["/json/id", "/status"])` for `http.send@1` gives the flow only these members
+  of the answer, and `capture_fields` can name them.
+- A 429 to an `http.send@1` no longer fails the step at once: the service waits and sends the same
+  request again until the step's `timeout_s`. `resend` of the job, which `workflow run jobs` shows, says when.
+- After a refusal with a reason, a handler may send the same intent again under its `operation_key`.
+- The schema of an activity's inputs may have open objects (`"additionalProperties": true`) below its top
+  level, such as for what a service said when it refused.
+- `workflow run list --state failed_any --top-level` lists the runs that the failure counts of the health
+  numbers count, with `--failed-from-ms` and `--failed-until-ms` for the time of the failure.
+- `late_ms` of a run says how much later than its rule asked it began, because the service was
+  away. The policy control `max_start_delay_seconds` says how late a run may still begin.
 - New optional fields: `branch`, `failure` and `message` of a step in a build report, `due_ms` of a
   step in the graph that sleeps, `rebuild_required` and `rebuild_by_ms` of an activation, and `lift`
   and `blocking_child` of a release in the review list.

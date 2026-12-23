@@ -589,8 +589,10 @@ limacharlie workflow run jobs --run-id "$RUN_ID" --state failed --all
 `handled_failures`, `run events` has the reason in `failure`, and the run ends as `completed`
 with `handled_failures`: how many, and the step and reason of the first. `run list
 --handled-failures` finds these runs, and `health list` counts them apart from the failed
-ones. A job or event of a call to an outside
-service has the host, method, path, status and duration in `call`. A step that
+ones. `run list --state failed_any --top-level` lists the runs that the failure counts of
+`health get` count, newest failure first, also those that somebody resolved since. With
+`--failed-from-ms` set to `day_counted_since_ms` it has the runs of `failures_last_day`.
+A job or event of a call to an outside service has the host, method, path, status and duration in `call`. A step that
 started a child run (`w.subflow`) has the ID of that run in `child_run_id`, and
 the table lists these IDs in full. Use the ID as the next `--run-id`, and
 repeat until you reach the step that failed. For its values, `run io` needs the
@@ -659,6 +661,11 @@ action, and reads a field that nobody entered, then has the reason `answer_neede
 answer for its own job. `STATE_CHANGED` on `outcome` means that the destination's own answer says it was
 applied: send `applied`.
 
+When a service answers 429 to an `http.send@1`, nothing was done, and the run sends the same request
+again by itself: as late as `Retry-After` says, or after 10 seconds and then ever longer. The job is
+`ready` with the reason `rate_limited` meanwhile, and `resend` says how often it was sent and when it
+goes out again. The step's `timeout_s` is the limit: then it fails with `rate_limited`.
+
 ### Keyed starts
 
 `run start NAME --key HOST --delay 15m [--flush]` (SDK `start_run(key=,
@@ -677,6 +684,14 @@ supports, or supports only until `rebuild_by_ms`, so build and release it again.
 With `rebuild_by_ms`, its runs go on as before until that time. The policy's `queue`,
 `max_events_per_hour` and `max_events_per_source_hour` bound it; a start over
 a limit is refused with a reason, never dropped silently.
+
+### Late starts
+
+When the workflow service of a region is away, the starts of D&R rules wait for it. A run that began
+later than its rule asked has `late_ms`, in milliseconds, and the flow reads it as `trigger["late_ms"]`.
+The policy's `max_start_delay_seconds` says how late a run may still begin: 7200 by default, at most
+21600, and 0 for never late. An older start does not run, and the events `workflow_starts_late`
+(`too_old`) and `workflow_trigger_refused` say so.
 
 ### Tables, flags and records
 
@@ -704,7 +719,7 @@ to 4 tables atomically.
 default 10), newest first. `rollback NAME --back 1` (or `--to
 RELEASE_SHA256`) writes the policy once: the chosen release's package,
 profile and grants with today's live controls (`paused`, the `max_*` limits, `queue`,
-`source_orgs`, `keep_releases`, `owner`, `monitor`), conditional on the live
+`source_orgs`, `keep_releases`, `max_start_delay_seconds`, `owner`, `monitor`), conditional on the live
 record. Nothing is uploaded. It prints the activation status after; when that
 cannot be read, the policy is still written, and the state is `unknown` with
 the reason. When the write itself fails, the error names the chosen

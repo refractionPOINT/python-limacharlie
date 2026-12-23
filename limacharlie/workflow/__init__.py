@@ -477,8 +477,21 @@ class FlowControl(Protocol):
     ) -> T: ...
     @overload
     async def effect(
-        self, step: str, /, intent: Intent, *, approval: Approval = ..., timeout_s: int = 10
-    ) -> Any: ...
+        self,
+        step: str,
+        /,
+        intent: Intent,
+        *,
+        approval: Approval = ...,
+        projection: list[str] = ...,
+        timeout_s: int = 10,
+    ) -> Any:
+        """Send the action.
+
+        ``projection=["/json/id", "/status"]`` is for ``http.send@1``: the flow gets
+        only these members of the answer. Read one that may be missing with ``.get``.
+        """
+        ...
     async def signal(self, step: str, /, name: str, *, timeout_s: int) -> Any:
         """Wait for a value sent to this run under ``name``.
 

@@ -1059,8 +1059,8 @@ class Workflows(Packages):
 
         The new policy is the chosen release's executable fields (package,
         profile, grants, require_review) plus the current live controls
-        (paused, the max_* limits, queue, source_orgs, keep_releases, owner,
-        monitor),
+        (paused, the max_* limits, queue, source_orgs, keep_releases,
+        max_start_delay_seconds, owner, monitor),
         written conditionally on the live record's etag and write version.
         Nothing is uploaded or rebuilt: the engine accepts an intent whose
         release is still in the policy's retained history. A release outside
@@ -1380,6 +1380,7 @@ LIVE_CONTROLS = (
     "queue",
     "source_orgs",
     "keep_releases",
+    "max_start_delay_seconds",
     "owner",
     "monitor",
 )

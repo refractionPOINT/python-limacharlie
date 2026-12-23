@@ -3848,6 +3848,9 @@
         "key": {
           "$ref": "#/$defs/runkey"
         },
+        "late_ms": {
+          "$ref": "#/$defs/u"
+        },
         "limit": {
           "enum": [
             "max_active",
@@ -3863,6 +3866,9 @@
         },
         "reason": {
           "$ref": "#/$defs/s"
+        },
+        "refused": {
+          "$ref": "#/$defs/u"
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
@@ -3881,6 +3887,9 @@
         },
         "threshold": {
           "$ref": "#/$defs/number"
+        },
+        "too_old": {
+          "$ref": "#/$defs/u"
         },
         "trigger": {
           "enum": [
@@ -3949,6 +3958,7 @@
             "workflow_activation_changed",
             "workflow_monitor_alert",
             "workflow_trigger_refused",
+            "workflow_starts_late",
             "workflow_failure_handled"
           ]
         },
@@ -4384,6 +4394,9 @@
           },
           "type": "array"
         },
+        "resend": {
+          "$ref": "#/$defs/Resend"
+        },
         "revision": {
           "$ref": "#/$defs/dec"
         },
@@ -4749,6 +4762,12 @@
         "cursor": {
           "$ref": "#/$defs/s"
         },
+        "failed_from_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "failed_until_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "from_ms": {
           "$ref": "#/$defs/epoch"
         },
@@ -4766,6 +4785,9 @@
         },
         "state": {
           "$ref": "#/$defs/s"
+        },
+        "top_level": {
+          "$ref": "#/$defs/b"
         },
         "until_ms": {
           "$ref": "#/$defs/epoch"
@@ -5558,6 +5580,9 @@
                   "$ref": "#/$defs/Value"
                 },
                 "intent": {
+                  "$ref": "#/$defs/Value"
+                },
+                "projection": {
                   "$ref": "#/$defs/Value"
                 }
               },
@@ -7119,6 +7144,9 @@
         "max_events_per_source_hour": {
           "$ref": "#/$defs/source_events_per_hour"
         },
+        "max_start_delay_seconds": {
+          "$ref": "#/$defs/start_delay"
+        },
         "max_starts_per_hour": {
           "$ref": "#/$defs/starts_per_hour"
         },
@@ -8588,6 +8616,33 @@
       ],
       "type": "object"
     },
+    "Resend": {
+      "additionalProperties": false,
+      "properties": {
+        "again_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "approval_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
+        },
+        "sends": {
+          "$ref": "#/$defs/u"
+        },
+        "sent_ms": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "reason",
+        "sent_ms",
+        "again_ms",
+        "sends"
+      ],
+      "type": "object"
+    },
     "Result": {
       "additionalProperties": false,
       "properties": {
@@ -9003,6 +9058,9 @@
         },
         "key": {
           "$ref": "#/$defs/runkey"
+        },
+        "late_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "more_approvals": {
           "$ref": "#/$defs/b"
@@ -11878,6 +11936,11 @@
     "source_events_per_hour": {
       "maximum": 1000000,
       "minimum": 1,
+      "type": "integer"
+    },
+    "start_delay": {
+      "maximum": 21600,
+      "minimum": 0,
       "type": "integer"
     },
     "starts_per_hour": {

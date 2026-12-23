@@ -195,7 +195,7 @@ with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1` and `http.
 may call. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
 `max_events_per_source_hour`, `queue`, `source_orgs`, `keep_releases`,
-`owner`, `monitor`) change without a new release.
+`max_start_delay_seconds`, `owner`, `monitor`) change without a new release.
 
 ## Operate
 

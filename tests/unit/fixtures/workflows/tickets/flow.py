@@ -20,7 +20,7 @@ async def open_ticket(w: Flow, event: dict) -> dict:
         operation_key=event["id"],
     )
     try:
-        sent = await w.effect("send_ticket", ticket, timeout_s=60)
+        sent = await w.effect("send_ticket", ticket, projection=["/json/error", "/status"], timeout_s=60)
     except Failed as failure:
         if w.branch("stale", trigger["late_ms"] > 3600000):
             return {"tracked_in": "nobody", "why": failure.reason, "status": failure.status}

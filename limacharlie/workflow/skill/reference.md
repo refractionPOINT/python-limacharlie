@@ -53,6 +53,11 @@ object, nested ones too, needs `properties` and `"additionalProperties":
 false`; every array needs `items`. Anything else is refused as
 `invalid_package`, with the file and the JSON pointer.
 
+Only the inputs of an activity may have open objects, below the top level: `{"type": "object",
+"additionalProperties": true}`. Use one for the entries of a settled map, or for
+`failure.get("response", {})`. What it declares is still checked. Its content comes from
+outside: read what you need from it, and return that.
+
 ## Values and branches
 
 ```python
@@ -223,7 +228,8 @@ except Failed as failure:
 - Never caught: a denial, a cancel, the deadline of the run, a permission that was taken away, a
   limit of the policy, and a mistake in the flow such as a missing field.
 - A read without `except NoAnswer` also comes here when it got no answer.
-- Give a second try of the same operation its own `operation_key` (`reused_key`).
+- After a refusal with a reason the same intent may go out again under its `operation_key`: nothing
+  was done. Another action needs its own key (`reused_key`).
 - After the `try`, the name has a value only when every handler returns. To go on with a default
   value, put the `try` in a function that returns on both paths and call it with `w.group`.
 - In a test, `Fault("failed", "not_sent")` in a fake makes the step fail.
@@ -258,6 +264,16 @@ sent = await w.effect("send_close", i)
   `http_refused`. In a test:
   `Fault("failed", "http_refused", response={"status": 409, "json": {...}})`.
   Of a refused read you get `status` and what its `projection` selects.
+- `await w.effect("send_close", i, projection=["/json/id", "/status"])` gives the flow only these
+  members, 1 to 32 of `/status`, `/content_type`, `/text`, `/omitted`, `/json` and what is below
+  `/json`. Read one that may be missing with `.get`. `capture_fields` can then name them
+  (`send_close.json.id`), which makes the replay complete. Of a refusal, `response` has the status and
+  the named members: name the service's error field too if a handler reads it. A fake returns the
+  whole answer.
+- A 429 to an `http.send@1` means that nothing was done. The platform waits as `Retry-After`
+  says and sends the same request again, under the same approval, until the step's `timeout_s`. Give the
+  step a long one, such as `timeout_s=900`. When the time is over it fails with `rate_limited`. A fake
+  of `rate_limited` is that end: a test does not wait.
 - An `http.send@1` without an answer has an unknown outcome and waits for a person, unless the
   connection names an `idempotency_header`: then the platform sends it again by itself.
 
@@ -713,7 +729,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `flow_rebinding`, `branch_rebinding_unsupported` | Bind a new name. |
 | `return_after_branch_required`, `unreachable`, `missing_return` | At least one side of an `if` goes on, and the flow returns at its end. |
 | `invalid_try` | One awaited step in `try:`, then `except Denied:` (an approval), `except NoAnswer:` or `except Failed:`. |
-| `reused_key` | An effect in an `except Failed` handler has the operation and the `operation_key` of the step that failed. Give it its own key. |
+| `reused_key` | An effect in an `except Failed` handler has the operation and the `operation_key` of the step that failed, and is another action. Give it its own key, or send the same intent again. |
 | `unanswered_name`, `handler_name` | The step has no value in its handler. Return in every handler to use the name after the `try`. |
 | `invalid_sleep` | `await w.sleep("pause", seconds=30)`, 1 to 2592000. |
 | `invalid_reference`, `invalid_claim` | A literal kind, and a text of 1 to 256 bytes. |

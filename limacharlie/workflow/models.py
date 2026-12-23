@@ -1046,15 +1046,18 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'failed_step': NotRequired['str'],
     'home_oid': NotRequired['str'],
     'key': NotRequired['str'],
+    'late_ms': NotRequired['int'],
     'limit': NotRequired["Literal['max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']"],
     'package_sha256': NotRequired['str'],
     'reason': NotRequired['str'],
+    'refused': NotRequired['int'],
     'release_sha256': NotRequired['str'],
     'rule': NotRequired['str'],
     'run_id': NotRequired['str'],
     'source_oid': NotRequired['str'],
     'state': NotRequired['str'],
     'threshold': NotRequired['float'],
+    'too_old': NotRequired['int'],
     'trigger': NotRequired["Literal['manual', 'dr', 'webhook', 'schedule', 'key', 'subflow']"],
     'value': NotRequired['float'],
     'window_s': NotRequired['int'],
@@ -1068,7 +1071,7 @@ HealthPage = TypedDict("HealthPage", {
 
 HealthRouting = TypedDict("HealthRouting", {
     'event_time': 'int',
-    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_failure_handled']",
+    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled']",
     'oid': 'str',
 })
 
@@ -1176,6 +1179,7 @@ Job = TypedDict("Job", {
     'parent_id': NotRequired['str'],
     'reason': NotRequired['str'],
     'reference_kinds': NotRequired['list[str]'],
+    'resend': NotRequired['Resend'],
     'revision': 'str',
     'state': 'str',
     'timing': NotRequired['JobTiming'],
@@ -1290,12 +1294,15 @@ ListRevocationsRequest = TypedDict("ListRevocationsRequest", {
 
 ListRunsRequest = TypedDict("ListRunsRequest", {
     'cursor': NotRequired['str'],
+    'failed_from_ms': NotRequired['int'],
+    'failed_until_ms': NotRequired['int'],
     'from_ms': NotRequired['int'],
     'handled_failures': NotRequired['bool'],
     'limit': NotRequired['int'],
     'release_sha256': NotRequired['str'],
     'source_oid': NotRequired['str'],
     'state': NotRequired['str'],
+    'top_level': NotRequired['bool'],
     'until_ms': NotRequired['int'],
     'workflow': NotRequired['str'],
 })
@@ -1511,6 +1518,7 @@ NodeApproval = TypedDict("NodeApproval", {
 NodeEffectWith = TypedDict("NodeEffectWith", {
     'approval': NotRequired['Value'],
     'intent': 'Value',
+    'projection': NotRequired['Value'],
 })
 
 NodeEffect = TypedDict("NodeEffect", {
@@ -1957,6 +1965,7 @@ Policy = TypedDict("Policy", {
     'max_active': NotRequired['int'],
     'max_events_per_hour': NotRequired['int'],
     'max_events_per_source_hour': NotRequired['int'],
+    'max_start_delay_seconds': NotRequired['int'],
     'max_starts_per_hour': NotRequired['int'],
     'monitor': NotRequired['Monitor'],
     'operations': NotRequired['list[str]'],
@@ -2343,6 +2352,14 @@ Report = TypedDict("Report", {
     'suite_id': 'str',
 })
 
+Resend = TypedDict("Resend", {
+    'again_ms': 'int',
+    'approval_id': NotRequired['str'],
+    'reason': 'str',
+    'sends': 'int',
+    'sent_ms': 'int',
+})
+
 Result = TypedDict("Result", {
     'by_person': NotRequired['bool'],
     'code': NotRequired['str'],
@@ -2450,6 +2467,7 @@ Run = TypedDict("Run", {
     'findings': NotRequired['Findings'],
     'handled_failures': NotRequired['HandledFailures'],
     'key': NotRequired['str'],
+    'late_ms': NotRequired['int'],
     'more_approvals': NotRequired['bool'],
     'not_before_ms': NotRequired['int'],
     'parent_run_id': NotRequired['str'],

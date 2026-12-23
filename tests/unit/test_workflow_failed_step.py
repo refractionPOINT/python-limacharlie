@@ -11,16 +11,18 @@ from limacharlie.cli import cli
 from limacharlie.sdk.workflows import render
 from limacharlie.workflow import WorkflowProject, graph, package_sha256
 from limacharlie.workflow.contract import canonical, loads, validate
-from limacharlie.workflow.project import GRANTS
+from limacharlie.workflow.project import GRANTS, collect
+from limacharlie.workflow.stubs import generate
 from limacharlie.workflow.testing import Applied, Fakes, Fault, WorkflowTestError, project
 from limacharlie.workflow.testing.plugin import suite_case, suite_refs
+from limacharlie.workflow.testing.run import _mismatch
 from tests.unit.test_workflow_project import install  # noqa: F401
 from tests.unit.test_workflow_project import project as local_project  # noqa: F401
 from tests.unit.test_workflow_testing import OWNER, PROJECTS, package, raising, replayed, tool  # noqa: F401
 from tests.unit.test_workflow_wave2 import cli_sdk, invoke, sdk, send  # noqa: F401
 
 EVENT = {"id": "d1", "host": "ws1", "title": "Odd login"}
-REFUSED = {"status": 422, "json": {"error": "no such queue"}}
+REFUSED = {"status": 422, "json": {"error": "no such queue"}}  # The members that send_ticket names.
 REFUSAL = Fault("failed", "http_refused", response=REFUSED)
 
 
@@ -248,6 +250,66 @@ def test_cli_shows_what_to_enter(cli_sdk, send):  # noqa: F811
     assert "--answer-file" in shown.output
     assert shown.output.count("send_ticket  /json/id (required)") == 1
     assert shown.output.count("send_ticket  /status (optional)") == 1
+
+
+def test_cli_shows_when_a_refused_write_goes_out_again(cli_sdk, send):  # noqa: F811
+    waits = {**JOB, "state": "ready", "reason": "rate_limited", "answer_fields": [], "resend": {
+        "reason": "rate_limited", "sent_ms": 1_800_000_000_000, "again_ms": 1_800_000_060_000, "sends": 3}}
+    send.return_value = 200, canonical({"items": [waits]})
+    shown = CliRunner().invoke(cli, ["--output", "table", "workflow", "run", "jobs", "--run-id", "c" * 64])
+    assert shown.exit_code == 0, shown.output
+    assert "send_ticket  2027-01-15 08:01:00 UTC (sent so far: 3)" in shown.output
+
+
+def test_cli_lists_the_runs_behind_the_failure_counts(cli_sdk, send):  # noqa: F811
+    send.return_value = 200, canonical({"items": []})
+    result = invoke("run", "list", "--state", "failed_any", "--top-level", "--failed-from-ms", "5", "--failed-until-ms", "9")
+    assert result.exit_code == 0, result.output
+    request = json.loads(send.call_args.args[2])
+    assert request.items() >= {"state": "failed_any", "top_level": True, "failed_from_ms": 5, "failed_until_ms": 9}.items()
+
+
+OPEN = {"type": "object", "additionalProperties": True, "required": ["status"], "properties": {"status": {"type": "integer"}}}
+
+
+def test_an_activity_takes_an_open_object():
+    schema = {"type": "object", "additionalProperties": False, "required": ["said"],
+              "properties": {"said": OPEN, "all": {"type": "array", "items": {"type": "object", "additionalProperties": True}}}}
+    assert _mismatch(schema, {"said": {"status": 409, "json": {"error": "x"}}, "all": [{"state": "failed"}]}) is None
+    assert _mismatch(schema, {"said": {"json": {}}}) == "/said/status is missing"
+    assert _mismatch(schema, {"said": {"status": "409"}}) == "/said/status is not of type integer"
+    assert _mismatch(schema, {"said": {"status": 1}, "more": 1}) == "/more is not a declared property"
+
+
+def test_the_types_of_an_open_object(local_project):  # noqa: F811
+    doc, files = collect(local_project.root, locked=True)
+    schema = {"type": "object", "additionalProperties": False, "required": ["said"], "properties": {"said": OPEN}}
+    result = {"type": "object", "additionalProperties": False, "required": ["ok"], "properties": {"ok": {"type": "boolean"}}}
+    files = {**files, "schemas/said.json": canonical(schema), "schemas/ok.json": canonical(result)}
+    doc["activities"] = {"read_it": {"inputs": "schemas/said.json", "outputs": "schemas/ok.json"}}
+    assert "'said': dict[str, Any]" in generate(doc, files)
+    for bad in ({"inputs": "schemas/ok.json", "outputs": "schemas/said.json"}, {"inputs": "open", "outputs": "schemas/ok.json"}):
+        doc["activities"] = {"read_it": bad}
+        with pytest.raises(ValueError, match="closed object"):
+            generate(doc, {**files, "open": canonical(OPEN)})
+
+
+def test_a_handler_gets_the_named_members_of_a_refusal(tickets):
+    more = Fault("failed", "http_refused", response={"status": 422, "json": {"error": "no such queue", "trace": "t1"}})
+    run = tickets.run(inputs=EVENT, fakes=answers(more))
+    assert run.handled("send_ticket")["response"] == REFUSED
+    assert replayed(tickets, run)["passed"]
+
+
+def test_a_fake_gives_the_whole_answer(tickets):
+    whole = {"status": 201, "content_type": "application/json", "json": {"id": "7", "owner": "it"}}
+    fakes = answers()
+    fakes.effects["http.send@1"] = lambda request: whole
+    run = tickets.run(inputs=EVENT, fakes=fakes)
+    assert run.output == {"tracked_in": "tickets", "why": "", "status": 201}
+    sent = [o for o in run.to_case("loop/part")["case"]["observations"] if o["kind"] == "effect"]
+    assert [o["result"]["value"] for o in sent] == [whole]  # The projection of the step cuts it.
+    assert replayed(tickets, run)["passed"]
 
 
 def test_cli_sends_what_a_person_found(cli_sdk, send, tmp_path):  # noqa: F811

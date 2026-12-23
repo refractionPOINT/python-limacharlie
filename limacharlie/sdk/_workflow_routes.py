@@ -1434,12 +1434,15 @@ class WorkflowRoutes:
     def list_runs(self,
         *,
         cursor: str | None = None,
+        failed_from_ms: int | None = None,
+        failed_until_ms: int | None = None,
         from_ms: int | None = None,
         handled_failures: bool | None = None,
         limit: int | None = None,
         release_sha256: str | None = None,
         source_oid: str | None = None,
         state: str | None = None,
+        top_level: bool | None = None,
         until_ms: int | None = None,
         workflow: str | None = None,
     ) -> m.RunPage:
@@ -1447,12 +1450,15 @@ class WorkflowRoutes:
 
         Args:
             cursor: Opaque next page token for the unchanged query.
+            failed_from_ms: Failed from ms.
+            failed_until_ms: Failed until ms.
             from_ms: Only runs created at this time or later, in Unix milliseconds.
             handled_failures: Handled failures.
             limit: Page size up to 100, or a decimal string for a monthly budget.
             release_sha256: Release sha256.
             source_oid: Source oid.
             state: State.
+            top_level: Top level.
             until_ms: Only runs created before this time, in Unix milliseconds.
             workflow: Workflow.
 
@@ -1465,12 +1471,15 @@ class WorkflowRoutes:
         """
         return self._invoke("list_runs", {
             **({"cursor": cursor} if cursor is not None else {}),
+            **({"failed_from_ms": failed_from_ms} if failed_from_ms is not None else {}),
+            **({"failed_until_ms": failed_until_ms} if failed_until_ms is not None else {}),
             **({"from_ms": from_ms} if from_ms is not None else {}),
             **({"handled_failures": handled_failures} if handled_failures is not None else {}),
             **({"limit": limit} if limit is not None else {}),
             **({"release_sha256": release_sha256} if release_sha256 is not None else {}),
             **({"source_oid": source_oid} if source_oid is not None else {}),
             **({"state": state} if state is not None else {}),
+            **({"top_level": top_level} if top_level is not None else {}),
             **({"until_ms": until_ms} if until_ms is not None else {}),
             **({"workflow": workflow} if workflow is not None else {}),
         })

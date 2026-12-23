@@ -46,6 +46,21 @@ def pointer(doc, ptr):
     return doc
 
 
+def answered(value, pointers):
+    """The named members of a service's answer. One that it lacks is left out, and a refusal always has its status"""
+    out = {"status": value["status"]} if "status" in value else {}
+    for pointer in pointers:
+        *path, last = pointer[1:].split("/")
+        source, target = value, out
+        for part in path:
+            source = source.get(part, {}) if isinstance(source, dict) else {}
+        if isinstance(source, dict) and last in source:
+            for part in path:
+                target = target.setdefault(part, {})
+            target[last] = source[last]
+    return out
+
+
 def projected(doc, pointers):
     return {p[1:]: pointer(doc, p) for p in pointers}
 
@@ -298,6 +313,12 @@ class Interp:
             reply = self.host.step(self, use, at, alias=intent["connection"], op=intent["operation"], request=intent)
             if use == "approval" and reply.get("result") is False:
                 return {**reply, "fault": {"status": "denied", "code": "denied"}}
+            if named := w.get("projection", {}).get("literal"):
+                said = reply.get("fault", reply)
+                part = "value" if "fault" in reply else "result"
+                if said.get(part):
+                    said = {**said, part: answered(said[part], named)}
+                    reply = {**reply, "fault": said} if "fault" in reply else said
             return reply
         if use == "subflow":
             alias, inputs = w["child"]["literal"], self.value(w["inputs"])

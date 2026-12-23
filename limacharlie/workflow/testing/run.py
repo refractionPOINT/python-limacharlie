@@ -473,10 +473,13 @@ def _mismatch(schema: dict[str, Any], value: Any, at: str = "") -> str | None:
         for name in schema.get("required", []):
             if name not in value:
                 return f"{at}/{name} is missing"
+        declared = schema.get("properties", {})
         for name, item in value.items():
-            if name not in schema["properties"]:
+            if name not in declared:
+                if schema.get("additionalProperties") is True:  # An open object in the inputs of an activity.
+                    continue
                 return f"{at}/{name} is not a declared property"
-            if wrong := _mismatch(schema["properties"][name], item, f"{at}/{name}"):
+            if wrong := _mismatch(declared[name], item, f"{at}/{name}"):
                 return wrong
     elif kind == "array":
         if len(value) > schema.get("maxItems", len(value)):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import json
 import shlex
+from datetime import datetime, timezone
 from pathlib import Path
 
 import click
@@ -54,7 +55,7 @@ class _Page(dict):
 
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
-    rows, children, errors, answers = [], [], [], []
+    rows, children, errors, answers, waits = [], [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         path = [f"{p['scope']}[{p['key']}]" if isinstance(p, dict) else p for p in at["path"]]
@@ -74,6 +75,9 @@ def _output_steps(ctx, page):
             (step, f"{f['pointer'] or 'the whole answer'} ({'required' if f['required'] else 'optional'})")
             for f in item.get("answer_fields", ())
         ]
+        if again := item.get("resend"):
+            at = datetime.fromtimestamp(again["again_ms"] / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            waits.append((step, f"{at} (sent so far: {again['sends']})"))
         if count := (item.get("branches") or {}).get("error"):
             errors.append((step, count))
     command_output(ctx, rows)
@@ -81,6 +85,7 @@ def _output_steps(ctx, page):
         ("state", "Failed, then took the error route (times)", errors),
         ("child_run_id", "Child runs (limacharlie workflow run jobs --run-id ID)", children),
         ("reason", "To enter with run reconcile --outcome applied (--answer-file)", answers),
+        ("reason", "Refused for now, nothing was done. The service sends it again at", waits),
     ):
         if values and not ctx.obj.quiet and column in (output._fields or [column]):
             click.echo(f"\n{title}:")
@@ -880,6 +885,10 @@ _JOB_HELP = {
 _RUNS_HELP = {
     "from_ms": "Only runs created at this time or later, in Unix milliseconds.",
     "until_ms": "Only runs created before this time, in Unix milliseconds.",
+    "state": "Only runs in this state. failed_any, with --top-level: the runs that the failure counts of "
+    "health get count, also those that somebody resolved since.",
+    "failed_from_ms": "Only runs that first failed at this time or later, in Unix milliseconds. With --state failed_any.",
+    "failed_until_ms": "Only runs that first failed before this time, in Unix milliseconds. With --state failed_any.",
 }
 _HEALTH_HELP = {
     "recent_runs": "Also show this many of the latest runs of each workflow (1-20).",
@@ -934,6 +943,7 @@ _FLAG_HELP = {
     "release": "Release ownership of the key after this step.",
     "dry_run": "Run every check without changing anything.",
     "handled_failures": "Only runs that ended without failing after an `except Failed` handler took over.",
+    "top_level": "No child runs. With --state failed_any only, which needs it.",
 }
 
 

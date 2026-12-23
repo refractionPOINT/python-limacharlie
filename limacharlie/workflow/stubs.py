@@ -71,7 +71,7 @@ def generate(doc, files):
     ]
     counter = 0
 
-    def hint(schema, name=None, depth=0):
+    def hint(schema, name=None, depth=0, opened=False):
         nonlocal counter
         if isinstance(schema, _Hint):
             return str(schema)
@@ -79,6 +79,8 @@ def generate(doc, files):
         if counter > 32768 or depth > 32 or not isinstance(schema, dict):
             raise ValueError("invalid or oversized schema")
         kind = schema.get("type")
+        if kind == "object" and opened and depth and schema.get("additionalProperties") is True:
+            return "dict[str, Any]"  # What it declares may be missing in a type, and never what else it has.
         if kind == "object":
             name = name or f"_Object{counter}"
             props = schema.get("properties")
@@ -86,14 +88,14 @@ def generate(doc, files):
                 raise ValueError("expected closed object schema")
             fields = []
             for key, sub in props.items():
-                value = hint(sub, depth=depth + 1)
+                value = hint(sub, depth=depth + 1, opened=opened)
                 if key not in schema.get("required", ()):
                     value = f"NotRequired[{value}]"
                 fields.append(f"{key!r}: {value}")
             out.append(f'{name} = TypedDict("{name}", {{' + ", ".join(fields) + "})")
             return name
         if kind == "array":
-            value = "list[" + hint(schema.get("items"), depth=depth + 1) + "]"
+            value = "list[" + hint(schema.get("items"), depth=depth + 1, opened=opened) + "]"
         elif kind in _SCALARS:
             value = _SCALARS[kind]
             options = schema.get("enum")
@@ -121,7 +123,7 @@ def generate(doc, files):
         for alias, definition in aliases.items():
             validate("id", alias)
             if method == "activity":
-                inputs = hint(schema(definition["inputs"]))
+                inputs = hint(schema(definition["inputs"]), opened=True)
                 returns = hint(schema(definition["outputs"]))
                 params = f"inputs: {inputs}, /, *"
             else:

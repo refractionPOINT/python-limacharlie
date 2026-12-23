@@ -120,7 +120,8 @@
     },
     "effect": {
       "optional": [
-        "approval"
+        "approval",
+        "projection"
       ],
       "required": [
         "intent"
