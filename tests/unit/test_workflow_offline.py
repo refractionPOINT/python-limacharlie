@@ -295,6 +295,11 @@ hives:
     )
 
 
+def test_an_action_outside_a_rule_has_no_rule_name(tmp_path):
+    (tmp_path / "odd.yaml").write_text("hives: {action: start workflow, workflow: respond, inputs: {n: 4}}")
+    assert check_rules(DOC, FILES, "respond", [tmp_path], {"dr_rules": []}) == []
+
+
 def test_a_rule_file_that_is_not_yaml_is_named(tmp_path):
     (tmp_path / "dr.yml").write_text("respond:\n- action: start workflow\n  {{ bad")
     assert messages(check_rules(DOC, FILES, "respond", [tmp_path])) == [

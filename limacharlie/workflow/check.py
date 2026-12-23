@@ -254,7 +254,7 @@ def _starts(value: Any, trail: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str
 def _rule_name(trail: tuple[str, ...]) -> str | None:
     """The name of a rule of a sync file, as ``dr_rules`` has it: ``general.my-rule``"""
     if "hives" in trail:
-        hive, *rest = trail[trail.index("hives") + 1 :]
+        hive, *rest = trail[trail.index("hives") + 1 :] or ("",)
         if hive.startswith("dr-") and rest:
             return f"{hive[3:]}.{rest[0]}"
     return None
