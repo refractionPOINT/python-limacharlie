@@ -567,6 +567,22 @@ def test_what_needs_a_person_over_all_pages(gateway):
     assert gateway.sent("attention") == [asked, {**asked, "cursor": "c1"}, {**asked, "cursor": "c2"}]
 
 
+def test_each_run_that_needs_a_person_says_what_it_is_about(gateway):
+    host = {"sid": org(91), "from": "event"}
+    gateway.attention = [look(
+        needs("failed", 1500, 1, about={"subject": "Isolate \u202egnp\u009b2J", "subject_from": "workflow", "sensor": host}),
+        needs("failed", 1400, 1, about={"sensor": {**host, "hostname": "ws-14\u202e"}}),
+        needs("failed", 1300, 1, about={"sensor": host}), needs("failed", 1200, 1),
+    )]
+    result = run("attention", "--since-ms", "1000", output="table")
+    assert result.exit_code == 0, result.stderr
+    assert "\u202e" not in result.stdout and "\u009b" not in result.stdout
+    shown = [re.search(r"1970-01-01 00:00:01 +(.+?)  +contain ", line) for line in result.stdout.splitlines()]
+    assert [found[1] for found in shown if found] == [
+        "Isolate \\U0000202Egnp\\x9b2J", "ws-14\\U0000202E", org(91), "-",
+    ]
+
+
 def test_the_other_pages_are_asked_for_as_the_first_was(sdk, gateway):  # noqa: F811
     """The cursor belongs to the arguments as they were sent, and keeps the time that the service chose"""
     gateway.attention = [look(needs("failed", 1500, 1), cursor="c1"), look(later=True)]

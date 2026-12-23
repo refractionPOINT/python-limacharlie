@@ -167,6 +167,7 @@ def _attention_row(row):
     return {
         "kind": row["kind"],
         "since (UTC)": cli._utc(row["at_ms"]).removesuffix(" UTC"),
+        "subject": cli._about_shown(row),
         "workflow": row["workflow"],
         "state": row["state"] + until,
         "organization": _shown(row),

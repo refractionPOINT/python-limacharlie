@@ -1005,7 +1005,7 @@ limacharlie workflow fleet attention --since 7d --all --output json
 
 `failed` are the runs that failed in the last 24 hours, or since `--since` (up to 90 days). `waiting` are the runs that
 wait for an approval or an answer, and `unclear` those with a change of which nobody knows whether it happened: both
-are listed however old they are. When the region of an organization does not answer, the command asks again for some
+are listed however old they are. `subject` says what the run is about: its subject, or else its host. When the region of an organization does not answer, the command asks again for some
 seconds. Then it names the organization, lists it in `unknown` and exits 3, because its rows are missing. It needs
 `workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
 

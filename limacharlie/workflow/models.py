@@ -253,6 +253,7 @@ AttentionCounts = TypedDict("AttentionCounts", {
 })
 
 AttentionItem = TypedDict("AttentionItem", {
+    'about': NotRequired['RunAbout'],
     'at_ms': 'int',
     'expires_at_ms': NotRequired['int'],
     'kind': "Literal['failed', 'waiting', 'unclear']",

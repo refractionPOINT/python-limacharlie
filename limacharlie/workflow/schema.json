@@ -911,6 +911,9 @@
     "AttentionItem": {
       "additionalProperties": false,
       "properties": {
+        "about": {
+          "$ref": "#/$defs/RunAbout"
+        },
         "at_ms": {
           "$ref": "#/$defs/epoch"
         },

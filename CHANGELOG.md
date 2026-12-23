@@ -15,7 +15,7 @@
 These need a workflow service of generation 4. An organization in an older region is `unknown` with `NOT_SUPPORTED`.
 
 - `workflow fleet attention` lists the runs that failed, wait for a person or have an unclear outcome, in every
-  organization that you can read.
+  organization that you can read, each with its subject or host.
 - `workflow fleet stop` stops a workflow, one version of it or everything in many organizations, and `workflow fleet
   lift` ends that stop. They show first what would happen, ask, report each organization, and can be repeated.
 - A stop, a cancel and a revocation take nothing back: hosts that a workflow isolated stay isolated until someone

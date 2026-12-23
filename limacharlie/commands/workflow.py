@@ -136,13 +136,20 @@ def _sensor(sensor):
     return f"{sensor['sid']} ({output.format_line_for_reading(sensor.get('hostname') or 'host name unknown')})"
 
 
+def _about_shown(run):
+    """The subject of a run, or else its host. Both can come from outside: they are shown as text"""
+    about = run.get("about", {})
+    sensor = about.get("sensor", {})
+    return output.format_line_for_reading(about.get("subject") or sensor.get("hostname") or sensor.get("sid") or "-")
+
+
 def _run_row(run):
-    """What a person looks for in a list of runs. The subject can come from outside: it is shown as text"""
+    """What a person looks for in a list of runs"""
     # A narrow table leaves out the last columns first, and those with an empty cell before them.
     return {
         "created (UTC)": _utc(run["created_ms"]).removesuffix(" UTC"),
         "state": run["state"] + (f" ({run['reason']})" if run.get("reason") else ""),
-        "subject": output.format_line_for_reading(run.get("about", {}).get("subject", "-")),
+        "subject": _about_shown(run),
         "workflow": run["workflow"],
         "run_id": run["run_id"],
     }
