@@ -62,6 +62,7 @@ RUN_HINTS = {
 }
 
 CHANGES_HINTS = {
+    "hosts_isolated": "Only the isolations of hosts that the run did not reconnect since.",
     "limit": "Changes per page, 1-100.",
     "run_id": "The run. The changes of the runs that it started are in the list too.",
 }

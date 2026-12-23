@@ -2689,6 +2689,9 @@
         "applied": {
           "$ref": "#/$defs/u"
         },
+        "hosts_isolated": {
+          "$ref": "#/$defs/u"
+        },
         "in_progress": {
           "$ref": "#/$defs/u"
         },
@@ -2704,7 +2707,8 @@
         "not_applied",
         "unclear",
         "in_progress",
-        "already_done"
+        "already_done",
+        "hosts_isolated"
       ],
       "type": "object"
     },
@@ -4182,6 +4186,50 @@
       "required": [
         "oids",
         "kind",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "FleetStopChangesRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/StopChangePosition"
+        },
+        "counts": {
+          "$ref": "#/$defs/b"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        },
+        "oids": {
+          "items": {
+            "$ref": "#/$defs/oid"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "package_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "scope": {
+          "enum": [
+            "package",
+            "workflow",
+            "everything"
+          ]
+        },
+        "stop_id": {
+          "$ref": "#/$defs/oid"
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "oids",
         "limit"
       ],
       "type": "object"
@@ -5951,6 +5999,9 @@
       "properties": {
         "cursor": {
           "$ref": "#/$defs/s"
+        },
+        "hosts_isolated": {
+          "$ref": "#/$defs/b"
         },
         "limit": {
           "$ref": "#/$defs/page"
@@ -10949,6 +11000,9 @@
         "connection": {
           "$ref": "#/$defs/s"
         },
+        "host_isolated": {
+          "$ref": "#/$defs/b"
+        },
         "made_by_run_id": {
           "$ref": "#/$defs/hash"
         },
@@ -12359,6 +12413,114 @@
       ],
       "type": "object"
     },
+    "StopChange": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/fleet_place"
+        },
+        "change": {
+          "$ref": "#/$defs/RunChange"
+        },
+        "oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "top_run_id": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "oid",
+        "top_run_id",
+        "change",
+        "at"
+      ],
+      "type": "object"
+    },
+    "StopChangeCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "at_least": {
+          "$ref": "#/$defs/b"
+        },
+        "changes": {
+          "$ref": "#/$defs/u"
+        },
+        "ending": {
+          "$ref": "#/$defs/b"
+        },
+        "hosts_isolated": {
+          "$ref": "#/$defs/u"
+        },
+        "oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "runs": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "oid",
+        "runs",
+        "hosts_isolated",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "StopChangePage": {
+      "additionalProperties": false,
+      "properties": {
+        "counts": {
+          "items": {
+            "$ref": "#/$defs/StopChangeCounts"
+          },
+          "maxItems": 256,
+          "minItems": 0,
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/StopChange"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "type": "array"
+        },
+        "missing_oids": {
+          "items": {
+            "$ref": "#/$defs/oid"
+          },
+          "type": "array"
+        },
+        "through": {
+          "$ref": "#/$defs/StopChangePosition"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "StopChangePosition": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/fleet_place"
+        },
+        "host_isolated": {
+          "$ref": "#/$defs/b"
+        },
+        "oid": {
+          "$ref": "#/$defs/oid"
+        }
+      },
+      "required": [
+        "host_isolated",
+        "oid",
+        "at"
+      ],
+      "type": "object"
+    },
     "Success": {
       "additionalProperties": false,
       "properties": {
@@ -13596,6 +13758,12 @@
       "maximum": 500,
       "minimum": 1,
       "type": "integer"
+    },
+    "fleet_place": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "type": "string"
     },
     "frame_function": {
       "maxLength": 128,

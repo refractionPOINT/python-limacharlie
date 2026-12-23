@@ -97,7 +97,7 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Batch events for one key | `await w.collect("step", max_items=..., timeout_s=...)` |
 | Live config and flags | `await w.flags("step", table="runtime_config")` |
 | Key-value data | `await w.table_get`, `w.table_read`, `w.table_write` |
-| Compensation | `w.on_cancel`, `await w.restore` |
+| Take a change back later in the flow | the opposite action as its own step, such as `sensor.rejoin@1`. It does not run after a cancel or a stop |
 
 ## The test loop
 
@@ -232,7 +232,9 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   still 0. If a later page fails, it exits 4 with the items it has and a
   `cursor` to resume from. `fleet attention --all` lists the runs that failed or wait for a person.
 - Emergency: `limacharlie workflow fleet stop --workflow NAME --group G --reason "..."` ends the running runs and
-  refuses new ones until `fleet lift --stop-id ID`. Look first with `--dry-run`. Never add `--yes` for a stop, a lift,
+  refuses new ones until `fleet lift --stop-id ID`. Look first with `--dry-run`. A stop, a cancel, a revocation and
+  the deadline of a run take nothing back: hosts that the workflow isolated stay isolated until someone reconnects
+  them. Tell the user which ones: `fleet stop-changes --stop-id ID`, or `run changes --run-id ID --hosts-isolated`. Never add `--yes` for a stop, a lift,
   `fleet set-secret` or `fleet save-policies` that the user did not ask for. After a partial failure send the
   same command again with the stop ID, or with the same `--results` file. Never put the value of a Secret
   into a command: it goes into a file.

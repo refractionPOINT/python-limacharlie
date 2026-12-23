@@ -78,7 +78,8 @@ detection = "input.detect_id"
 case = "input.case_number"
 ```
 
-People see the subject in the list of runs, in messages and on approvals, and find the run by it.
+People see the subject in the list of runs and on approvals, and find the run by it.
+The events of the run in the `deployment` stream have it too.
 
 - A place in the subject is `{input.FIELD}`, `{trigger.key}` or `{trigger.rule}`. The field is a text or a
   whole number at the top level of the input schema. The other three name one such value, without braces.
@@ -293,8 +294,12 @@ and a fake that answers with `Vip` is refused. The `target` of an effect on a se
 action (operation, connection, target and arguments) can no longer be asked for or sent
 in that run or its children: the step fails with `denied_by_person`. The approver is a user or an org API key with
 `workflow.approve` that neither started the run nor gave it input. A user's
-API keys count as that user; an org API key is its own person. `w.on_cancel("undo", intent)` registers a
-compensation; `await w.restore("restore", intent, timeout_s=...)` runs one.
+API keys count as that user; an org API key is its own person.
+
+A cancel, a stop, a revocation and the deadline of the run take nothing back. A step that would reconnect a host
+later does not run any more, so the host stays isolated until someone reconnects it. `w.on_cancel("undo", intent)`
+and `await w.restore("restore", intent, timeout_s=...)` are for an intent with `restore`, which no operation of
+today's catalog takes.
 
 ## When nobody answers, or a person denies
 
@@ -314,7 +319,7 @@ receipt = await w.effect("do_it", i, approval=ok)
   `except NoAnswer:` is for `w.approval`, `w.signal`, `w.collect`, `w.subflow`, `w.poll`, a `w.read` or `w.ask` that
   stays without an answer after its retries, and an effect with a callback. These two take no
   `as`. There is no `else` or `finally` (`invalid_try`): steps after the `try` run on both paths,
-  and `w.on_cancel` is for a cancelled run.
+  and none of them runs after a cancel.
 - The name that the step assigns has no value in a handler. After the `try` it has one only
   when every handler returns (`unanswered_name`, `handler_name`).
 - A step that fails still ends the run, unless you catch that too: see the next section.
@@ -704,7 +709,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `run.run_id` | What the flow read as `w.run_id`. `w.org` is all zeros |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.subject`, `run.about` | What people read of the run, and its links to a sensor, detection, case and event |
-| `run.changes` | What it changed outside, with the `state` of each change and of its `undo` |
+| `run.changes` | What it changed outside, with the `state` of each change and of its `undo`. `host_isolated` is on the isolation of each host that the run did not reconnect. `workflow test` names those steps at its end |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"`, `"else"`, or `"denied"`, `"timed_out"` and `"error"` when an `except` took over), `.failure` (why it failed, when `except Failed` took over), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
 | `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
 | `run.step("check", path=[{"scope": "each", "key": "ws1"}])` | The step of one `w.map` item, also with `run.ran`. In a `w.spawn` the key is `""`, in a `w.group` the scope is `"<step ID>_child"` and the key `""`. A misspelled item key gives `False`. Without `path`, the last one that ran |
@@ -915,7 +920,7 @@ workflow run answer --workflow W --kind K --reference R --name N --value-file F
 workflow run list --state needs_person --all               # runs that wait for an approval, a signal or an answer
 workflow run list --waits-for approval|signal|outcome [--waits-for ...] [--wait-counts]   # only these, and how many of each
 workflow run list --find TEXT [--find-in case]            # by subject or a word of it, host, sensor, key, detection, case, rule, person
-workflow run changes --run-id ID [--all]                  # what the run and its child runs changed, and what will be undone
+workflow run changes --run-id ID [--hosts-isolated] [--all]   # what the run and its child runs changed, or only the hosts it left isolated
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
 workflow run reconcile --run-id ID --outcome applied|not_applied --evidence-ref REF [--answer JSON] [--note TEXT]
 workflow policy update NAME [--max-start-delay 30m] [--monitor-approvals] [--unset CONTROL]
@@ -925,6 +930,7 @@ workflow history NAME           workflow rollback NAME --back N | --to SHA
 workflow fleet status [--workflow W] [--package P] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
 workflow fleet attention [--kind failed|waiting|unclear] [--since 24h] [--all]   # runs that need a person, in all organizations
 workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G [--dry-run] [--yes]
+workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G [--all]   # what a stop leaves behind, isolated hosts first
 workflow fleet lift --stop-id ID --reason R --group G [--dry-run] [--yes]
 workflow fleet set-secret --name S --values KEYS.csv | --value-file F --group G [--results DONE.csv] [--yes]
 workflow fleet save-policies --workflow W --group G [--results DONE.csv] [--yes]   # accept a changed shared record

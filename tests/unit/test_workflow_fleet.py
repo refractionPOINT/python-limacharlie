@@ -32,6 +32,33 @@ def refused(status, code, **more):
     return status, {"error_code": code, "retryable": False, **more}
 
 
+def changed(n, operation="sensor.isolate@1", isolated=True, state="applied", **more):
+    """A row of what a stop leaves behind in organization n"""
+    sensor = {"target_sensor": {"sid": org(90 + n), "hostname": f"ws-{n}"}} if operation.startswith("sensor.") else {}
+    return {
+        "oid": org(n), "name": f"Tenant {n}", "top_run_id": ID,
+        "change": {
+            "change_id": "c1", "run_id": ID, "workflow": "contain", "at": {"step_id": "act", "path": [], "attempt": 1},
+            "operation": operation, "state": state, "sent_ms": 1000, **sensor, **({"host_isolated": True} if isolated else {}),
+            **more,
+        },
+    }
+
+
+def left(*items, later=False, unknown=(), not_allowed=(), ending=False, at_least=False, **more):
+    """A page of what a stop leaves behind"""
+    hosts = sum(row["change"].get("host_isolated", False) for row in items)
+    totals = {"runs": len(items), "hosts_isolated": hosts, "changes": len(items)}
+    first = {} if later else {
+        "totals": {**totals, "at_least": at_least, "ending": ending},
+        "orgs": [{"oid": items[0]["oid"], "name": "Tenant", **totals}] if items else [],
+        "not_allowed": [org(n) for n in not_allowed],
+    }
+    return 200, {
+        **first, "items": list(items), "unknown": [{"oid": org(n), "reason": reason} for n, reason in unknown], **more,
+    }
+
+
 class Gateway:
     """Organizations 1 to 5 of one group, behind the API calls that these commands make"""
 
@@ -42,7 +69,7 @@ class Gateway:
         self.secrets, self.enabled = dict.fromkeys(self.orgs, "old"), {}
         self.policies = {}
         self.calls, self.failures, self.page = [], [], 2
-        self.attention = []
+        self.attention, self.left = [], []
 
     def __call__(self, url, verb, body, headers, *rest):
         path = urlsplit(url).path.removeprefix("/v1/")
@@ -62,6 +89,8 @@ class Gateway:
             return 200, self.stop(form)
         if path == "workflows-fleet/attention":
             return self.attention.pop(0)
+        if path == "workflows-fleet/stop-changes":
+            return self.left.pop(0) if self.left else left()
         if path == f"groups/{GROUP}":
             return 200, {"group": {"orgs": [{"org_id": oid, "org_name": name} for oid, name in self.orgs.items()]}}
         _, hive, oid, *record = path.split("/")
@@ -329,6 +358,156 @@ def test_a_stop_as_a_table(gateway):
     result = run(*STOP_IT, "--group", GROUP, "--dry-run", output="table")
     assert "‮" not in result.stdout and "\x1b" not in result.stdout and "Evil" in result.stdout
     assert re.search(r"Tenant 2 +stopped +3 ", result.stdout)
+
+
+# ---- what a stop leaves behind ----
+
+
+STAYS = "What the workflow already did stays done. Hosts it isolated stay isolated until someone reconnects them."
+HOST_1 = f"  isolated: sensor {org(91)} (ws-1), in Tenant 1 ({org(1)}), run {ID}"
+
+
+def test_a_dry_run_lists_what_stays_behind_the_hosts_first(gateway):
+    gateway.left = [
+        left(changed(1), changed(3, state="unclear"), changed(2, "http.send@1", False, target_label="ticket 7‮")),
+    ]
+    result = run(*STOP_IT, "--group", GROUP, "--dry-run")
+    assert result.exit_code == 0, result.stderr
+    assert gateway.sent("stop-changes") == [{"workflow": "contain", "group_id": GROUP, "limit": 500}]
+    shown = json.loads(result.stdout)["left_behind"]
+    assert [row["oid"] for row in shown["items"]] == [org(1), org(3), org(2)] and shown["totals"]["hosts_isolated"] == 2
+    said = result.stderr.splitlines()
+    at = said.index(STAYS)
+    assert said[at + 1:at + 5] == [
+        "What stays behind: 3 changes by 3 runs. Hosts that stay isolated: 2.", HOST_1,
+        f"  isolated: sensor {org(93)} (ws-3) (nobody knows whether it was), in Tenant 3 ({org(3)}), run {ID}",
+        f"  http.send@1 applied: ticket 7\\U0000202E, in Tenant 2 ({org(2)}), run {ID}",
+    ]
+
+
+def test_a_stop_lists_what_stays_behind_before_the_question_and_after_the_stop(gateway, terminal):
+    # The stop reaches the runs one after the other: the list is asked for again until it is complete.
+    gateway.left = [left(changed(1)), left(ending=True), left(changed(1), ending=True), left(changed(1), changed(2))]
+    result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, input="y\n")
+    assert result.exit_code == 0, result.stderr
+    before, after = result.stderr.split("Go on?")
+    assert STAYS in before and HOST_1 in before and "(ws-2)" not in before
+    assert STAYS not in after and HOST_1 in after and "(ws-2)" in after and "still ending" not in after
+    target, *made = gateway.sent("stop-changes")
+    assert target["workflow"] == "contain" and "stop_id" not in target
+    assert [(form["stop_id"], "workflow" in form) for form in made] == [(STOP, False)] * 3
+    assert gateway.waits == [2, 4]
+    assert document(result)["left_behind"]["totals"]["hosts_isolated"] == 2
+
+
+def test_an_emergency_does_not_wait_for_the_list_before_the_stop(gateway):
+    gateway.left = [left(changed(1))]
+    result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
+    assert [form.get("stop_id") for form in gateway.sent("stop-changes")] == [STOP]
+    assert result.exit_code == 0 and result.stderr.index(STAYS) < result.stderr.index(HOST_1)
+
+
+def test_a_stop_that_goes_on_ending_runs_says_how_to_look_again(gateway):
+    gateway.left = [left(ending=True)] * 4
+    result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
+    assert result.exit_code == 0 and gateway.waits == [2, 4, 8]
+    assert "The stop is still ending runs, so more may follow" in result.stderr and "Nothing stays behind" not in result.stderr
+    assert f"To see all of it: limacharlie workflow fleet stop-changes --stop-id {STOP} --group {GROUP} --all" in result.stderr
+
+
+def test_a_list_that_cannot_be_read_does_not_change_the_result_of_the_stop(gateway):
+    gateway.left = [refused(403, "denied")]
+    result = run(*STOP_IT, "--group", GROUP, "--yes")
+    assert result.exit_code == 0 and outcomes(result) == every("stopped") and "left_behind" not in document(result)
+    assert "What stays behind could not be read (denied)." in result.stderr
+    assert "Nothing stays behind" not in result.stderr and "workflow fleet stop-changes --stop-id" in result.stderr
+
+
+def test_a_report_reads_the_hosts_and_not_every_other_change(gateway):
+    many = [changed(1, "http.send@1", False)] * 60
+    gateway.left = [
+        left(changed(1), cursor="c1"), left(changed(2), *many, later=True, cursor="c2"), left(changed(4), later=True),
+    ]
+    result = run(*STOP_IT, "--group", GROUP, "--dry-run")
+    assert len(gateway.sent("stop-changes")) == 2 and json.loads(result.stdout)["left_behind"]["cursor"] == "c2"
+    assert result.stderr.count(" http.send@1 applied") == 48 and "To see all of it: " in result.stderr
+    assert "stop-changes --workflow contain --group" in result.stderr
+
+
+def test_a_lift_leaves_nothing_behind_to_list(gateway):
+    run("lift", "--stop-id", STOP, "--reason", "ok", "--group", GROUP, "--yes")
+    assert not gateway.sent("stop-changes")
+
+
+def test_what_an_earlier_stop_left_behind(gateway):
+    gateway.left = [left(changed(1), cursor="c1"), left(changed(2, "sensor.tag@1", False), later=True)]
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--all", output="table")
+    assert result.exit_code == 0, result.stderr
+    assert gateway.sent("stop-changes") == [
+        {"stop_id": STOP, "group_id": GROUP}, {"stop_id": STOP, "group_id": GROUP, "cursor": "c1"},
+    ]
+    assert "applied, stays isolated" in result.stdout and "ws-2" in result.stdout
+    assert "Hosts that stay isolated: 1." in result.stderr
+
+    gateway.left = [left(changed(1), cursor="c 1")]
+    one = run("stop-changes", "--everything", "--oid", org(1), "--limit", "1")
+    assert gateway.sent("stop-changes")[-1] == {"scope": "everything", "oids": [org(1)], "limit": 1}
+    assert one.exit_code == 0 and "There is more: add --all, or repeat the command with --cursor='c 1'" in one.stderr
+
+    assert "Nothing stays behind: the runs that it ended changed nothing." in run(
+        "stop-changes", "--stop-id", STOP, "--oid", org(1)
+    ).stderr
+
+
+@pytest.mark.parametrize("missing, code, said", [
+    ({"unknown": [(2, "NOT_SUPPORTED")]}, 3, f"Nothing is known of what stays behind in 1 organization, whose region did not "
+     f"answer or cannot tell. Hosts may be isolated there: {org(2)}"),
+    ({"not_allowed": [4]}, 4, f"in 1 organization, where you lack workflow.run.get. Hosts may be isolated there: {org(4)}"),
+])
+def test_where_nobody_looked_hosts_may_be_isolated(gateway, missing, code, said):
+    gateway.left = [left(**missing)]
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP)
+    assert result.exit_code == code and said in result.stderr and "Nothing stays behind" not in result.stderr
+    gateway.left = [left(**missing)]
+    assert said in run(*STOP_IT, "--group", GROUP, "--dry-run").stderr
+
+
+def test_a_silent_region_is_waited_for_once_and_not_on_every_page(gateway):
+    down = [(2, "SITE_UNAVAILABLE")]
+    gateway.left = [
+        *[left(changed(1), unknown=down, cursor="c1")] * 4, left(unknown=down, later=True, cursor="c2"), left(later=True),
+    ]
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--all")
+    assert result.exit_code == 3 and gateway.waits == [1, 2, 4]
+    assert [row["oid"] for row in json.loads(result.stdout)["unknown"]] == [org(2)]
+
+
+def test_a_list_of_what_stays_behind_that_breaks_off(gateway):
+    gateway.left = [left(changed(1), cursor="c1"), refused(429, "budget_exceeded")]
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--all")
+    shown = json.loads(result.stdout)
+    assert result.exit_code == 4 and shown["ok"] is False and shown["cursor"] == "c1" and len(shown["items"]) == 1
+    assert "The list is incomplete (budget_exceeded)" in result.stderr and "--cursor=c1" in result.stderr
+
+
+@pytest.mark.parametrize("args, said", [
+    (("--group", GROUP), "say what to stop"), (("--stop-id", STOP), "name the organizations"),
+    (("--stop-id", STOP, "--workflow", "a", "--group", GROUP), "not both"),
+])
+def test_an_incomplete_question_is_not_sent(gateway, args, said):
+    result = run("stop-changes", *args)
+    assert result.exit_code == 4 and said in result.stderr and not gateway.calls
+
+
+@pytest.mark.parametrize("page", [
+    left(changed(4)), left(changed(1, isolated=False), changed(1)), left(changed(2), changed(1)),
+    left(changed(1), cursor="c0"), left(not_allowed=[4]), left(changed(1, state=None)), (200, {"items": []}),
+])
+def test_a_page_of_what_stays_behind_is_bound_to_its_request(gateway, sdk, page):  # noqa: F811
+    gateway.left = [page]
+    with pytest.raises(WorkflowsError) as caught:
+        sdk.fleet_stop_changes(stop_id=STOP, oids=[org(1), org(2)], cursor="c0")
+    assert caught.value.error_code == "invalid_response"
 
 
 # ---- what needs a person ----

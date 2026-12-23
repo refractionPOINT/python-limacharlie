@@ -19,7 +19,7 @@ ABOUT = {
     "sensor": {"sid": SID, "hostname": "ws-14", "from": "event"}, "case": {"number": 4411, "from": "workflow"},
 }
 CHANGES = ("run", "changes", "--run-id", ID)
-COUNTS = {"applied": 1, "not_applied": 0, "unclear": 1, "in_progress": 0, "already_done": 0}
+COUNTS = {"applied": 1, "not_applied": 0, "unclear": 1, "in_progress": 0, "already_done": 0, "hosts_isolated": 0}
 
 
 def change(run_id=ID, **more):
@@ -99,6 +99,52 @@ def test_a_list_that_may_miss_changes_says_so(cli_sdk, send):  # noqa: F811
     assert "there may be more" in result.stderr
 
 
+def test_the_hosts_that_a_run_left_isolated(cli_sdk, send):  # noqa: F811
+    lost = change(CHILD, state="unclear", target_sensor={"sid": SID, "hostname": "ws-14‮"}, host_isolated=True)
+    only = {**changes(lost), "counts": {**COUNTS, "hosts_isolated": 1}}
+    send.side_effect = pages(only)
+    result = invoke(*CHANGES, "--hosts-isolated", output="table")
+    assert result.exit_code == 0 and asked(send) == [{"hosts_isolated": True}]
+    assert "stays isolated" in result.stdout
+    assert "1 host stays isolated until someone reconnects it. To list only that: --hosts-isolated" in result.stderr
+
+    # A run that was cut short says it by itself. The run on stdout stays as the service sent it.
+    for state, hosts in (("cancelled", True), ("completed", False), ("executing", False)):
+        send.reset_mock()
+        send.side_effect = pages({**RUN, "state": state}, {**only, "counts": {**COUNTS, "hosts_isolated": 30}})
+        result = invoke("run", "get", "--run-id", ID)
+        assert result.exit_code == 0 and json.loads(result.stdout) == {**RUN, "state": state}
+        assert ("Hosts that the run left isolated, until someone reconnects them: 30\n"
+                f"  sensor {SID} (ws-14\\U0000202E) (nobody knows whether it was isolated)\n"
+                f"  All of them: workflow run changes --run-id {RUN['run_id']} --hosts-isolated --all" in result.stderr) is hosts
+        assert send.call_count == 1 + hosts
+
+
+@pytest.mark.parametrize("answer, said", [
+    ((403, {"error_code": "denied", "retryable": False}), True),
+    ((400, {"error_code": "invalid", "retryable": False, "reason_code": "NOT_SUPPORTED"}), False),
+])
+def test_a_run_is_shown_also_when_its_changes_are_not(cli_sdk, send, answer, said):  # noqa: F811
+    run = {**RUN, "state": "cancelled"}
+    send.side_effect = [*pages(run), (answer[0], canonical(answer[1]))]
+    result = invoke("run", "get", "--run-id", ID)
+    assert result.exit_code == 0 and json.loads(result.stdout) == run
+    assert ("To see which hosts it left isolated" in result.stderr) is said
+
+
+@pytest.mark.parametrize("command", [
+    ("run", "cancel", "--run-id", ID, "--expected-revision", "1", "--idempotency-key", "k1"),
+    ("policy", "revoke", "--selector", "workflow", "--value", "contain", "--expected-generation", "0",
+     "--idempotency-key", "k1", "--reason", "wrong host"),
+])
+def test_a_cancel_and_a_revocation_say_that_they_take_nothing_back(cli_sdk, send, command):  # noqa: F811
+    # Known before the answer comes, whatever it is.
+    send.return_value = 503, canonical({"error_code": "unavailable", "retryable": True})
+    result = invoke(*command)
+    assert result.exit_code != 0 and send.called
+    assert result.stderr.startswith("What the workflow already did stays done. Hosts it isolated stay isolated until")
+
+
 def test_a_region_without_the_list_of_changes(cli_sdk, send):  # noqa: F811
     send.return_value = 400, canonical({"error_code": "invalid", "retryable": False, "reason_code": "NOT_SUPPORTED"})
     result = invoke(*CHANGES)
@@ -156,6 +202,14 @@ def test_who_may_decide_is_a_live_control(update):  # noqa: F811
         assert result.exit_code == 4 and not written
     result, written = update("--approver", "ana@provider.example", "--unset", "approvers")
     assert result.exit_code == 4 and not written
+
+    escalated = {"approvals": True, "approval_escalation": {"after_seconds": 3600, "channel": "leads", "approvers": ["key:k-1"]}}
+    result, written = update("--file", "-", input=json.dumps({"monitor": escalated}))
+    assert result.exit_code == 4 and not written and "monitor.approval_escalation.approvers needs approvers" in result.output
+    result, written = update(
+        "--file", "-", input=json.dumps({"monitor": escalated, "approvers": ["ana@provider.example"]})
+    )
+    assert result.exit_code == 0 and written[0][2]["monitor"] == {**LIVE["monitor"], **escalated}
 
     base = {k: v for k, v in LIVE.items() if k in ("version", "package_sha256", "profile", "profile_sha256")}
     # A rollback never brings an old list of approvers back.

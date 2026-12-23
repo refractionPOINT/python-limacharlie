@@ -1,4 +1,4 @@
-"""Workflows over many organizations: what needs a person, stop and lift, secrets and policies."""
+"""Workflows over many organizations: what needs a person, stop, what it leaves behind, secrets and policies."""
 
 from __future__ import annotations
 
@@ -71,9 +71,48 @@ def _named(row, model):
     return row
 
 
-def _silent(page):
-    """The organizations of an attention page whose region may answer when it is asked again"""
-    return [row for row in page["unknown"] if row["reason"] == "SITE_UNAVAILABLE"]
+def _silent(page, given_up=()):
+    """The organizations of a page whose region may answer when it is asked again"""
+    return {row["oid"] for row in page["unknown"] if row["reason"] == "SITE_UNAVAILABLE"}.difference(given_up)
+
+
+def _followed(ask, query, max_pages):
+    """Follow the cursor, and ask again for a page that misses organizations: the next one starts after their rows"""
+    given_up: set[str] = set()
+    for _ in range(max_pages):
+        page = ask(**query)
+        for wait in _RETRY_WAITS:
+            if not _silent(page, given_up):
+                break
+            time.sleep(wait)
+            try:
+                again = ask(**query)
+            except WorkflowsError:
+                break  # the page that is there says what is missing
+            if len(_silent(again)) <= len(_silent(page)):
+                page = again
+        given_up |= _silent(page)
+        if "since_ms" in page:
+            # The other pages belong to the same time as the first.
+            query["since_ms"] = page["since_ms"]
+        yield page
+        if "cursor" not in page:
+            return
+        query["cursor"] = page["cursor"]
+    raise WorkflowsError("page_limit_reached")
+
+
+def _target(package_sha256, workflow, everything):
+    """What a stop is about, as the fields of a request"""
+    named = [package_sha256 is not None, workflow is not None, bool(everything)]
+    _require(sum(named) == 1, "say what to stop: one of package_sha256, workflow or everything")
+    if package_sha256 is not None:
+        validate("hash", package_sha256)
+        return {"package_sha256": package_sha256}
+    if workflow is not None:
+        validate("id", workflow)
+        return {"workflow": workflow}
+    return {"scope": "everything"}
 
 
 class Fleet:
@@ -193,25 +232,7 @@ class Fleet:
             WorkflowsError: ``page_limit_reached`` or a failed request. The
                 last page's cursor resumes the walk.
         """
-        for _ in range(max_pages):
-            page = self.fleet_attention(**query)
-            for wait in _RETRY_WAITS:
-                if not _silent(page):
-                    break
-                time.sleep(wait)
-                try:
-                    again = self.fleet_attention(**query)
-                except WorkflowsError:
-                    break  # the page that is there says what is missing
-                if len(_silent(again)) <= len(_silent(page)):
-                    page = again
-            # The other pages belong to the same time as the first.
-            query["since_ms"] = page["since_ms"]
-            yield page
-            if "cursor" not in page:
-                return
-            query["cursor"] = page["cursor"]
-        raise WorkflowsError("page_limit_reached")
+        yield from _followed(self.fleet_attention, query, max_pages)
 
     def fleet_stop(
         self,
@@ -229,12 +250,16 @@ class Fleet:
     ) -> dict[str, Any]:
         """Stop a package, a workflow or everything in many organizations, with workflow.revoke in each.
 
-        A stop ends the open runs and refuses new ones until fleet_lift. Undo
-        steps that a run promised still run. Each organization is one step of
-        its own: read every result. ``unknown`` without a reason or with
-        SITE_UNAVAILABLE means that nobody knows. Send the same call with the
-        same stop_id again: nothing is done twice. With another reason nothing
-        was done there, and the same call does not help.
+        A stop ends the open runs and refuses new ones until fleet_lift. It
+        takes nothing back: what the workflow already did stays done, and hosts
+        that it isolated stay isolated until someone reconnects them.
+        fleet_stop_changes lists that, before the stop and after it.
+
+        Each organization is one step of its own: read every result.
+        ``unknown`` without a reason or with SITE_UNAVAILABLE means that nobody
+        knows. Send the same call with the same stop_id again: nothing is done
+        twice. With another reason nothing was done there, and the same call
+        does not help.
 
         Args:
             stop_id: A UUID that you choose for a new stop.
@@ -265,17 +290,7 @@ class Fleet:
             WorkflowsError: Request refused. After ``outcome_unknown`` send the
                 same call again.
         """
-        named = [package_sha256 is not None, workflow is not None, bool(everything)]
-        _require(sum(named) == 1, "say what to stop: one of package_sha256, workflow or everything")
-        body: dict[str, Any] = {"action": "stop"}
-        if package_sha256 is not None:
-            validate("hash", package_sha256)
-            body["package_sha256"] = package_sha256
-        elif workflow is not None:
-            validate("id", workflow)
-            body["workflow"] = workflow
-        else:
-            body["scope"] = "everything"
+        body = {"action": "stop", **_target(package_sha256, workflow, everything)}
         return self._stops(body, stop_id, reason, group_id, oids, dry_run, cursor, limit)
 
     def fleet_lift(
@@ -350,6 +365,124 @@ class Fleet:
             raise WorkflowsError("invalid_response" if dry_run else "outcome_unknown") from None
         page = {k: v for k, v in out.items() if k != "cursor"}
         return page if following is None else {**page, "cursor": following}
+
+    def fleet_stop_changes(
+        self,
+        *,
+        stop_id: str | None = None,
+        package_sha256: str | None = None,
+        workflow: str | None = None,
+        everything: bool = False,
+        group_id: str | None = None,
+        oids: list[str] | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """List what a stop leaves behind in many organizations, with workflow.run.get in each.
+
+        A stop takes nothing back. With stop_id this is what the runs changed
+        that the stop ended, also after its lift. With a target it is what the
+        open runs changed so far that such a stop would end now. The hosts that
+        stay isolated until someone reconnects them come first, over all
+        organizations, then every other change.
+
+        Hosts can also be isolated in the organizations in ``unknown`` and
+        ``not_allowed``: only when both are empty is the list about all of them.
+
+        Args:
+            stop_id: A stop that was made. Give this or a target.
+            package_sha256: As for a stop of this package.
+            workflow: As for a stop of this workflow.
+            everything: As for a stop of every workflow.
+            group_id: The members of this organization group.
+            oids: Explicit organization IDs, at most 10000.
+            cursor: Previous page's opaque cursor, sent with the same arguments.
+            limit: Rows per page, up to 500.
+
+        Returns:
+            dict: ``items`` with ``oid``, ``top_run_id`` (the run to open) and
+                ``change``, ``unknown`` and a ``cursor`` when more may follow,
+                even after an empty page. The first page also has ``totals``,
+                ``orgs`` with the numbers of each organization, and
+                ``not_allowed``. ``at_least`` says that there are more than
+                were counted, and ``ending`` that the stop is still ending
+                runs: ask again. Without workflow.approve in an organization
+                its changes have ``targets_withheld``.
+
+        Raises:
+            ValueError: Invalid or missing selection.
+            WorkflowsError: Access refused or invalid response.
+        """
+        if stop_id is not None:
+            validate("oid", stop_id)
+            _require(
+                package_sha256 is None and workflow is None and not everything,
+                "give stop_id for a stop that was made, or what to stop, not both",
+            )
+            body = {"stop_id": stop_id}
+        else:
+            body = _target(package_sha256, workflow, everything)
+        _require(group_id is not None or oids is not None, "name the organizations: group_id, oids or both")
+        body.update(_selection(group_id, oids))
+        if cursor is not None:
+            _text(cursor, 4096)
+            body["cursor"] = cursor
+        if limit is not None:
+            _require(type(limit) is int and 1 <= limit <= 500, "limit is 1-500")
+            body["limit"] = limit
+        out = _request(
+            self._fleet_client(), "fleet_stop_changes", "POST", "workflows-fleet/stop-changes", canonical(body),
+            mutation=False, limit=8 << 20,
+        )
+        try:
+            _require(isinstance(out, dict) and isinstance(out.get("items"), list) and isinstance(out.get("unknown"), list))
+            _require(len(out["items"]) <= (limit or 500))
+            requested = set(oids) if oids is not None and group_id is None else None
+            previous = None
+            for row in out["items"]:
+                _require(isinstance(row, dict) and isinstance(row.get("name", ""), str))
+                validate("hash", row["top_run_id"])
+                project("RunChange", row["change"])
+                position = (not row["change"].get("host_isolated", False), _oid(row["oid"]))
+                _require(previous is None or previous <= position)
+                previous = position
+            for row in out["unknown"]:
+                _require(isinstance(row, dict) and isinstance(row.get("reason"), str) and _oid(row.get("oid")))
+            for row in out.get("orgs", []):
+                _named(row, "StopChangeCounts")
+            refused = [_oid(oid) for oid in out.get("not_allowed", [])]
+            for oid in (*(row["oid"] for row in (*out["items"], *out["unknown"], *out.get("orgs", []))), *refused):
+                _require(requested is None or oid in requested)
+            if cursor is None:
+                _require("orgs" in out and "not_allowed" in out)
+                _require(all(type(out["totals"][k]) is int for k in ("runs", "hosts_isolated", "changes")))
+                _require(all(type(out["totals"][k]) is bool for k in ("at_least", "ending")))
+            following = _cursor(out, cursor)
+        except (KeyError, TypeError, ValueError):
+            raise WorkflowsError("invalid_response") from None
+        page = {k: v for k, v in out.items() if k != "cursor"}
+        return page if following is None else {**page, "cursor": following}
+
+    def fleet_stop_changes_pages(self, *, max_pages: int = 1000, **query: Any) -> Iterator[dict[str, Any]]:
+        """Follow the cursor of fleet_stop_changes to the last page, with workflow.run.get in each organization.
+
+        A page is asked for again when the region of an organization does not
+        answer, as in fleet_attention_pages. Add up ``unknown`` over all pages
+        before you call the list complete.
+
+        Args:
+            max_pages: The most pages to yield.
+            **query: The arguments of fleet_stop_changes.
+
+        Yields:
+            dict: One page of fleet_stop_changes.
+
+        Raises:
+            ValueError: Invalid or missing selection.
+            WorkflowsError: ``page_limit_reached`` or a failed request. The
+                last page's cursor resumes the walk.
+        """
+        yield from _followed(self.fleet_stop_changes, query, max_pages)
 
     def group_orgs(self, group_id: str) -> dict[str, str]:
         """Read the organizations of a group, as a member or owner of the group.

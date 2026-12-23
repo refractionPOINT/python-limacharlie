@@ -447,11 +447,17 @@ def lock_bytes(doc, files, pins, relock="limacharlie workflow lock"):
     connections = doc.get("connections", {})
     if not isinstance(connections, dict):
         raise ValueError("invalid connections")
-    adapters = {}
+    used = []
     for conn in connections.values():
         if not isinstance(conn, dict) or not isinstance(conn.get("adapter"), str):
             raise ValueError("missing adapter")
-        name, _, version = conn["adapter"].partition("@")
+        used.append(conn["adapter"])
+    if doc.get("asks"):
+        # A question has no connection: the platform itself asks.
+        used.append("lc@1")
+    adapters = {}
+    for adapter in used:
+        name, _, version = adapter.partition("@")
         if name not in pins["adapters"] or pins["adapters"][name]["version"] != version:
             raise ValueError("missing adapter pin")
         adapters[name] = pins["adapters"][name]

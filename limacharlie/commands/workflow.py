@@ -148,21 +148,31 @@ def _run_row(run):
     }
 
 
-def _change_row(change):
+# Of a stop, a cancel and a revocation.
+STAYS_DONE = (
+    "What the workflow already did stays done. Hosts it isolated stay isolated until someone reconnects them."
+)
+
+
+def _target_shown(change):
+    """What a change was made to, as text: a sensor, or the name that the workflow gave"""
     if change.get("targets_withheld"):
-        target = "needs workflow.approve"
-    elif "target_sensor" in change:
-        target = f"sensor {_sensor(change['target_sensor'])}"
-    else:
-        target = output.format_line_for_reading(change.get("target_label", change.get("connection", "")))
+        return "needs workflow.approve"
+    if "target_sensor" in change:
+        return f"sensor {_sensor(change['target_sensor'])}"
+    return output.format_line_for_reading(change.get("target_label", change.get("connection", ""))) or "-"
+
+
+def _change_row(change):
     undo = change.get("undo", {})
     due = f" at {_utc(undo['due_ms'])}" if undo.get("state") == "owed" and "due_ms" in undo else ""
     return {
         "operation": change["operation"],
         "state": change["state"]
         + (f" ({change['reason']})" if change.get("reason") else "")
-        + (", says a person" if change.get("by_person") else ""),
-        "target": target or "-",
+        + (", says a person" if change.get("by_person") else "")
+        + (", stays isolated" if change.get("host_isolated") else ""),
+        "target": _target_shown(change),
         "undo": undo.get("state", "-") + due,
         "step": change["at"]["step_id"],
         "workflow": change["workflow"],
@@ -183,8 +193,39 @@ def _change_lines(result):
     lines = [f"What the whole run changed: {said}." if said else "No action went out that is in this list."]
     if not result["complete"]:
         lines.append("The run began before the service kept this list, so there may be more. See run events.")
+    if hosts := counts["hosts_isolated"]:
+        said = "1 host stays" if hosts == 1 else f"{hosts} hosts stay"
+        lines.append(
+            f"{said} isolated until someone reconnects {'it' if hosts == 1 else 'them'}. To list only that: --hosts-isolated"
+        )
     if counts["unclear"]:
         lines.append("Nobody knows whether an unclear action happened: look at its target, then use run reconcile.")
+    return lines
+
+
+# A run that ended this way did not get to a step that would reconnect a host.
+_CUT_SHORT = ("cancelled", "failed", "timed_out", "blocked", "denied", "partial", "needs_resolution")
+
+
+def _isolated_lines(service, run):
+    """Which hosts a run that was cut short left isolated"""
+    if run["state"] not in _CUT_SHORT:
+        return []
+    look = f"workflow run changes --run-id {run['run_id']} --hosts-isolated"
+    try:
+        found = service.list_run_changes(run_id=run["run_id"], hosts_isolated=True, limit=20)
+    except WorkflowsError as exc:
+        # The run itself was read. An older region has no such list.
+        return [] if exc.reason_code == "NOT_SUPPORTED" else [f"To see which hosts it left isolated: {look}"]
+    if not (hosts := found["counts"]["hosts_isolated"]):
+        return []
+    lines = [f"Hosts that the run left isolated, until someone reconnects them: {hosts}"]
+    lines += [
+        f"  {_target_shown(change)}" + (" (nobody knows whether it was isolated)" if change["state"] == "unclear" else "")
+        for change in found["items"]
+    ]
+    if hosts > len(found["items"]):
+        lines.append(f"  All of them: {look} --all")
     return lines
 
 
@@ -1329,6 +1370,7 @@ _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
     "release": "Release ownership of the key after this step.",
     "dry_run": "Run every check without changing anything.",
+    "hosts_isolated": "Only the isolations of hosts that the run did not reconnect since.",
     "handled_failures": "Only runs that ended without failing after an `except Failed` handler took over.",
     "top_level": "No child runs. With --state failed_any or needs_person only, which set it by themselves.",
     "wait_counts": "Also count the runs that wait for a person, for each kind of wait. Sets --state needs_person. "
@@ -1676,6 +1718,8 @@ def _remote(op, path):
             _new_key(data)
         validate(route["request"], data)
         service = _get_workflows(ctx)
+        if op in {"cancel_run", "revoke"}:
+            note(ctx, STAYS_DONE)
         if op == "run_usage" and "by" in data and not {"cursor", "limit"} & data.keys():
             result = service.usage_by_source(data["period"], workflow=data.get("workflow"))
         elif all_pages:
@@ -1700,11 +1744,16 @@ def _remote(op, path):
             if op in {"signal_run", "answer"} and result.get("kept"):
                 result = _Page(result)
                 result.more = f"Kept: no step waits for {data['name']} yet. The run's next wait for it takes the value."
-            if op in {"get_approval", "get_run", "list_runs"} and (
-                lines := _run_lines(result, data.get("wait_counts"))
-            ):
+            if op in {"get_approval", "get_run", "list_runs"}:
+                lines = _run_lines(result, data.get("wait_counts"))
+                if op == "get_run":
+                    lines += _isolated_lines(service, result)
+                if lines:
+                    result = _Page(result)
+                    result.more = "\n".join(lines)
+            if op == "cancel_run":
                 result = _Page(result)
-                result.more = "\n".join(lines)
+                result.more = f"To see what it leaves behind: workflow run changes --run-id {data['run_id']}"
             if op == "list_run_changes":
                 result = _Page(result)
                 result.more = "\n".join(_change_lines(result))
@@ -1756,7 +1805,8 @@ def _remote(op, path):
         help_text
         + (
             " A 202 receipt acknowledges submission only." if route["success_status"] == 202 else ""
-        ),
+        )
+        + (f" {STAYS_DONE}" if op in {"cancel_run", "revoke"} else ""),
         discovery=op in {"get_current_release", "get_activation_status"},
         model=route["response"],
     )

@@ -128,6 +128,12 @@ def _secret_ref(field, ref):
 
 
 def _policy(policy):
+    escalation = (policy.get("monitor") or {}).get("approval_escalation") or {}
+    _require(
+        "approvers" not in escalation or "approvers" in policy,
+        "monitor.approval_escalation.approvers needs approvers: without that list everybody who holds "
+        "workflow.approve may decide from the start",
+    )
     for key in ("identity", "webhook_secret"):
         if key in policy:
             _secret_ref(key, policy[key])

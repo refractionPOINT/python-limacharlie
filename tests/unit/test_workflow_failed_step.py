@@ -15,7 +15,7 @@ from limacharlie.workflow.project import GRANTS, collect
 from limacharlie.workflow.stubs import generate
 from limacharlie.workflow.testing import Applied, Fakes, Fault, WorkflowTestError, project
 from limacharlie.workflow.testing.plugin import suite_case, suite_refs
-from limacharlie.workflow.testing.run import _TRIED, _mismatch
+from limacharlie.workflow.testing.run import _ISOLATED, _TRIED, _mismatch
 from tests.unit.test_workflow_project import install  # noqa: F401
 from tests.unit.test_workflow_project import project as local_project  # noqa: F401
 from tests.unit.test_workflow_testing import OWNER, PROJECTS, package, raising, replayed, tool  # noqa: F401
@@ -31,6 +31,7 @@ REFUSAL = Fault("failed", "http_refused", response=REFUSED)
 def tickets(tool):  # noqa: F811
     sys.modules.pop("workflow_loop_tickets", None)
     _TRIED.clear()
+    _ISOLATED.clear()
     yield project(PROJECTS / "tickets", package=package("tickets"))
     sys.modules.pop("workflow_loop_tickets", None)
 
@@ -184,6 +185,24 @@ def test_the_note_about_handlers(tickets):
         reporter = Reporter({plugin._SUITE: plugin._Suite(), **({plugin._PROJECT: given} if given else {})}, case)
         plugin.pytest_terminal_summary(reporter, reporter)
         assert ("ran the `except Failed` of: owner, page" in reporter.text) == noted
+
+
+def test_the_note_about_hosts_that_stay_isolated(tickets):
+    from limacharlie.workflow.testing import plugin
+
+    def note():
+        reporter = Reporter({plugin._SUITE: plugin._Suite()})
+        plugin.pytest_terminal_summary(reporter, reporter)
+        return reporter.text
+
+    def ended(*changes):
+        tickets._note_handled({"steps": [], "changes": [{"at": {"step_id": s, "path": []}, **more} for s, more in changes]})
+
+    tickets._note_handled({"steps": []})
+    ended(("tag", {}), ("rejoined", {"host_isolated": False}))
+    assert note() == ""
+    ended(("cut_off", {"host_isolated": True}), ("again", {"host_isolated": True}))
+    assert "A run here ended with a host still isolated by: again, cut_off\n" in note()
 
 
 def test_graph_of_a_handler():

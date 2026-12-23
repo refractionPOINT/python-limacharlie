@@ -37,6 +37,8 @@ _AT_ONCE = 8
 _WAITS = (2, 4, 8)
 _VALUE_BYTES = 1 << 20
 _VALUES_BYTES = 64 << 20
+# What a stop leaves behind: how many lines of it people get, and how many pages a stop reads for its report.
+_LINES, _REPORT_PAGES = 50, 20
 # How many names a line for people has.
 _NAMES = 5
 _NOT_SURE, _INCOMPLETE = 3, 4
@@ -434,6 +436,79 @@ def _stop_page(results, action, stop_id, dry_run, again=None, failure=None):
     return page
 
 
+def _left(service, *, max_pages, hosts_only=False, **query):
+    """What a stop leaves behind, as one page, and the error that ended the walk early, or None
+
+    With hosts_only the walk ends with the page that has the last isolated host. The error page_limit_reached says
+    that there is more, as the cursor does.
+    """
+    whole: dict[str, Any] = {}
+    unknown: dict[str, dict[str, Any]] = {}
+    failure = None
+    try:
+        for page in service.fleet_stop_changes_pages(max_pages=max_pages, **query):
+            items = [*whole.get("items", ()), *page["items"]]
+            unknown.update({row["oid"]: row for row in page["unknown"]})
+            whole = {**page, **whole, "items": items}
+            whole.pop("cursor", None)
+            if "cursor" in page:
+                whole["cursor"] = page["cursor"]
+            if hosts_only and page["items"] and not page["items"][-1]["change"].get("host_isolated"):
+                break
+    except WorkflowsError as exc:
+        failure = exc
+    if whole:
+        whole["unknown"] = [unknown[oid] for oid in sorted(unknown)]
+    return whole, failure
+
+
+def _left_line(row):
+    change = row["change"]
+    where = f"{_shown(row)} ({row['oid']})" if row.get("name") else row["oid"]
+    what = cli._target_shown(change)
+    if change.get("host_isolated"):
+        text = f"isolated: {what}" + (" (nobody knows whether it was)" if change["state"] == "unclear" else "")
+    else:
+        text = f"{change['operation']} {change['state']}: {what}"
+    return f"  {text}, in {where}, run {row['top_run_id']}"
+
+
+def _left_totals(left, made):
+    """How much a stop leaves behind. made says that the stop is there already"""
+    if "totals" not in left:
+        return []  # a later page
+    totals, lines = left["totals"], []
+    few = "at least " if totals["at_least"] else ""
+    if totals["changes"] or totals["hosts_isolated"]:
+        lines.append(
+            f"What stays behind: {few}{_many(totals['changes'], 'change')} by {few}{_many(totals['runs'], 'run')}. "
+            f"Hosts that stay isolated: {few}{totals['hosts_isolated']}."
+        )
+    elif not (left["unknown"] or left["not_allowed"] or totals["ending"] or left["items"]):
+        lines.append(f"Nothing stays behind: the runs that it {'ended' if made else 'would end'} changed nothing.")
+    if totals["ending"]:
+        lines.append("The stop is still ending runs, so more may follow: look again.")
+    return lines
+
+
+def _left_problems(left, failure):
+    """Where hosts may be isolated of which the list says nothing"""
+    lines = []
+    if failure is not None:
+        lines.append(f"What stays behind could not be read ({failure.reason_code or failure.error_code}).")
+    if rows := left.get("unknown"):
+        lines.append(
+            f"Nothing is known of what stays behind in {_orgs(len(rows))}, whose region did not answer or cannot tell. "
+            f"Hosts may be isolated there: {_names(rows)}"
+        )
+    if oids := left.get("not_allowed"):
+        lines.append(
+            f"You cannot see what stays behind in {_orgs(len(oids))}, where you lack workflow.run.get. Hosts may be "
+            f"isolated there: {_names([{'oid': oid} for oid in oids])}"
+        )
+    return lines
+
+
 def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file, dry_run, yes):
     """Stop or lift: look, ask, act, and ask again where nobody knows"""
     named = _selected(oids, oids_file)
@@ -451,18 +526,53 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     # An emergency does not wait for a preview that fails.
     if failure is not None and not (planned if dry_run else yes):
         raise failure
-    if dry_run:
-        return _stop_page(planned, action, stop_id, True, failure=failure)
-    if failure is not None:
-        note(ctx, f"The preview is not complete ({failure.reason_code or failure.error_code}): more may change than it says.")
     counts = _tally(planned)
     change = counts.get("stopped" if action == "stop" else "lifted", 0)
     unsure = sum(map(_unsure, planned))
+    chosen = _selection_words(group_id, oids, oids_file)
+    aim = []
+    for key, value in target.items():
+        aim += ["--everything"] if key == "everything" else [f"--{key.replace('_', '-')}", value]
+
+    def with_left(page, words, made, **which):
+        """Add what stays behind to the page. That it cannot be read says nothing about the stop"""
+        for wait in (*_WAITS, None):
+            left, wrong = _left(
+                service, max_pages=_REPORT_PAGES, hosts_only=True, limit=500, group_id=group_id, oids=named, **which
+            )
+            # A stop ends the runs one after the other.
+            if not made or wait is None or not left.get("totals", {}).get("ending"):
+                break
+            time.sleep(wait)
+        if left:
+            page["left_behind"] = left
+        if wrong is not None and wrong.error_code == "page_limit_reached":
+            wrong = None
+        problems, rows = _left_problems(left, wrong), left.get("items", [])
+        # Before a stop that is sent, somebody read this already.
+        said = [*(() if made else (cli.STAYS_DONE,)), *_left_totals(left, made), *map(_left_line, rows[:_LINES])]
+        if problems or "cursor" in left or len(rows) > _LINES or left["totals"]["ending"]:
+            said.append(f"To see all of it: {_command_line(ctx, 'fleet', 'stop-changes', *words, *chosen, '--all')}")
+        page.more = "\n".join([*said, *filter(None, (page.more,))])
+        page.problem = "\n".join(filter(None, (page.problem, *problems)))
+        return page
+
+    if dry_run:
+        page = _stop_page(planned, action, stop_id, True, failure=failure)
+        return with_left(page, aim, False, **target) if action == "stop" and (change or unsure) else page
+    if failure is not None:
+        note(ctx, f"The preview is not complete ({failure.reason_code or failure.error_code}): more may change than it says.")
     if action == "stop":
         runs = sum(row.get("runs", 0) for row in planned if row["result"] == "stopped")
         few = "at least " if any(row.get("runs_at_least") for row in planned) else ""
-        note(ctx, f"This stops {words} in {_orgs(change)} and ends {few}{_many(runs, 'run')}. Undo steps that they "
-                  "promised still run. New runs are refused until it is lifted.")
+        note(ctx, f"This stops {words} in {_orgs(change)} and ends {few}{_many(runs, 'run')}. "
+                  "New runs are refused until it is lifted.")
+        if yes:
+            note(ctx, cli.STAYS_DONE)  # an emergency does not wait for the list either: it comes with the result
+        elif change or unsure:
+            seen_left = with_left(cli._Page(), aim, False, **target)
+            for line in filter(None, (seen_left.more, seen_left.problem)):
+                note(ctx, line)
     else:
         note(ctx, f"This lifts the stop in {_orgs(change)}. New runs start at once. Ended runs do not come back.")
     for line in _stop_problems(planned, action, stop_id, None):
@@ -472,12 +582,7 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
         page.more = "Nothing was sent, because it would change nothing."
         return page
     _approved(yes, "Go on?")
-    words = ["fleet", action, "--stop-id", stop_id]
-    if action == "stop":
-        words += ["--everything"] if target.get("everything") else (
-            ["--workflow", target["workflow"]] if "workflow" in target else ["--package-sha256", target["package_sha256"]]
-        )
-    again = _command_line(ctx, *words, "--reason", reason, *_selection_words(group_id, oids, oids_file), "--yes")
+    again = _command_line(ctx, "fleet", action, "--stop-id", stop_id, *aim, "--reason", reason, *chosen, "--yes")
     if given is None:
         # Whatever happens next, the ID is what sends it again and lifts it.
         click.echo(f"The stop ID is {stop_id}. To send this again: {again}", err=True)
@@ -497,7 +602,21 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     page = _stop_page([done[oid] for oid in sorted(done)], action, stop_id, False, again, failure)
     if action == "stop" and page["counts"].get("stopped"):
         page.more = f"To lift it: workflow fleet lift --stop-id {stop_id}"
+    if action == "stop" and any(
+        row["result"] == "stopped" or _unsure(row) or (row.get("stop") or {}).get("stop_id") == stop_id
+        for row in done.values()
+    ):
+        return with_left(page, ["--stop-id", stop_id], True, stop_id=stop_id)
     return page
+
+
+def _aim(package_sha256, workflow, everything):
+    """What to stop, as the arguments of the SDK"""
+    if sum((package_sha256 is not None, workflow is not None, everything)) != 1:
+        raise ValueError("say what to stop: one of --workflow, --package-sha256 or --everything")
+    if everything:
+        return {"everything": True}
+    return {"workflow": workflow} if workflow is not None else {"package_sha256": package_sha256}
 
 
 @cli._parent("fleet").command("stop")
@@ -512,23 +631,89 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
 def stop(ctx, package_sha256, workflow, everything, reason, stop_id, group_id, oids, oids_file, dry_run, yes):
     """Stop workflows in many organizations, until fleet lift.
 
-    A stop ends the runs that are under way and refuses new ones. Undo steps
-    that a run promised still run. The command shows first how many runs would
-    end in how many organizations, and asks. Needs workflow.revoke in each.
+    A stop ends the runs that are under way and refuses new ones. It takes
+    nothing back: what the workflow already did stays done, and hosts that it
+    isolated stay isolated until someone reconnects them. The command shows
+    first how many runs would end in how many organizations and what they leave
+    behind, the isolated hosts first, and asks. With --yes that list comes only
+    with the result. Needs workflow.revoke in each organization, and
+    workflow.run.get for the list. See fleet stop-changes for an earlier stop.
 
     After a partial failure send it again with the same --stop-id: nothing is
     done twice. The exit status is 3 when nobody knows whether the stop holds
     somewhere, and 4 when it was refused somewhere.
     """
-    if sum((package_sha256 is not None, workflow is not None, everything)) != 1:
-        raise ValueError("say what to stop: one of --workflow, --package-sha256 or --everything")
+    target = _aim(package_sha256, workflow, everything)
     if everything:
-        target, words = {"everything": True}, "every workflow"
-    elif workflow is not None:
-        target, words = {"workflow": workflow}, f"the workflow {workflow}"
+        words = "every workflow"
     else:
-        target, words = {"package_sha256": package_sha256}, f"the version {package_sha256[:12]}"
+        words = f"the workflow {workflow}" if workflow is not None else f"the version {package_sha256[:12]}"
     return _act(ctx, "stop", stop_id, target, words, reason, group_id, oids, oids_file, dry_run, yes)
+
+
+def _left_row(row):
+    change = cli._change_row(row["change"])
+    return {
+        "organization": _shown(row),
+        **{key: change[key] for key in ("operation", "state", "target", "workflow")},
+        "run_id": row["top_run_id"],
+        "oid": row["oid"],
+    }
+
+
+@cli._parent("fleet").command("stop-changes")
+@click.option("--stop-id", help="A stop that was made, from fleet stop or fleet status. Also after its lift.")
+@click.option("--package-sha256", help="As if you stopped this version now.")
+@click.option("--workflow", help="As if you stopped this workflow now.")
+@click.option("--everything", is_flag=True, help="As if you stopped every workflow now.")
+@_ORGS
+@click.option("--cursor", help="Go on where a list ended, with the same options.")
+@click.option("--limit", type=click.IntRange(1, 500), help="Rows per page.")
+@click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
+@cli._command
+def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, oids, oids_file, cursor, limit, all_pages):
+    """List what a stop leaves behind in many organizations.
+
+    A stop takes nothing back. The hosts that stay isolated until someone
+    reconnects them come first, over all organizations, then every other change
+    of the runs that the stop ended. Name a stop with --stop-id, or a target to
+    see it before you stop. Needs workflow.run.get in each organization, and
+    workflow.approve to see the targets.
+
+    The exit status is 3 when the region of an organization did not answer, and
+    4 when you may not look somewhere: hosts may be isolated there too.
+    """
+    if stop_id is None:
+        which = _aim(package_sha256, workflow, everything)
+    elif package_sha256 is not None or workflow is not None or everything:
+        raise ValueError("give --stop-id for a stop that was made, or what to stop, not both")
+    else:
+        which = {"stop_id": stop_id}
+    named = _selected(oids, oids_file)
+    _needed(group_id, named)
+    left, failure = _left(
+        cli._get_workflows(ctx), max_pages=1000 if all_pages else 1, **which,
+        group_id=group_id, oids=named, cursor=cursor, limit=limit,
+    )
+    if not left:
+        raise failure
+    if failure is not None and failure.error_code == "page_limit_reached" and not all_pages:
+        failure = None
+    page = cli._Page(left)
+    page.failed = False
+    page.rows = [_left_row(row) for row in left["items"]]
+    said = _left_totals(left, stop_id is not None)
+    if "cursor" in left:
+        said.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(left['cursor'])}")
+    problems = _left_problems(left, None)
+    if failure is not None:
+        page.update(ok=False, error_code=failure.error_code, reason_code=failure.reason_code)
+        problems.insert(0, f"The list is incomplete ({failure.reason_code or failure.error_code}).")
+    if problems:
+        page.failed = True
+        page.exit_code = _NOT_SURE if left["unknown"] else _INCOMPLETE
+    page.more, page.problem = "\n".join(said), "\n".join(problems)
+    return page
 
 
 @cli._parent("fleet").command("lift")

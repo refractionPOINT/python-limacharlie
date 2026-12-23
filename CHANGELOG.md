@@ -4,9 +4,10 @@
 
 ### New permissions: Workflows in many organizations, and AI questions
 
-- `workflow fleet attention` and `fleet status --health` need `workflow.run.get` in each organization. `fleet stop` and
-  `fleet lift` need `workflow.revoke`, `fleet set-secret` needs `secret.get.mtd` and `secret.set`, and `fleet
-  save-policies` needs `workflow.get`, `workflow_policy.get` and `workflow_policy.set`.
+- `workflow fleet attention`, `fleet stop-changes` and `fleet status --health` need `workflow.run.get` in each
+  organization, and so does the list of what stays behind in `fleet stop`. The targets in it need `workflow.approve`.
+  `fleet stop` and `fleet lift` need `workflow.revoke`, `fleet set-secret` needs `secret.get.mtd` and `secret.set`, and
+  `fleet save-policies` needs `workflow.get`, `workflow_policy.get` and `workflow_policy.set`.
 - A workflow that uses `w.ask` needs `ai_agent.exec` on the API key in the `identity` of its policy.
 
 ### Workflows: look at, stop and change many organizations
@@ -17,14 +18,21 @@ These need a workflow service of generation 4. An organization in an older regio
   organization that you can read.
 - `workflow fleet stop` stops a workflow, one version of it or everything in many organizations, and `workflow fleet
   lift` ends that stop. They show first what would happen, ask, report each organization, and can be repeated.
+- A stop, a cancel and a revocation take nothing back: hosts that a workflow isolated stay isolated until someone
+  reconnects them. `fleet stop` lists what stays behind before it asks and with its result, the isolated hosts first.
+  `workflow fleet stop-changes` lists it for an earlier stop. `run cancel` and `policy revoke` say it too.
+- `workflow run changes` marks the hosts that a run left isolated (`host_isolated`), and `--hosts-isolated` lists only
+  these. `run get` names them for a run that was cancelled or cut short. `workflow test` names the steps in your tests
+  whose host stays isolated.
+- A policy with `monitor.approval_escalation.approvers` and no `approvers` is refused before it is sent.
 - `workflow fleet set-secret` writes a new value of a Secret in many organizations, from a file or stdin.
 - `workflow fleet save-policies` saves the policy of a workflow and of those that start it again, to accept a changed
   record.
 - `workflow fleet status --health` adds the last run and the open alerts. In a terminal the command now shows a table,
   and it says who stopped a workflow and why. `--oids FILE` reads the organizations from a file.
-- In the SDK: `fleet_attention`, `fleet_attention_pages`, `fleet_stop`, `fleet_lift`, `group_orgs`, `for_org`,
-  `secret_etag`, `set_secret`, `policies_above` and `save_policy_again` of `Workflows`, and `health` of
-  `fleet_activations`.
+- In the SDK: `fleet_attention`, `fleet_attention_pages`, `fleet_stop`, `fleet_lift`, `fleet_stop_changes`,
+  `fleet_stop_changes_pages`, `group_orgs`, `for_org`, `secret_etag`, `set_secret`, `policies_above` and
+  `save_policy_again` of `Workflows`, and `health` of `fleet_activations`.
 - `workflow run changes` names the run that made a change before (`made_by_run_id`) in its table.
 
 ### Workflows: ask an AI, say what a run is about and why an approval is asked

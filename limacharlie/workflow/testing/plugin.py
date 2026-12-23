@@ -31,6 +31,7 @@ from ..diagnostics import render as render_diagnostics
 from .fakes import ASK, ASKS_AGAIN, Fakes, Fault
 from .run import (
     _DEFAULT_WHEELS,
+    _ISOLATED,
     _TRIED,
     NOT_DECIDED,
     UNSETTLED,
@@ -99,6 +100,7 @@ def _undecided(report) -> bool:
 
 def pytest_configure(config):
     _TRIED.clear()
+    _ISOLATED.clear()
     # For project(".") in the tests too, which seldom names it.
     _DEFAULT_WHEELS[:] = [Path(w).resolve() for w in [config.getoption("--workflow-wheels-dir")] if w]
     config.stash[_SUITE] = _Suite()
@@ -232,6 +234,7 @@ def _activity_limit(started: int) -> str | None:
 
 def pytest_terminal_summary(terminalreporter, config):
     _note_untried(terminalreporter)
+    _note_isolated(terminalreporter)
     if text := _activity_limit(config.stash[_SUITE].started):
         terminalreporter.section("workflow suite", yellow=True)
         terminalreporter.line(text)
@@ -254,6 +257,15 @@ def _note_untried(terminalreporter):
     terminalreporter.section("workflow handlers that no case ran")
     terminalreporter.line(f"No test or suite case here ran the `except Failed` of: {', '.join(untried)}")
     terminalreporter.line('Make the step fail in one, with Fault("failed", ...) in its fake.')
+
+
+def _note_isolated(terminalreporter):
+    """Name the steps whose host stays isolated at the end of a run. A note: a containment is meant to do that"""
+    if not (steps := sorted(set().union(*_ISOLATED.values()))):
+        return
+    terminalreporter.section("workflow hosts that stay isolated")
+    terminalreporter.line(f"A run here ended with a host still isolated by: {', '.join(steps)}")
+    terminalreporter.line("Nothing reconnects it after the run: a person must. run.changes has the hosts of a run.")
 
 
 def suite_case(project: Project, ref: str) -> dict[str, Any]:

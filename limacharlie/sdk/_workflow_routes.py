@@ -1434,6 +1434,7 @@ class WorkflowRoutes:
     def list_run_changes(self,
         *,
         cursor: str | None = None,
+        hosts_isolated: bool | None = None,
         limit: int | None = None,
         run_id: str,
     ) -> m.RunChanges:
@@ -1448,6 +1449,7 @@ class WorkflowRoutes:
 
         Args:
             cursor: Opaque next page token for the unchanged query.
+            hosts_isolated: Only the isolations of hosts that the run did not reconnect since.
             limit: Changes per page, 1-100.
             run_id: The run. The changes of the runs that it started are in the list too.
 
@@ -1460,6 +1462,7 @@ class WorkflowRoutes:
         """
         return self._invoke("list_run_changes", {
             **({"cursor": cursor} if cursor is not None else {}),
+            **({"hosts_isolated": hosts_isolated} if hosts_isolated is not None else {}),
             **({"limit": limit} if limit is not None else {}),
             "run_id": run_id,
         })

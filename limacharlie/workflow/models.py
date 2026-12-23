@@ -717,6 +717,7 @@ CaughtFailure = TypedDict("CaughtFailure", {
 ChangeCounts = TypedDict("ChangeCounts", {
     'already_done': 'int',
     'applied': 'int',
+    'hosts_isolated': 'int',
     'in_progress': 'int',
     'not_applied': 'int',
     'unclear': 'int',
@@ -1124,6 +1125,17 @@ FleetAttentionRequest = TypedDict("FleetAttentionRequest", {
     'limit': 'int',
     'oids': 'list[str]',
     'since_ms': NotRequired['int'],
+    'workflow': NotRequired['str'],
+})
+
+FleetStopChangesRequest = TypedDict("FleetStopChangesRequest", {
+    'after': NotRequired['StopChangePosition'],
+    'counts': NotRequired['bool'],
+    'limit': 'int',
+    'oids': 'list[str]',
+    'package_sha256': NotRequired['str'],
+    'scope': NotRequired["Literal['package', 'workflow', 'everything']"],
+    'stop_id': NotRequired['str'],
     'workflow': NotRequired['str'],
 })
 
@@ -1609,6 +1621,7 @@ ListRevocationsRequest = TypedDict("ListRevocationsRequest", {
 
 ListRunChangesRequest = TypedDict("ListRunChangesRequest", {
     'cursor': NotRequired['str'],
+    'hosts_isolated': NotRequired['bool'],
     'limit': NotRequired['int'],
     'run_id': 'str',
 })
@@ -2961,6 +2974,7 @@ RunChange = TypedDict("RunChange", {
     'by_person': NotRequired['bool'],
     'change_id': 'str',
     'connection': NotRequired['str'],
+    'host_isolated': NotRequired['bool'],
     'made_by_run_id': NotRequired['str'],
     'operation': 'str',
     'reason': NotRequired['str'],
@@ -3354,6 +3368,35 @@ Stop = TypedDict("Stop", {
     'reason': 'str',
     'scope': "Literal['package', 'workflow', 'everything']",
     'stop_id': 'str',
+})
+
+StopChange = TypedDict("StopChange", {
+    'at': 'str',
+    'change': 'RunChange',
+    'oid': 'str',
+    'top_run_id': 'str',
+})
+
+StopChangeCounts = TypedDict("StopChangeCounts", {
+    'at_least': NotRequired['bool'],
+    'changes': 'int',
+    'ending': NotRequired['bool'],
+    'hosts_isolated': 'int',
+    'oid': 'str',
+    'runs': 'int',
+})
+
+StopChangePage = TypedDict("StopChangePage", {
+    'counts': NotRequired['list[StopChangeCounts]'],
+    'items': 'list[StopChange]',
+    'missing_oids': NotRequired['list[str]'],
+    'through': NotRequired['StopChangePosition'],
+})
+
+StopChangePosition = TypedDict("StopChangePosition", {
+    'at': 'str',
+    'host_isolated': 'bool',
+    'oid': 'str',
 })
 
 Success = TypedDict("Success", {

@@ -758,6 +758,18 @@ questions that the change may depend on. `counts` are those of the whole run on 
 that the run began before the service kept this list, so there may be more. Without `workflow.approve` a change has
 `targets_withheld` in place of its target.
 
+A cancel, a stop, a revocation and the deadline of a run take nothing back: what the workflow already did stays done,
+and hosts that it isolated stay isolated until someone reconnects them. `host_isolated` marks the isolation of each host
+that the run did not reconnect, and `counts.hosts_isolated` counts them. It is about what the run did: the sensor itself
+says whether somebody reconnected it since. To list only these:
+
+```bash
+limacharlie workflow run changes --run-id "$RUN_ID" --hosts-isolated
+```
+
+`run get` names them on stderr when the run was cancelled, failed or was cut short in another way. In a project,
+`workflow test` ends with the steps whose host stays isolated.
+
 ### Find the step that failed
 
 The step that failed is not always the last one: it can be in a map item or in
@@ -1005,10 +1017,14 @@ limacharlie workflow fleet lift --stop-id "$STOP_ID" --group "$GROUP" --reason "
 ```
 
 - `--workflow` stops all versions of a workflow, `--package-sha256` one version, and `--everything` every workflow.
-  A stop ends the runs that are under way and refuses new ones until it is lifted. Undo steps that a run promised
-  still run. An organization that joins the group later is not covered.
+  A stop ends the runs that are under way and refuses new ones until it is lifted. An organization that joins the
+  group later is not covered.
+- A stop takes nothing back: what the workflow already did stays done, and hosts that it isolated stay isolated until
+  someone reconnects them. The command lists what stays behind, the isolated hosts of all organizations first, before it
+  asks and again with the result (`left_behind`). That needs `workflow.run.get`.
 - The command first shows in how many organizations it stops and how many runs end, and asks. In a script add
-  `--yes`. With `--dry-run` it only looks.
+  `--yes`: then the list of what stays behind comes only with the result, so that the stop does not wait for it. With
+  `--dry-run` it only looks.
 - It prints the stop ID before it sends anything, with the command to send the same stop again. Sending it again does
   nothing twice. `counts` and `results` say what happened in each organization:
 
@@ -1022,7 +1038,20 @@ limacharlie workflow fleet lift --stop-id "$STOP_ID" --group "$GROUP" --reason "
 | `unknown` | Without a `reason`, or with `SITE_UNAVAILABLE`: nobody knows, so send the same again. With another `reason` nothing was done |
 
 - A lift starts new runs at once, on the same release, without a new review. The runs that ended do not come back.
-- In the SDK these are `fleet_stop` and `fleet_lift`.
+
+To see what an earlier stop left behind, also after its lift, or what a stop would leave behind now:
+
+```bash
+limacharlie workflow fleet stop-changes --stop-id "$STOP_ID" --group "$GROUP" --all
+limacharlie workflow fleet stop-changes --workflow contain-host --group "$GROUP" --all --output json
+```
+
+`items` has the hosts that stay isolated first, over all organizations, and then every other change. `top_run_id` is the
+run to open. `totals` and `orgs` count them. With `ending: true` the stop is still ending runs, so ask again. Hosts may
+also be isolated in the organizations in `unknown`, whose region did not answer (exit 3), and in `not_allowed`, where
+you lack `workflow.run.get` (exit 4). Without `workflow.approve` a change has `targets_withheld`.
+
+In the SDK these are `fleet_stop`, `fleet_lift`, `fleet_stop_changes` and `fleet_stop_changes_pages`.
 
 To change a key, or to accept a changed record, in many organizations:
 
@@ -1153,7 +1182,9 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   revocation would stop before you send it, and changes nothing: the releases it
   covers, also through a pinned child (`via_child`), and their unfinished runs.
   The selector is `org`, `workflow`, `artifact` or `bindings`. Pass its
-  `generation` as `--expected-generation` to `policy revoke`. The totals are for
+  `generation` as `--expected-generation` to `policy revoke`. A revocation takes
+  nothing back: hosts that these runs isolated stay isolated until someone
+  reconnects them. The totals are for
   the whole scope on every page. With `incomplete` they are lower bounds. A run
   that needs a resolution is not counted as unfinished.
 - `--selector connection --value GUID` shows what uses a `workflow_connection`

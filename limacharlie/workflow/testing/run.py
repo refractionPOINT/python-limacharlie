@@ -50,6 +50,8 @@ _SEED = 1
 _DEFAULT_WHEELS: list[str | Path] = []
 # Of each project root, the steps whose failure a handler took over in any run here.
 _TRIED: dict[Path, set[tuple[tuple[str, ...], str]]] = {}
+# Of each project root, the steps whose isolation of a host was not taken back when a run here ended.
+_ISOLATED: dict[Path, set[str]] = {}
 # The project root each project module was imported from.
 _IMPORTED: dict[str, str] = {}
 
@@ -256,6 +258,7 @@ class Run:
         self.about = self.report.get("about") or {}
         self.subject = self.about.get("subject")
         # What it changed outside, with the state of each change and of its undo, as `run changes` shows it.
+        # host_isolated is on the isolation of each host that the run did not reconnect.
         self.changes = self.report.get("changes") or []
         self.calls = session.calls
         self.failures = session.failures
@@ -1364,7 +1367,9 @@ class Project:
         return response
 
     def _note_handled(self, report: dict[str, Any]) -> None:
-        """Keep which ``except Failed`` handlers ran, for :meth:`untried_handlers`"""
+        """Keep which ``except Failed`` handlers ran, for :meth:`untried_handlers`, and which hosts stay isolated"""
+        if left := {c["at"]["step_id"] for c in report.get("changes") or () if c.get("host_isolated")}:
+            _ISOLATED.setdefault(self.root, set()).update(left)
         self._handled = _TRIED.setdefault(self.root, set())
         self._handled |= {
             (tuple(p["scope"] for p in s["at"]["path"]), s["at"]["step_id"]) for s in report["steps"] if s.get("failure")
