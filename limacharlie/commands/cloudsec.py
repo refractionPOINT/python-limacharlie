@@ -1771,10 +1771,11 @@ def risk_trend(ctx, trend_days) -> None:
 
 @group.command("scan-status")
 @click.option("--provider", default=None,
-              help="Cloud provider (e.g. gcp, aws, azure, okta, entra, "
+              help="Provider (e.g. gcp, aws, azure, oci, okta, entra, "
                    "google_workspace, 1password, cloudflare, auth0, github, "
-                   "openai, anthropic, limacharlie); validated server-side; "
-                   "default gcp.")
+                   "gitlab, bitbucket, openai, anthropic, limacharlie, "
+                   "servicenow, crowdstrike, sentinelone, sap_btp); "
+                   "validated server-side; default gcp.")
 @pass_context
 def scan_status(ctx, provider) -> None:
     """Cloud-collection run status for a provider.
