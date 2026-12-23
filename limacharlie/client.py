@@ -17,6 +17,7 @@ import json
 import os
 import ssl
 import sys
+import threading
 import time
 import uuid
 import zlib
@@ -82,6 +83,7 @@ JWT_URL = _root_from_env("LC_JWT_URL", "https://jwt.limacharlie.io")
 
 # Bounds a token request without a timeout of its own: a silent service must not hang the caller.
 _JWT_TIMEOUT_SECONDS = 60
+_OAUTH_REFRESH = threading.Lock()
 
 HTTP_OK = 200
 HTTP_UNAUTHORIZED = 401
@@ -704,29 +706,31 @@ class Client:
         stored OAuth credentials when needed."""
         from .oauth_simple import SimpleOAuthManager
 
-        oauth_manager = SimpleOAuthManager()
-        updated_creds = oauth_manager.ensure_valid_token(dict(self._oauth_creds), timeout=min(10, timeout or 10))
-        if updated_creds is None:
-            error = AuthenticationError("Failed to refresh OAuth token.")
-            error.unanswered = oauth_manager.unanswered
-            raise error
+        # A login has one refresh token, and threads may work in many organizations at the same time.
+        with _OAUTH_REFRESH:
+            oauth_manager = SimpleOAuthManager()
+            updated_creds = oauth_manager.ensure_valid_token(dict(self._oauth_creds), timeout=min(10, timeout or 10))
+            if updated_creds is None:
+                error = AuthenticationError("Failed to refresh OAuth token.")
+                error.unanswered = oauth_manager.unanswered
+                raise error
 
-        if updated_creds != self._oauth_creds:
-            self._oauth_creds = updated_creds
-            # Persist updated OAuth tokens to config file.
-            try:
-                from .config import write_credentials, is_ephemeral
-                if not is_ephemeral():
-                    write_credentials(
-                        self._environment or "default",
-                        oid=None,
-                        api_key=None,
-                        oauth_creds=updated_creds,
-                    )
-            except Exception:
-                pass  # Best-effort persistence
+            if updated_creds != self._oauth_creds:
+                self._oauth_creds = updated_creds
+                # Persist updated OAuth tokens to config file.
+                try:
+                    from .config import write_credentials, is_ephemeral
+                    if not is_ephemeral():
+                        write_credentials(
+                            self._environment or "default",
+                            oid=None,
+                            api_key=None,
+                            oauth_creds=updated_creds,
+                        )
+                except Exception:
+                    pass  # Best-effort persistence
 
-        return self._oauth_creds["id_token"]
+            return self._oauth_creds["id_token"]
 
     def mint_jwt(self, *, oid: str | None = None, expiry: int | None = None, timeout: float | None = None) -> str:
         """Mint and return a JWT without touching the client's own token.

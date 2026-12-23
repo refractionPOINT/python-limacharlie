@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -19,7 +18,6 @@ FLEET_ORGS = 10_000
 # Seconds before each new request for a page that a region did not answer for.
 _RETRY_WAITS = (1, 2, 4)
 _CREATE_ONLY = "create-only: the record must not exist"
-_REFRESH = threading.Lock()
 
 
 class _OrgAuth:
@@ -39,10 +37,6 @@ class _OrgAuth:
     def refresh_jwt(self, timeout=None):
         if self._client._given_jwt is not None:
             raise AuthenticationError("The given JWT was refused.")
-        if self._client._oauth_creds is not None:
-            # A login has one refresh token, and many organizations are read at the same time.
-            with _REFRESH:
-                self._client._refreshed_oauth_id_token(timeout)
         self._jwt = self._client.mint_jwt(oid=self.oid, timeout=timeout)
 
 

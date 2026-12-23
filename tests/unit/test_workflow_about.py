@@ -1,14 +1,16 @@
 """What a run is about, what it changed, and why an approval is asked. Offline only."""
 
 import json
+from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
 
 from limacharlie.cli import cli
 from limacharlie.sdk.workflows import WorkflowsError, rollback_policy_document
-from limacharlie.workflow.contract import canonical
+from limacharlie.workflow.contract import canonical, sha256
 from tests.unit.test_workflow_failed_step import LIVE, update  # noqa: F401
+from tests.unit.test_workflow_testing import PROJECTS
 from tests.unit.test_workflow_waits import asked, invoke, older, pages
 from tests.unit.test_workflow_wave2 import CHILD, ID, OLD, cli_sdk, sdk, send  # noqa: F401
 from tests.unit.test_workflow_wave3 import RUN
@@ -192,11 +194,13 @@ def test_the_reason_of_a_waiting_approval_in_a_list(cli_sdk, send):  # noqa: F81
 def test_who_may_decide_is_a_live_control(update):  # noqa: F811
     result, written = update(
         "--approver", "ana@provider.example", "--approver", "key:k-1", "--approver", "ana@provider.example",
-        "--monitor-approval-channel", "leads",
+        "--monitor-approvals", "--monitor-approval-channel", "leads",
     )
     assert result.exit_code == 0, result.output
     assert written[0][2]["approvers"] == ["ana@provider.example", "key:k-1"]
-    assert written[0][2]["monitor"] == {**LIVE["monitor"], "approval_channel": "leads"}
+    assert written[0][2]["monitor"] == {**LIVE["monitor"], "approvals": True, "approval_channel": "leads"}
+    result, written = update("--monitor-approval-channel", "leads")
+    assert result.exit_code == 4 and not written and "monitor.approval_channel needs monitor.approvals" in result.output
     for wrong in ("ana", "key:", "a b@c"):
         result, written = update("--approver", wrong)
         assert result.exit_code == 4 and not written
@@ -216,6 +220,42 @@ def test_who_may_decide_is_a_live_control(update):  # noqa: F811
     old, now = {**base, "approvers": ["old@provider.example"]}, {"approvers": ["ana@provider.example"]}
     assert rollback_policy_document(old, now) == {**base, **now}
     assert rollback_policy_document(old, {}) == base
+
+
+def test_a_setting_that_could_have_no_effect_is_refused_before_it_is_sent(sdk):  # noqa: F811
+    """policy_settings.json is the same file in the Go SDK, and the service gives the same answers to it"""
+    raw = (PROJECTS / "policy_settings.json").read_bytes()
+    # A change belongs in the other copy too.
+    assert sha256(raw) == "24e99ad659c5f1d341e199207a355c67b8f9befd9869d1e7a88de4cc3d3774eb"
+    cases = json.loads(raw)
+    base = {k: v for k, v in LIVE.items() if k in ("version", "package_sha256", "profile", "profile_sha256")}
+    assert len(cases["accepted"]) == 17 and len(cases["refused"]) == 52
+    with patch.object(sdk, "_write", return_value={"etag": "e"}) as write:
+        for case in cases["accepted"]:
+            policy = {**base, **case["policy"]}
+            sdk.save_policy("contain", policy, etag="0", expected_version="")
+            assert write.call_args.args[2] == policy, case["name"]
+        write.reset_mock()
+        for case in cases["refused"]:
+            with pytest.raises(ValueError) as refused:
+                sdk.save_policy("contain", {**base, **case["policy"]}, etag="0", expected_version="")
+            assert case.get("says", "") in str(refused.value), case["name"]
+            with pytest.raises(ValueError):
+                rollback_policy_document({**base, **case["policy"]}, case["policy"])
+        write.assert_not_called()
+
+
+def test_a_release_of_before_a_rule_can_be_read(sdk, send):  # noqa: F811
+    old = {"ai_agents": ["a"], "ai_max_budget_usd": 1, "ai_max_steps": 2, "monitor": {"failures": True, "approval_channel": "x"}}
+    policy = {k: v for k, v in LIVE.items() if k in ("version", "package_sha256", "profile", "profile_sha256")} | old
+    entry = {
+        "release_sha256": ID, "package_sha256": policy["package_sha256"], "profile": policy["profile"], "policy": policy,
+        "selected_ms": 1, "live": False, "author": "user:a",
+    }
+    send.return_value = 200, canonical({"workflow": "contain", "items": [entry]})
+    assert sdk.release_history("contain")[0]["policy"] == policy
+    with pytest.raises(ValueError, match="monitor.approval_channel needs"):
+        rollback_policy_document(policy, policy)
 
 
 def test_a_profile_names_the_records_of_its_agents(cli_sdk, send):  # noqa: F811

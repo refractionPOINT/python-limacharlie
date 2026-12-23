@@ -4,6 +4,8 @@ import csv
 import json
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
@@ -12,6 +14,7 @@ from click.testing import CliRunner
 from limacharlie.cli import cli
 from limacharlie.client import Client
 from limacharlie.commands import _workflow_fleet as fleet
+from limacharlie.oauth_simple import SimpleOAuthManager
 from limacharlie.sdk import _workflow_http as http
 from limacharlie.sdk.organization import Organization
 from limacharlie.sdk.workflows import Workflows, WorkflowsError
@@ -271,6 +274,24 @@ def test_a_stop_that_ends_early_names_what_it_did_not_reach(gateway):
     assert result.exit_code == 3 and shown["ok"] is False and shown["error_code"] == "outcome_unknown"
     assert outcomes(result) == every("unknown", (org(1), "stopped"), (org(2), "stopped"))
     assert "The command ended early" in result.stderr and f"--stop-id {STOP}" in result.stderr
+
+
+def test_a_request_that_the_service_refuses_stops_nothing(gateway):
+    gateway.failures = [None, None, None, None, *[refused(429, "budget_exceeded")] * 4]
+    result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
+    assert result.exit_code == 4 and gateway.waits[:3] == [2, 4, 8]
+    rows = {row["oid"]: row for row in json.loads(result.stdout)["results"]}
+    assert outcomes(result) == every("unknown", (org(1), "stopped"), (org(2), "stopped"))
+    assert {rows[org(n)]["reason"] for n in (3, 4, 5)} == {"NOT_SENT"} and set(gateway.stops) == {org(1), org(2)}
+    assert "Nobody knows" not in result.stderr
+    assert "Not done in 3 organizations, because the request was not taken: Tenant 3" in result.stderr
+    assert f"--stop-id {STOP}" in result.stderr
+
+    # The first try may have worked, whatever became of the second.
+    gateway.stops.clear()
+    gateway.failures = [None, None, None, None, (502, {"error": "x"}), refused(403, "denied")]
+    result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
+    assert result.exit_code == 3 and "Nobody knows whether it worked in 3 organizations" in result.stderr
 
 
 def test_an_emergency_does_not_wait_for_a_preview_that_fails(gateway):
@@ -736,6 +757,16 @@ def test_a_write_that_nobody_knows_of(gateway, value, monkeypatch):
     assert VALUE not in result.output
 
 
+def test_an_organization_that_cannot_be_looked_at_has_no_new_value(gateway, value, monkeypatch):
+    answer = gateway.answer
+    monkeypatch.setattr(
+        gateway, "answer", lambda path, form: (502, {"error": "x"}) if org(3) in path else answer(path, form)
+    )
+    result = secret("--value-file", value, "--group", GROUP, "--yes")
+    assert result.exit_code == 4 and outcomes(result) == every("done", (org(3), "failed"))
+    assert gateway.secrets[org(3)] == "old"
+
+
 def test_a_secret_from_stdin_and_a_dry_run(gateway, tmp_path):
     result = secret("--value-file", "-", "--oid", org(1), "--dry-run", input="a\nb\r\n")
     assert result.exit_code == 0 and outcomes(result) == {org(1): "ready"} and gateway.secrets[org(1)] == "old"
@@ -743,6 +774,10 @@ def test_a_secret_from_stdin_and_a_dry_run(gateway, tmp_path):
     assert secret("--value-file", "-", "--oid", org(1), "--yes", input="a\nb\r\n").exit_code == 0
     assert gateway.secrets[org(1)] == "a\nb"
     assert "empty value" in secret("--value-file", "-", "--oid", org(1), "--yes", input="\n").stderr
+    # A repeated command could not tell that it is the same value.
+    kept = secret("--value-file", "-", "--oid", org(1), "--results", str(tmp_path / "done.csv"), "--yes", input="c\n")
+    assert kept.exit_code == 4 and "--results needs a file with the values" in kept.stderr
+    assert gateway.secrets[org(1)] == "a\nb" and not (tmp_path / "done.csv").exists()
 
 
 def test_a_busy_service_is_waited_for(gateway, value):
@@ -769,6 +804,42 @@ def test_the_token_of_another_organization(monkeypatch):
     other = Workflows(Organization(client)).for_org(org(2))
     assert other.oid == org(2) and other.secret_etag("x") == "e" and other.secret_etag("x") == "e"
     assert minted == [org(2)] and used == [f"Bearer token-{org(2)}"] * 2
+
+
+def test_a_login_refreshes_its_one_token_once_at_a_time(monkeypatch):
+    client = Client(oid=OID, api_key="0" * 8 + "-0000-4000-8000-" + "0" * 12)
+    client._api_key, client._oauth_creds = None, {"id_token": "t", "refresh_token": "r"}
+    inside, most, asked = [], [], []
+
+    def refreshed(self, creds, timeout=None):
+        inside.append(1)
+        most.append(len(inside))
+        time.sleep(0.01)  # so that a second one would come in between
+        inside.pop()
+        return creds
+
+    monkeypatch.setattr(SimpleOAuthManager, "ensure_valid_token", refreshed)
+    monkeypatch.setattr(client, "_call_jwt_endpoint", lambda data, timeout=None: asked.append(data) or f"token-{data['oid']}")
+    used = []
+    monkeypatch.setattr(http, "_http", lambda url, verb, body, headers, *rest: used.append(headers["Authorization"]) or (
+        200, canonical({"sys_mtd": {"etag": "e"}})
+    ))
+    service = Workflows(Organization(client))
+    with ThreadPoolExecutor(8) as pool:
+        assert list(pool.map(lambda n: service.for_org(org(n)).secret_etag("x"), range(1, 9))) == ["e"] * 8
+    assert most == [1] * 8  # one refresh for each organization, and never two at the same time
+    assert sorted(asked, key=lambda d: d["oid"]) == [{"fb_auth": "t", "oid": org(n)} for n in range(1, 9)]
+    assert sorted(used) == [f"Bearer token-{org(n)}" for n in range(1, 9)]
+
+
+def test_a_given_token_that_is_refused_is_not_replaced(monkeypatch):
+    client = Client(oid=OID, jwt="given")
+    monkeypatch.setattr(client, "mint_jwt", lambda **kw: pytest.fail("the caller chose this identity"))
+    sent = []
+    monkeypatch.setattr(http, "_http", lambda url, verb, body, headers, *rest: sent.append(headers["Authorization"]) or (401, b"{}"))
+    with pytest.raises(WorkflowsError) as refusal:
+        Workflows(Organization(client)).for_org(org(2)).secret_etag("x")
+    assert refusal.value.error_code == "unauthorized" and set(sent) == {"Bearer given"}
 
 
 # ---- policies ----

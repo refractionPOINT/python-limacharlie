@@ -327,25 +327,27 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
 
 
 def _walk(send, **query):
-    """The results of every page, and the error that ended the walk early, or None
+    """The results of every page, the error that ended the walk early or None, and whether that page may have worked
 
     Each request can be sent again: with one stop ID nothing is done twice.
     """
     results: dict[str, dict[str, Any]] = {}
-    tries = 0
+    tries, maybe = 0, False
     while True:
         try:
             page = send(**query)
         except WorkflowsError as exc:
-            if exc.error_code not in _MAYBE or tries == len(_WAITS):
-                return results, exc
+            # Also an answer that this version cannot read is one of a request that was taken.
+            maybe = maybe or exc.error_code in (*_MAYBE, "invalid_response")
+            if exc.error_code not in (*_MAYBE, "budget_exceeded") or tries == len(_WAITS):
+                return results, exc, maybe
             time.sleep(_WAITS[tries])
             tries += 1
             continue
-        tries = 0
+        tries, maybe = 0, False
         results.update({row["oid"]: row for row in page["results"]})
         if "cursor" not in page:
-            return results, None
+            return results, None, False
         query["cursor"] = page["cursor"]
 
 
@@ -372,6 +374,8 @@ def _stop_row(row, stop_id):
     }
 
 
+# The reason of an organization that no request reached.
+_NOT_SENT = "NOT_SENT"
 _WHY = {
     "NOT_SUPPORTED": "their region cannot do this yet, and nothing was done",
     "KEY_REUSED": "the stop ID belongs to a stop of something else, so use a new one",
@@ -389,10 +393,14 @@ def _stop_problems(results, action, stop_id, again):
         lines.append(f"Nobody knows whether it worked in {_orgs(len(rows))}: {_names(rows)}")
         if again:
             lines.append(f"  Send the same again, nothing is done twice: {again}")
+    if rows := [row for row in of.get("unknown", ()) if row.get("reason") == _NOT_SENT]:
+        lines.append(f"Not done in {_orgs(len(rows))}, because the request was not taken: {_names(rows)}")
+        if again:
+            lines.append(f"  To send it again: {again}")
     for reason, why in _WHY.items():
         if rows := [row for row in of.get("unknown", ()) if row.get("reason") == reason]:
             lines.append(f"Not done in {_orgs(len(rows))}, because {why}: {_names(rows)}")
-    if rows := [row for row in of.get("unknown", ()) if row.get("reason") not in _WHY]:
+    if rows := [row for row in of.get("unknown", ()) if row.get("reason") not in (*_WHY, _NOT_SENT)]:
         lines.append(f"Not done in {_orgs(len(rows))} ({rows[0]['reason']}): {_names(rows)}")
     if rows := of.get("not_allowed"):
         lines.append(f"Not done in {_orgs(len(rows))}, where you lack workflow.revoke: {_names(rows)}")
@@ -521,7 +529,7 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     def send(**more):
         return call(stop_id, reason, **more)
 
-    seen, failure = _walk(send, **query, dry_run=True)
+    seen, failure, _ = _walk(send, **query, dry_run=True)
     planned = [seen[oid] for oid in sorted(seen)]
     # An emergency does not wait for a preview that fails.
     if failure is not None and not (planned if dry_run else yes):
@@ -586,19 +594,20 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     if given is None:
         # Whatever happens next, the ID is what sends it again and lifts it.
         click.echo(f"The stop ID is {stop_id}. To send this again: {again}", err=True)
-    done, failure = _walk(send, **query)
-    if failure is not None and not done and failure.error_code not in _MAYBE:
+    done, failure, maybe = _walk(send, **query)
+    if failure is not None and not done and not maybe:
         raise failure
     if failure is None:
         for wait in _WAITS:
             if not (rest := [oid for oid, row in done.items() if _unsure(row)]):
                 break
             time.sleep(wait)
-            more, _ = _walk(send, **{**query, "group_id": None, "oids": sorted(rest)})
+            more, *_ = _walk(send, **{**query, "group_id": None, "oids": sorted(rest)})
             done.update(more)
-    # What the walk did not reach is as unknown as what did not answer.
+    # What the walk did not reach is as unknown as what did not answer, unless the service refused the request.
+    missed = {"result": "unknown", **({"reason": _NOT_SENT} if failure is not None and not maybe else {})}
     for oid in {*(named or ()), *seen} - done.keys():
-        done[oid] = {k: v for k, v in seen.get(oid, {"oid": oid}).items() if k in ("oid", "name")} | {"result": "unknown"}
+        done[oid] = {k: v for k, v in seen.get(oid, {"oid": oid}).items() if k in ("oid", "name")} | missed
     page = _stop_page([done[oid] for oid in sorted(done)], action, stop_id, False, again, failure)
     if action == "stop" and page["counts"].get("stopped"):
         page.more = f"To lift it: workflow fleet lift --stop-id {stop_id}"
@@ -856,7 +865,8 @@ def _fleet_write(ctx, orgs, results, look, write, *, dry_run, yes, says):
             return look(bound[oid], oid)
         except WorkflowsError as exc:
             result, reason, detail = _refusal(exc)
-            return result, (reason, detail), None
+            # Nothing was written yet, whatever became of the question.
+            return "failed" if result == "unknown" else result, (reason, detail), None
         except ValueError:
             return "failed", ("invalid_response", "this limacharlie cannot read what is there"), None
 
@@ -985,7 +995,7 @@ def _file_value(path):
 def _source_id(path):
     """What tells one version of a file with values from another, without a hash of a value"""
     if path == "-":
-        return ["stdin", uuid.uuid4().hex]
+        return []  # no results file goes with it
     return [str(Path(path).resolve()), str(os.stat(path).st_mtime_ns)]
 
 
@@ -1017,6 +1027,10 @@ def set_secret(ctx, name, values_file, value_file, group_id, oids, oids_file, cr
     source = values_file if values_file is not None else value_file
     if results is not None and source != "-" and Path(results).resolve() == Path(source).resolve():
         raise ValueError("--results would overwrite the file with the values")
+    if results is not None and source == "-":
+        raise ValueError(
+            "--results needs a file with the values: nothing tells whether stdin has the same value the next time"
+        )
     if values_file is not None:
         values = _csv_values(values_file)
         orgs = dict.fromkeys(values, "")

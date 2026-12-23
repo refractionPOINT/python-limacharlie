@@ -492,6 +492,14 @@ def test_validate_compares_a_project_with_its_surroundings(local_project, tmp_pa
     found = answer(bad)
     assert bad.exit_code == 4 and not found["ok"]
     assert {d["code"] for d in found["diagnostics"]} >= {"config_invalid", "never_starts"}
+    # A setting that could never have an effect.
+    unheard = tmp_path / "unheard.json"
+    unheard.write_text(json.dumps({"monitor": {"approvals": True, "approval_escalation": {
+        "after_seconds": 60, "channel": "leads", "approvers": ["key:k-1"],
+    }}}))
+    refused = invoke("validate", *where, "--policy-file", unheard)
+    assert refused.exit_code == 4
+    assert "policy: monitor.approval_escalation.approvers needs approvers: without that list everybody" in refused.output
     # render writes its file and says the same as warnings.
     out = tmp_path / "sync.yaml"
     rendered = invoke("render", "demo", *where, *around, "--out", out)

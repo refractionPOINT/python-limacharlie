@@ -24,7 +24,10 @@ These need a workflow service of generation 4. An organization in an older regio
 - `workflow run changes` marks the hosts that a run left isolated (`host_isolated`), and `--hosts-isolated` lists only
   these. `run get` names them for a run that was cancelled or cut short. `workflow test` names the steps in your tests
   whose host stays isolated.
-- A policy with `monitor.approval_escalation.approvers` and no `approvers` is refused before it is sent.
+- A policy with a setting that could never have an effect is refused before it is sent, and by `workflow validate`, with
+  what it needs: reminders, an escalation or an approval channel without approvals, reminder times that do not rise,
+  approvers of an escalation without `approvers`, an entry of `approvers` twice in other letters, AI agents without
+  `limits.ai_tokens`, and `ai_max_budget_usd` and `ai_max_steps`. One that is stored already can still be read.
 - `workflow fleet set-secret` writes a new value of a Secret in many organizations, from a file or stdin.
 - `workflow fleet save-policies` saves the policy of a workflow and of those that start it again, to accept a changed
   record.

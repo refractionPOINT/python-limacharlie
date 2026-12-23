@@ -33,6 +33,7 @@ from ._workflow_wire import (
     _require,
     _response_limit,
     _secret_ref,
+    _settings,
     _text,
     _drop_expired,
     _verify,
@@ -435,8 +436,12 @@ def render(
             "each target to your secrets",
         )
         grant.update(policy)
-    validate("Policy", grant)
-    _policy(grant)
+    try:
+        validate("Policy", grant)
+        _policy(grant)
+        _settings(grant)
+    except ValueError as exc:
+        raise ValueError(f"policy: {exc}") from None
     return {
         "version": 3,
         "hives": {
@@ -884,6 +889,7 @@ class Workflows(Fleet, Packages):
         """
         validate("Policy", policy)
         _policy(policy)
+        _settings(policy)
         return self._write("workflow_policy", name, policy, etag, expected_version)
 
     def set_resource(self, hive: str, name: str, data: dict, *, etag: str) -> dict[str, Any]:
@@ -1525,4 +1531,5 @@ def rollback_policy_document(release_policy: dict, live_policy: dict) -> dict[st
     policy.setdefault("version", 3)
     validate("Policy", policy)
     _policy(policy)
+    _settings(policy)
     return policy

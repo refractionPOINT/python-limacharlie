@@ -127,13 +127,86 @@ def _secret_ref(field, ref):
         raise ValueError(message) from None
 
 
-def _policy(policy):
-    escalation = (policy.get("monitor") or {}).get("approval_escalation") or {}
+def _once(field, entries, key=str):
+    """Refuse an entry that repeats one before it"""
+    seen: dict[str, int] = {}
+    for i, entry in enumerate(entries):
+        first = seen.setdefault(key(entry), i)
+        _require(first == i, f"{field}[{i}] repeats {field}[{first}]")
+
+
+def _approver(entry):
+    """An entry of approvers as the service compares it: the case of the letters a-z in an address does not count"""
+    return entry if entry.startswith("key:") else re.sub("[A-Z]", lambda m: m[0].lower(), entry)
+
+
+def _settings(policy):
+    """Refuse the settings of a policy to write that could never have an effect, as the service does.
+
+    The policy fits its schema. One that is only read is not checked: it may be
+    older than a rule.
+    """
+    monitor = policy.get("monitor", {})
+    approvals, questions = monitor.get("approvals", False), "questions" in monitor
+    _require(
+        "monitor" not in policy or monitor.get("failures") or approvals or questions
+        or monitor.keys() & {"silence_seconds", "slow_seconds", "volume_per_hour", "backlog_runs", "queue_depth", "lag_seconds"},
+        "monitor must turn on at least one of failures, approvals, questions, silence_seconds, slow_seconds, "
+        "volume_per_hour, backlog_runs, queue_depth or lag_seconds (omit monitor for none)",
+    )
+    _require(
+        "approval_channel" not in monitor or approvals or questions,
+        "monitor.approval_channel needs monitor.approvals or monitor.questions, whose messages it takes",
+    )
+    reminders = monitor.get("approval_reminders_seconds", [])
+    _require(
+        not reminders or approvals,
+        "monitor.approval_reminders_seconds needs monitor.approvals: true, the message that it repeats",
+    )
+    for i in range(1, len(reminders)):
+        _require(
+            reminders[i] > reminders[i - 1],
+            f"monitor.approval_reminders_seconds[{i}] must be more than the entry before it: each counts from when "
+            "the approval was asked for",
+        )
+    escalation = monitor.get("approval_escalation", {})
+    _require(not escalation or approvals, "monitor.approval_escalation needs monitor.approvals: true")
+    later = "monitor.approval_escalation.approvers"
+    _once("approvers", policy.get("approvers", ()), _approver)
+    _once(later, escalation.get("approvers", ()), _approver)
     _require(
         "approvers" not in escalation or "approvers" in policy,
-        "monitor.approval_escalation.approvers needs approvers: without that list everybody who holds "
-        "workflow.approve may decide from the start",
+        f"{later} needs approvers: without that list everybody who holds workflow.approve may decide from the start",
     )
+    _require(
+        "ai_max_budget_usd" not in policy,
+        "ai_max_budget_usd is not supported: most AI providers do not report a price; bound the AI agents of a "
+        "workflow with limits.ai_tokens",
+    )
+    _require(
+        "ai_max_steps" not in policy,
+        "ai_max_steps is not supported: bound the AI agents of a workflow with limits.ai_tokens",
+    )
+    if "ai_agents" in policy:
+        agents = policy["ai_agents"]
+        _require(agents, "ai_agents must hold from 1 to 16 entries (omit it for none)")
+        _require(len(agents) <= 16, "ai_agents must hold at most 16 entries")
+        for i, name in enumerate(agents):
+            try:
+                validate("agent_name", name)
+            except ValueError:
+                raise ValueError(
+                    f"ai_agents[{i}] must be the name of an ai_agent record: 1 to 256 bytes without a slash or a "
+                    "control character"
+                ) from None
+        _once("ai_agents", agents)
+        _require(
+            "ai_tokens" in policy.get("limits", {}),
+            "limits.ai_tokens is required with ai_agents: how many tokens one run may use",
+        )
+
+
+def _policy(policy):
     for key in ("identity", "webhook_secret"):
         if key in policy:
             _secret_ref(key, policy[key])

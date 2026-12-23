@@ -1073,7 +1073,7 @@ limacharlie workflow fleet save-policies --workflow contain-host --group "$GROUP
   `workflow_policy.set`.
 - Both show first what they would write and ask, as `fleet stop` does. `--results` keeps the result of each
   organization in a CSV file. The same command with the same file goes on with those that are not `done`. It refuses
-  the file of another command, or of other values.
+  the file of another command, or of other values, and a value from stdin, which it could not tell from another one.
 
 Each of these commands exits 0 when all is done, 3 when nobody knows the result in some organization, and 4 when it
 was refused or failed in some.
