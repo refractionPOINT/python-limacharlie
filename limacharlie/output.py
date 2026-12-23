@@ -13,6 +13,7 @@ import json
 import re
 import shutil
 import sys
+import unicodedata
 from typing import Any
 
 import yaml
@@ -214,7 +215,13 @@ class _ReadingDumper(_YamlDumper):
     """Shows a text of several lines as lines. PyYAML quotes it all the same when it has a character to escape."""
 
 
+def _invisible(text: str) -> bool:
+    return not text.isascii() and any(unicodedata.category(c) == "Cf" for c in text)
+
+
 def _represent_lines(dumper: yaml.Dumper, data: str) -> yaml.Node:
+    if _invisible(data):
+        return dumper.represent_scalar("tag:yaml.org,2002:str", data, style='"')
     if "\n" in data and "\x85" not in data:
         return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
     return _represent_str(dumper, data)
@@ -224,10 +231,17 @@ _ReadingDumper.add_representer(str, _represent_lines)
 
 
 def format_for_reading(data: Any) -> str:
-    """Format nested data for a person: YAML in the order of the data, where nothing is cut or folded."""
-    return yaml.dump(
+    """Format nested data for a person: YAML in the order of the data, where nothing is cut or folded.
+
+    Invisible characters are escaped: some turn the direction of the text around them, so that it reads as another one.
+    """
+    shown = yaml.dump(
         data, Dumper=_ReadingDumper, default_flow_style=False, allow_unicode=True, sort_keys=False, width=float("inf")
     ).rstrip("\n")
+    if _invisible(shown):
+        # Every text that has one is in double quotes, where YAML knows the escape.
+        shown = "".join(f"\\U{ord(c):08X}" if unicodedata.category(c) == "Cf" else c for c in shown)
+    return shown
 
 
 def format_toon(data: Any) -> str:

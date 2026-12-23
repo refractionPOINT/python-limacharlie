@@ -93,12 +93,21 @@ def test_how_a_terminal_shows_an_action(cli_sdk, send):  # noqa: F811
     assert f"  json: '{BODY}'\n" in show(output="table")
 
 
-@pytest.mark.parametrize("text", ["a\x1b[2Jb", "a\nb\x1b[2Jc", "a\x9b2Jb", "a\x85b\nc", "a\rb\nc"])
+@pytest.mark.parametrize("text", ["a\x1b[2Jb", "a\nb\x1b[2Jc", "a\x9b2Jb", "a\x85b\nc", "a\rb\nc", "a\u202egnp.exe", "a\n\u200bb"])
 def test_a_value_never_controls_the_terminal(cli_sdk, send, text):  # noqa: F811
-    send.return_value = 200, canonical(approval("notify.person@2", {"text": text, "list": [text]}))
+    send.return_value = 200, canonical(approval("notify.person@2", {"text": text, "list": [{text: 1}]}))
     shown = show(output="table")
-    assert not set(shown) & {"\x1b", "\x9b", "\x85", "\r"}
-    assert yaml.safe_load(shown.split("\nfields:\n")[1]) == {"text": text, "list": [text]}
+    assert not set(shown) & {"\x1b", "\x9b", "\x85", "\r", "\u202e", "\u200b"}
+    assert yaml.safe_load(shown.split("\nfields:\n")[1]) == {"text": text, "list": [{text: 1}]}
+
+
+def test_saved_to_a_file(cli_sdk, send, tmp_path):  # noqa: F811
+    detail = approval("sensor.tag@1")
+    send.return_value = 200, canonical(detail)
+    for output in ("json", "table"):
+        path = tmp_path / f"{output}.json"
+        assert "vip" not in show("--out", str(path), output=output)
+        assert json.loads(path.read_text()) == detail
 
 
 def test_chosen_columns_stay_a_table(cli_sdk, send):  # noqa: F811

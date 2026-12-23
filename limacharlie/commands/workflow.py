@@ -182,7 +182,7 @@ def _output(ctx, result, *, discovery=False, model=None):
     table = not output._filter_expr and (ctx.obj.output_format or output.detect_output_format()) == "table"
     if page.steps and table:
         _output_steps(ctx, result)
-    elif model in {"ApprovalDetail", "Sample"} and table and not output._fields:
+    elif model in {"ApprovalDetail", "Sample"} and table and not output._fields and "fields" in result:
         _output_shown(ctx, result)
     else:
         command_output(ctx, result)
