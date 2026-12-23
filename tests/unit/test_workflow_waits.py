@@ -90,7 +90,8 @@ def test_the_counts_in_words(cli_sdk, send, more):  # noqa: F811
 
 def older(message, field="waits_for"):
     return 400, canonical({
-        "error_code": "invalid", "retryable": False, "reason_code": "REQUEST_INVALID", "field": field, "message": message,
+        "error_code": "invalid", "retryable": False, "reason_code": "REQUEST_INVALID", "message": message,
+        **({"field": field} if field else {}),
     })
 
 
@@ -105,11 +106,17 @@ def test_a_region_with_an_older_service(cli_sdk, send, more):  # noqa: F811
         assert (said["error_code"], said["reason_code"], said["field"]) == ("invalid", "REQUEST_INVALID", field)
 
 
-def test_another_refusal_of_the_same_field_stays(sdk, send):  # noqa: F811
-    send.return_value = older("waits_for needs state needs_person")
+@pytest.mark.parametrize("field, sentence", [
+    ("waits_for", "waits_for needs state needs_person"),
+    ("waits_for", "another is not a known field"),
+    (None, "a field whose name is not shown is not a known field"),
+    ("input.hots", "input.hots is not a known field; did you mean host?"),
+])
+def test_another_refusal_stays(sdk, send, field, sentence):  # noqa: F811
+    send.return_value = older(sentence, field)
     with pytest.raises(WorkflowsError) as refused:
         sdk.list_runs(waits_for=["signal"])
-    assert refused.value.message == "waits_for needs state needs_person"
+    assert refused.value.message == sentence
 
 
 def test_the_child_that_blocks_a_release(cli_sdk, send):  # noqa: F811
