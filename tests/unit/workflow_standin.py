@@ -23,7 +23,10 @@ LAST_OFFSET_MS = 2592000000
 # Steps that concern other runs. Without an answer the tool's own rules decide.
 STATE_STEPS = ("reference", "claim", "collect")
 # What ends one check of a poll and says nothing of what it waits for.
-LOST = ("unknown", "not_sent", "send_window_passed", "destination_busy", "capacity_busy", "rate_limited")
+ASKS_AGAIN = ("unknown", "not_sent", "send_window_passed", "destination_busy", "capacity_busy", "rate_limited")
+# What a retry on "lost" is for: nobody answered a read, or the platform lost the attempt of an activity.
+LOST = {"read": ("unknown", "not_sent", "send_window_passed"), "python": ("infrastructure", "lease_expired")}
+INPUT_BYTES = 524288
 EDGES = {"blocked": "denied", "timed_out": "timed_out"}
 STATES = {"failed": "failed", "denied": "blocked", "timed_out": "timed_out", "unknown": "needs_resolution"}
 
@@ -195,6 +198,8 @@ class Interp:
             state, branch = self.attempts(n)
             nxt = n.get("next", {})
             edge = EDGES.get(state, "error" if state == "failed" else None)
+            if state == "failed" and self.steps[-1]["reason"] in LOST.get(n["use"], ()) and "timed_out" in nxt:
+                edge = self.steps[-1]["state"] = "timed_out"  # a read that nobody answered, once its retries are over
             if edge in nxt:
                 last = self.steps[-1]
                 branch = last["branch"] = edge
@@ -253,7 +258,7 @@ class Interp:
                 trace["reason"] = child if n["use"] == "subflow" else "authorization_revoked" if denied else fault["code"]
             self.steps.append({**trace, "state": state, "clock_ms": self.now})
             retry = n.get("retry", {"max_attempts": 1})
-            retried = {"lost": ("infrastructure", "lease_expired"), "exception": ("user_error",)}
+            retried = {"lost": LOST.get(n["use"], ()), "exception": ("user_error",)}
             codes = [c for on in retry.get("on", ["lost"]) for c in retried[on]]
             if fault is None or attempt >= retry["max_attempts"] or fault.get("code") not in codes:
                 return state, trace.get("branch")
@@ -285,8 +290,9 @@ class Interp:
                     pass
             elif fault["status"] == "timed_out":
                 state, reason = "timed_out", fault["code"]
-            elif fault["status"] != "failed" or fault["code"] not in LOST:
+            elif fault["status"] != "failed" or fault["code"] not in ASKS_AGAIN:
                 state, reason, value = STATES[fault["status"]], fault["code"], fault.get("value")
+                reason = "authorization_revoked" if state == "blocked" else reason
                 break
             if state == "timed_out" or self.now + every >= deadline:
                 state, reason = "timed_out", reason or ("not_ready" if answered else "unknown")
@@ -347,6 +353,8 @@ class Interp:
                 clock_ms=self.now, budget_ms=n["timeout_seconds"] * 1000, seed=self.case["seed"],
             )
         if use == "read":
+            if len(json.dumps(self.value(w["args"]))) > INPUT_BYTES:
+                return {"fault": {"status": "failed", "code": "input_too_large"}}
             read = self.m["capabilities"]["reads"][w["alias"]["literal"]]
             reply = self.host.step(
                 self, "read", at, alias=w["alias"]["literal"], op=read["operation"], request=self.value(w["args"])

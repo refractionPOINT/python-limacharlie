@@ -1,0 +1,40 @@
+format = 1
+name = "reasons"
+entry = "flow:reasons"
+include = ["*.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["dr", "manual"]
+effects = ["http.send@1"]
+
+[connections.lc]
+adapter = "lc@1"
+operations = ["lookup.get@1"]
+
+[connections.tickets]
+adapter = "http@1"
+operations = ["http.get@1", "http.send@1"]
+
+[reads.status]
+binding = "tickets"
+operation = "http.get@1"
+projection = ["/json"]
+max_calls = 1
+
+[reads.record]
+binding = "lc"
+operation = "lookup.get@1"
+projection = ["/found"]
+max_calls = 2
+
+[activities.work]
+entry = "workflow_loop_reasons:work"
+inputs = "schemas/host.json"
+outputs = "schemas/work.json"
+reads = ["record"]
+timeout_seconds = 30
+class = "small"

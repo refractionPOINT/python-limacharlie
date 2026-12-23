@@ -20,7 +20,7 @@ import stat
 import sys
 import traceback
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -108,6 +108,8 @@ def _is_test_outcome(exc: BaseException) -> bool:
     )
 
 
+# With the refusals of the operation: a read of an activity that ends so ends the step too. A retry gets the same answer.
+_REFUSED_FOR_GOOD = ("conflict", "gateway_refused", "request_refused")
 # What one attempt of an activity may ask of the platform, whatever max_calls says.
 _MAX_CALLS = 65
 _MAX_READ_CALLS = 16
@@ -153,6 +155,17 @@ class ActivityContext:
         self._message = message
         self.logs: list[dict[str, Any]] = []
         self._calls = {"read": 0, "log": 0}
+        # What ended the attempt. The platform stops the code there, so nothing that it does later counts.
+        self._stop: _Stop | None = None
+
+    def _ending(self, call: Callable[..., Any], *args: Any) -> Any:
+        """Make a call to the platform, which may end the attempt: then every later one ends in the same way"""
+        try:
+            if self._stop is None:
+                return call(*args)
+        except _Stop as stop:
+            self._stop = stop
+        raise self._stop
 
     def _count(self, name: str) -> None:
         """Count a call of this attempt, as the platform does: a read of a known key counts too"""
@@ -170,6 +183,9 @@ class ActivityContext:
 
         A failed read ends the attempt; the activity cannot catch it.
         """
+        return self._ending(self._read, alias, args, key)
+
+    def _read(self, alias: str, args: dict[str, Any], key: str) -> Any:
         self._count("read")
         return self._session.activity_read(self._message, alias, args, key)
 
@@ -178,6 +194,9 @@ class ActivityContext:
 
         A call that would fail the activity in production ends the test instead.
         """
+        self._ending(self._log, level, message, fields)
+
+    def _log(self, level: str, message: str, fields: dict[str, Any] | None) -> None:
         self._count("log")
         step_id = self._message["at"]["step_id"]
         try:
@@ -920,7 +939,7 @@ class _Session:
                 # The platform ends the attempt: the activity never sees it. A
                 # refusal ends the step, because a retry gets the same answer.
                 code = "user_error" if result["status"] == "denied" else "infrastructure"
-                if result["code"] == "conflict" or result["code"] in operation.get("refusals", ()):
+                if result["code"] in (*_REFUSED_FOR_GOOD, *operation.get("refusals", ())):
                     code = result["code"]
                 raise _Stop(fault={"status": "failed", "code": code}, offset_ms=fault.offset_ms) from None
             except WorkflowTestError as exc:
@@ -983,6 +1002,7 @@ class _Session:
         module_name, _, function = project.activity_entry(message["alias"]).partition(":")
         # As the sandbox: whatever the code raises fails the attempt, even SystemExit.
         code = "import_error"
+        ctx = ActivityContext(self, message)
 
         def settled(offset_ms=0):
             # The step settles once its last read has arrived.
@@ -993,20 +1013,25 @@ class _Session:
             with project.importable():
                 fn = getattr(importlib.import_module(module_name), function)
                 code = "user_error"
-                output = fn(ActivityContext(self, message), copy.deepcopy(message["input"]))
-            output = _sandbox_json(output)
-            size = len(canonical(output))
-        except _Stop as stop:
-            if stop.error is not None:
-                raise stop.error from None
-            return {"fault": stop.fault, "offset_ms": settled(stop.offset_ms)}
+                output = fn(ctx, copy.deepcopy(message["input"]))
+            if ctx._stop is None:
+                output = _sandbox_json(output)
+                size = len(canonical(output))
         except KeyboardInterrupt:
             raise
         except BaseException as exc:
             if _is_test_outcome(exc):
                 raise
-            self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8)))
-            return {"fault": {"status": "failed", "code": code}, "offset_ms": settled()}
+            if ctx._stop is None:
+                if isinstance(exc, MemoryError):
+                    code = "oom"
+                self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8)))
+                return {"fault": {"status": "failed", "code": code}, "offset_ms": settled()}
+        if ctx._stop is not None:
+            # Also when the code caught it, and then returned or raised something else.
+            if ctx._stop.error is not None:
+                raise ctx._stop.error from None
+            return {"fault": ctx._stop.fault, "offset_ms": settled(ctx._stop.offset_ms)}
         if size > LIMITS["max_result_bytes"]:
             why = f"the output is {size} bytes, over the limit of {LIMITS['max_result_bytes']}"
             self.failures.append((message["at"]["step_id"], why))

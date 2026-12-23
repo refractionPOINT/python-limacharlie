@@ -42,7 +42,7 @@ _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "activity": {
         "failed": (
             "user_error", "infrastructure", "lease_expired", "oom", "timeout", "import_error", "output_too_large",
-            "number_too_large", "conflict", "read_limit",
+            "number_too_large", "read_limit", "conflict", "gateway_refused", "request_refused",
         )
     },
     "child": {"failed": (), "timed_out": (), "denied": (), "unknown": ()},
@@ -71,8 +71,9 @@ class Fault(Exception):
       platform did not get the request through, and nothing was done
     - read and effect: ``failed`` also with each reason in the operation's
       ``refusals`` in the catalog, such as ``case_changed``. A read that is
-      refused with one of these or with ``conflict`` is not retried, and a
-      ``ctx.read`` ends its step with the same code
+      refused with one of these, or with ``conflict``, ``gateway_refused`` or
+      ``request_refused``, is not retried, and a ``ctx.read`` ends its step
+      with the same code
     - effect: ``Fault("failed", "case_merged", merged_into=9)`` names the case
       that the refused one was merged into. The failed item of a map has it
     - ``http.get@1`` and ``http.send@1``: ``Fault("failed", "http_refused",
@@ -82,7 +83,9 @@ class Fault(Exception):
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,
       ``oom``, ``timeout``, ``import_error``, ``output_too_large``,
-      ``number_too_large``, ``read_limit``, ``conflict`` and the ``refusals`` of the reads it declares)
+      ``number_too_large``, ``read_limit``, and as its reads end it:
+      ``conflict``, ``gateway_refused``, ``request_refused`` and the
+      ``refusals`` of the reads it declares)
     - child workflow, without a code: ``failed`` (however the child ended,
       also cancelled or partial), ``timed_out`` (the step's own deadline),
       ``denied``, ``unknown`` (the child needs resolution)

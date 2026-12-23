@@ -619,13 +619,17 @@ What each step can report (the first code is the default):
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
 | `w.reference` | `failed` (`reference_in_use`) |
 | `w.claim` | `failed` (`budget_exceeded`) |
-| activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`, `number_too_large`, `read_limit`, `conflict`, or one of the `refusals` of the reads it declares) |
+| activity | `failed` (`user_error`, `infrastructure`, `lease_expired`, `oom`, `timeout`, `import_error`, `output_too_large`, `number_too_large`, `read_limit`, `conflict`, `gateway_refused`, `request_refused`, or one of the `refusals` of the reads it declares) |
 | child (`w.subflow`) | `failed`, `timed_out`, `denied`, `unknown`, without a code. `failed` is any child that did not complete, also cancelled or partial |
 | table step | `failed` (`table_invalid`, `reference_invalid`), `denied` |
 
 A signal with no fake times out. With `signals.at`, so does one that comes after the
 deadline of the step. `on: ["lost"]` retries `infrastructure` and
-`lease_expired`; `"exception"` retries `user_error`. The `reason` of a step is
+`lease_expired`, and `unknown`, `not_sent` and `send_window_passed` of a read, which
+`except NoAnswer` then takes; `"exception"` retries `user_error`. Every other failure ends the
+step at once, also an activity that is out of memory (`MemoryError` is `oom`). A test runs
+the code of an activity without its limits of time and memory: try those with `Fault("failed", "timeout")`
+and `Fault("failed", "oom")`. The `reason` of a step is
 that code, except `authorization_revoked` for a denied read or effect (a denied
 approval has `denied`). It is `user_error` for an activity that raises, `deadline`
 for a wait out of time, `child_timeout` for a child out of time,

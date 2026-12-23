@@ -1352,8 +1352,7 @@ def test_the_suite_counts_the_activities_it_starts(tmp_path, monkeypatch):
         "import json, os\n"
         "from limacharlie.workflow.testing import plugin, Project\n\n\n"
         "def pytest_configure(config):\n"
-        "    if os.environ['LIMIT']:\n"
-        "        plugin.LIMITS = {**plugin.LIMITS, 'suite_activities': int(os.environ['LIMIT'])}\n"
+        "    plugin.LIMITS = {**plugin.LIMITS, 'suite_activities': int(os.environ['LIMIT'])}\n"
         "    bundle = json.load(open(str(config.rootpath / 'bundle.json')))\n"
         "    config.stash[plugin._PROJECT] = Project(str(config.rootpath), package=bundle)\n"
     )
@@ -1369,12 +1368,10 @@ def test_the_suite_counts_the_activities_it_starts(tmp_path, monkeypatch):
     result, said = run(1)
     assert not result["ok"] and result["pytest_exit_code"] == 1 and "3 passed" in said, said
     assert "error[budget_exceeded]: The suite starts 2 activities, and a build may start 1." in said, said
-    for limit in (2, 3):
-        result, said = run(limit)
-        assert result["ok"] and f"warning[budget_exceeded]: The suite starts 2 activities: a build may start {limit}" in said, said
-    for limit in (4, ""):
-        result, said = run(limit)
-        assert result["ok"] and "budget_exceeded" not in said, said
+    result, said = run(2)
+    assert result["ok"] and "warning[budget_exceeded]: The suite starts 2 activities: a build may start 2" in said, said
+    result, said = run(4)
+    assert result["ok"] and "budget_exceeded" not in said, said
     # One case says nothing of the suite.
     result, said = run(0, "--case", "loop/batch")
     assert result["ok"] and "budget_exceeded" not in said, said

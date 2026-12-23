@@ -26,6 +26,10 @@ before you use them.
 - In a workflow test, `Applied({...})` as the fake of an effect is an action that a person says was
   applied, and `Fault("failed", "not_applied")` one that was not. A fake can also fail with the
   reasons `send_window_passed`, `destination_busy`, `gateway_refused` and `request_refused`.
+- A workflow test now ends an activity as a real run does in four more cases. A `ctx.read` that fails with
+  `gateway_refused` or `request_refused` ends the step with that reason, and is not tried again. An activity that
+  raises `MemoryError` fails with `oom`, and is not tried again. Code that catches everything (`except:`) can no
+  longer go on after a failed `ctx.read`. A fake of an activity can fail with these two reasons too.
 - `trigger["late_ms"]` is how many milliseconds later than its rule asked the run began, and 0
   when it was on time. In a workflow test, `trigger={"kind": "dr", "late_ms": 600000}` sets it.
 - The policy control `monitor.approvals: true` sends a message to `monitor.channel` when a run
