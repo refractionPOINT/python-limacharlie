@@ -662,7 +662,8 @@ limacharlie workflow run list --wait-counts --limit 1
 Both options set `--state needs_person` by themselves. A run with a wait of `unknown` kind is in the list
 for `approval` and in the one for `signal`. `wait_counts` has the number of `runs` for each kind, and
 `approval_or_outcome` counts a run with both once. `incomplete` there means that there are at least that
-many. The counts follow `--workflow`, `--release-sha256`, `--source-oid`, `--from-ms` and `--until-ms`, but not
+many, so 0 with `incomplete` does not say that there are none. Without `wait_counts` in the answer, the service
+could not count this time, and the list is good all the same. The counts follow `--workflow`, `--release-sha256`, `--source-oid`, `--from-ms` and `--until-ms`, but not
 `--waits-for` or `--limit`. In a region whose service is older, the command fails with
 `this region does not support waits_for yet` (or `wait_counts`): it never lists runs that you did not ask for.
 

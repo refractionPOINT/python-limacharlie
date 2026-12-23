@@ -1283,8 +1283,11 @@ def _all_pages(pages):
     return _Page({**(first or {}), "items": items, **({"cursor": cursor} if cursor else {})})
 
 
-def _run_lines(result):
-    """What stderr says about a run or a list of runs: the approvals to decide, and how many runs wait for what"""
+def _run_lines(result, counted=False):
+    """What stderr says about a run or a list of runs: the approvals to decide, and how many runs wait for what
+
+    counted says that the request asked for the counts: a service that could not count leaves them out.
+    """
     lines = _approval_lines(result)
     if counts := result.get("wait_counts"):
         said = {k: ("at least " if v.get("incomplete") else "") + str(v["runs"]) for k, v in counts.items()}
@@ -1298,6 +1301,8 @@ def _run_lines(result):
                 f"{said['unknown']} of them wait for an approval or a signal, and the service does not know which: "
                 "they count as both."
             )
+    elif counted and not getattr(result, "failed", False):
+        lines.append("The service could not count the runs that wait this time. That changes nothing in the list.")
     return lines
 
 
@@ -1485,7 +1490,7 @@ def _remote(op, path):
         elif all_pages:
             result = _all_pages(service.pages(op, max_pages=1000, **{"limit": 100, **data}))
             if op == "list_runs":
-                result.more = "\n".join(_run_lines(result))
+                result.more = "\n".join(_run_lines(result, data.get("wait_counts")))
         elif wait and op == "get_build":
             # The first read is a poll too: a lost answer does not end the wait.
             result = {"build_id": data["build_id"]}
@@ -1498,7 +1503,9 @@ def _remote(op, path):
             if op in {"signal_run", "answer"} and result.get("kept"):
                 result = _Page(result)
                 result.more = f"Kept: no step waits for {data['name']} yet. The run's next wait for it takes the value."
-            if op in {"get_approval", "get_run", "list_runs"} and (lines := _run_lines(result)):
+            if op in {"get_approval", "get_run", "list_runs"} and (
+                lines := _run_lines(result, data.get("wait_counts"))
+            ):
                 result = _Page(result)
                 result.more = "\n".join(lines)
             if op in _FOLLOWED | {

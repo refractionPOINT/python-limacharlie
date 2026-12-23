@@ -88,6 +88,19 @@ def test_the_counts_in_words(cli_sdk, send, more):  # noqa: F811
     assert "1 of them wait for an approval or a signal" in shown.stderr
 
 
+@pytest.mark.parametrize("more", [(), ("--all",)])
+def test_counts_that_the_service_could_not_make(cli_sdk, send, more):  # noqa: F811
+    send.return_value = pages({"items": [WAITING]})[0]
+    shown = invoke("run", "list", "--wait-counts", *more)
+    assert shown.exit_code == 0 and len(json.loads(shown.stdout)["items"]) == 1
+    assert "could not count" in shown.stderr
+    assert "could not count" not in invoke("run", "list", "--waits-for", "approval", *more).stderr
+
+    nobody = {"runs": 0, "incomplete": True}
+    send.return_value = pages({"items": [], "wait_counts": {**COUNTS, "approval": nobody}})[0]
+    assert "at least 0 for an approval" in invoke("run", "list", "--wait-counts", *more).stderr
+
+
 def older(message, field="waits_for"):
     return 400, canonical({
         "error_code": "invalid", "retryable": False, "reason_code": "REQUEST_INVALID", "message": message,
