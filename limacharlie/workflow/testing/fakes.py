@@ -21,10 +21,16 @@ _ADAPTER_FAULTS = {
 }
 # Reasons that the engine itself gives a read or an effect, whatever the operation. In all of them nothing was done.
 _REFUSED = ("send_window_passed", "destination_busy", "gateway_refused", "request_refused")
+# After these a w.poll asks again: nobody said anything about what it waits for.
+ASKS_AGAIN = ("unknown", "not_sent", "send_window_passed", "destination_busy", "capacity_busy", "rate_limited")
 # What each step can report when it fails. The first code is the default.
 # A child workflow that did not complete has no code.
 _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "read": {**_ADAPTER_FAULTS, "failed": ("unknown", "not_sent", "conflict", *_REFUSED)},
+    # A poll asks again until its time passed: with answers that were not ready, or without any.
+    "poll": {
+        **_ADAPTER_FAULTS, "failed": ("unknown", "not_sent", "conflict", *_REFUSED), "timed_out": ("not_ready", "unknown"),
+    },
     # An effect never fails with an unknown outcome: that needs resolution.
     "effect": {
         **_ADAPTER_FAULTS, "failed": ("not_sent", "conflict", *_REFUSED, "not_applied"), "unknown": ("outcome_unknown",),
@@ -51,6 +57,10 @@ class Fault(Exception):
 
     - read: ``failed`` (``unknown``, ``not_sent``, ``conflict``), ``denied``
       (``denied``, ``authorization_revoked``), ``timed_out``
+    - ``w.poll``: as a read, for the check that the fake answers. After
+      ``failed`` with ``unknown``, ``not_sent``, ``rate_limited`` and others that say
+      nothing about the answer it asks again. ``timed_out`` ends the poll:
+      ``not_ready``, or ``unknown`` when no check got an answer
     - effect: ``failed`` (``not_sent``, ``conflict``, and ``not_applied``: the
       action went out and had no effect, which a person can also say of an
       unknown outcome), ``denied`` as a read, and ``unknown`` or
@@ -134,7 +144,7 @@ class Fault(Exception):
 
     def _check_response(self, kind: str, code: str | None, operations: tuple[str, ...]) -> None:
         """Refuse a response that the platform would not report as ``http_refused``"""
-        if kind not in ("read", "effect") or (self.status, code) != ("failed", "http_refused"):
+        if kind not in ("read", "poll", "effect") or (self.status, code) != ("failed", "http_refused"):
             raise ValueError(f"{self}: only an HTTP step that fails with http_refused has a response")
         if self.merged_into is not None:
             raise ValueError(f"{self}: use response or merged_into, not both")
@@ -322,6 +332,8 @@ class Fakes:
     - ``reads[alias]``: the operation's full result (its catalog ``outputs``
       model), or ``callable(args) -> result``. The flow and the activity see
       only the declared projection of it. Raise :class:`Fault` to fail it.
+      A ``w.poll`` asks its fake once for each check, and ``fakes.now_ms`` is the
+      time of the check: ``lambda args: DONE if fakes.now_ms >= fakes.clock_ms + 60_000 else RUNNING``.
     - ``effects[operation]``: the operation's receipt (its ``outputs``
       model), or ``callable(intent) -> receipt``.
     - ``approvals[step_id]``: ``True``/``"approve"``, ``False``/``"deny"`` or

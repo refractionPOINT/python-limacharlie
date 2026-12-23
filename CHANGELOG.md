@@ -34,6 +34,13 @@ before you use them.
   its placeholders.
 - `w.effect(..., projection=["/json/id", "/status"])` for `http.send@1` gives the flow only these members
   of the answer, and `capture_fields` can name them.
+- `await w.poll("step", "alias", args={...}, until=lambda answer: answer["json"]["state"] == "done", every_s=30,
+  timeout_s=1800)` asks a declared read again until its answer is ready. `except NoAnswer` takes over when
+  the time passes, with the reason `not_ready`, or `unknown` when nothing answered. In a workflow test the
+  fake of the read answers each check, and `fakes.now_ms` is its time. `workflow run jobs` shows when a waiting step asks
+  again.
+- New reason `NEWER_ENGINE` (`unavailable`, retryable): a newer engine than the one that the region runs now wrote
+  the state of the run. Nothing was done.
 - A 429 to an `http.send@1` no longer fails the step at once: the service waits and sends the same
   request again until the step's `timeout_s`. `resend` of the job, which `workflow run jobs` shows, says when.
 - After a refusal with a reason, a handler may send the same intent again under its `operation_key`.

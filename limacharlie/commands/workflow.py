@@ -53,9 +53,13 @@ class _Page(dict):
     problem = ""
 
 
+def _utc(ms):
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
-    rows, children, errors, answers, waits = [], [], [], [], []
+    rows, children, errors, answers, waits, polls = [], [], [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         path = [f"{p['scope']}[{p['key']}]" if isinstance(p, dict) else p for p in at["path"]]
@@ -76,8 +80,9 @@ def _output_steps(ctx, page):
             for f in item.get("answer_fields", ())
         ]
         if again := item.get("resend"):
-            at = datetime.fromtimestamp(again["again_ms"] / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-            waits.append((step, f"{at} (sent so far: {again['sends']})"))
+            waits.append((step, f"{_utc(again['again_ms'])} (sent so far: {again['sends']})"))
+        if item.get("reason") == "not_ready" and "next_check_ms" in item:
+            polls.append((step, f"{_utc(item['next_check_ms'])} (check {at['attempt']})"))
         if count := (item.get("branches") or {}).get("error"):
             errors.append((step, count))
     command_output(ctx, rows)
@@ -86,6 +91,7 @@ def _output_steps(ctx, page):
         ("child_run_id", "Child runs (limacharlie workflow run jobs --run-id ID)", children),
         ("reason", "To enter with run reconcile --outcome applied (--answer-file)", answers),
         ("reason", "Refused for now, nothing was done. The service sends it again at", waits),
+        ("reason", "The answer was not ready. The step asks again at", polls),
     ):
         if values and not ctx.obj.quiet and column in (output._fields or [column]):
             click.echo(f"\n{title}:")

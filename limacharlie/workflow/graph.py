@@ -53,6 +53,8 @@ def _detail(node: Mapping[str, Any]) -> str:
     w = node.get("with", {})
     if use == "python":
         return f"activity {node.get('activity', '')}"
+    if use == "read" and "every_s" in w:
+        return f"poll {_literal(w.get('alias'))} every {_literal(w['every_s'])}s"
     if use in ("read", "subflow"):
         name = _literal(w.get("alias")) or _literal(w.get("child"))
         return f"{use} {name}" if name else use

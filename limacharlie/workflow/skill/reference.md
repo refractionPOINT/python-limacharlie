@@ -150,6 +150,31 @@ host = await w.read("host", "sensor", args={"sid": event["sid"]}, timeout_s=10,
 A failed read fails the step; branch on data, not on
 exceptions.
 
+### Ask until it is ready
+
+```python
+from limacharlie.workflow import Flow, NoAnswer, workflow
+
+try:
+    report = await w.poll("wait_for_verdict", "sandbox_job", args={"path": "/jobs/{id}", "params": {"id": job}},
+                          until=lambda answer: answer["json"]["state"] == "done",
+                          every_s=30, timeout_s=1800)
+except NoAnswer:
+    return {"verdict": "none in 30 minutes"}
+```
+
+- It works for every declared read, and its value is the first answer that meets the condition.
+- `until` is a `lambda` of one name with a condition as in an `if`. It sees that answer (its
+  projection) and what the flow has, and calls no Python. A field that the answer lacks, or that has another type,
+  means not ready.
+- `every_s` (5 to 86400) is the time from an answer to the next check, and `timeout_s` is for all
+  checks together: longer than `every_s`, and at most 1000 checks. Both are numbers in the source. There is no `retry`.
+- A check that got no answer, or a 429, is made again at the next one. Any other refusal, such as a
+  4xx, fails the step at once: `except Failed`.
+- When the time passes, the step is `timed_out` with the reason `not_ready`, or `unknown` when no
+  check got an answer. `except NoAnswer` takes both, and without it `except Failed` does.
+- Each check is one provider call of the run's limit (4096, or what the policy says).
+
 ## Effects and approvals
 
 ```python
@@ -188,7 +213,7 @@ receipt = await w.effect("do_it", i, approval=ok)
 ```
 
 - The `try` has exactly one awaited step. `except Denied:` is for `w.approval` only.
-  `except NoAnswer:` is for `w.approval`, `w.signal`, `w.collect`, `w.subflow`, a `w.read` that
+  `except NoAnswer:` is for `w.approval`, `w.signal`, `w.collect`, `w.subflow`, `w.poll`, a `w.read` that
   stays without an answer after its retries, and an effect with a callback. These two take no
   `as`. There is no `else` or `finally` (`invalid_try`): steps after the `try` run on both paths,
   and `w.on_cancel` is for a cancelled run.
@@ -212,7 +237,7 @@ except Failed as failure:
     raise
 ```
 
-- `Failed` goes around one awaited `w.activity`, `w.read`, `w.effect`, `w.map`, `w.group`,
+- `Failed` goes around one awaited `w.activity`, `w.read`, `w.poll`, `w.effect`, `w.map`, `w.group`,
   `w.join`, `w.subflow`, `w.reference`, `w.flags` or table step. `retry` runs first.
 - `raise` alone, as the last statement of the handler, ends the run as `failed` with the step and
   the reason of the failure. Without it the run goes on, and ends as `completed` with
@@ -589,6 +614,7 @@ What each step can report (the first code is the default):
 | Step | `Fault` |
 |---|---|
 | read | `failed` (`unknown`, `not_sent`, `conflict`, `send_window_passed`, `destination_busy`, `gateway_refused`, `request_refused`, or a code of the operation's `refusals` in the catalog), `denied` (`denied`, `authorization_revoked`), `timed_out` |
+| `w.poll` | as a read, for the check that the fake answers. It asks again after `unknown`, `not_sent`, `send_window_passed`, `destination_busy`, `capacity_busy` and `rate_limited`. `timed_out` (`not_ready`, or `unknown`: no check got an answer) ends it |
 | effect | `failed` (`not_sent`, `conflict`, `not_applied` when a person or a check found that it did not happen, the four other codes of a read that say why nothing was sent, or one of the operation's `refusals`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
 | `w.reference` | `failed` (`reference_in_use`) |
@@ -695,6 +721,10 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
   `{"joined": true, "run_id": "<64 hex digits>"}`. A collect has the list of inputs it took.
   Without one the case has no other run: the reference is bound, the key is this run's, and a
   collect takes what `events` queued.
+- `w.poll`: `kind` `read`, and `attempt` is the number of the check, up to 1000. A check without an
+  observation was not ready, so the one that ended the poll is enough. With only an answer that is not
+  ready, or `timed_out` with the code `not_ready` or `unknown`, the time of the poll passes. `run.to_case` leaves out a check that
+  got the same answer as the one before.
 - A failure: `"result": {"status": "failed", "code": "not_sent"}`, without `value`
   (the `Fault` table has the codes).
 - A failed `ctx.read` is such a `read`. It ends the attempt: the step fails with
@@ -724,6 +754,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `unsupported_syntax`, `lowering_failed` | Use named Flow operations; move logic into an activity. |
 | `unknown_operation`, `invalid_arguments` | Check the call against this reference. |
 | `invalid_timeout`, `timeout_required` | `timeout_s=60`, a positive integer literal. |
+| `invalid_every` | `every_s=30` of a `w.poll`: an integer literal from 5 to 86400. |
 | `invalid_retry` | `retry={"max_attempts": N, "backoff_s": B}` on a read or activity; only an activity takes `"on"`. |
 | `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config`, `trigger` and `run` are taken. |
 | `flow_rebinding`, `branch_rebinding_unsupported` | Bind a new name. |

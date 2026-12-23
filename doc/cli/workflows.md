@@ -464,6 +464,10 @@ an older engine than the one that built the package, for example after a rollbac
 Nothing has to be rebuilt: starts work again when the region is back on the newer
 engine. Until then, runs in progress wait, up to their own deadline.
 
+`NEWER_ENGINE` (`unavailable`, retryable) means the same for a run: a newer engine wrote its
+state, so a signal, an answer, an approval or a cancel is refused, and nothing was done. The run can still be read. It
+goes on when the region is back on that engine.
+
 ### Answers of a later service
 
 The service can be newer than your version. An answer may then have a field
@@ -665,6 +669,11 @@ When a service answers 429 to an `http.send@1`, nothing was done, and the run se
 again by itself: as late as `Retry-After` says, or after 10 seconds and then ever longer. The job is
 `ready` with the reason `rate_limited` meanwhile, and `resend` says how often it was sent and when it
 goes out again. The step's `timeout_s` is the limit: then it fails with `rate_limited`.
+
+A `w.poll` step asks a read again until its answer is ready. Between two checks its job is `ready` with
+the reason `not_ready`, and `run jobs` shows the number and the time (`next_check_ms`) of the next check.
+When the step's `timeout_s` passes, it ends as `timed_out`: `not_ready` when the service answered, and
+`unknown` when no check got an answer. `detail` names a field that the last answer did not have.
 
 ### Keyed starts
 

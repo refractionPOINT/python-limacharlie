@@ -22,6 +22,8 @@ CATALOG_RESPONSE = None  # replaced by the installer with the canonical catalog 
 LAST_OFFSET_MS = 2592000000
 # Steps that concern other runs. Without an answer the tool's own rules decide.
 STATE_STEPS = ("reference", "claim", "collect")
+# What ends one check of a poll and says nothing of what it waits for.
+LOST = ("unknown", "not_sent", "send_window_passed", "destination_busy", "capacity_busy", "rate_limited")
 EDGES = {"blocked": "denied", "timed_out": "timed_out"}
 STATES = {"failed": "failed", "denied": "blocked", "timed_out": "timed_out", "unknown": "needs_resolution"}
 
@@ -123,6 +125,10 @@ class Observations:
             return {"result": [{**k, **rows.get(k["table"], {}).get(k["key"], {})} for k in fields["keys"]]}
         raise Stop("not_decided_locally" if kind == "subflow" else "missing_evidence")
 
+    def checks(self, at):
+        """How many observations a poll still has"""
+        return sum(o["at"]["step_id"] == at["step_id"] and o["at"]["path"] == at["path"] for o in self.left)
+
     def finish(self):
         if self.left:
             raise Stop("invalid_suite")
@@ -214,6 +220,8 @@ class Interp:
                 "attempts": last["at"]["attempt"], **answer}
 
     def attempts(self, n):
+        if "every_s" in n.get("with", {}):
+            return self.poll(n)
         attempt = 0
         while True:
             attempt += 1
@@ -250,6 +258,46 @@ class Interp:
             if fault is None or attempt >= retry["max_attempts"] or fault.get("code") not in codes:
                 return state, trace.get("branch")
             self.now += min(60, retry["backoff_s"] * 2 ** (attempt - 1)) * 1000
+
+    def poll(self, n):
+        """A read that asks again, every_s seconds after an answer, until the condition holds for one"""
+        every, deadline = n["with"]["every_s"]["literal"] * 1000, self.now + n["timeout_seconds"] * 1000
+        attempt, answered, value = 1, False, None
+        while True:
+            at = {"step_id": n["id"], "path": self.path, "attempt": attempt}
+            before = self.now
+            try:
+                reply = self.step(n, n["with"], at, {})
+            except Stop:
+                if attempt == 1 and not getattr(self.host, "checks", lambda at: 0)(at):
+                    raise
+                reply = {"result": None}  # A suite has no observation of a check that was not ready.
+            fault = reply.get("fault")
+            self.now = min(deadline, max(before, self.start + reply.get("offset_ms", 0)))
+            state, reason = "completed", None
+            if fault is None:
+                answered, value = True, reply["result"]
+                self.at, self.env[n["id"]] = n["id"], value
+                try:
+                    if value is not None and self.value(n["with"]["until"]):
+                        break
+                except (MissingValue, TypeError):
+                    pass
+            elif fault["status"] == "timed_out":
+                state, reason = "timed_out", fault["code"]
+            elif fault["status"] != "failed" or fault["code"] not in LOST:
+                state, reason, value = STATES[fault["status"]], fault["code"], fault.get("value")
+                break
+            if state == "timed_out" or self.now + every >= deadline:
+                state, reason = "timed_out", reason or ("not_ready" if answered else "unknown")
+                value = None
+                break
+            self.now += every
+            attempt += 1
+        self.env[n["id"]] = value
+        trace = {"at": at, "deadline_ms": deadline, "output": value, "state": state, "clock_ms": self.now}
+        self.steps.append({**trace, "reason": reason} if reason else trace)
+        return state, None
 
     def step(self, n, w, at, trace):
         use = n["use"]

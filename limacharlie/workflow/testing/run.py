@@ -327,8 +327,7 @@ class Run:
         if not failed:
             return None
         at = failed[-1]["at"]
-        flow, scopes = _owner(self._project, at["path"])
-        node = next(n for n in flow.steps[step_id] if n.get("scope", []) == scopes)
+        node = _node(self._project, at)
         caught = node["next"][failed[-1].get("branch", "error")]
         return next((s["output"] for s in self.steps if self._is_at(s["at"], caught, at["path"])), None)
 
@@ -367,7 +366,7 @@ class Run:
         case["name"] = name or case_id
         observations = list(case["observations"])
         assertions = []
-        for call in self.calls:
+        for call in self._without_repeats():
             for o in self._observed(call):
                 observations.append(o)
                 if o["kind"] == "effect":
@@ -390,6 +389,35 @@ class Run:
         validate("Case", case)
         self._project._check_case(suite_id, case)
         return {"suite_id": suite_id, "case": case}
+
+    def _without_repeats(self) -> list[dict[str, Any]]:
+        """The calls, less the checks of a poll that a case does not need.
+
+        A check without an observation was not ready, so one that got the same
+        answer as the check before it is left out. A poll that never got an
+        answer is one observation of how it ended: its lost checks would be up
+        to 1000, and without them a case would say that they were not ready.
+        """
+        polls: dict[bytes, list[dict[str, Any]]] = {}
+        for call in self.calls:
+            if call["call"] == "read" and "key" not in call and _polls(_node(self._project, call["at"])):
+                polls.setdefault(_place(call["at"]), []).append(call)
+        unanswered = {_place(s["at"]) for s in self.steps if (s["state"], s.get("reason")) == ("timed_out", "unknown")}
+        out, kept = [], {}
+        for call in self.calls:
+            place = _place(call["at"]) if call["call"] == "read" else b""
+            if place not in polls or call.get("missing"):
+                out.append(call)
+                continue
+            if place in unanswered:
+                if call is polls[place][-1]:
+                    out.append({**call, "fault": {"status": "timed_out", "code": "unknown"}})
+                continue
+            said = _key([call.get("result"), call.get("fault")])
+            if kept.get(place) != said:
+                kept[place] = said
+                out.append(call)
+        return out
 
     def _observed(self, call: dict[str, Any]) -> list[dict[str, Any]]:
         """The suite observations that make the simulator give this call's answer again"""
@@ -529,9 +557,25 @@ def _projected(value: Any, pointers: list[str], model: str) -> dict[str, Any]:
     return out
 
 
+def _node(project: "Project", at: dict[str, Any]) -> dict[str, Any]:
+    """The plan node of a step that ran. An ID can occur in several scopes, each with its own node"""
+    flow, scopes = _owner(project, at["path"])
+    return next(n for n in flow.steps[at["step_id"]] if n.get("scope", []) == scopes)
+
+
+def _polls(node: dict[str, Any]) -> bool:
+    """Whether a plan node is a ``w.poll``: a read that asks again until its answer is ready"""
+    return node["use"] == "read" and "every_s" in node["with"]
+
+
 def _key(value: Any) -> bytes:
     """Compare as JSON: 1 equals 1.0 and never True"""
     return canonical(value)
+
+
+def _place(at: dict[str, Any]) -> bytes:
+    """Where a step ran, whichever attempt it was"""
+    return _key([at["path"], at["step_id"]])
 
 
 def _owner(project: "Project", path: list[dict[str, Any]]) -> tuple["Project", list[str]]:
@@ -613,7 +657,7 @@ class _Session:
 
     def _failed(self, fault: Fault, kind: str, message: dict[str, Any]) -> dict[str, Any]:
         operations = []
-        if kind in ("read", "effect"):
+        if kind in ("read", "poll", "effect"):
             operations = [message["op"]]
         elif kind == "activity":
             capabilities = _owner(self.project, message["at"]["path"])[0].manifest
@@ -660,7 +704,7 @@ class _Session:
         try:
             value = self._fake("read", alias, message["request"], message)
         except Fault as fault:
-            return self._failed(fault, "read", message)
+            return self._failed(fault, "poll" if _polls(_node(self.project, message["at"])) else "read", message)
         self._conforms(
             f"fakes.reads[{alias!r}]", CATALOG["operations"][message["op"]]["outputs"], value, message["at"]["step_id"]
         )
@@ -688,9 +732,7 @@ class _Session:
         return {"result": value in (True, "approve", "approved")}
 
     def _signal(self, message):
-        project, scopes = _owner(self.project, message["at"]["path"])
-        # A step ID can occur in several scopes, each with its own timeout.
-        node = next(n for n in project.steps[message["at"]["step_id"]] if n.get("scope", []) == scopes)
+        node = _node(self.project, message["at"])
         name, opened = message["name"], self._offset(message)
         taken = self.fakes.signals.take(name, opened, opened + node["timeout_seconds"] * 1000)
         if taken is None:

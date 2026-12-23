@@ -28,8 +28,20 @@ import pytest
 
 from ..contract import LIMITS, canonical, loads
 from ..diagnostics import render as render_diagnostics
-from .fakes import Fakes, Fault
-from .run import NOT_DECIDED, UNSETTLED, NotDecidedLocally, Project, WorkflowTestError, _pointer, _Session, suite_of
+from .fakes import ASKS_AGAIN, Fakes, Fault
+from .run import (
+    NOT_DECIDED,
+    UNSETTLED,
+    NotDecidedLocally,
+    Project,
+    WorkflowTestError,
+    _node,
+    _place,
+    _pointer,
+    _polls,
+    _Session,
+    suite_of,
+)
 
 _PROJECT = pytest.StashKey[Project]()
 _SUITE = pytest.StashKey["_Suite"]()
@@ -256,6 +268,8 @@ class CaseSession(_Session):
         project._activities[ref] = 0
         # Whether the case ends the attempt that runs with a fault.
         self.lost = False
+        # Of each poll: when its first check was, and whether a check had no observation.
+        self.polls: dict[bytes, tuple[int, bool]] = {}
         self.snapshots: dict[bytes, dict[str, Any]] = {}
         for alias, rows in self.case.get("tables", {}).items():
             self.fakes.tables[alias]
@@ -332,10 +346,39 @@ class CaseSession(_Session):
                 events.append({k: o[k] for k in ("offset_ms", "value", "flush") if k in o})
         return {"result": events}
 
-    def _read(self, message):
+    def _effect(self, message):
         return self._answer(message, message["op"], request=message["request"])
 
-    _effect = _approval = _read
+    _approval = _effect
+
+    def _read(self, message):
+        node = _node(self.project, message["at"])
+        if not _polls(node):
+            return self._answer(message, message["op"], request=message["request"])
+        # As the regional build: a check without an observation was not ready. The
+        # tool asks again after a lost one too, and is told at the last check.
+        place, now = _place(message["at"]), message["now_ms"]
+        first, skipped = self.polls.get(place, (now, False))
+        o = self._find("read", message["at"], message["op"], request=message["request"])
+        if o is None:
+            if message["at"]["attempt"] == 1 and not self._later_check(message, place):
+                self._missing("read", message["op"], message)
+            skipped = True
+            o = {"offset_ms": self._offset(message), "result": {"status": "failed", "code": "unknown"}}
+        self.polls[place] = first, skipped
+        result, answered = o["result"], max(now, self.start_ms + o["offset_ms"])
+        last = answered + node["with"]["every_s"]["literal"] * 1000 >= first + node["timeout_seconds"] * 1000
+        if skipped and last and result["status"] == "failed" and result.get("code") in ASKS_AGAIN:
+            return {"fault": {"status": "timed_out", "code": "not_ready"}, "offset_ms": o["offset_ms"]}
+        return self._reply(o)
+
+    def _later_check(self, message, place):
+        """Whether the case has the answer to a later check of this poll"""
+        return any(
+            i not in self.used and o["kind"] == "read" and "key" not in o and o["op"] == message["op"]
+            and _place(o["at"]) == place and canonical(o["request"]) == canonical(message["request"])
+            for i, o in enumerate(self.case["observations"])
+        )
 
     def _signal(self, message):
         return self._answer(message, message["name"], key=message["name"])

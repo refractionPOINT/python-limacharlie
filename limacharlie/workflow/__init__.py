@@ -631,6 +631,25 @@ class Flow(FlowControl, Protocol):
         retry: ReadRetry | None = None,
         **fields: Any,
     ) -> Any: ...
+    async def poll(
+        self,
+        step: str,
+        alias: str,
+        /,
+        *,
+        args: dict[str, Any] | None = None,
+        until: Callable[[Any], bool],
+        every_s: int,
+        timeout_s: int,
+    ) -> Any:
+        """Ask a declared read again until an answer is ready, and return that answer.
+
+        ``until=lambda answer: answer["json"]["state"] == "done"`` is a condition
+        as in a flow, and never runs as code. ``every_s`` is 5 to 86400 seconds
+        from an answer to the next check, and ``timeout_s`` is for all checks
+        together, at most 1000. When it passes, ``except NoAnswer`` takes over.
+        """
+        ...
     async def activity(
         self,
         step: str,

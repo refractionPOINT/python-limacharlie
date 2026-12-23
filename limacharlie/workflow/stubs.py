@@ -64,7 +64,7 @@ def _projection(operation, pointers):
 def generate(doc, files):
     """Return a standalone .pyi with exact input, output, config and alias types"""
     out = [
-        "from typing import Any, Literal, Protocol, overload",
+        "from typing import Any, Callable, Literal, Protocol, overload",
         "from typing_extensions import NotRequired, TypedDict",
         "from limacharlie.workflow import FlowControl as BaseFlow",
         "from limacharlie.workflow import models as m",
@@ -117,7 +117,7 @@ def generate(doc, files):
         hint(schema(doc[key]), key.title())
     out.append("config: Config")
     out.append("trigger: m.TriggerEnv")
-    methods = []
+    methods, polls = [], []
     for method, section in [("activity", "activities"), ("read", "reads")]:
         aliases = doc.get(section, {})
         for alias, definition in aliases.items():
@@ -136,8 +136,15 @@ def generate(doc, files):
                 f"    async def {method}(self, step: str, alias: Literal[{alias!r}], {params}, "
                 f"timeout_s: int = ..., retry: m.Retry = ...) -> {returns}: ..."
             )
+            if method == "read":
+                if len(aliases) > 1:
+                    polls.append("    @overload")
+                polls.append(
+                    f"    async def poll(self, step: str, alias: Literal[{alias!r}], {params}, "
+                    f"until: Callable[[{returns}], bool], every_s: int, timeout_s: int) -> {returns}: ..."
+                )
     if methods:
-        out.extend(["class ProjectFlow(BaseFlow, Protocol):", *methods])
+        out.extend(["class ProjectFlow(BaseFlow, Protocol):", *methods, *polls])
     else:
         out.append("ProjectFlow = BaseFlow")
     return "\n".join(out) + "\n"

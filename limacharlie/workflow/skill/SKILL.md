@@ -68,7 +68,7 @@ The compiler accepts only this, and refuses anything else with a located error:
   rebinding a name inside a branch that was bound before it. A branch side or an
   `except` handler may `return`. A name that both sides of a branch assign, or
   the only side that goes on, exists after the `if`; any other name of a
-  branch does not. Iterate with `w.map`; compute in an activity.
+  branch does not. Iterate with `w.map`, wait for an answer with `w.poll`, compute in an activity.
 - `w.run_id` and `w.org` are the IDs of this run and its organization, to name the run
   in what it writes. In tests `w.org` is all zeros and `run.run_id` has the other.
 - The body of a `w.map`, `w.spawn` or `w.group` sees only its own input,
@@ -82,6 +82,7 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Name a value / branch | `w.value`, `w.branch` |
 | Run Python | `await w.activity("step", "alias", inputs, retry={...})` |
 | Read platform data | `await w.read("step", "alias", args={...})` |
+| Ask until something is ready | `await w.poll("step", "alias", args={...}, until=lambda answer: answer["json"]["state"] == "done", every_s=30, timeout_s=1800)` |
 | Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(...)` when reviewed |
 | Call another service | the operations `http.get@1` (a read) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
 | Wait | `await w.signal(...)`, `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |

@@ -5418,6 +5418,12 @@
                 },
                 "args": {
                   "$ref": "#/$defs/Value"
+                },
+                "every_s": {
+                  "$ref": "#/$defs/Value"
+                },
+                "until": {
+                  "$ref": "#/$defs/Value"
                 }
               },
               "required": [
@@ -8671,7 +8677,7 @@
           "$ref": "#/$defs/retry_backoff"
         },
         "max_attempts": {
-          "$ref": "#/$defs/attempt"
+          "$ref": "#/$defs/retry_attempts"
         },
         "on": {
           "items": {
@@ -11215,7 +11221,7 @@
       "x-maxBytes": 1024
     },
     "attempt": {
-      "maximum": 4,
+      "maximum": 1000,
       "minimum": 1,
       "type": "integer"
     },
@@ -11794,7 +11800,8 @@
         "CHILD_PACKAGE_MISSING",
         "ENGINE_OLDER_THAN_PACKAGE",
         "NO_SUCH_WAIT",
-        "TOO_MANY_WAITING"
+        "TOO_MANY_WAITING",
+        "NEWER_ENGINE"
       ],
       "type": "string"
     },
@@ -11823,6 +11830,11 @@
         "no_sandbox"
       ],
       "type": "string"
+    },
+    "retry_attempts": {
+      "maximum": 4,
+      "minimum": 1,
+      "type": "integer"
     },
     "retry_backoff": {
       "maximum": 60,

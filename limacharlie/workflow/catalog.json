@@ -191,7 +191,10 @@
       "timeout": false
     },
     "read": {
-      "optional": [],
+      "optional": [
+        "until",
+        "every_s"
+      ],
       "required": [
         "alias",
         "args"
