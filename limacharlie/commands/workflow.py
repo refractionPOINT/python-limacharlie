@@ -160,7 +160,9 @@ def _target_shown(change):
         return "needs workflow.approve"
     if "target_sensor" in change:
         return f"sensor {_sensor(change['target_sensor'])}"
-    return output.format_line_for_reading(change.get("target_label", change.get("connection", ""))) or "-"
+    label = output.format_line_for_reading(change.get("target_label", change.get("connection", "")))
+    # The label of a write into a case is its number.
+    return f"case {label}" if change["operation"].startswith("cases.") and label.isdigit() else label or "-"
 
 
 def _change_row(change):
@@ -1457,11 +1459,13 @@ def _all_pages(pages):
             if first is None:
                 first = {k: v for k, v in page.items() if k not in ("items", "cursor")}
             else:
-                # These two are about one page each.
+                # These are about one page each.
                 if "not_kept" in page:
                     first["not_kept"] = first.get("not_kept", 0) + page["not_kept"]
                 if page.get("incomplete"):
                     first["incomplete"] = True
+                if "find_from_ms" in page:
+                    first["find_from_ms"] = max(first.get("find_from_ms", 0), page["find_from_ms"])
             items.extend(page["items"])
             cursor = page.get("cursor")
     except WorkflowsError as exc:

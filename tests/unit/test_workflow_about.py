@@ -1,6 +1,7 @@
 """What a run is about, what it changed, and why an approval is asked. Offline only."""
 
 import json
+import re
 from unittest.mock import patch
 
 import pytest
@@ -39,14 +40,17 @@ def changes(*items, complete=True, **more):
 
 
 def test_find_goes_out_with_the_other_filters(cli_sdk, send):  # noqa: F811
-    send.side_effect = pages({"items": [], "cursor": "c1", "find_from_ms": 5}, {"items": [{**RUN, "about": ABOUT}]})
+    send.side_effect = pages(
+        {"items": [], "cursor": "c1"}, {"items": [], "cursor": "c2", "find_from_ms": 5},
+        {"items": [{**RUN, "about": ABOUT}], "find_from_ms": 4},
+    )
     result = invoke("run", "list", "--find", "WS-14", "--find-in", "sensor", "--workflow", "contain", "--all")
     assert result.exit_code == 0, result.output
     shown = json.loads(result.stdout)
     assert shown["items"][0]["about"] == ABOUT and shown["find_from_ms"] == 5
     assert "Runs created before 1970-01-01 00:00:00 UTC may be missing" in result.stderr
     wanted = {"find": "WS-14", "find_in": "sensor", "workflow": "contain", "limit": 100}
-    assert asked(send) == [wanted, {**wanted, "cursor": "c1"}]
+    assert asked(send) == [wanted, {**wanted, "cursor": "c1"}, {**wanted, "cursor": "c2"}]
 
 
 @pytest.mark.parametrize("option", [("--find", ""), ("--find", "a\nb"), ("--find", "x" * 257), ("--find-in", "host")])
@@ -86,10 +90,12 @@ def test_the_changes_of_a_run_and_of_the_runs_below_it(cli_sdk, send):  # noqa: 
     assert asked(send) == [{"limit": 100}, {"limit": 100, "cursor": "c1"}]
     assert send.call_args_list[0].args[0].endswith(f"/runs/{ID}/changes")
 
-    send.side_effect = pages(changes(first, second, change(targets_withheld=True, by_person=True)))
+    into_case = change(operation="cases.update@2", target_label="7")
+    send.side_effect = pages(changes(first, second, change(targets_withheld=True, by_person=True), into_case))
     table = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", *CHANGES])
     assert table.exit_code == 0 and "‮" not in table.stdout
     assert f"sensor {SID} (ws-14\\U0000202E)" in table.stdout and "needs workflow.approve" in table.stdout
+    assert re.search(r"cases\.update@2 +applied +case 7 ", table.stdout)
     assert "owed at 1970-01-01 00:00:03 UTC" in table.stdout and "applied, says a person" in table.stdout
 
 
