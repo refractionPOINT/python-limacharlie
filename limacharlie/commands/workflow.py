@@ -6,6 +6,7 @@ import difflib
 import functools
 import json
 import shlex
+import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -110,6 +111,14 @@ def _output_steps(ctx, page):
                 click.echo(f"  {output.escape_control_chars(step)}  {value}")
 
 
+def _output_shown(ctx, result):
+    """Print the values that a person asked to see below the table, whole: a cell would only count or cut them"""
+    command_output(ctx, {k: v for k, v in result.items() if k != "fields"})
+    if not ctx.obj.quiet:
+        click.echo("\nfields:")
+        click.echo(textwrap.indent(output.format_for_reading(result["fields"]), "  "))
+
+
 def _approval_lines(result):
     """One line per approval on a sensor or of a child run: whose sensor it is, and which run to decide it with"""
     if "approval_id" in result:
@@ -170,8 +179,11 @@ def _output(ctx, result, *, discovery=False, model=None):
     if isinstance(result, dict):
         result = {k: v for k, v in result.items() if k != "package" or "diagnostics" not in result}
     # A --filter expects the names of the JSON document.
-    if page.steps and not output._filter_expr and (ctx.obj.output_format or output.detect_output_format()) == "table":
+    table = not output._filter_expr and (ctx.obj.output_format or output.detect_output_format()) == "table"
+    if page.steps and table:
         _output_steps(ctx, result)
+    elif model in {"ApprovalDetail", "Sample"} and table and not output._fields and "fields" in result:
+        _output_shown(ctx, result)
     else:
         command_output(ctx, result)
     # Below the list: a long one would scroll these away.

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Workflows: every value of an approval
+
+- `workflow run approval` and `Workflows.get_approval` show the approval of an outside request, a change of sensor tags,
+  or a case update with tags. They failed with `unavailable` before, because such an action has lists and objects.
+  `reads preview` and `reads sample` (`preview_read`, `draft_read`) show them too.
+- In a terminal, these commands print the values below the table, whole. The table only said how many there are.
+
 ### Workflows: what a run waits for
 
 - `workflow run list --waits-for approval` lists only the runs that wait for a person's approval. `signal` and

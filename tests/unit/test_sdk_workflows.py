@@ -222,10 +222,14 @@ def test_explicit_consent_and_observation_echo(sdk, send):
     }
     send.return_value = 200, canonical(sample)
     assert sdk.preview_read(**req, consent=True) == sample
+    # A read may answer with lists and objects.
+    nested = dict(sample, operation="sensor.list@1", fields={"items": [{"tags": ["vip"]}], "x": {}})
+    send.return_value = 200, canonical(nested)
+    assert sdk.preview_read(**req, consent=True) == nested
     for change in [
         {"release_sha256": ARTIFACT},
         {"at": dict(AT, attempt=2)},
-        {"fields": {"x": {}}},
+        {"fields": ["sample"]},
     ]:
         send.return_value = 200, canonical(dict(sample, **change))
         with pytest.raises(WorkflowsError):
