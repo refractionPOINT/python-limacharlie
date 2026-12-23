@@ -433,7 +433,8 @@ def _verify(op, oid, req, out):
         _require(len(rows) <= min(req.get("limit", most), most))
     for row in [out, *rows]:
         for field in _ECHOES & req.keys() & row.keys():
-            _require(row[field] == req[field])
+            # A change of a run that this one started names that run.
+            _require(row[field] == req[field] or (op, field) == ("list_run_changes", "run_id"))
         for field in (
             "run_id",
             "evidence_id",
@@ -446,7 +447,8 @@ def _verify(op, oid, req, out):
             if field in row:
                 validate("hash", row[field])
         for field in ("state", "reason", "disposition"):
-            if field not in row:
+            if field not in row or field == "reason" and model == "ApprovalDetail":
+                # The reason of an approval is a text of the workflow's author, with values of the run.
                 continue
             if field == "reason" and op == "list_revocations":
                 # What a person wrote with the revocation, not a code.

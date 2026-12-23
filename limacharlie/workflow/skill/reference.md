@@ -807,6 +807,8 @@ workflow run get|events|graph|io|signal|cancel ...
 workflow run answer --workflow W --kind K --reference R --name N --value-file F
 workflow run list --state needs_person --all               # runs that wait for an approval, a signal or an answer
 workflow run list --waits-for approval|signal|outcome [--waits-for ...] [--wait-counts]   # only these, and how many of each
+workflow run list --find TEXT [--find-in case]            # by subject or a word of it, host, sensor, key, detection, case, rule, person
+workflow run changes --run-id ID [--all]                  # what the run and its child runs changed, and what will be undone
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
 workflow run reconcile --run-id ID --outcome applied|not_applied --evidence-ref REF [--answer JSON] [--note TEXT]
 workflow policy update NAME [--max-start-delay 30m] [--monitor-approvals] [--unset CONTROL]

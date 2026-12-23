@@ -1431,11 +1431,46 @@ class WorkflowRoutes:
             **({"value": value} if value is not None else {}),
         })
 
+    def list_run_changes(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        run_id: str,
+    ) -> m.RunChanges:
+        """List run changes with workflow.run.get.
+
+        What the run and the runs below it sent out to change something, the oldest
+        first. unclear means that nobody knows whether it was applied. undo is the
+        promised action that takes a change back. counts are those of the whole run on
+        every page. With complete false the run began before the service kept this
+        list, so there may be more. Targets need workflow.approve: without it
+        a change has targets_withheld.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Changes per page, 1-100.
+            run_id: The run. The changes of the runs that it started are in the list too.
+
+        Returns:
+            RunChanges: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("list_run_changes", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+            "run_id": run_id,
+        })
+
     def list_runs(self,
         *,
         cursor: str | None = None,
         failed_from_ms: int | None = None,
         failed_until_ms: int | None = None,
+        find: str | None = None,
+        find_in: Literal['any', 'subject', 'key', 'sensor', 'detection', 'case', 'rule', 'started_by', 'decided_by'] | None = None,
         from_ms: int | None = None,
         handled_failures: bool | None = None,
         limit: int | None = None,
@@ -1456,6 +1491,8 @@ class WorkflowRoutes:
             cursor: Opaque next page token for the unchanged query.
             failed_from_ms: Failed from ms.
             failed_until_ms: Failed until ms.
+            find: Only top-level runs of which this is the whole subject, a word of it, or a whole host name, sensor ID, key, detection ID, case number, rule or person, in any case. Parts of a word do not match. Goes with workflow, release_sha256, source_oid, state, from_ms and until_ms.
+            find_in: Look for find in one of them only. Needs find.
             from_ms: Only runs created at this time or later, in Unix milliseconds.
             handled_failures: Handled failures.
             limit: Page size up to 100, or a decimal string for a monthly budget.
@@ -1481,6 +1518,8 @@ class WorkflowRoutes:
             **({"cursor": cursor} if cursor is not None else {}),
             **({"failed_from_ms": failed_from_ms} if failed_from_ms is not None else {}),
             **({"failed_until_ms": failed_until_ms} if failed_until_ms is not None else {}),
+            **({"find": find} if find is not None else {}),
+            **({"find_in": find_in} if find_in is not None else {}),
             **({"from_ms": from_ms} if from_ms is not None else {}),
             **({"handled_failures": handled_failures} if handled_failures is not None else {}),
             **({"limit": limit} if limit is not None else {}),

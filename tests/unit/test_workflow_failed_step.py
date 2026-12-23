@@ -521,5 +521,5 @@ def test_policy_update_has_every_live_control():
     from limacharlie.commands.workflow import _CONTROLS
     from limacharlie.sdk.workflows import LIVE_CONTROLS
 
-    # The one list goes in with --file.
-    assert {key for _, key, *_ in _CONTROLS.values()} == set(LIVE_CONTROLS) - {"source_orgs"}
+    # The two lists: one goes in with --file, the other with --approver.
+    assert {key for _, key, *_ in _CONTROLS.values()} == set(LIVE_CONTROLS) - {"source_orgs", "approvers"}

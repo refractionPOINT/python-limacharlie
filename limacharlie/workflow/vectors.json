@@ -564,6 +564,18 @@
         }
       },
       "profile_sha256": "eca4f0ae9323fa7febce66ac72013789986eb4f559c7c77a53fe5d554b0c4ed8"
+    },
+    {
+      "profile": {
+        "config": {},
+        "connections": {
+          "okta": "okta-prod"
+        },
+        "agents": {
+          "triage": "soc-triage"
+        }
+      },
+      "profile_sha256": "2197c64012044b98c97911ee5f70ddca6cf4eae15b9f60274817f071fcb9dac2"
     }
   ],
   "policy_intent": [
@@ -595,10 +607,29 @@
         "paused": true,
         "max_active": 3,
         "owner": "team",
+        "approvers": [
+          "ana@provider.example",
+          "key:k-1"
+        ],
         "monitor": {
           "failures": true,
           "backlog_runs": 5,
-          "lag_seconds": 60
+          "lag_seconds": 60,
+          "questions": [
+            "analyst_answer"
+          ],
+          "approval_channel": "soc-approvals",
+          "approval_reminders_seconds": [
+            900,
+            3600
+          ],
+          "approval_escalation": {
+            "after_seconds": 7200,
+            "channel": "soc-leads",
+            "approvers": [
+              "lead@provider.example"
+            ]
+          }
         },
         "max_starts_per_hour": 500000,
         "max_events_per_hour": 5000000,
@@ -864,10 +895,29 @@
         "paused": true,
         "max_active": 3,
         "owner": "team",
+        "approvers": [
+          "ana@provider.example",
+          "key:k-1"
+        ],
         "monitor": {
           "failures": true,
           "backlog_runs": 5,
-          "lag_seconds": 60
+          "lag_seconds": 60,
+          "questions": [
+            "analyst_answer"
+          ],
+          "approval_channel": "soc-approvals",
+          "approval_reminders_seconds": [
+            900,
+            3600
+          ],
+          "approval_escalation": {
+            "after_seconds": 7200,
+            "channel": "soc-leads",
+            "approvers": [
+              "lead@provider.example"
+            ]
+          }
         },
         "max_starts_per_hour": 500000,
         "max_events_per_hour": 5000000,

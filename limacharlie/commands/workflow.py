@@ -129,10 +129,73 @@ def _output_steps(ctx, page):
                 click.echo(f"  {output.escape_control_chars(step)}  {value}")
 
 
+def _sensor(sensor):
+    # A sensor chooses its own name: beside its ID, never in place of it.
+    return f"{sensor['sid']} ({output.format_line_for_reading(sensor.get('hostname') or 'host name unknown')})"
+
+
+def _run_row(run):
+    """What a person looks for in a list of runs. The subject can come from outside: it is shown as text"""
+    # A narrow table leaves out the last columns first, and those with an empty cell before them.
+    return {
+        "created (UTC)": _utc(run["created_ms"]).removesuffix(" UTC"),
+        "state": run["state"] + (f" ({run['reason']})" if run.get("reason") else ""),
+        "subject": output.format_line_for_reading(run.get("about", {}).get("subject", "-")),
+        "workflow": run["workflow"],
+        "run_id": run["run_id"],
+    }
+
+
+def _change_row(change):
+    if change.get("targets_withheld"):
+        target = "needs workflow.approve"
+    elif "target_sensor" in change:
+        target = f"sensor {_sensor(change['target_sensor'])}"
+    else:
+        target = output.format_line_for_reading(change.get("target_label", change.get("connection", "")))
+    undo = change.get("undo", {})
+    due = f" at {_utc(undo['due_ms'])}" if undo.get("state") == "owed" and "due_ms" in undo else ""
+    return {
+        "operation": change["operation"],
+        "state": change["state"]
+        + (f" ({change['reason']})" if change.get("reason") else "")
+        + (", says a person" if change.get("by_person") else ""),
+        "target": target or "-",
+        "undo": undo.get("state", "-") + due,
+        "step": change["at"]["step_id"],
+        "workflow": change["workflow"],
+        "sent": _utc(change["sent_ms"]),
+        "ai_asks": ", ".join(change.get("ai_asks", ())) or "-",
+        "run_id": change["run_id"],
+    }
+
+
+def _change_lines(result):
+    counts = result["counts"]
+    said = ", ".join(
+        f"{counts[k]} {k.replace('_', ' ')}" for k in ("applied", "not_applied", "unclear", "in_progress", "already_done")
+        if counts[k]
+    )
+    lines = [f"What the whole run changed: {said}." if said else "No action went out that is in this list."]
+    if not result["complete"]:
+        lines.append("The run began before the service kept this list, so there may be more. See run events.")
+    if counts["unclear"]:
+        lines.append("Nobody knows whether an unclear action happened: look at its target, then use run reconcile.")
+    return lines
+
+
+# Lists that a table shows as rows with the columns a person needs. Without: the reply's own fields.
+_ROWS = {"RunPage": _run_row, "RunChanges": _change_row}
+
+
 def _output_shown(ctx, result):
     """Print the values that a person asked to see below the table, whole: a cell would only count or cut them"""
-    command_output(ctx, {k: v for k, v in result.items() if k != "fields"})
+    command_output(ctx, {k: v for k, v in result.items() if k not in ("fields", "reason", "deciders")})
     if not ctx.obj.quiet:
+        if reason := result.get("reason"):
+            click.echo(f"\nreason:\n  {output.format_line_for_reading(reason['text'])}")
+        if deciders := result.get("deciders"):
+            click.echo(f"\nwho may decide:\n{textwrap.indent(output.format_for_reading(deciders), '  ')}")
         click.echo("\nfields:")
         click.echo(textwrap.indent(output.format_for_reading(result["fields"]), "  "))
 
@@ -148,12 +211,13 @@ def _approval_lines(result):
     for approval in listed:
         said = []
         if sensor := approval.get("target_sensor"):
-            # A sensor chooses its own name: beside its ID, never in place of it.
-            name = output.escape_control_chars(sensor.get("hostname") or "host name unknown")
-            said.append(f"{approval['operation']} on sensor {sensor['sid']} ({name})")
+            said.append(f"{approval['operation']} on sensor {_sensor(sensor)}")
         # get_approval is asked with the run's own ID already.
         if approval is not result and "run_id" in approval:
             said.append(f"of a child run, decide it with --run-id {approval['run_id']}")
+        if isinstance(reason := approval.get("reason"), str):
+            # In a list. An approval itself shows its reason below the table. The text comes last: it is the workflow's.
+            said.append(f"reason: {output.format_line_for_reading(reason)}")
         if said:
             lines.append(f"Approval {approval['approval_id']}: {', '.join(said)}")
     if any(run.get("more_approvals") for run in ([] if "approval_id" in result else runs)):
@@ -202,6 +266,8 @@ def _output(ctx, result, *, discovery=False, model=None):
         _output_steps(ctx, result)
     elif model in {"ApprovalDetail", "Sample"} and table and not output._fields and "fields" in result:
         _output_shown(ctx, result)
+    elif model in _ROWS and table and not output._fields and "items" in result:
+        command_output(ctx, [_ROWS[model](item) for item in result["items"]])
     else:
         command_output(ctx, result)
     # Below the list: a long one would scroll these away.
@@ -825,6 +891,7 @@ _CONTROL_HELP = {
     "monitor-channel": "The feedback channel that gets the messages below.",
     "monitor-failures": "Send a message when runs fail.",
     "monitor-approvals": "Send a message when a run starts to wait for an approval.",
+    "monitor-approval-channel": "Another feedback channel for the messages about approvals and questions.",
     "monitor-silence": "Send a message when nothing started for this long.",
     "monitor-slow": "Send a message when a run takes longer than this.",
     "monitor-volume-per-hour": "Send a message when more runs than this start in an hour.",
@@ -835,7 +902,11 @@ _CONTROL_HELP = {
 _CONTROLS = {flag.replace("-", "_"): (flag, *rest) for flag, *rest in _control_options()}
 
 
-def _update_policy(ctx, name, file, unset, **values):
+# The controls that --unset takes and that have no option of their own, or one that repeats.
+_UNSET_WHOLE = ("monitor", "queue", "source-orgs", "approvers")
+
+
+def _update_policy(ctx, name, file, unset, approvers=(), **values):
     controls = _doc(file) if file else {}
     if not isinstance(controls, dict):
         raise ValueError("expected an object with live controls")
@@ -855,8 +926,10 @@ def _update_policy(ctx, name, file, unset, **values):
         if value is not None:
             _, key, field, _, timed = _CONTROLS[option]
             change(key, field, parse_duration(value, most=None) if timed else value)
+    if approvers:
+        change("approvers", None, list(dict.fromkeys(approvers)))
     for flag in unset:
-        if flag in ("monitor", "queue", "source-orgs"):
+        if flag in _UNSET_WHOLE:
             change(flag.replace("-", "_"), None, None)
         else:
             _, key, field, _, _ = _CONTROLS[flag.replace("-", "_")]
@@ -882,9 +955,16 @@ _add(
             for flag, _, _, kind, timed in _CONTROLS.values()
         ),
         click.Option(
+            ["--approver", "approvers"],
+            multiple=True,
+            metavar="EMAIL",
+            help="Only these people may decide the approvals of the workflow (repeat). key:ID names an API key of the "
+            "organization. The whole list: it replaces the one before.",
+        ),
+        click.Option(
             ["--unset"],
             multiple=True,
-            type=click.Choice(sorted([flag for flag, *_ in _CONTROLS.values()] + ["monitor", "queue", "source-orgs"])),
+            type=click.Choice(sorted([*(flag for flag, *_ in _CONTROLS.values()), *_UNSET_WHOLE])),
             metavar="CONTROL",
             help="Remove this control, which brings its default back (repeat): max-start-delay, monitor, monitor-silence, ...",
         ),
@@ -895,7 +975,7 @@ _add(
 register_explain(
     "workflow.policy.update",
     "Needs workflow_policy.get and workflow_policy.set. Changes only what you name of the live controls: paused, the "
-    "max_* limits, queue, source_orgs, keep_releases, max_start_delay_seconds, owner and monitor. The release stays the "
+    "max_* limits, queue, source_orgs, keep_releases, max_start_delay_seconds, owner, monitor and approvers. The release stays the "
     "same and needs no new review. A duration is 90, 90s, 15m, 2h or 1d. The write is conditional: when somebody changed the policy "
     "in between it is refused with a conflict, and you run the command again. When Git Sync or sync push writes the "
     "policy, change its file too, or the next push takes the change back. Examples: limacharlie workflow policy update triage "
@@ -1097,6 +1177,7 @@ _COMMANDS = {
     "observe_runs": "run observe",
     "list_jobs": "run jobs",
     "list_events": "run events",
+    "list_run_changes": "run changes",
     "inspect_run": "run inspect",
     "get_approval": "run approval",
     "decide": "run decide",
@@ -1159,6 +1240,12 @@ _RUNS_HELP = {
     "order": "wait_oldest: the run that waits longest for a person first. wait_newest: the run that began to wait last "
     "first. Both set --state needs_person. created, the default: the newest run first.",
     "parent_run_id": "Only the runs that this run started itself, in the order of its history. Not with another filter.",
+    "find": "Only top-level runs of which this is the whole subject, a word of it, or a whole host name, sensor ID, key, "
+    "detection ID, case number, rule or person. Case does not matter. A part of a word does not match.",
+    "find_in": "Look for --find in one of them only.",
+}
+_CHANGES_HELP = {
+    "run_id": "Required. The run. The changes of the runs that it started are in the list too.",
 }
 _HEALTH_HELP = {
     "recent_runs": "Also show this many of the latest runs of each workflow (1-20).",
@@ -1345,6 +1432,8 @@ def _run_lines(result, counted=False):
         lines.append("The service could not count the runs that wait this time. That changes nothing in the list.")
     if gone := result.get("not_kept"):
         lines.append(f"Child runs that are not in the list, because their record is no longer kept: {gone}")
+    if since := result.get("find_from_ms"):
+        lines.append(f"Runs created before {_utc(since)} may be missing: the service could not search them yet.")
     if "items" in result and result.get("incomplete"):
         lines.append(
             "More runs wait than the service sorts, so some of those created first are not in the list. Narrow it with "
@@ -1406,6 +1495,8 @@ _REASON_HELP = {
     ("get_approval", "RUN_ENDED"): "There is nothing to decide any more. To see how the run ended: run get",
     ("list_runs", "HISTORY_GONE"): "The list of child runs is no longer available. run graph still says at least how "
     "many runs each step started.",
+    ("list_run_changes", "NOT_SUPPORTED"): "This region does not have the list of changes yet. run events shows what the "
+    "run did, one run at a time.",
 }
 
 
@@ -1418,7 +1509,7 @@ def _refused_help(op, exc):
 
 
 # The lists with --all, whose pages can be short or empty and still go on.
-_FOLLOWED = {"list_jobs", "list_runs", "list_obligations"}
+_FOLLOWED = {"list_jobs", "list_runs", "list_run_changes", "list_obligations"}
 
 
 def _remote(op, path):
@@ -1454,6 +1545,8 @@ def _remote(op, path):
             hint = _RECONCILE_HELP.get(key, hint)
         elif op == "list_runs":
             hint = _RUNS_HELP.get(key, hint)
+        elif op == "list_run_changes":
+            hint = _CHANGES_HELP.get(key, hint)
         elif op == "list_health":
             hint = _HEALTH_HELP.get(key, hint)
         elif op == "get_step_io":
@@ -1565,6 +1658,8 @@ def _remote(op, path):
                 raise
             if op == "list_runs":
                 result.more = "\n".join(_run_lines(result, data.get("wait_counts")))
+            elif op == "list_run_changes":
+                result.more = "\n".join(_change_lines(result))
         elif wait and op == "get_build":
             # The first read is a poll too: a lost answer does not end the wait.
             result = {"build_id": data["build_id"]}
@@ -1582,6 +1677,9 @@ def _remote(op, path):
             ):
                 result = _Page(result)
                 result.more = "\n".join(lines)
+            if op == "list_run_changes":
+                result = _Page(result)
+                result.more = "\n".join(_change_lines(result))
             if op in _FOLLOWED | {
                 "list_events", "get_run_graph", "preview_revocation", "list_revocations", "list_replays"
             }:
@@ -1605,7 +1703,8 @@ def _remote(op, path):
             saved = _Page({
                 k: result[k]
                 for k in ("state", "ok", "reason", "blockers", "build_id", "release_sha256")
-                if k in result
+                # The reason of an approval is no code but a text, which belongs in the file.
+                if k in result and not (k == "reason" and isinstance(result[k], dict))
             } | {"saved": True})
             if isinstance(result, _Page):
                 saved.failed, saved.more, saved.problem = result.failed, result.more, result.problem

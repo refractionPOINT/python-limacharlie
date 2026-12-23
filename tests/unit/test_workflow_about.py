@@ -1,0 +1,174 @@
+"""What a run is about, what it changed, and why an approval is asked. Offline only."""
+
+import json
+
+import pytest
+from click.testing import CliRunner
+
+from limacharlie.cli import cli
+from limacharlie.sdk.workflows import WorkflowsError, rollback_policy_document
+from limacharlie.workflow.contract import canonical
+from tests.unit.test_workflow_failed_step import LIVE, update  # noqa: F401
+from tests.unit.test_workflow_waits import asked, invoke, older, pages
+from tests.unit.test_workflow_wave2 import CHILD, ID, OLD, cli_sdk, sdk, send  # noqa: F401
+from tests.unit.test_workflow_wave3 import RUN
+
+SID = "11111111-2222-4333-8444-555555555555"
+ABOUT = {
+    "subject": "Isolate ws-14", "subject_from": "workflow",
+    "sensor": {"sid": SID, "hostname": "ws-14", "from": "event"}, "case": {"number": 4411, "from": "workflow"},
+}
+CHANGES = ("run", "changes", "--run-id", ID)
+COUNTS = {"applied": 1, "not_applied": 0, "unclear": 1, "in_progress": 0, "already_done": 0}
+
+
+def change(run_id=ID, **more):
+    return {
+        "change_id": "c1", "run_id": run_id, "workflow": "contain", "at": {"step_id": "isolate", "path": [], "attempt": 1},
+        "operation": "sensor.isolate@1", "state": "applied", "sent_ms": 1000, **more,
+    }
+
+
+def changes(*items, complete=True, **more):
+    return {"complete": complete, "counts": COUNTS, "items": list(items), **more}
+
+
+# ---- find a run ----
+
+
+def test_find_goes_out_with_the_other_filters(cli_sdk, send):  # noqa: F811
+    send.side_effect = pages({"items": [], "cursor": "c1", "find_from_ms": 5}, {"items": [{**RUN, "about": ABOUT}]})
+    result = invoke("run", "list", "--find", "WS-14", "--find-in", "sensor", "--workflow", "contain", "--all")
+    assert result.exit_code == 0, result.output
+    shown = json.loads(result.stdout)
+    assert shown["items"][0]["about"] == ABOUT and shown["find_from_ms"] == 5
+    assert "Runs created before 1970-01-01 00:00:00 UTC may be missing" in result.stderr
+    wanted = {"find": "WS-14", "find_in": "sensor", "workflow": "contain", "limit": 100}
+    assert asked(send) == [wanted, {**wanted, "cursor": "c1"}]
+
+
+@pytest.mark.parametrize("option", [("--find", ""), ("--find", "a\nb"), ("--find", "x" * 257), ("--find-in", "host")])
+def test_a_text_that_no_run_can_have_is_not_sent(cli_sdk, send, option):  # noqa: F811
+    result = invoke("run", "list", *option)
+    assert result.exit_code != 0 and not send.called
+
+
+def test_find_in_an_older_region(cli_sdk, send):  # noqa: F811
+    send.return_value = older("find is not a known field; the known fields are state and workflow", "find")
+    result = invoke("run", "list", "--find", "ws-14")
+    assert result.exit_code == 4 and json.loads(result.stderr)["message"] == "this region does not support find yet"
+
+
+def test_a_subject_cannot_leave_its_cell(cli_sdk, send):  # noqa: F811
+    # The schema refuses the usual control characters, and lets these two through.
+    subject = "Tag ‮gnp\u009b2J"
+    send.return_value = pages({"items": [{**RUN, "about": {"subject": subject}}, RUN]})[0]
+    shown = invoke("run", "list", output="table")
+    assert shown.exit_code == 0, shown.output
+    assert "Tag \\U0000202Egnp\\x9b2J" in shown.stdout
+    assert "‮" not in shown.stdout and "\u009b" not in shown.stdout
+
+
+# ---- what a run changed ----
+
+
+def test_the_changes_of_a_run_and_of_the_runs_below_it(cli_sdk, send):  # noqa: F811
+    owed = {"state": "owed", "due_ms": 3000, "obligation_id": "o1"}
+    first = change(target_sensor={"sid": SID, "hostname": "ws-14‮"}, undo=owed, ai_asks=["verdict"])
+    second = change(CHILD, workflow="tell", operation="http.send@1", connection="tickets", state="unclear")
+    send.side_effect = pages(changes(first, cursor="c1"), changes(second))
+    result = invoke(*CHANGES, "--all")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == changes(first, second)
+    assert "What the whole run changed: 1 applied, 1 unclear." in result.stderr and "run reconcile" in result.stderr
+    assert asked(send) == [{"limit": 100}, {"limit": 100, "cursor": "c1"}]
+    assert send.call_args_list[0].args[0].endswith(f"/runs/{ID}/changes")
+
+    send.side_effect = pages(changes(first, second, change(targets_withheld=True, by_person=True)))
+    table = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", *CHANGES])
+    assert table.exit_code == 0 and "‮" not in table.stdout
+    assert f"sensor {SID} (ws-14\\U0000202E)" in table.stdout and "needs workflow.approve" in table.stdout
+    assert "owed at 1970-01-01 00:00:03 UTC" in table.stdout and "applied, says a person" in table.stdout
+
+
+def test_a_list_that_may_miss_changes_says_so(cli_sdk, send):  # noqa: F811
+    none = dict.fromkeys(COUNTS, 0)
+    send.return_value = pages({**changes(complete=False), "counts": none})[0]
+    result = invoke(*CHANGES)
+    assert result.exit_code == 0 and "No action went out that is in this list." in result.stderr
+    assert "there may be more" in result.stderr
+
+
+def test_a_region_without_the_list_of_changes(cli_sdk, send):  # noqa: F811
+    send.return_value = 400, canonical({"error_code": "invalid", "retryable": False, "reason_code": "NOT_SUPPORTED"})
+    result = invoke(*CHANGES)
+    assert result.exit_code == 4 and "does not have the list of changes yet" in json.loads(result.stderr)["hint"]
+
+
+# ---- an approval ----
+
+
+APPROVAL = {
+    "approval_id": OLD, "intent_sha256": ID, "operation": "sensor.isolate@1", "binding": "b", "target_ref": ID,
+    "arguments_sha256": ID, "fields": {"sid": SID}, "quorum": 1, "votes": 0, "expires_at_ms": 9999999999999,
+    "about": ABOUT,
+    "reason": {
+        "text": 'The AI says "malicious‮"', "parts": [{"text": "The AI says "}, {"text": "malicious‮", "name": "verdict"}],
+    },
+    "deciders": {"entries": ["ana@provider.example"], "may_decide": False},
+}
+
+
+def test_why_an_approval_is_asked_and_who_may_decide(cli_sdk, send, tmp_path):  # noqa: F811
+    ask = ("run", "approval", "--run-id", ID, "--approval-id", OLD)
+    send.return_value = pages(APPROVAL)[0]
+    result = invoke(*ask)
+    assert result.exit_code == 0 and json.loads(result.stdout) == APPROVAL
+    shown = invoke(*ask, output="table").stdout
+    assert '\nreason:\n  The AI says "malicious\\U0000202E"\n' in shown
+    assert "who may decide:\n  entries:\n  - ana@provider.example\n  may_decide: false\n" in shown
+    # Saved to a private file, the text is not repeated on the screen.
+    saved = invoke(*ask, "--out", str(tmp_path / "approval.json"))
+    assert saved.exit_code == 0 and json.loads(saved.stdout) == {"saved": True}
+    assert json.loads((tmp_path / "approval.json").read_bytes()) == APPROVAL
+
+
+def test_the_reason_of_a_waiting_approval_in_a_list(cli_sdk, send):  # noqa: F811
+    waiting = {"approval_id": OLD, "operation": "sensor.tag@1", "expires_at_ms": 5, "reason": "Tag‮ it"}
+    send.return_value = pages({"items": [{**RUN, "pending_approvals": [waiting]}]})[0]
+    result = invoke("run", "list")
+    assert result.exit_code == 0 and f"Approval {OLD}: reason: Tag\\U0000202E it\n" in result.stderr
+
+
+# ---- the policy and the profile ----
+
+
+def test_who_may_decide_is_a_live_control(update):  # noqa: F811
+    result, written = update(
+        "--approver", "ana@provider.example", "--approver", "key:k-1", "--approver", "ana@provider.example",
+        "--monitor-approval-channel", "leads",
+    )
+    assert result.exit_code == 0, result.output
+    assert written[0][2]["approvers"] == ["ana@provider.example", "key:k-1"]
+    assert written[0][2]["monitor"] == {**LIVE["monitor"], "approval_channel": "leads"}
+    for wrong in ("ana", "key:", "a b@c"):
+        result, written = update("--approver", wrong)
+        assert result.exit_code == 4 and not written
+    result, written = update("--approver", "ana@provider.example", "--unset", "approvers")
+    assert result.exit_code == 4 and not written
+
+    base = {k: v for k, v in LIVE.items() if k in ("version", "package_sha256", "profile", "profile_sha256")}
+    # A rollback never brings an old list of approvers back.
+    old, now = {**base, "approvers": ["old@provider.example"]}, {"approvers": ["ana@provider.example"]}
+    assert rollback_policy_document(old, now) == {**base, **now}
+    assert rollback_policy_document(old, {}) == base
+
+
+def test_a_profile_names_the_records_of_its_agents(cli_sdk, send):  # noqa: F811
+    send.return_value = 200, b"{}"
+    for name, taken in (("SOC triage", True), ("a/b", False), ("", False)):
+        send.reset_mock()
+        with pytest.raises((ValueError, WorkflowsError)) as refused:
+            cli_sdk.save_workflow("demo", ID, {"default": {"agents": {"triage": name}}}, etag="0", expected_version="")
+        # The one that is taken goes out, and only the empty receipt is refused.
+        assert isinstance(refused.value, WorkflowsError) == taken == send.called

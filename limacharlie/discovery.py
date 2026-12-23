@@ -121,7 +121,7 @@ PROFILES = {
             "workflow package-sha256", "workflow profile-sha256", "workflow review approve",
             "workflow review deny", "workflow review revoke", "workflow replay", "workflow replays get", "workflow replays list",
             "workflow review list",
-            "workflow run approval", "workflow run cancel", "workflow run decide", "workflow run events",
+            "workflow run approval", "workflow run cancel", "workflow run changes", "workflow run decide", "workflow run events",
             "workflow run get", "workflow run inspect", "workflow run jobs", "workflow run list", "workflow run observe",
             "workflow run obligations", "workflow run reconcile", "workflow run recover", "workflow run replay",
             "workflow run signal", "workflow run answer", "workflow run start", "workflow save", "workflow schedule get",

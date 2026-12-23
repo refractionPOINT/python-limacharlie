@@ -486,7 +486,9 @@ limacharlie workflow policy update decision --unset max-start-delay   # the defa
 ```
 
 It covers all live controls: `paused`, the `max_*` limits, `queue`, `source_orgs` (with `--file`),
-`keep_releases`, `max_start_delay_seconds`, `owner` and `monitor`. It needs `workflow_policy.get` and
+`keep_releases`, `max_start_delay_seconds`, `owner`, `monitor` and `approvers`. `--approver EMAIL` (repeat it) says who may
+decide the approvals of the workflow. They need `workflow.approve` all the same, and `key:ID` names an API key of the
+organization. The command needs `workflow_policy.get` and
 `workflow_policy.set`. The output has the controls as they are now, and `write` is `null` when nothing
 had to change. When somebody else changed the policy in between, it is refused as a conflict: run it
 again. The messages also need an `identity` and the grant `ext-feedback/send_notification` in the
@@ -677,8 +679,40 @@ caller with `workflow.approve`, whether they voted already (`voted`). `run appro
 approve, and `run decide` decides it. When the approval no longer waits, the refusal (`denied`) has the
 `reason_code` `APPROVAL_DECIDED`, `APPROVAL_EXPIRED`, `RUN_CANCELLED` or `RUN_ENDED`. Without a `reason_code`
 the service does not say which it is: the approval no longer waits, or you may not see it. In a terminal,
-the values of the action (`fields`) are below the table, and nothing of them is cut. For a signal see `run signal`, and for an action whose outcome
+the values of the action (`fields`) are below the table, and nothing of them is cut. `reason` is why the workflow asks:
+its `text`, and in `parts` which pieces of it are values of the run. `deciders` says who may decide when the policy names
+its `approvers`, and `may_decide` whether you can now. For a signal see `run signal`, and for an action whose outcome
 nobody knows see [below](#say-what-happened-when-nobody-knows).
+
+### Find a run by what it is about
+
+```bash
+limacharlie workflow run list --find ws-14 --all
+limacharlie workflow run list --find 4411 --find-in case --workflow contain-host
+```
+
+A run has a `subject`, such as `Isolate ws-14`, in `about`, with the sensor, detection and case that it is about.
+`--find` lists the top-level runs of which the text is the whole subject, a word of it, or a whole host name, sensor ID,
+key, detection ID, case number, rule or person. Case does not matter, and a part of a word does not match. A child run
+brings up the run that started it. `--find-in` looks in one of them only: `subject`, `key`, `sensor`, `detection`,
+`case`, `rule`, `started_by` or `decided_by`. Both go with `--workflow`, `--release-sha256`, `--source-oid`, `--state`,
+`--from-ms` and `--until-ms`. A `find_from_ms` in the answer says that runs created before it may be missing.
+
+Subjects can hold text from an event, which somebody else chose. Treat them as text.
+
+### See what a run changed
+
+```bash
+limacharlie workflow run changes --run-id "$RUN_ID" --all
+```
+
+It lists every action that the run and the runs below it sent out, the oldest first. `state` is `applied`,
+`not_applied`, `in_progress`, `unclear` (nobody knows whether it happened) or `already_done` (another run did it, named
+in `made_by_run_id`). `by_person` says that somebody settled it. `undo` is the promised action that takes the change
+back: `owed` with its time in `due_ms`, `running`, `done`, `needs_person` or `not_needed`. `ai_asks` names the AI
+questions that the change may depend on. `counts` are those of the whole run on every page. `complete: false` means
+that the run began before the service kept this list, so there may be more. Without `workflow.approve` a change has
+`targets_withheld` in place of its target.
 
 ### Find the step that failed
 
@@ -860,7 +894,7 @@ to 4 tables atomically.
 default 10), newest first. `rollback NAME --back 1` (or `--to
 RELEASE_SHA256`) writes the policy once: the chosen release's package,
 profile and grants with today's live controls (`paused`, the `max_*` limits, `queue`,
-`source_orgs`, `keep_releases`, `max_start_delay_seconds`, `owner`, `monitor`), conditional on the live
+`source_orgs`, `keep_releases`, `max_start_delay_seconds`, `owner`, `monitor`, `approvers`), conditional on the live
 record. Nothing is uploaded. It prints the activation status after; when that
 cannot be read, the policy is still written, and the state is `unknown` with
 the reason. When the write itself fails, the error names the chosen
@@ -1093,6 +1127,7 @@ whole month's totals, so never add the totals of two pages together.
 | `run answer` | `answer` | `AnswerRequest` | 200 `Receipt` | `workflow.run.get`, `workflow.exec` |
 | `run approval` | `get_approval` | `GetApprovalRequest` | 200 `ApprovalDetail` | `workflow.run.get`, `workflow.approve` |
 | `run cancel` | `cancel_run` | `CancelRunRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.cancel` |
+| `run changes` | `list_run_changes` | `ListRunChangesRequest` | 200 `RunChanges` | `workflow.run.get` |
 | `run decide` | `decide` | `DecideRequest` | 202 `Receipt` | `workflow.run.get`, `workflow.approve` |
 | `run events` | `list_events` | `ListEventsRequest` | 200 `EventPage` | `workflow.run.get` |
 | `run get` | `get_run` | `GetRunRequest` | 200 `Run` | `workflow.run.get` |
