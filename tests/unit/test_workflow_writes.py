@@ -14,6 +14,18 @@ from tests.unit.test_sdk_workflows import OID, _receipt, sdk, send
 from tests.unit.test_workflow_project import ARTIFACT
 
 
+def _write_answers(send, status, answer):
+    """The answer to a write. The read of the stored record before it works"""
+    stored = {"data": {"version": 3, "package_sha256": ARTIFACT, "profiles": {"default": {}}}}
+    send.side_effect = lambda path, method, *args, **kwargs: (
+        (200, canonical(stored)) if method == "GET" else (status, canonical(answer))
+    )
+
+
+def _sent(send):
+    return [call.args[1] for call in send.call_args_list]
+
+
 def test_read_preserves_authoritative_metadata(sdk, send):
     raw = {
         "data": {"version": 3},
@@ -27,14 +39,14 @@ def test_read_preserves_authoritative_metadata(sdk, send):
 
 
 def test_versioned_write_preserves_opaque_values(sdk, send):
-    send.return_value = 200, canonical(_receipt())
+    _write_answers(send, 200, _receipt())
     version, etag = "opaque+&=/é", "same-content"
     assert (
         sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag=etag, expected_version=version) == _receipt()
     )
     form = parse_qs(send.call_args.args[2].decode(), keep_blank_values=True)
     assert form["expected_version"] == [version] and form["etag"] == [etag]
-    assert send.call_count == 1
+    assert _sent(send) == ["GET", "POST"]
 
 
 @pytest.mark.parametrize(
@@ -61,17 +73,17 @@ def test_invalid_commit_receipt_stays_unknown(sdk, send, change):
         receipt["record_id"]["hive"]["name"] = "workflow_policy"
     else:
         receipt["record_id"][change] = "" if change == "guid" else "other-record"
-    send.return_value = 200, canonical(receipt)
+    _write_answers(send, 200, receipt)
     with pytest.raises(WorkflowsError, match="outcome_unknown"):
         sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag="same", expected_version="old")
-    assert send.call_count == 1
+    assert _sent(send) == ["GET", "POST"]
 
 
 def test_commit_receipt_of_a_later_service(sdk, send):
     receipt = deepcopy(_receipt())
     for part in (receipt, receipt["record_id"], receipt["record_id"]["hive"]):
         part["new_field"] = {"x": 1}
-    send.return_value = 200, canonical(receipt)
+    _write_answers(send, 200, receipt)
     assert (
         sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag="same", expected_version="old") == _receipt()
     )
@@ -86,14 +98,11 @@ def test_commit_receipt_of_a_later_service(sdk, send):
     ],
 )
 def test_version_errors_never_retry_or_infer_receipt(sdk, send, status, code, expected):
-    send.return_value = (
-        status,
-        canonical({"error_code": code, "error": "private", "retryable": False}),
-    )
+    _write_answers(send, status, {"error_code": code, "error": "private", "retryable": False})
     with pytest.raises(WorkflowsError) as error:
         sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag="same", expected_version="old")
     assert error.value.error_code == expected and not error.value.retryable
-    assert "private" not in str(error.value) and send.call_count == 1
+    assert "private" not in str(error.value) and _sent(send) == ["GET", "POST"]
 
 
 def test_guarded_delete_and_unchanged_resource_delete(sdk, send):
