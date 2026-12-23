@@ -199,7 +199,7 @@ with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1` and `http.
 may call. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
 `max_events_per_source_hour`, `queue`, `source_orgs`, `keep_releases`,
-`max_start_delay_seconds`, `owner`, `monitor`) change without a new release: in the policy's file, or
+`max_start_delay_seconds`, `owner`, `monitor`, `approvers`) change without a new release: in the policy's file, or
 for a policy that no file is the source of with `limacharlie workflow policy update NAME --monitor-channel soc
 --monitor-failures --monitor-approvals --max-start-delay 30m`.
 

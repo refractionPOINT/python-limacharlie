@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Workflows: find a run by its subject, and see what it changed
+
+These need a workflow service of generation 4. An older region says that it does not support them yet.
+
+- `workflow run list --find TEXT` finds runs by their subject or a word of it, or by a whole host name, sensor ID, key,
+  detection ID, case number, rule or person. `--find-in` looks in one of them only. In the SDK they are `find` and
+  `find_in` of `Workflows.list_runs`. A run says what it is `about`: its `subject`, sensor, detection and case.
+- `workflow run changes --run-id ID` (SDK `Workflows.list_run_changes`) lists what a run and its child runs changed, what
+  nobody knows about, and what will be undone. It needs `workflow.run.get`, and `workflow.approve` to see the targets.
+- `workflow run approval` shows why the workflow asks (`reason`) and who may decide (`deciders`).
+- `workflow policy update NAME --approver EMAIL` says who may decide the approvals of a workflow, and
+  `--monitor-approval-channel` sends their messages to another channel. `approvers` is a live control: a rollback keeps
+  the current list.
+- In a terminal `workflow run list` now shows a table of the runs. It only said how many there are.
+- The SDK takes the AI questions (`asks`, `agents`), reminders and escalation, and stops of a later service.
+
 ### Workflows: child runs, the longest wait first, and why something is blocked, disabled or closed
 
 - `workflow run list --parent-run-id ID` lists the runs that one run started. `--order wait_oldest` and `--order

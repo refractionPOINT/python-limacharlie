@@ -55,6 +55,15 @@ RUN_HINTS = {
     "the default, lists the newest run first. A cursor belongs to one order.",
     "parent_run_id": "Only the runs that this run started, in the order of its history. Goes with no other filter. A "
     "page can be short or empty and still have a cursor: continue while there is one.",
+    "find": "Only top-level runs of which this is the whole subject, a word of it, or a whole host name, sensor ID, key, "
+    "detection ID, case number, rule or person, in any case. Parts of a word do not match. Goes with workflow, "
+    "release_sha256, source_oid, state, from_ms and until_ms.",
+    "find_in": "Look for find in one of them only. Needs find.",
+}
+
+CHANGES_HINTS = {
+    "limit": "Changes per page, 1-100.",
+    "run_id": "The run. The changes of the runs that it started are in the list too.",
 }
 
 HEALTH_HINTS = {
@@ -239,6 +248,16 @@ def methods():
             ])
         if op == "answer_webhook":
             out.append("        Make the signature with answer_headers.")
+        if op == "list_run_changes":
+            out.extend([
+                "",
+                "        What the run and the runs below it sent out to change something, the oldest",
+                "        first. unclear means that nobody knows whether it was applied. undo is the",
+                "        promised action that takes a change back. counts are those of the whole run on",
+                "        every page. With complete false the run began before the service kept this",
+                "        list, so there may be more. Targets need workflow.approve: without it",
+                "        a change has targets_withheld.",
+            ])
         if op == "list_release_history":
             out.extend([
                 "",
@@ -276,6 +295,8 @@ def methods():
                     hint = JOB_HINTS[k]
                 elif op == "list_runs" and k in RUN_HINTS:
                     hint = RUN_HINTS[k]
+                elif op == "list_run_changes" and k in CHANGES_HINTS:
+                    hint = CHANGES_HINTS[k]
                 elif op == "list_health" and k in HEALTH_HINTS:
                     hint = HEALTH_HINTS[k]
                 elif op == "signal_run" and k in SIGNAL_HINTS:

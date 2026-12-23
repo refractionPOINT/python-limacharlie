@@ -248,6 +248,28 @@
     "response": "FleetActivationPage",
     "success_status": 200
   },
+  "fleet_attention": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "FleetAttentionRequest",
+    "response": "AttentionPage",
+    "success_status": 200
+  },
+  "fleet_stop": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow.revoke"
+    ],
+    "request": "FleetStopRequest",
+    "response": "FleetStops",
+    "success_status": 200
+  },
   "get_activation_status": {
     "method": "GET",
     "mutation": false,
@@ -644,6 +666,17 @@
     ],
     "request": "ListRevocationsRequest",
     "response": "RevocationPage",
+    "success_status": 200
+  },
+  "list_run_changes": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/{run_id}/changes",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "ListRunChangesRequest",
+    "response": "RunChanges",
     "success_status": 200
   },
   "list_runs": {

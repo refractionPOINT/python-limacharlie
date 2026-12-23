@@ -370,7 +370,7 @@ def _candidate(data, oid=None):
                 if kind == "targets":
                     _require(_oid(value) != oid, "target cannot be this organization")
                 else:
-                    validate("hash" if kind == "children" else "id", value)
+                    validate({"children": "hash", "agents": "agent_name"}.get(kind, "id"), value)
 
 
 def render(
@@ -1165,7 +1165,7 @@ class Workflows(Packages):
         The new policy is the chosen release's executable fields (package,
         profile, grants, require_review) plus the current live controls
         (paused, the max_* limits, queue, source_orgs, keep_releases,
-        max_start_delay_seconds, owner, monitor),
+        max_start_delay_seconds, owner, monitor, approvers),
         written conditionally on the live record's etag and write version.
         Nothing is uploaded or rebuilt: the engine accepts an intent whose
         release is still in the policy's retained history. A release outside
@@ -1494,6 +1494,7 @@ LIVE_CONTROLS = (
     "max_start_delay_seconds",
     "owner",
     "monitor",
+    "approvers",
 )
 
 
