@@ -154,6 +154,34 @@ def project(name: str, value: Any, *, later_values: bool = True) -> tuple[Any, l
     return known, sorted(dropped)
 
 
+def unknown_fields(name: str, value: Any) -> list[str]:
+    """The fields of a record that this contract does not know, such as ``monitor.new_field``
+
+    "*" stands for a map key or an index, and no value is in a path. A write
+    that builds a record itself must not remove them without a word.
+    """
+    found: set[str] = set()
+
+    def walk(s, value, path):
+        if "$ref" in s:
+            s = DEFS[s["$ref"].split("/")[-1]]
+        if isinstance(value, dict):
+            props, extra = s.get("properties", {}), s.get("additionalProperties", {})
+            for key, child in value.items():
+                if key in props:
+                    walk(props[key], child, [*path, key])
+                elif extra is False:
+                    found.add(".".join([*path, key if re.fullmatch("[A-Za-z0-9_.-]{1,64}", key) else "?"]))
+                elif isinstance(extra, dict):
+                    walk(extra, child, [*path, "*"])
+        elif isinstance(value, list):
+            for item in value:
+                walk(s.get("items", {}), item, [*path, "*"])
+
+    walk(DEFS[name], value, [])
+    return sorted(found)
+
+
 def _prune(s, value, path, dropped, later):
     # Only removes. The caller checks what is left. Raises ValueError when the
     # value cannot match whatever is removed.

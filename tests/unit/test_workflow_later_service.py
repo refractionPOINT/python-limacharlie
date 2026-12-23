@@ -283,15 +283,41 @@ def test_unknown_field_of_a_policy_is_never_lost(cli_sdk, sdk, send, tmp_path):
             ("policy", "set", "demo", "--file", str(file), "--etag", "e1", "--expected-version", "w1"),
             ("policy", "update", "demo", "--paused"),
         ):
-            assert invoke(*args).exit_code == 4, args
+            refused = invoke(*args)
+            assert refused.exit_code == 4, args
+            field = "monitor.new_field" if "monitor" in later else "new_field"
+            assert field in refused.output and "pip install --upgrade limacharlie" in refused.output
         with pytest.raises(ValueError):
             rollback_policy_document(policy, later)
         assert all(call.args[1] == "GET" for call in send.call_args_list)
         # Saved again as it is, it goes out complete.
         assert sdk.save_policy_again("demo", etag="e1", expected_version="w1") == receipt
         assert loads(parse_qs(send.call_args.args[2].decode())["data"][0]) == later
-    with pytest.raises(ValueError, match="new_field"):
+    with pytest.raises(ValueError, match="remove them: new_field. Nothing was written. Update first: pip install"):
         rollback_policy_document(policy, _later(policy))
+    # What the release brings anyway is no loss.
+    assert rollback_policy_document(policy, {**policy, "limits": {"new_field": 1}}) == policy
+
+
+@pytest.mark.parametrize("path", [(), ("profiles", "default")])
+def test_saving_a_workflow_never_loses_an_unknown_field(cli_sdk, sdk, send, tmp_path, path):
+    stored = {"version": 3, "package_sha256": ID, "profiles": {"default": {}}}
+    send.return_value = 200, canonical({"data": _later(stored, path) if path else _later(stored)})
+    bindings = tmp_path / "bindings.json"
+    bindings.write_text('{"default": {}}')
+    refused = invoke(
+        "save", "demo", "--package-sha256", ID, "--bindings-file", str(bindings), "--etag", "e1", "--expected-version", "w1",
+    )
+    assert refused.exit_code == 4 and "new_field" in refused.output and "--upgrade limacharlie" in refused.output
+    assert [call.args[1] for call in send.call_args_list] == ["GET"]
+
+
+def test_a_rollback_from_an_unknown_field_reads_nothing_more(sdk, send):
+    record = {"data": _later(_release()["policy"]), "sys_mtd": {"etag": "e1", "write_version": "w1"}}
+    send.return_value = 200, canonical(record)
+    with pytest.raises(ValueError, match="new_field"):
+        sdk.rollback_policy("demo", back=1)
+    assert send.call_count == 1
 
 
 def test_unknown_field_of_a_request_is_refused(sdk, send):

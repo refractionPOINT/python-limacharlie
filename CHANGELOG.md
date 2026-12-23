@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Update before you use `approvers`
+
+- **`approvers` in a policy needs this version or a later one.** 5.24.0 and earlier cannot write such a policy. A build
+  from a commit after 5.24.0 that does not know `approvers` can remove it: `workflow rollback` wrote the policy without
+  it and without a word, and then everybody who holds `workflow.approve` may decide.
+- From this version on, no command removes a field that it does not know. `workflow rollback`, `workflow policy set`,
+  `workflow policy update` and `workflow save` refuse, name the field and say to update. Nothing is written then.
+  `workflow save` reads the record first and needs `workflow.get` for that.
+- What is not in a file that you push is still removed: `sync push`, Git Sync and `workflow policy set` make the policy
+  what the file says. When somebody set `approvers` in the console, add it to the file.
+
 ### New permissions: Workflows in many organizations, and AI questions
 
 - `workflow fleet attention`, `fleet stop-changes` and `fleet status --health` need `workflow.run.get` in each
@@ -38,8 +49,6 @@ These need a workflow service of generation 4. An organization in an older regio
 - In the SDK: `fleet_attention`, `fleet_attention_pages`, `fleet_stop`, `fleet_lift`, `fleet_stop_changes`,
   `fleet_stop_changes_pages`, `group_orgs`, `for_org`, `secret_etag`, `set_secret`, `policies_above` and
   `save_policy_again` of `Workflows`, and `health` of `fleet_activations`.
-- `workflow rollback` and `rollback_policy_document` refuse when the current policy has a field that this version does
-  not know, and name it. Before, a rollback removed such a field without a word.
 - `workflow run changes` names the run that made a change before (`made_by_run_id`) in its table, and says when nobody
   knows whether the run made a change that is there (`maker_unknown`).
 - Where counting stopped early, `fleet attention` and `fleet stop-changes` say "at least" at every number, also at 0.

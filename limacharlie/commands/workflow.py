@@ -937,7 +937,7 @@ def render_command(ctx, name, project, wheels_dir, profile, profile_file, policy
 )
 @_command
 def save(ctx, name, package_sha256, bindings_file, etag, expected_version):
-    """Save a workflow candidate with workflow.set. Does not change policy."""
+    """Save a workflow candidate with workflow.get and workflow.set. Does not change policy."""
     return _get_workflows(ctx).save_workflow(
         name, package_sha256, _doc(bindings_file), etag=etag, expected_version=expected_version
     )

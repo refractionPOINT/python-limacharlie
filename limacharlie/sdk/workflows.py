@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote_plus, urlencode
 
-from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, validate
+from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, unknown_fields, validate
 from ..workflow.project import CHANNEL_PLACEHOLDER, IDENTITY_PLACEHOLDER
 from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_fleet import _CREATE_ONLY, Fleet
@@ -25,6 +25,7 @@ from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
 from ._workflow_wire import (
     USAGE_SOURCES,
+    _all_known,
     _key_header,
     _keyed_inputs,
     _oid,
@@ -849,7 +850,10 @@ class Workflows(Fleet, Packages):
         etag: str,
         expected_version: str,
     ) -> dict[str, Any]:
-        """Save only the candidate with workflow.set. Leave existing grants and metadata untouched.
+        """Save only the candidate with workflow.get and workflow.set. Leave existing grants and metadata untouched.
+
+        An existing record is read first. When it has a field that this version
+        does not know, nothing is written: the new record would not have it.
 
         Args:
             name: Workflow slug.
@@ -862,11 +866,15 @@ class Workflows(Fleet, Packages):
             dict: Committed record identity, etag and new write_version.
 
         Raises:
-            ValueError: Invalid candidate or precondition.
+            ValueError: Invalid candidate or precondition, or a stored field
+                that this version does not know.
             WorkflowsError: Authorization failure, conflict or uncertain result.
         """
         data = {"version": 3, "package_sha256": package_sha256, "profiles": profiles}
         _candidate(data, self.oid)
+        _version_precondition(etag, expected_version)
+        if etag != "0":
+            _all_known("WorkflowRecord", self.get_record("workflow", name)["data"] or {}, "workflow")
         return self._write("workflow", name, data, etag, expected_version)
 
     def save_policy(
@@ -884,9 +892,15 @@ class Workflows(Fleet, Packages):
             dict: Committed record identity, etag and write_version.
 
         Raises:
-            ValueError: Invalid policy or precondition.
+            ValueError: Invalid policy or precondition, or a field that this
+                version does not know.
             WorkflowsError: Write refused or outcome uncertain.
         """
+        if isinstance(policy, dict) and (later := unknown_fields("Policy", policy)):
+            raise ValueError(
+                f"this version does not know these fields of a policy: {', '.join(later)}. Nothing was written. Check "
+                "the names. If they are right, update first: pip install --upgrade limacharlie"
+            )
         validate("Policy", policy)
         _policy(policy)
         _settings(policy)
@@ -1153,6 +1167,7 @@ class Workflows(Fleet, Packages):
                 policy[key] = value
         write = None
         if canonical(policy) != canonical(before):
+            _all_known("Policy", before, "policy")
             system = current["sys_mtd"]
             write = self.save_policy(
                 workflow, policy, etag=system.get("etag", ""), expected_version=system.get("write_version", "")
@@ -1199,6 +1214,7 @@ class Workflows(Fleet, Packages):
         # Read the record first: the conditional write then also covers any
         # change made while the history is read.
         current = self.get_record("workflow_policy", workflow)
+        _known_controls(current["data"] or {})
         history = self.release_history(workflow)
         if to is not None:
             validate("hash", to)
@@ -1514,6 +1530,15 @@ LIVE_CONTROLS = (
 )
 
 
+def _known_controls(live_policy):
+    """Refuse a rollback from a policy with a field that can be a live control of a later version
+
+    An unknown field inside one that comes from the release anyway is no loss.
+    """
+    released = DEFS["Policy"]["properties"].keys() - set(LIVE_CONTROLS)
+    _all_known("Policy", {k: v for k, v in live_policy.items() if k not in released}, "policy")
+
+
 def rollback_policy_document(release_policy: dict, live_policy: dict) -> dict[str, Any]:
     """Combine a retained release's executable fields with today's live controls.
 
@@ -1530,12 +1555,7 @@ def rollback_policy_document(release_policy: dict, live_policy: dict) -> dict[st
             such as who may decide, that the rollback would lose.
     """
     _require(isinstance(release_policy, dict) and isinstance(live_policy, dict), "invalid policy")
-    later = sorted(live_policy.keys() - DEFS["Policy"]["properties"].keys())
-    _require(
-        not later,
-        "the current policy has fields that this version does not know, and a rollback could lose them: "
-        f"{', '.join(later)}. Update the limacharlie package first",
-    )
+    _known_controls(live_policy)
     policy = {k: v for k, v in release_policy.items() if k not in LIVE_CONTROLS}
     policy.update({k: live_policy[k] for k in LIVE_CONTROLS if k in live_policy})
     policy.setdefault("version", 3)

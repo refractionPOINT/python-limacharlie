@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 
-from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, project, sha256, validate
+from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, project, sha256, unknown_fields, validate
 from ..workflow.explain import plain_name
 from ..workflow.tables import valid_key
 from ._workflow_http import _object_path
@@ -41,6 +41,15 @@ USAGE_SOURCES = 100
 def _require(condition, message="inconsistent workflow response"):
     if not condition:
         raise ValueError(message)
+
+
+def _all_known(model, data, what):
+    """Refuse to replace a stored record that has fields of a later version: the new one would not have them"""
+    if later := unknown_fields(model, data):
+        raise ValueError(
+            f"the stored {what} has fields that this version does not know, and this write would remove them: "
+            f"{', '.join(later)}. Nothing was written. Update first: pip install --upgrade limacharlie"
+        )
 
 
 def _snapshot_ms(value):
