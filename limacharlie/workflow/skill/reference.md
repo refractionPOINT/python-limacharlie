@@ -597,6 +597,8 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `fakes.claims[step_id] = {"joined": True, "run_id": "<64 hex digits>"}` | Another run owns the key. Without a fake this run owns it |
 | `fakes.references[step_id] = Fault("failed", "reference_in_use")` | Another run holds the reference. Without a fake it is bound |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
+| `fakes.ok(operation, **fields)` | Answer an effect as the platform does when it worked, such as `fakes.ok("cases.create@1", case_number=7)`. Every effect has one; `help(Fakes.ok)` lists the fields. Returns the fakes |
+| `later.tables = fakes.tables` | Give a later run the records of this one |
 | `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case, and `Fault("failed", "http_refused", response={...})` what a service answered |
 | `fakes.effects[op] = Applied({"json": {"id": "7"}})` | Nobody knew the outcome until a person said that it was applied. The step's answer has only the fields that they entered, and the run refuses the fake when the flow reads another one |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
@@ -783,6 +785,8 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `unexpected_file` | The file is not part of the package. Add it to `include` only if the flow or an activity uses it; otherwise leave it as it is. Never delete it for this. |
 | `invalid_package` | A declaration does not match its use (also a `timeout_s` over the activity's `timeout_seconds`), or a schema is not closed. The message names the file, the place and what is missing. |
 | `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |
+| `grant_exceeded`, `config_invalid`, `reference_invalid`, `never_starts` | From `workflow validate --policy-file F --profile-file F` and `render`: the message names the grant or the field. |
+| `rule_inputs`, `rule_not_granted` | A D&R rule that starts the workflow: correct its `inputs`, or add it to `dr_rules`. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
 | `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. The message names the case and the step. |
@@ -794,6 +798,9 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 
 ```
 workflow init | lock | validate | build | stubs | test | graph | publish | render
+workflow validate [--profile-file F] [--policy-file F] [--rules PATH]   # offline: grants, config, rule inputs
+workflow policy draft [--profile-file F] [--rules PATH] [--out F]        # the smallest policy, offline
+workflow schema OPERATION       workflow catalog --offline
 workflow status get NAME | status list
 workflow run start NAME --input-file F [--key K] [--delay 15m] [--flush]
 workflow run get|events|graph|io|signal|cancel ...

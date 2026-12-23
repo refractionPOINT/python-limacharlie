@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import functools
 import json
 import shlex
@@ -20,8 +21,12 @@ from ..sdk._workflow_packages import _wait
 from ..sdk._workflow_wire import RUN_FILTERS
 from ..sdk.workflows import LIVE_CONTROLS, Workflows, WorkflowsError, render, webhook_headers
 from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha256
-from ..workflow.contract import DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
+from ..workflow.check import check_policy, check_profile, check_rules, draft_policy, start_rules
+from ..workflow.contract import CATALOG, DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
+from ..workflow.describe import describe_operation
+from ..workflow.files import collect, toml
 from ..workflow.project import TEMPLATES, built_in
+from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note
 
@@ -218,6 +223,8 @@ def _command(fn, *, discovery=False, model=None):
         except (ValueError, OSError, KeyError, RecursionError, TypeError) as exc:
             # Never echo input bytes, URLs, credentials or parser excerpts.
             message = str(exc) if type(exc) is ValueError else "invalid or unreadable workflow file"
+            if isinstance(exc, OSError) and exc.filename and exc.strerror:
+                message = f"cannot use the file {exc.filename}: {exc.strerror}"
             click.echo(
                 json.dumps(
                     {
@@ -344,12 +351,20 @@ def verify(ctx):
 @click.argument("name")
 @_command
 def schema(ctx, name):
-    """Show the schema for a named type or public operation."""
+    """Show a public operation, or the schema of a named type. Offline.
+
+    For an operation such as cases.create@1 (without a version: the newest) it
+    has the input and output types, the permissions of the API key, the
+    extension that the policy must grant, the limits, and why it can fail.
+    """
     if name in ROUTES:
         name = ROUTES[name]["request"]
-    if name not in DEFS:
-        raise ValueError("unknown schema or public operation")
-    return {**SCHEMA, "$ref": "#/$defs/" + name}
+    if name in DEFS:
+        return {**SCHEMA, "$ref": "#/$defs/" + name}
+    if "@" not in name and "." not in name:
+        near = difflib.get_close_matches(name, DEFS, 1, 0.7)
+        raise ValueError(f"{name!r} is not a named type" + (f": did you mean {near[0]}?" if near else ""))
+    return describe_operation(name)
 
 
 def _has_account(ctx):
@@ -407,13 +422,62 @@ def init(ctx, directory, template, template_sha256):
     return {"project": str(directory)}
 
 
+_RULES_HELP = (
+    "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. "
+    "Repeatable. The project folder is always read."
+)
+
+
+def _findings(root, name, profile, policy, rules, *, granted=True):
+    """Compare a project with its profile, its policy and the rules that start it, offline"""
+    doc, files = collect(Path(root), locked=False, check_suite=False)
+    found = [] if profile is None else check_profile(doc, files, profile)
+    if policy is not None or not granted:
+        found += check_policy(doc, policy, profile)
+    return found + check_rules(doc, files, name or doc.get("name", ""), [Path(root), *rules], policy)
+
+
+def _check_around(root, wheels_dir, result, profile_file, policy_file, rules):
+    """Add what validate finds around the package to its result"""
+    if not result["ok"]:
+        return
+    profile = _doc(profile_file) if profile_file else None
+    policy = _doc(policy_file) if policy_file else None
+    if profile is not None or policy is not None:
+        # The rules of the records themselves, which render has too.
+        render(root, "check", profile or {}, policy=policy, wheels_dir=wheels_dir)
+    found = _findings(root, None, profile, policy, rules)
+    result["diagnostics"] = [*result.get("diagnostics", []), *found]
+    result["ok"] = not any(f["severity"] == "error" for f in found)
+
+
+def _note_starts(ctx, project):
+    """Print the next starts of the project's schedule to stderr"""
+    schedule = toml((project.root / "workflow.toml").read_bytes()).get("schedule")
+    if not schedule:
+        return
+    try:
+        starts = next_starts(schedule["cron"], schedule["timezone"])
+    except NoTimeZones as exc:
+        note(ctx, f"The time zone and the next starts of the schedule are not checked: {exc}")
+        return
+    zone = schedule["timezone"]
+    shown = [s.strftime("%a %Y-%m-%d %H:%M") + ("" if zone == "UTC" else f" ({s.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC)") for s in starts]
+    note(ctx, f"Next starts, in {zone}: {', '.join(shown)}")
+
+
 def _project_command(name, description):
-    def run(ctx, project, wheels_dir, locked=True, out=None):
+    def run(ctx, project, wheels_dir, locked=True, out=None, profile_file=None, policy_file=None, rules=()):
         p = WorkflowProject(project, wheels_dir=wheels_dir)
         if name == "lock":
-            return p.lock()
+            lock = p.lock()
+            _note_starts(ctx, p)
+            return lock
         if name in ("validate", "build"):
             result = p.validate() if name == "validate" else p.build(out)
+            if name == "validate":
+                _note_starts(ctx, p)
+                _check_around(p.root, wheels_dir, result, profile_file, policy_file, rules)
             _explain_diagnostics(ctx, result, p.root)
             return result
         if name == "vendor":
@@ -431,6 +495,12 @@ def _project_command(name, description):
                 ["--locked"], is_flag=True, default=True, help="Always require an exact lock."
             )
         )
+    if name == "validate":
+        params += [
+            click.Option(["--profile-file"], help="Also check this profile, as JSON, against the project."),
+            click.Option(["--policy-file"], help="Also check these grants, as JSON: they must cover what the package uses."),
+            click.Option(["--rules"], type=Path, multiple=True, help=_RULES_HELP),
+        ]
     if name in {"build", "vendor", "stubs"}:
         params.append(click.Option(["--out"], type=Path, required=True))
     _add(name, run, params, description)
@@ -484,16 +554,18 @@ def _explain_diagnostics(ctx, result, root):
     help="Project directory of a child workflow, to run it for the calls that no fake answers. Repeatable. "
     "It must build the package that the lock pins.",
 )
+@click.option("--wheels-dir", type=Path, help="Folder with the wheels of pylock.toml, of the project and its children.")
 @click.argument("pytest_args", nargs=-1, type=click.UNPROCESSED)
 @_command
-def test(ctx, project, package, case, junit, no_suite, children, pytest_args):
+def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, pytest_args):
     """Run the project's pytest tests and every JSON suite case, offline.
 
     Flows run in the installed workflow-tool's simulator (the regional build's)
     on a virtual clock; activities run in this Python, so coverage and fixtures
     work. Reads, effects, tables, signals and events come from in-memory fakes
     (limacharlie.workflow.testing). Nothing is uploaded. Extra arguments go to
-    pytest, for example: workflow test -- -k keyed --cov=. A suite case that
+    pytest, for example: workflow test -- -k keyed --cov=. With --wheels-dir,
+    install the same wheels in this Python too: activities run in it. A suite case that
     calls a child workflow without faking it runs the project given with
     --child. Without one it is reported as "not decided locally" and the
     command does not succeed: the regional build runs the real child. A suite
@@ -503,6 +575,8 @@ def test(ctx, project, package, case, junit, no_suite, children, pytest_args):
     if package is not None:
         if children:
             raise ValueError("--child needs the project of the parent: use --project, not --package")
+        if wheels_dir:
+            raise ValueError("--wheels-dir is for --project: a package has its wheels in its lock")
         try:
             result = WorkflowProject().test(_doc(package), case=case, junit_path=junit)
             open_cases = [r for r in result.get("reports", []) if not r["passed"]]
@@ -515,10 +589,10 @@ def test(ctx, project, package, case, junit, no_suite, children, pytest_args):
 
                 write_file(junit, harness_report({"ok": False}))
             raise
-    return _run_pytest(project, case, junit, no_suite, list(pytest_args), children)
+    return _run_pytest(project, case, junit, no_suite, list(pytest_args), children, wheels_dir)
 
 
-def _run_pytest(project, case, junit, no_suite, extra, children=()):
+def _run_pytest(project, case, junit, no_suite, extra, children=(), wheels_dir=None):
     import importlib.util
     import subprocess
     import sys
@@ -539,6 +613,8 @@ def _run_pytest(project, case, junit, no_suite, extra, children=()):
     args.extend(["--workflow-project", str(root)])
     for child in children:
         args.extend(["--workflow-child", str(child.resolve())])
+    if wheels_dir:
+        args.extend(["--workflow-wheels-dir", str(wheels_dir.resolve())])
     if case:
         args.extend(["--workflow-case", case])
     elif not no_suite:
@@ -603,23 +679,36 @@ def profile_digest(ctx, file):
 @click.option("--profile", default="default", show_default=True)
 @click.option("--profile-file", required=True, help="One non-secret profile as JSON.")
 @click.option("--policy-file", help="JSON grants and controls. Defaults to no grants.")
+@click.option("--rules", type=Path, multiple=True, help=_RULES_HELP)
 @click.option("--out", required=True, help="Destination sync YAML with both enabled records.")
 @_command
-def render_command(ctx, name, project, wheels_dir, profile, profile_file, policy_file, out):
-    """Render two v3 Hive records offline. Pushing the enabled policy activates it."""
+def render_command(ctx, name, project, wheels_dir, profile, profile_file, policy_file, rules, out):
+    """Render two v3 Hive records offline. Pushing the enabled policy activates it.
+
+    What the service will refuse is a warning here, in diagnostics: a grant
+    that the package needs and the policy lacks, a config that does not fit
+    its schema, or a rule whose inputs do not fit. workflow validate makes the
+    first two errors.
+    """
     from ..sdk.configs import _dump_push_config
 
+    values = _doc(profile_file)
     config = render(
         project,
         name,
-        _doc(profile_file),
+        values,
         profile_name=profile,
         policy=_doc(policy_file) if policy_file else None,
         wheels_dir=wheels_dir,
     )
-    _write(out, _dump_push_config(config).encode())
     policy = config["hives"]["workflow_policy"][name]["data"]
-    return {k: policy[k] for k in ("package_sha256", "profile_sha256")}
+    found = [{**f, "severity": "warning"} for f in _findings(project, name, values, policy if policy_file else None, rules, granted=False)]
+    _write(out, _dump_push_config(config).encode())
+    result = {k: policy[k] for k in ("package_sha256", "profile_sha256")}
+    if found:
+        result["diagnostics"] = found
+        _explain_diagnostics(ctx, result, project)
+    return result
 
 
 @group.command("save")
@@ -636,6 +725,31 @@ def save(ctx, name, package_sha256, bindings_file, etag, expected_version):
     return _get_workflows(ctx).save_workflow(
         name, package_sha256, _doc(bindings_file), etag=etag, expected_version=expected_version
     )
+
+
+@_parent("policy").command("draft")
+@click.option("--project", type=Path, default=".", show_default=True)
+@click.option("--profile-file", help="The profile that the policy will select, for the names of its records.")
+@click.option("--rules", type=Path, multiple=True, help="File or folder with the D&R rules that start it, for dr_rules. Repeatable.")
+@click.option("--out", type=Path, help="Write the policy to this new file.")
+@_command
+def draft_command(ctx, project, profile_file, rules, out):
+    """Write the smallest policy that a project needs, for render --policy-file. Offline.
+
+    It has only grants: what the package declares and nothing else. What only
+    you know has a placeholder, or a name taken from the project, and stderr
+    lists it.
+    """
+    doc, _ = collect(project, locked=False, check_suite=False)
+    profile = _doc(profile_file) if profile_file else None
+    started, _ = start_rules(doc.get("name", ""), [project, *rules])
+    policy, todo = draft_policy(doc, profile, [rule for _, rule, _ in started if rule])
+    if out is not None:
+        with open(out, "x", encoding="utf-8") as f:
+            f.write(json.dumps(policy, indent=2) + "\n")
+    for line in todo:
+        note(ctx, f"Set {line}")
+    return policy if out is None else {"policy": str(out)}
 
 
 @_parent("policy").command("set")
@@ -1279,11 +1393,20 @@ def _remote(op, path):
         params.append(click.Option(["--answer", "answer_json"], help="Like --answer-file, with the JSON itself."))
     if op in _FOLLOWED:
         params.append(click.Option(["--all", "all_pages"], is_flag=True, help="Follow every page."))
+    if op == "catalog":
+        params.append(click.Option(["--offline"], is_flag=True, help="The catalog of this limacharlie. Never contacts the service."))
     params.append(
         click.Option(["--out"], required=private_slots, help="Write a private JSON response file.")
     )
 
-    def remote(ctx, file, out, wait=None, all_pages=False, step=None, answer_json=None, **values):
+    def remote(ctx, file, out, wait=None, all_pages=False, step=None, answer_json=None, offline=False, **values):
+        if op == "catalog" and (offline or not _has_account(ctx)):
+            if not offline:
+                note(ctx, "This is the catalog of this limacharlie. To see that of the service, log in and set an organization.")
+            if out:
+                _write(out, canonical(CATALOG))
+                return {"saved": True}
+            return CATALOG
         data = _doc(file) if file else {}
         if not isinstance(data, dict):
             raise ValueError("expected a request object")

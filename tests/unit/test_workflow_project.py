@@ -615,9 +615,9 @@ hashes.sha256="{sha256(b"example")}"
     assert digest == package_sha256(project.root, wheels_dir=project.wheels)
     assert [data[f["sha256"]] for f in files if f["kind"] == "wheel"] == [b"example"]
     path.write_bytes(b"changed")
-    with pytest.raises(ValueError, match="digest"):
+    with pytest.raises(ValueError, match="not the one that pylock.toml pins"):
         package_sha256(project.root, wheels_dir=project.wheels)
-    with pytest.raises(ValueError, match="digest"):
+    with pytest.raises(ValueError, match="not the one that pylock.toml pins"):
         project.validate()
 
 

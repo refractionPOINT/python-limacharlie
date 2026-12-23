@@ -58,6 +58,24 @@ before you use them.
   obligations`, and without it a line on stderr says when there is more.
 - `workflow policy update NAME` (SDK `Workflows.update_controls`) changes live controls of a policy and nothing else,
   such as `--monitor-approvals --monitor-channel soc`, `--max-start-delay 30m`, `--paused` or `--unset max-active`.
+- `Fakes.ok("cases.create@1", case_number=7)` answers an effect in a workflow test as the platform does when it
+  worked, for every effect, so nobody writes a receipt by hand. A fake that the platform could not give is refused
+  with the field that is wrong and what is expected there. `later.tables = fakes.tables` shares the records of one
+  run with the next, and any other value is refused.
+- `workflow schema OPERATION` describes every public operation offline: input, output, permissions, the extension that
+  the policy must grant, limits, and why it can fail. `workflow catalog` works without an account, and `--offline`
+  always gives the packaged catalog.
+- `workflow policy draft` writes the smallest policy that a project needs. `workflow validate` takes `--profile-file`
+  and `--policy-file` and refuses a config that does not fit its schema and a grant that the package lacks.
+  `workflow render` says the same as warnings in `diagnostics`. Both compare the `inputs` of the D&R rules in the
+  project, and in `--rules PATH`, with the input schema.
+- `workflow lock`, `validate`, `build` and `test` check the cron expression, the time zone and the inputs of a
+  `[schedule]` as the service does. `lock` and `validate` print the next three starts.
+- `workflow test --wheels-dir DIR` gives the folder with the wheels also to `project(".")` in the tests.
+  A `pylock.toml` that the service does not take is refused with what to write instead.
+- `workflow graph` connects each step to the next one.
+- The note of `workflow test` about `except Failed` handlers that nothing ran counts the runs of every
+  `project(".")` in the tests. A JSON suite that is not valid is one failed test, and the project's own tests still run.
 - `late_ms` of a run says how much later than its rule asked it began, because the service was
   away. The policy control `max_start_delay_seconds` says how late a run may still begin.
 - New optional fields: `branch`, `failure` and `message` of a step in a build report, `due_ms` of a

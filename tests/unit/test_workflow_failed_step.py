@@ -15,7 +15,7 @@ from limacharlie.workflow.project import GRANTS, collect
 from limacharlie.workflow.stubs import generate
 from limacharlie.workflow.testing import Applied, Fakes, Fault, WorkflowTestError, project
 from limacharlie.workflow.testing.plugin import suite_case, suite_refs
-from limacharlie.workflow.testing.run import _mismatch
+from limacharlie.workflow.testing.run import _TRIED, _mismatch
 from tests.unit.test_workflow_project import install  # noqa: F401
 from tests.unit.test_workflow_project import project as local_project  # noqa: F401
 from tests.unit.test_workflow_testing import OWNER, PROJECTS, package, raising, replayed, tool  # noqa: F401
@@ -30,6 +30,7 @@ REFUSAL = Fault("failed", "http_refused", response=REFUSED)
 @pytest.fixture
 def tickets(tool):  # noqa: F811
     sys.modules.pop("workflow_loop_tickets", None)
+    _TRIED.clear()
     yield project(PROJECTS / "tickets", package=package("tickets"))
     sys.modules.pop("workflow_loop_tickets", None)
 
@@ -151,6 +152,8 @@ def test_handlers_that_nothing_ran(tickets):
     assert tickets.untried_handlers() == ["page"]
     tickets.run(inputs=EVENT, fakes=answers(REFUSAL, Fault("failed", "not_sent")))
     assert tickets.untried_handlers() == []
+    # A test may open the project itself: what it ran counts for the note too.
+    assert project(PROJECTS / "tickets", package=package("tickets")).untried_handlers() == []
 
 
 class Reporter:

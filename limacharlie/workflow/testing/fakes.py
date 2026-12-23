@@ -8,6 +8,7 @@ from typing import Any
 
 from ..contract import CATALOG, LIMITS, canonical, validate
 from ..tables import TableStore
+from .answers import _Ready, ready_answer
 
 # 2026-01-01T00:00:00Z: a fixed default so runs are reproducible.
 DEFAULT_CLOCK_MS = 1767225600000
@@ -48,6 +49,15 @@ _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "child": {"failed": (), "timed_out": (), "denied": (), "unknown": ()},
     "table": {"failed": ("table_invalid", "reference_invalid"), "denied": ("authorization_revoked",)},
 }
+
+
+def failures(kind: str, *operations: str) -> dict[str, tuple[str, ...]]:
+    """The codes with which a ``kind`` step can fail, by status, with those for which its operations refuse"""
+    faults = dict(_FAULTS[kind])
+    for operation in operations:
+        refusals = CATALOG["operations"][operation].get("refusals", ())
+        faults["failed"] += tuple(r for r in refusals if r not in faults["failed"])
+    return faults
 
 
 class Fault(Exception):
@@ -121,10 +131,7 @@ class Fault(Exception):
         A read, an effect, and an activity for its reads, also take the
         reasons for which their operations refuse, as the catalog lists them.
         """
-        faults = dict(_FAULTS[kind])
-        for operation in operations:
-            refusals = CATALOG["operations"][operation].get("refusals", ())
-            faults["failed"] += tuple(r for r in refusals if r not in faults["failed"])
+        faults = failures(kind, *operations)
         codes = faults.get(self.status)
         if codes == () and self.code is None:
             return {"status": self.status}
@@ -338,7 +345,8 @@ class Fakes:
       A ``w.poll`` asks its fake once for each check, and ``fakes.now_ms`` is the
       time of the check: ``lambda args: DONE if fakes.now_ms >= fakes.clock_ms + 60_000 else RUNNING``.
     - ``effects[operation]``: the operation's receipt (its ``outputs``
-      model), or ``callable(intent) -> receipt``.
+      model), or ``callable(intent) -> receipt``. :meth:`ok` writes it for
+      you: ``fakes.ok("cases.create@1", case_number=7)``.
     - ``approvals[step_id]``: ``True``/``"approve"``, ``False``/``"deny"`` or
       ``callable(intent) -> bool``.
     - ``activities[alias]``: optional override of a real activity, a value or
@@ -354,6 +362,7 @@ class Fakes:
       another run holds the name of a ``w.reference``. Without a fake it is bound.
     - ``signals``, ``events``: see :class:`Signals` and :class:`Events`.
     - ``tables[alias][key] = value``: seed records; read them after the run.
+      ``later.tables = fakes.tables`` gives a later run the same records.
     - ``table_faults[step_id] = Fault(...)``: fail that table step.
 
     A read, effect, approval or child with no fake fails the test with the step ID.
@@ -376,7 +385,52 @@ class Fakes:
         self.events = Events()
         self.table_faults: dict[str, Fault] = {}
         self.store = TableStore(tables or {})
-        self.tables = Tables(self)
+        self._tables = Tables(self)
+        self._ready = _Ready()
+
+    @property
+    def tables(self) -> Tables:
+        """The records of the project's tables. Set it to the ``tables`` of other fakes to share theirs"""
+        return self._tables
+
+    @tables.setter
+    def tables(self, tables: Tables) -> None:
+        if not isinstance(tables, Tables):
+            raise TypeError(
+                "fakes.tables takes the tables of other fakes (later.tables = first.tables). "
+                "Set a record with fakes.tables[alias][key] = value"
+            )
+        # One store and two clocks: a record of the first run expires for the later one at its own time.
+        self.store = tables._fakes.store
+
+    def ok(self, operation: str, **fields: Any) -> "Fakes":
+        """Answer an effect as the platform does when it worked, and return these fakes.
+
+        ``Fakes().ok("cases.create@1", case_number=7).ok("sensor.isolate@1")``.
+        The answer names what each request names, so it always fits. ``fields``
+        are what the test chooses:
+
+        - ``cases.create@1``: ``case_number`` (default: 1, 2, ...), ``case_id``,
+          ``outcome="existing_detection"`` for a case that already had the detection
+        - ``cases.note@1``: ``event_id``; ``cases.link@1``: ``changed``
+        - ``cases.update@1``, ``@2``: ``last_updated_at``, ``changed``
+        - ``http.send@1``: ``status`` (default 200), ``json``, ``text``
+        - ``sensor.isolate@1``, ``sensor.rejoin@1``: ``isolated``, ``changed``
+        - ``sensor.tag@1``: ``tags``, those the sensor had before
+        - ``adapter.enable@1``, ``adapter.disable@1``: ``changed``
+        - ``mail.quarantine@1``: ``action_id``, ``result`` (default ``pending``)
+        - ``notify.person@1``, ``@2``: ``notification_id``
+        - ``adapter.restart@1``, ``jira.sync@1``, ``okta.suspend@1`` and
+          ``quota.sensor_raise@1``: none
+
+        An effect with a callback answers what the service calls back with:
+        set ``fakes.effects[operation]`` for it.
+
+        Raises:
+            ValueError: No such effect, or its answer has no such field.
+        """
+        self.effects[operation] = ready_answer(operation, fields, self._ready, lambda: self.now_ms)
+        return self
 
     def answer(self, kind: str, key: str, argument: Any) -> tuple[bool, Any]:
         """Return ``(found, value)`` for the fake of a step.

@@ -112,7 +112,7 @@ PROFILES = {
             "workflow package download", "workflow package get",
             "workflow publish", "workflow render", "workflow package test",
             "workflow package upload", "workflow policy clear",
-            "workflow policy delete", "workflow policy get", "workflow policy list", "workflow policy set", "workflow policy update",
+            "workflow policy delete", "workflow policy draft", "workflow policy get", "workflow policy list", "workflow policy set", "workflow policy update",
             "workflow policy revoke", "workflow policy preview-revocation", "workflow policy revocations",
             "workflow reads close", "workflow reads get", "workflow reads open",
             "workflow reads preview", "workflow reads sample", "workflow records change",

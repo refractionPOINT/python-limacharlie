@@ -171,7 +171,7 @@ def test_low_priority_waits_then_scores():
   child must build exactly the package that the parent's lock pins, and any other is
   refused: a test with another version would prove nothing. If the parent or a
   child locks wheels, put the wheels of all of them in one directory and add
-  `-- --workflow-wheels-dir /path/to/wheels`. In pytest a child can also have a
+  `--wheels-dir /path/to/wheels`: `project(".")` in the tests uses it too. In pytest a child can also have a
   directory of its own: `children=[project("../enrich", wheels_dir=...)]`. The child gets its config
   from `workflow.test-children.json`, as in the regional build, and its reads,
   effects and tables use the same fakes as the parent, by the same names. Its
@@ -217,15 +217,21 @@ def test_low_priority_waits_then_scores():
 - `project(".").run(...)` does not read the JSON suite, so it works while the suite
   is still behind the flow. Everything else does: `workflow test`, `build` and
   `publish` refuse a suite that does not fit the flow.
+- `fakes.ok("cases.create@1", case_number=7)` answers an effect as the platform
+  does when it worked. Each write has such an answer, and `help(Fakes.ok)` lists the
+  fields that a test can choose. An effect with a callback has none: set
+  `fakes.effects[operation]` to what the service calls back with.
 - A read or effect fake returns the operation's full result, as `workflow
-  schema` shows it. The flow and its activities see only the declared
+  schema cases.get@1` shows it. One that the platform could not give is refused with
+  the field that is wrong. The flow and its activities see only the declared
   projection. Raise `Fault(status, code)` from a fake to fail its step, or set
   `fakes.table_faults[step_id]` for a table step.
 - A JSON suite case with activities runs them in your Python and answers
   everything else from the case. A case that cancels a run with activities
   runs only in the regional build.
 - The table fake applies the engine's TTL, preconditions, `merge`, `incr` and
-  `max_records` and passes the shared table vectors.
+  `max_records` and passes the shared table vectors. For two runs with the same
+  records: `later = Fakes(); later.tables = first.tables`.
 - Activities run in your Python. A version different from the runtime's 3.13
   is allowed for local tests. Local results never satisfy a hosted gate.
 
@@ -234,7 +240,8 @@ with the source line, a caret under the span and a hint, in human output.
 JSON output keeps the same diagnostics with byte spans. A build that passes can have
 warnings, which are shown the same way.
 `limacharlie workflow graph [--project .] [--package FILE] --format mermaid|json`
-renders the compiled plan offline, for example into a pull request. In the JSON, a step
+renders the compiled plan offline, for example into a pull request. Each step has an edge to the
+one that comes next. In the JSON, a step
 that runs a function of yours has its `description`: the first line of the docstring.
 `limacharlie workflow skill install [--dir .claude/skills]` installs an AI
 agent skill for writing, testing and shipping flows, versioned with this
@@ -254,7 +261,23 @@ SDK.
   needs its basename, size and `hashes.sha256`. Supply `--wheels-dir DIR`
   for projects with wheels. No source builds, markers, extras or URL
   dependencies are resolved. `vendor --project demo --wheels-dir DIR --out NEW`
-  copies the verified closure to a new directory.
+  copies the verified closure to a new directory. The file that `pip lock` writes
+  has another form for a local wheel (`archive`), which the service does not read:
+  `workflow lock` prints the entry to write instead. For shared code as a private wheel:
+
+  ```toml
+  # pylock.toml
+  lock-version = "1.0"
+
+  [[packages]]
+  name = "shared-code"
+  version = "1.0.0"
+  wheels = [{name = "shared_code-1.0.0-py3-none-any.whl", size = 1234, hashes = {sha256 = "64 hex digits"}}]
+  ```
+- `[schedule]` is checked as the service does: five numeric cron fields, an IANA
+  time zone and inputs that fit the input schema. `lock` and `validate` print the
+  next three starts on stderr. Without time zone data on the computer
+  (`pip install tzdata`) they say that this part is not checked.
 - `lock` records exact dependency inputs and installed runtime, compiler,
   catalog and adapter pins in `workflow.lock`. Validation and builds always
   enforce the lock. Commit both lock files. Keep source bytes unchanged
@@ -293,6 +316,31 @@ every locked wheel. The regional service builds and tests that package once
 per verification environment. The compiled artifact has a separate digest.
 Use the **package** digest in both Hive records. Use the **artifact** digest
 for downloads and optional diagnostic tests.
+
+### Check the policy, the profile and the rules offline
+
+The service refuses a policy that grants less than the package uses. To know it before:
+
+```bash
+limacharlie workflow policy draft --project demo --profile-file profile.json --out grants.json
+limacharlie workflow validate --project demo --profile-file profile.json --policy-file grants.json --rules ./rules
+```
+
+- `policy draft` writes the smallest policy with which the package runs: what
+  `workflow.toml` declares, and nothing else. On stderr it lists what only you
+  know, such as the hosts of an HTTP connection and the permissions of the API key.
+  With `--rules`, `dr_rules` has the rules there that start the workflow.
+- `validate` fails for each missing operation, extension, activity class, table,
+  connection and target, and for a profile whose config does not fit its schema.
+  `render` writes its file and reports the same as warnings, in `diagnostics`.
+- Both read the YAML files of the project, and of each `--rules PATH`, for D&R rules
+  with `action: start workflow` and this workflow's name (`validate` takes the `name` of
+  `workflow.toml`), and warn when their `inputs` do not fit the input schema. A template
+  (`"{{ .event.X }}"`) always gives a text. The value of `{$path: event/X}` is known only
+  when an event comes, so it is not compared.
+- `limacharlie workflow schema cases.create@1` has the permissions and the extension
+  that one operation needs, its limits, and why it can fail. Without a version it is the
+  newest. `limacharlie workflow catalog --offline` lists every operation. Neither needs an account.
 
 ### Render offline
 

@@ -15,6 +15,7 @@ from typing import Any
 
 from .contract import LIMITS, binary, canonical, loads, sha256, validate
 from .files import check_child_configs, check_path, collect, lock_bytes, toml, wheels
+from .schedule import check_schedule
 from .toolchain import COMPILER, Toolchain, catalog_blob, write_file
 
 
@@ -416,6 +417,7 @@ class WorkflowProject:
 
     def _files(self, locked=True, check_suite=True):
         doc, files = collect(self.root, locked=locked, check_suite=check_suite)
+        check_schedule(doc, files)
         lock = lock_bytes(doc, files, self.tool.pins, self._relock())
         if locked and files["workflow.lock"] != lock:
             raise ValueError(self._stale_lock(files["workflow.lock"], loads(lock)))

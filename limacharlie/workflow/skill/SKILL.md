@@ -132,10 +132,11 @@ def test_low_priority_waits_then_scores():
 - Reads, effects and approvals never reach the network. An unfaked one fails
   the test with its step ID (`UnfakedCall`). Fake reads by alias
   (`fakes.reads["sensor"] = lambda args: {...}`), effects by operation
-  (`fakes.effects["cases.create@1"] = {...}`), approvals by step ID. A read or
-  effect fake returns the operation's **full** result and must match its
-  request (`limacharlie workflow schema SensorOutput` prints a shape); the
-  flow sees only the declared `projection`.
+  (`fakes.ok("cases.create@1", case_number=7)`, for every effect), approvals by
+  step ID. Do not write a receipt by hand. A read or `fakes.effects[operation]`
+  fake returns the operation's **full** result and must match its request
+  (`limacharlie workflow schema sensor.get@1` prints it, offline); the error names
+  the wrong field. The flow sees only the declared `projection`.
 - A child workflow (`w.subflow`) runs when its project is given:
   `project(".", children=["../enrich"])`, or `workflow test --child ../enrich`
   for the JSON suite. It must build the package that the lock pins, and uses the
@@ -182,7 +183,9 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
    the API): `workflow/NAME` (package and profiles: `config`, `tables`,
    `connections`, `targets`, `children`) and `workflow_policy/NAME` (package,
    profile, grants and live controls). `limacharlie workflow render NAME ...`
-   writes both offline. **Writing an enabled policy activates the release.**
+   writes both offline. `limacharlie workflow policy draft --project .` prints the smallest
+   policy for the project, and `workflow validate --profile-file F --policy-file F --rules DIR`
+   says what a policy, a profile or a rule's `inputs` lacks. **Writing an enabled policy activates the release.**
 4. Check: `limacharlie workflow status get NAME`. States: `ready`,
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
    (read `reason`).

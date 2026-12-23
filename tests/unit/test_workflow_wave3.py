@@ -306,7 +306,7 @@ def test_init_leaves_no_parent_folder_behind(local_project, tmp_path, monkeypatc
     made = []
     monkeypatch.setattr("limacharlie.workflow.project.write_file", lambda path, raw: made.append(path) or write_file(path, raw))
     (tmp_path / "a").mkdir()
-    with pytest.raises(ValueError, match="names the schema 'schemas/config.json', which the project does not have"):
+    with pytest.raises(ValueError, match="there is no file schemas/config.json"):
         WorkflowProject(root).init(template="nightly-export", starters=[broken])
     assert root / "workflow.toml" in made
     # What was there before stays.

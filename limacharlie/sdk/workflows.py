@@ -424,6 +424,16 @@ def render(
             "workflow's API key and monitor.channel to a feedback channel. To be told nothing when a run fails "
             "or waits for an approval, delete monitor, and what else you do not need of identity and extensions",
         )
+        targets = policy.get("targets")
+        _require(
+            policy.get("webhook_secret") != IDENTITY_PLACEHOLDER
+            and not any(
+                isinstance(t, dict) and t.get("api_key") == IDENTITY_PLACEHOLDER
+                for t in (targets.values() if isinstance(targets, dict) else ())
+            ),
+            "the policy still has the placeholders of workflow policy draft: set webhook_secret and the api_key of "
+            "each target to your secrets",
+        )
         grant.update(policy)
     validate("Policy", grant)
     _policy(grant)

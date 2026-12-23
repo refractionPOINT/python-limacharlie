@@ -28,7 +28,9 @@ from typing import Any
 from ..contract import CATALOG, LIMITS, MAX_SAFE, SCHEMA, canonical, loads, sha256, validate
 from ..diagnostics import render as render_diagnostics
 from ..files import CHILD_CONFIGS
+from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
+from .answers import wrong_answer
 from .fakes import Fakes, Fault
 from .http import wrong_template, wrong_values
 from .protected import scrubbed
@@ -44,6 +46,10 @@ NOT_DECIDED = "not_decided"
 # Where Fakes keeps each kind that is not simply its plural.
 _REGISTRIES = {"activity": "activities", "child": "children"}
 _SEED = 1
+# The wheels directory of `workflow test --wheels-dir`: that of every project here that names none.
+_DEFAULT_WHEELS: list[str | Path] = []
+# Of each project root, the steps whose failure a handler took over in any run here.
+_TRIED: dict[Path, set[tuple[tuple[str, ...], str]]] = {}
 # The project root each project module was imported from.
 _IMPORTED: dict[str, str] = {}
 
@@ -506,39 +512,6 @@ def _pointer(value: Any, pointer: str) -> Any:
     return value
 
 
-def _mismatch(schema: dict[str, Any], value: Any, at: str = "") -> str | None:
-    """Say where a JSON value breaks a project schema, or None. The rules are the platform's."""
-    kind = schema["type"]
-    found = {dict: "object", list: "array", str: "string", bool: "boolean", type(None): "null"}.get(type(value), "number")
-    if kind == "integer" and found == "number" and value == int(value):
-        found = "integer"
-    if found != kind:
-        return f"{at or 'the value'} is not of type {kind}"
-    if "enum" in schema and not any(_key(x) == _key(value) for x in schema["enum"]):
-        return f"{at or 'the value'} is not one of the enum values"
-    if kind == "object":
-        for name in schema.get("required", []):
-            if name not in value:
-                return f"{at}/{name} is missing"
-        declared = schema.get("properties", {})
-        for name, item in value.items():
-            if name not in declared:
-                if schema.get("additionalProperties") is True:  # An open object in the inputs of an activity.
-                    continue
-                return f"{at}/{name} is not a declared property"
-            if wrong := _mismatch(declared[name], item, f"{at}/{name}"):
-                return wrong
-    elif kind == "array":
-        if len(value) > schema.get("maxItems", len(value)):
-            return f"{at or 'the value'} has more than {schema['maxItems']} items"
-        for i, item in enumerate(value):
-            if wrong := _mismatch(schema["items"], item, f"{at}/{i}"):
-                return wrong
-    elif kind == "string" and len(value) > schema.get("maxLength", len(value)):
-        return f"{at or 'the value'} is longer than {schema['maxLength']} characters"
-    return None
-
-
 def _left_out(value: Any, parts: list[str], model: str) -> bool:
     """Whether an answer has nothing at a place that its model does not require"""
     shape: dict[str, Any] = {"$ref": f"#/$defs/{model}"}
@@ -715,6 +688,19 @@ class _Session:
         except ValueError as exc:
             raise WorkflowTestError(f"step {step_id!r}: {what} is not a {model}: {exc}") from None
 
+    def _answers(self, what: str, operation: str, value: Any, request: dict[str, Any], step_id: str) -> None:
+        """Refuse a fake that the platform could not answer this request with, naming the field"""
+        op = CATALOG["operations"][operation]
+        hint = f"\n  = hint: fakes.ok({operation!r}) answers it as the platform does" if op["kind"] == "effect" else ""
+        try:
+            self._conforms(what, op["outputs"], value, step_id)
+        except WorkflowTestError as exc:
+            raise WorkflowTestError(f"{exc}{hint}") from None
+        if wrong := wrong_answer(operation, value, request):
+            raise WorkflowTestError(
+                f"step {step_id!r}: {what} does not fit `{operation}` and this request: {wrong}{hint}"
+            )
+
     def _events(self, message):
         return {"result": self.events}
 
@@ -724,9 +710,7 @@ class _Session:
             value = self._fake("read", alias, message["request"], message)
         except Fault as fault:
             return self._failed(fault, "poll" if _polls(_node(self.project, message["at"])) else "read", message)
-        self._conforms(
-            f"fakes.reads[{alias!r}]", CATALOG["operations"][message["op"]]["outputs"], value, message["at"]["step_id"]
-        )
+        self._answers(f"fakes.reads[{alias!r}]", message["op"], value, message["request"], message["at"]["step_id"])
         return {"result": value}
 
     def _effect(self, message):
@@ -738,9 +722,7 @@ class _Session:
             return self._failed(fault, "effect", message)
         # An effect with a callback answers with the workflow's own output schema.
         if not message["request"].get("callback"):
-            self._conforms(
-                f"fakes.effects[{op!r}]", CATALOG["operations"][op]["outputs"], value, message["at"]["step_id"]
-            )
+            self._answers(f"fakes.effects[{op!r}]", op, value, message["request"], message["at"]["step_id"])
         return {"result": value}
 
     def _approval(self, message):
@@ -926,7 +908,7 @@ class _Session:
             try:
                 value, offset = self._brokered(message, alias, args, key, read["operation"])
                 what = f"fakes.reads[{alias!r}]"
-                self._conforms(what, operation["outputs"], value, step_id)
+                self._answers(what, read["operation"], value, args, step_id)
                 size = len(canonical(value))
                 if size > LIMITS["result_bytes"]:
                     raise WorkflowTestError(
@@ -1113,7 +1095,7 @@ class Project:
         children: Iterable["str | Path | Project"] = (),
     ):
         self.root = Path(directory).resolve()
-        self._wheels = wheels_dir
+        self._wheels = wheels_dir or (_DEFAULT_WHEELS[0] if _DEFAULT_WHEELS else None)
         self._tool = tool
         self._built: dict[str, Any] | None = None
         # The package of a local run, with the run's own case for a suite.
@@ -1346,16 +1328,19 @@ class Project:
 
     def _note_handled(self, report: dict[str, Any]) -> None:
         """Keep which ``except Failed`` handlers ran, for :meth:`untried_handlers`"""
-        self._handled = self._handled or set()
+        self._handled = _TRIED.setdefault(self.root, set())
         self._handled |= {
             (tuple(p["scope"] for p in s["at"]["path"]), s["at"]["step_id"]) for s in report["steps"] if s.get("failure")
         }
 
     def untried_handlers(self) -> list[str]:
-        """The steps of this flow with an ``except Failed`` that no run of this object reached.
+        """The steps of this flow with an ``except Failed`` that no run of this project reached.
+
+        It counts the runs of every object that this process opened on the
+        same directory, such as ``project(".")`` in each test file.
 
         A step in the body of a ``w.map`` has the map's ID before it: ``each/check``.
-        Empty before the first run.
+        Empty before the first run of this object.
         """
         if self._handled is None:
             return []
@@ -1379,10 +1364,10 @@ class Project:
         )
         codes = {d["code"] for d in response["diagnostics"]}
         if "invalid_suite" in codes:
+            shown = [{k: v for k, v in d.items() if k not in ("span", "pointer")} for d in response["diagnostics"]]
             raise ValueError(
-                f"{ref}: a fake gave an answer the platform could not give; a result must match its request "
-                "(sensor.get@1 returns the sid it was asked for, entity.resolve@1 returns its input, an effect's "
-                "receipt names its target)"
+                f"{ref}: a fake gave an answer the platform could not give; a result must match its request:\n"
+                + render_diagnostics(shown, self.root)
             )
         # The build's sandbox runs activities; everything else is checked here.
         if not response["ok"] and "isolated_runtime_unavailable" not in codes:
@@ -1497,7 +1482,8 @@ def project(
     Args:
         directory: Project root (activities are imported from here).
         wheels_dir: Directory with the project's locked wheels, and with those
-            of every child given as a directory.
+            of every child given as a directory. Defaults to that of
+            ``limacharlie workflow test --wheels-dir``.
         tool: A Toolchain; defaults to the installed workflow-tool.
         package: Use this prebuilt Bundle instead of compiling.
         children: The projects of child workflows (``w.subflow``), also of

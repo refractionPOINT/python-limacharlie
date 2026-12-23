@@ -30,6 +30,8 @@ from ..contract import LIMITS, canonical, loads
 from ..diagnostics import render as render_diagnostics
 from .fakes import ASKS_AGAIN, Fakes, Fault
 from .run import (
+    _DEFAULT_WHEELS,
+    _TRIED,
     NOT_DECIDED,
     UNSETTLED,
     NotDecidedLocally,
@@ -96,6 +98,9 @@ def _undecided(report) -> bool:
 
 
 def pytest_configure(config):
+    _TRIED.clear()
+    # For project(".") in the tests too, which seldom names it.
+    _DEFAULT_WHEELS[:] = [Path(w).resolve() for w in [config.getoption("--workflow-wheels-dir")] if w]
     config.stash[_SUITE] = _Suite()
     config.pluginmanager.register(config.stash[_SUITE])
 
@@ -103,7 +108,11 @@ def pytest_configure(config):
 def pytest_addoption(parser):
     group = parser.getgroup("limacharlie-workflow")
     group.addoption("--workflow-project", default=None, help="Workflow project directory (default: rootdir).")
-    group.addoption("--workflow-wheels-dir", default=None, help="Directory with the locked wheels of the project and its children.")
+    group.addoption(
+        "--workflow-wheels-dir",
+        default=None,
+        help="Directory with the locked wheels of the project and its children, also for project() in the tests.",
+    )
     group.addoption(
         "--workflow-child",
         action="append",
@@ -168,6 +177,23 @@ class SuiteCase(pytest.Item):
         if isinstance(excinfo.value, WorkflowTestError):
             return str(excinfo.value)
         return super().repr_failure(excinfo)
+
+
+class BrokenSuite(pytest.Item):
+    """The JSON suite as one failed test, when no case of it can run: the project's own tests still do"""
+
+    def __init__(self, *, why: str, **kwargs):
+        super().__init__(**kwargs)
+        self.why = why
+
+    def runtest(self):
+        raise WorkflowTestError(self.why)
+
+    def reportinfo(self):
+        return self.path, None, "the JSON suite"
+
+    def repr_failure(self, excinfo):
+        return str(excinfo.value)
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -491,7 +517,11 @@ def pytest_collection_modifyitems(session, config, items):
         refs = suite_refs(project)
         project._linked()
     except (WorkflowTestError, ValueError, OSError) as exc:
-        raise pytest.UsageError(str(exc)) from None
+        if only is not None or not items:
+            raise pytest.UsageError(str(exc)) from None
+        # The suite is often out of date while the flow is rewritten, and write_case brings it back.
+        items.append(BrokenSuite.from_parent(session, name="suite", why=str(exc)))
+        return
     if only is not None:
         if only not in refs:
             raise pytest.UsageError(f"unknown suite case {only!r}; the suite has {', '.join(refs)}")

@@ -1,8 +1,8 @@
 """Render a compiled plan as a graph model or Mermaid, offline.
 
 The model is the same one the console canvas draws: one node per step with
-its kind, scope and source location, edges labelled ``then``/``else`` for
-branches, ``denied``, ``timed_out`` and ``error`` for the handlers of a ``try``, and one
+its kind, scope and source location, a plain edge to the step that comes
+next, edges labelled ``then``/``else`` for branches, ``denied``, ``timed_out`` and ``error`` for the handlers of a ``try``, and one
 container per ``map`` or ``spawn`` scope. Mermaid output (``flowchart TD``) renders in GitHub PRs.
 """
 
@@ -123,12 +123,27 @@ def model(plan: Mapping[str, Any], source_map: Mapping[str, Any] | None = None,
             edges.append({"from": n["id"], "to": target, "label": "" if label == "next" else label})
         if n["use"] in ("map", "spawn"):
             scopes[n["id"]] = {"owner": n["id"], "scope": [*scope, n["id"]]}
+    # A step without an edge of its own goes on to the next one of its scope, in the order of the plan.
+    for n, following in _following(plan["nodes"]):
+        edges.append({"from": n["id"], "to": following["id"], "label": ""})
     for owner, info in scopes.items():
         child = first.get(tuple(info["scope"]))
         if child:
             edges.append({"from": owner, "to": child, "label": "each" if any(
                 x["id"] == owner and x["use"] == "map" for x in nodes) else "spawn"})
     return {"entry": plan["entry"], "nodes": nodes, "edges": edges, "scopes": list(scopes.values())}
+
+
+def _following(nodes: list[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Each step that goes on to the step after it, with that step"""
+    after: dict[tuple, dict[str, Any]] = {}
+    out = []
+    for n in reversed(nodes):
+        scope = tuple(n.get("scope", []))
+        if scope in after and n["use"] not in ("return", "raise", "branch") and "next" not in n.get("next", {}):
+            out.append((n, after[scope]))
+        after[scope] = n
+    return out[::-1]
 
 
 def _escape(text: str) -> str:
