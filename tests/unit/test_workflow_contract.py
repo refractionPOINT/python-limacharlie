@@ -19,7 +19,7 @@ def test_contract_provenance():
         "schema": "85e762f381fd6370699609196c6cd9cf7c7815745f6d6e1811a98c399f51a895",
         "routes": "ccb0cb3a4ae3c58a4f60fdd303b3cc9ae014c95652930509a36bb996887249b1",
         "vectors": "fb8af4029bc455cac481e3a6db9060dbfc158f58eaea5e3424eef1381f5bdbca",
-        "catalog": "3a921e2b5603741456242b3521db42a30c14c90ed1b9bc9a96d9aef7fd372d4e",
+        "catalog": "0243542753f0ce07278dc15e9c310fb6fd31fe66dc5ea7dabea7bdff2cc0100b",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -163,7 +163,7 @@ def test_adapter_contract():
     for name in ["", ".", "..", "line\n", "\x7f", "é" * 512 + "a"]:
         with pytest.raises(ValueError):
             c.validate("AdapterInput", {"name": name})
-    for operation in ["adapter.disable@1", "adapter.enable@1"]:
+    for operation in ["adapter.disable@1", "adapter.disable@2", "adapter.enable@1", "adapter.enable@2"]:
         descriptor = c.CATALOG["operations"][operation]
         assert descriptor["adapter"] == "lc"
         assert descriptor["receipt"] == "none"
@@ -276,6 +276,7 @@ PROVIDER_OPERATIONS = {
     "mail.message@1": ("lc", "read", "MailInput", "MailMessage"),
     "mail.message@2": ("lc", "read", "MailInput", "MailRecord"),
     "mail.quarantine@1": ("lc", "effect", "MailQuarantineInput", "MailDispatch"),
+    "mail.quarantine@2": ("lc", "effect", "MailQuarantineInput", "MailDispatch"),
     "mail.action@1": ("lc", "read", "MailActionInput", "MailObservation"),
     "okta.user@1": ("okta", "read", "OktaUserInput", "OktaUser"),
     "okta.suspend@1": ("okta", "effect", "OktaSuspendInput", "OktaDispatch"),

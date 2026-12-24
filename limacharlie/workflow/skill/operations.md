@@ -286,6 +286,15 @@ Stop an adapter (cloud sensor) from collecting by disabling its record.
 - result: `changed`, `enabled`, `name`
 - permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
 
+### `adapter.disable@2`
+
+Stop an adapter (cloud sensor) from collecting by disabling its record. A refusal says why, and then nothing was changed.
+
+- args: `name`
+- result: `changed`, `enabled`, `name`
+- permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
+- can refuse with: `access_denied`, `adapter_changed`, `adapter_not_found`, `destination_busy`, `invalid_request`, `unauthorized_acl_tag`
+
 ### `adapter.enable@1`
 
 Start an adapter (cloud sensor) collecting again by enabling its record.
@@ -293,6 +302,15 @@ Start an adapter (cloud sensor) collecting again by enabling its record.
 - args: `name`
 - result: `changed`, `enabled`, `name`
 - permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
+
+### `adapter.enable@2`
+
+Start an adapter (cloud sensor) collecting again by enabling its record. A refusal says why, and then nothing was changed.
+
+- args: `name`
+- result: `changed`, `enabled`, `name`
+- permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
+- can refuse with: `access_denied`, `adapter_changed`, `adapter_not_found`, `destination_busy`, `invalid_request`, `unauthorized_acl_tag`
 
 ### `adapter.restart@1`
 
@@ -349,6 +367,16 @@ Add a note to a case, once. A public note, which a customer reads, needs an appr
 - permissions of the key: `ext.request`
 - can refuse with: `case_not_found`, `destination_busy`, `gateway_refused`, `invalid_request`, `operation_conflict`, `request_refused`, `tenant_inactive`
 
+### `cases.note@2`
+
+Add a note to a case, once. A merged case is refused, and the refusal names the one that is left. A public note, which a customer reads, needs an approval by default.
+
+- args: `case_number`, `content`, `note_type`?, `public`?
+- result: `receipt`, `replayed`, `resource_state`
+- may need an approval, by `public`
+- permissions of the key: `ext.request`
+- can refuse with: `case_merged`, `case_not_found`, `destination_busy`, `gateway_refused`, `invalid_request`, `operation_conflict`, `request_refused`, `tenant_inactive`
+
 ### `cases.update@1`
 
 Change a case status, severity, assignees, classification, summary, conclusion or tags (the whole list), or reopen it, only if the case is still at the version that was read.
@@ -391,6 +419,16 @@ Move an email to quarantine under the organization's mail policy.
 - result: `action_id`, `msg_uuid`, `result`
 - needs an approval
 - permissions of the key: `mailsec.act`
+
+### `mail.quarantine@2`
+
+Move an email to quarantine under the organization's mail policy. A refusal says why, and then nothing was moved.
+
+- args: `event_id`, `expected_updated_at`, `mailbox_id`, `msg_uuid`, `placement`, `provider`, `reason`
+- result: `action_id`, `msg_uuid`, `result`
+- needs an approval
+- permissions of the key: `mailsec.act`, `mailsec.get`
+- can refuse with: `access_denied`, `destination_busy`, `mail_not_enabled`, `message_changed`, `message_not_found`
 
 ### `mail.quarantine_copies@1`
 

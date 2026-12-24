@@ -101,10 +101,9 @@ else:
     ...
 ```
 
-A side may `return`, which ends the flow there. At least one side goes on, or
-nothing can follow the `if` (`return_after_branch_required`). A name that both
-sides assign, or that the only side that goes on assigns, has its value after
-the `if`:
+A side may `return`, which ends the flow there. When both sides do, nothing may
+follow the `if` (`unreachable`). A name that both sides assign, or that the only
+side that goes on assigns, has its value after the `if`:
 
 ```python
 if w.branch("is_vip", user["vip"]):
@@ -114,7 +113,24 @@ else:
 i = w.intent("open_case", "cases.create@1", connection="cases", target=team, ...)
 ```
 
-A name bound before the `if` cannot be bound again inside it.
+A side may also assign a name again that was assigned before the `if`:
+
+```python
+severity = "medium"
+if w.branch("on_server", host["kind"] in ["server", "domain_controller"] and user is not None):
+    severity = "high"
+i = w.intent("open_case", "cases.create@1", connection="cases", target="soc", args={"severity": severity, ...}, ...)
+```
+
+An `except` handler cannot do that (`branch_rebinding_unsupported`).
+
+- `and`, `or` and `not` take conditions: true or false. Any other value fails the run, and one written in
+  the code is refused. `and` and `or` stop at the first side that decides, so
+  `event.get("user") is not None and event.user.vip` reads `vip` only when there is a user.
+- `x in [...]` and `x not in [...]` take a list written there, of 1 to 64 texts, numbers, `True`, `False` or `None`.
+- `rows[0]` reads a fixed place of a list, counted from the start. An empty list fails the run: check it before.
+- `True` is not equal to 1, nor `False` to 0.
+- An optional field in the answer of an operation is read with `.get`, also after a check that it is there.
 
 Read an optional field with `.get`: `flags.get("shadow", False)`. The key and
 the default are literals, and the default is None when you leave it out.
@@ -283,16 +299,18 @@ cannot pass for your words. Each fact is named in the reason, and each `{place}`
 braces. In a test, `run.step("approve").approval_reason` is the text that the person reads.
 
 `operation_key` makes the effect idempotent. Approval-gated operations
-(`quota.sensor_raise@1`, `mail.quarantine@1`, `mail.quarantine_copies@1`, `cases.merge@1`, `okta.suspend@1`,
-`jira.sync@1`, `sensor.isolate@1`) need `approval=`. So do `cases.note@1` with a `public`
+(`quota.sensor_raise@1`, `mail.quarantine@1`, `mail.quarantine@2`, `mail.quarantine_copies@1`, `cases.merge@1`, `okta.suspend@1`,
+`jira.sync@1`, `sensor.isolate@1`) need `approval=`. So do `cases.note@1` and `cases.note@2` with a `public`
 note and `sensor.tag@1` with a tag that starts with `acl:` or `lc:`, or when these are
 computed. LimaCharlie stores tags in lower case: adding `Vip` gives `vip` in the result,
 and a fake that answers with `Vip` is refused. The `target` of an effect on a sensor, a case or a channel equals the `sid`,
 `case_number` or `channel` in its `args`. That of `mail.quarantine_copies@1` is the `group_id`, and its
 `operation_key` is the `event_id` in its `args`. A denied or late approval ends the run
 (`blocked` or `timed_out`), unless the flow catches it (below). After a denial the same
-action (operation, connection, target and arguments) can no longer be asked for or sent
-in that run or its children: the step fails with `denied_by_person`. The approver is a user or an org API key with
+action can no longer be asked for or sent in that run or its children: the step fails with
+`denied_by_person`. It stays the same action in another version of the operation, with another
+`operation_key`, and through another connection of a LimaCharlie service. For an outside service another
+account is another action; a test takes each connection name for one account. The approver is a user or an org API key with
 `workflow.approve` that neither started the run nor gave it input. A user's
 API keys count as that user; an org API key is its own person.
 
@@ -879,8 +897,9 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_every` | `every_s=30` of a `w.poll`: an integer literal from 5 to 86400. |
 | `invalid_retry` | `retry={"max_attempts": N, "backoff_s": B}` on a read or activity; only an activity takes `"on"`. |
 | `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config`, `trigger` and `run` are taken. |
-| `flow_rebinding`, `branch_rebinding_unsupported` | Bind a new name. |
-| `return_after_branch_required`, `unreachable`, `missing_return` | At least one side of an `if` goes on, and the flow returns at its end. |
+| `flow_rebinding` | Bind a new name. |
+| `branch_rebinding_unsupported` | An `except` handler assigns a name from before its `try`. Use a new name there. |
+| `unreachable`, `missing_return` | Nothing follows a `return`, or an `if` whose sides both return. Every path of the flow returns. |
 | `invalid_try` | One awaited step in `try:`, then `except Denied:` (an approval), `except NoAnswer:` or `except Failed:`. |
 | `reused_key` | An effect in an `except Failed` handler has the operation and the `operation_key` of the step that failed, and is another action. Give it its own key, or send the same intent again. |
 | `unanswered_name`, `handler_name` | The step has no value in its handler. Return in every handler to use the name after the `try`. |
@@ -900,7 +919,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_table_key`, `invalid_table_op` | Dict literals as shown under Tables: at most 32, over 4 tables. |
 | `read_key_required` | `ctx.read("alias", args, key="...")`. |
 | `activity_abi` | `def activity(ctx, inputs)`, no defaults or decorators. |
-| `invalid_project` | Fix `workflow.toml`. |
+| `invalid_project` | Fix `workflow.toml`: the message names the field and what to write. |
 | `unexpected_file` | The file is not part of the package. Add it to `include` only if the flow or an activity uses it; otherwise leave it as it is. Never delete it for this. |
 | `invalid_package` | A declaration does not match its use (also a `timeout_s` over the activity's `timeout_seconds`), or a schema is not closed. The message names the file, the place and what is missing. |
 | `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |

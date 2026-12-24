@@ -23,6 +23,37 @@
 - `workflow records put`, `merge`, `incr`, `delete`, `get` and `list` (SDK `change_records` and `search_records`) need
   `workflow.evidence.get` as well: a record can hold what a run read.
 
+### Workflows: more Python in a flow, and refusals that say why
+
+These need a workflow service of generation 5.
+
+- **Lock and build your projects again** (`workflow lock`, `workflow build`) before you test or publish them with this
+  version: the compiler and the catalog of operations are new. A `workflow-tool` that you installed from files is
+  refused: run `workflow tool install` with the files of the new one first. Packages that run already keep running.
+- In a flow, `and` and `or` join any number of conditions and stop at the first one that decides, as in Python.
+  `x is None`, `x is not None`, `x in ["a", "b"]`, `x not in [...]` and `rows[0]` work. A branch can assign a name from
+  before the `if` again, and both sides of an `if` can return.
+- `and`, `or` and `not` take only true and false. A text, a number, an object or a list written there is refused when
+  you check, and `True` is no longer equal to 1.
+- `cases.note@2`, `mail.quarantine@2`, `adapter.disable@2` and `adapter.enable@2` name why they refused:
+  the reason of the step is for example `case_not_found`, `message_changed` or `access_denied`, also in `except Failed`.
+  `cases.note@2` does not write to a merged case: it fails with `case_merged` and names the case that is left. `mail.quarantine@2` also
+  needs `mailsec.get` on the key of the workflow, and `cases.note@2` the extension grant that `cases.note@1` needs.
+- A mistake in `workflow.toml` is shown at its line, with what to write instead.
+- **`workflow test` can fail where it passed before**, because it now does what a live run does. An `operation_key`
+  belongs to the organization (of `http.send@1`: to the workflow), so the same key for the same operation through
+  another connection name is an `operation_conflict`. An action that a person denied stays denied through another
+  connection name of a LimaCharlie service and in another version of the operation. Two connection names of an outside
+  service stay two in a test.
+
+### Workflows: easier to read
+
+- `workflow get` and `get` of `workflow policy`, `connection`, `library` and `table` show the whole record in a
+  terminal, with every item of a list, such as the `approvers`. Before, a list was only a number of items. `--output
+  json` is as it was.
+- `workflow run list --find` says that the search has not read all runs yet when a page is not the last. Before, it said
+  "There is more", also when no other run matched.
+
 ### Workflows: look at, stop and change many organizations
 
 These need a workflow service of generation 4. An organization in an older region is `unknown` with `NOT_SUPPORTED`: it

@@ -200,6 +200,9 @@ class Interp:
                 return self.value(source).get(key["literal"], default["literal"])
             except (KeyError, AttributeError):
                 return default["literal"]
+        if op in ("and_then", "or_else"):  # the right side is read only when the left one does not decide
+            left = self.value(v["args"][0])
+            return self.value(v["args"][1]) if left is (op == "and_then") else left
         args = [self.value(a) for a in v["args"]]
         if op == "object":
             return {args[i]: args[i + 1] for i in range(0, len(args), 2)}

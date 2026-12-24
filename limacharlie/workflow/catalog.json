@@ -311,6 +311,28 @@
       "receipt": "none",
       "version": "1"
     },
+    "adapter.disable@2": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Stop an adapter (cloud sensor) from collecting by disabling its record. A refusal says why, and then nothing was changed.",
+      "inputs": "AdapterInput",
+      "kind": "effect",
+      "outputs": "AdapterResult",
+      "permissions": [
+        "cloudsensor.get.mtd",
+        "cloudsensor.set.mtd"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "adapter_changed",
+        "adapter_not_found",
+        "destination_busy",
+        "invalid_request",
+        "unauthorized_acl_tag"
+      ],
+      "version": "1"
+    },
     "adapter.enable@1": {
       "adapter": "lc",
       "approval": false,
@@ -323,6 +345,28 @@
         "cloudsensor.set.mtd"
       ],
       "receipt": "none",
+      "version": "1"
+    },
+    "adapter.enable@2": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Start an adapter (cloud sensor) collecting again by enabling its record. A refusal says why, and then nothing was changed.",
+      "inputs": "AdapterInput",
+      "kind": "effect",
+      "outputs": "AdapterResult",
+      "permissions": [
+        "cloudsensor.get.mtd",
+        "cloudsensor.set.mtd"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "adapter_changed",
+        "adapter_not_found",
+        "destination_busy",
+        "invalid_request",
+        "unauthorized_acl_tag"
+      ],
       "version": "1"
     },
     "adapter.list@1": {
@@ -541,6 +585,33 @@
       ],
       "receipt": "atomic",
       "refusals": [
+        "case_not_found",
+        "destination_busy",
+        "gateway_refused",
+        "invalid_request",
+        "operation_conflict",
+        "request_refused",
+        "tenant_inactive"
+      ],
+      "version": "1"
+    },
+    "cases.note@2": {
+      "adapter": "cases",
+      "approval": false,
+      "approval_args": [
+        "public"
+      ],
+      "description": "Add a note to a case, once. A merged case is refused, and the refusal names the one that is left. A public note, which a customer reads, needs an approval by default.",
+      "inputs": "CaseNoteInput",
+      "kind": "effect",
+      "lookup": "cases.note_receipt@1",
+      "outputs": "CaseNoteResult",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "atomic",
+      "refusals": [
+        "case_merged",
         "case_not_found",
         "destination_busy",
         "gateway_refused",
@@ -928,6 +999,27 @@
       "receipt": "none",
       "version": "1"
     },
+    "mail.quarantine@2": {
+      "adapter": "lc",
+      "approval": true,
+      "description": "Move an email to quarantine under the organization's mail policy. A refusal says why, and then nothing was moved.",
+      "inputs": "MailQuarantineInput",
+      "kind": "effect",
+      "outputs": "MailDispatch",
+      "permissions": [
+        "mailsec.act",
+        "mailsec.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "destination_busy",
+        "mail_not_enabled",
+        "message_changed",
+        "message_not_found"
+      ],
+      "version": "1"
+    },
     "mail.quarantine_copies@1": {
       "adapter": "lc",
       "approval": true,
@@ -1219,7 +1311,9 @@
     "not",
     "object",
     "array",
-    "get"
+    "get",
+    "and_then",
+    "or_else"
   ],
   "states": [
     "accepted",
