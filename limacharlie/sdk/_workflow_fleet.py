@@ -567,6 +567,46 @@ class Fleet:
         except (AttributeError, KeyError, TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None
 
+    def accessible_orgs(self) -> dict[str, str]:
+        """Read every organization that you can access, complete or not at all.
+
+        It needs a login or a user API key. Organizations that are being
+        deleted or are not active are not in it.
+
+        Returns:
+            dict: The name of each organization by its ID.
+
+        Raises:
+            ValueError: The credentials are for one organization.
+            WorkflowsError: Request refused, or the list could not be read to
+                its end. No part of a list is ever returned.
+        """
+        client = self._fleet_client()
+        inner = self._org.client
+        _require(
+            inner._given_jwt is not None or inner._oauth_creds is not None or inner._uid is not None,
+            "an API key of an organization works in that organization only: use a user API key or log in",
+        )
+        # Pages are cut from a list that can change in between: then their number is not that of the last page.
+        for _ in range(3):
+            found: dict[str, str] = {}
+            while True:
+                query = urlencode({"fields": "oid,name", "limit": 500, "offset": len(found)})
+                out = _request(client, "orgs", "GET", f"user/orgs?{query}", None, mutation=False, limit=8 << 20)
+                try:
+                    page = {_oid(row["oid"]): str(row.get("name") or "") for row in out["orgs"] or []}
+                    total = out["filtered_total"] if "filtered_total" in out else out["total"]
+                    _require(type(total) is int and total >= 0)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    raise WorkflowsError("invalid_response") from None
+                more = page.keys() - found.keys()
+                found.update(page)
+                if len(found) >= total or not more:
+                    break
+            if len(found) == total:
+                return dict(sorted(found.items()))
+        raise WorkflowsError("unavailable")
+
     def for_org(self, oid: str) -> Any:
         """Use the same credentials for another organization.
 

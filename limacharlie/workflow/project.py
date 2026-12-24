@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .contract import LIMITS, binary, canonical, loads, sha256, validate
-from .files import check_child_configs, check_path, collect, lock_bytes, toml, wheels
+from .files import check_child_configs, check_path, collect, has_no_case, lock_bytes, toml, wheels
 from .schedule import check_schedule
 from .toolchain import COMPILER, Toolchain, catalog_blob, write_file
 
@@ -442,8 +442,15 @@ class WorkflowProject:
         return f"{why}: run {self._relock()}"
 
     def lock(self) -> dict:
-        """Freeze the explicit toolchain and verify the existing offline Python resolution"""
-        doc, files, _ = self._files(locked=False)
+        """Freeze the explicit toolchain and verify the existing offline Python resolution
+
+        The suite may have no case yet: the first run of a test writes one. A
+        build and a publication refuse such a suite.
+        """
+        doc, files, _ = self._files(locked=False, check_suite=False)
+        suite = loads(files[doc["suite"]])
+        if not has_no_case(suite):
+            validate("Suite", suite)
         check_child_configs(doc.get("children", {}), files)
         write_file(self.root / "workflow.lock", files["workflow.lock"])
         return loads(files["workflow.lock"])

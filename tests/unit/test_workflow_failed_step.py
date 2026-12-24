@@ -223,8 +223,11 @@ def test_init_writes_who_hears_about_a_run(local_project):  # noqa: F811
         "monitor": {"failures": True, "approvals": True, "channel": "change-me"},
     }
     before = package_sha256(root)
-    for ready in ({"identity": "hive://secret/key"}, {"monitor": {"failures": True, "channel": "soc"}}):
-        with pytest.raises(ValueError, match="placeholders of workflow init"):
+    for ready, field in (
+        ({"identity": "hive://secret/key"}, "monitor.channel"),
+        ({"monitor": {"failures": True, "channel": "soc"}}, "identity"),
+    ):
+        with pytest.raises(ValueError, match=f"^policy: {field} is still a placeholder: "):
             render(root, "demo", {}, policy={**grants, **ready})
     policy = {**grants, "identity": "hive://secret/key", "monitor": {"failures": True, "approvals": True, "channel": "soc"}}
     given = render(root, "demo", {}, policy=policy)["hives"]["workflow_policy"]["demo"]["data"]

@@ -404,7 +404,28 @@ def render(
     """
     validate("id", name)
     validate("id", profile_name)
-    digest = package_sha256(directory, wheels_dir=wheels_dir)
+    return _records(package_sha256(directory, wheels_dir=wheels_dir), name, profile, profile_name, policy)
+
+
+def _placeholder(policy):
+    """The first field of a policy that still has the text of workflow init or of workflow policy draft, or None"""
+    targets, monitor = policy.get("targets"), policy.get("monitor")
+    if policy.get("identity") == IDENTITY_PLACEHOLDER:
+        return "identity", "the secret with the workflow's API key, or remove it and the extensions that you do not need"
+    if isinstance(monitor, dict) and monitor.get("channel") == CHANNEL_PLACEHOLDER:
+        return "monitor.channel", (
+            "a feedback channel, or remove monitor: then nobody is told when a run fails or waits for an approval"
+        )
+    if policy.get("webhook_secret") == IDENTITY_PLACEHOLDER:
+        return "webhook_secret", "the secret that signs the webhook"
+    for name, target in targets.items() if isinstance(targets, dict) else ():
+        if isinstance(target, dict) and target.get("api_key") == IDENTITY_PLACEHOLDER:
+            return f"targets.{name}.api_key", "the secret with the API key of that organization"
+    return None
+
+
+def _records(digest, name, profile, profile_name, policy):
+    """The sync document of a package whose digest is known"""
     draft = {"version": 3, "package_sha256": digest, "profiles": {profile_name: profile}}
     _candidate(draft)
     grant = {
@@ -418,24 +439,8 @@ def render(
             isinstance(policy, dict) and not grant.keys() & policy.keys(),
             "expected policy grants and controls only",
         )
-        monitor = policy.get("monitor")
-        _require(
-            policy.get("identity") != IDENTITY_PLACEHOLDER
-            and not (isinstance(monitor, dict) and monitor.get("channel") == CHANNEL_PLACEHOLDER),
-            "the policy still has the placeholders of workflow init: set identity to the secret with the "
-            "workflow's API key and monitor.channel to a feedback channel. To be told nothing when a run fails "
-            "or waits for an approval, delete monitor, and what else you do not need of identity and extensions",
-        )
-        targets = policy.get("targets")
-        _require(
-            policy.get("webhook_secret") != IDENTITY_PLACEHOLDER
-            and not any(
-                isinstance(t, dict) and t.get("api_key") == IDENTITY_PLACEHOLDER
-                for t in (targets.values() if isinstance(targets, dict) else ())
-            ),
-            "the policy still has the placeholders of workflow policy draft: set webhook_secret and the api_key of "
-            "each target to your secrets",
-        )
+        if left := _placeholder(policy):
+            raise ValueError(f"policy: {left[0]} is still a placeholder: set it to {left[1]}")
         grant.update(policy)
     try:
         validate("Policy", grant)

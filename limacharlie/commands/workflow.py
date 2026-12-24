@@ -25,8 +25,9 @@ from ..sdk.workflows import LIVE_CONTROLS, Workflows, WorkflowsError, render, we
 from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha256
 from ..workflow.check import check_policy, check_profile, check_rules, draft_policy, start_rules
 from ..workflow.contract import CATALOG, DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
-from ..workflow.describe import describe_operation
+from ..workflow.describe import describe_operation, referenced
 from ..workflow.files import collect, toml
+from ..workflow.flowcheck import check_requests, check_settings
 from ..workflow.project import TEMPLATES, built_in
 from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
@@ -34,18 +35,22 @@ from ._output_helpers import command_output, note
 
 
 def _get_workflows(ctx):
-    return Workflows(
-        Organization(
-            Client(
-                oid=ctx.obj.oid,
-                environment=ctx.obj.environment,
-                print_debug_fn=ctx.obj.debug_fn,
-                debug_full_response=ctx.obj.debug_full,
-                debug_curl=ctx.obj.debug_curl,
-                debug_verbose=ctx.obj.debug_verbose,
-            )
-        )
+    client = Client(
+        oid=ctx.obj.oid,
+        environment=ctx.obj.environment,
+        print_debug_fn=ctx.obj.debug_fn,
+        debug_full_response=ctx.obj.debug_full,
+        debug_curl=ctx.obj.debug_curl,
+        debug_verbose=ctx.obj.debug_verbose,
     )
+    # Without these the ID of an organization would be what is wrong, also of a command that has a right one.
+    if client._api_key is None and client._oauth_creds is None:
+        raise ValueError("not logged in: run limacharlie auth login, or set LC_API_KEY")
+    if not client.oid:
+        raise ValueError(
+            "name an organization of yours: limacharlie --oid ID workflow ..., or once limacharlie auth use-org ID"
+        )
+    return Workflows(Organization(client))
 
 
 class _Raw(str):
@@ -470,6 +475,8 @@ def _command(fn, *, discovery=False, model=None):
                     )
             click.echo(json.dumps(info), err=True)
             ctx.exit(exc.exit_code)
+        except BrokenPipeError:
+            raise  # Whoever read the output has enough, as in `| head`. click ends the command without a word.
         except (ValueError, OSError, KeyError, RecursionError, TypeError) as exc:
             # Never echo input bytes, URLs, credentials or parser excerpts.
             message = str(exc) if type(exc) is ValueError else "invalid or unreadable workflow file"
@@ -603,6 +610,8 @@ def verify(ctx):
 def schema(ctx, name):
     """Show a public operation, or the schema of a named type. Offline.
 
+    A type comes with the types that it refers to, and no others.
+
     For an operation such as cases.create@1 (without a version: the newest) it
     has the input and output types, the permissions of the API key, the
     extension that the policy must grant, the limits, and why it can fail.
@@ -610,7 +619,7 @@ def schema(ctx, name):
     if name in ROUTES:
         name = ROUTES[name]["request"]
     if name in DEFS:
-        return {**SCHEMA, "$ref": "#/$defs/" + name}
+        return {**SCHEMA, "$ref": "#/$defs/" + name, "$defs": referenced(name)}
     if "@" not in name and "." not in name:
         near = difflib.get_close_matches(name, DEFS, 1, 0.7)
         raise ValueError(f"{name!r} is not a named type" + (f": did you mean {near[0]}?" if near else ""))
@@ -672,22 +681,29 @@ def init(ctx, directory, template, template_sha256):
     return {"project": str(directory)}
 
 
+_STRICT_HELP = "A warning fails the command, for a job in CI: a setting without effect, a grant that is missing."
 _RULES_HELP = (
     "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. "
     "Repeatable. The project folder is always read."
 )
 
 
-def _findings(root, name, profile, policy, rules, *, granted=True):
+def _findings(root, profile, policy, rules):
     """Compare a project with its profile, its policy and the rules that start it, offline"""
     doc, files = collect(Path(root), locked=False, check_suite=False)
     found = [] if profile is None else check_profile(doc, files, profile)
-    if policy is not None or not granted:
-        found += check_policy(doc, policy, profile)
-    return found + check_rules(doc, files, name or doc.get("name", ""), [Path(root), *rules], policy)
+    if policy is not None:
+        found += check_policy(doc, policy, profile) + check_settings(doc, files, policy)
+    found += check_requests(doc, files)
+    return found + check_rules(doc, files, doc.get("name", ""), [Path(root), *rules], policy)
 
 
-def _check_around(root, wheels_dir, result, profile_file, policy_file, rules):
+def _strictly(found, strict):
+    """With --strict a warning is an error, so that a job in CI stops at it"""
+    return [{**f, "severity": "error"} for f in found] if strict else found
+
+
+def _check_around(root, wheels_dir, result, profile_file, policy_file, rules, strict=False):
     """Add what validate finds around the package to its result"""
     if not result["ok"]:
         return
@@ -696,8 +712,8 @@ def _check_around(root, wheels_dir, result, profile_file, policy_file, rules):
     if profile is not None or policy is not None:
         # The rules of the records themselves, which render has too.
         render(root, "check", profile or {}, policy=policy, wheels_dir=wheels_dir)
-    found = _findings(root, None, profile, policy, rules)
-    result["diagnostics"] = [*result.get("diagnostics", []), *found]
+    found = _strictly([*result.get("diagnostics", []), *_findings(root, profile, policy, rules)], strict)
+    result["diagnostics"] = found
     result["ok"] = not any(f["severity"] == "error" for f in found)
 
 
@@ -717,7 +733,7 @@ def _note_starts(ctx, project):
 
 
 def _project_command(name, description):
-    def run(ctx, project, wheels_dir, locked=True, out=None, profile_file=None, policy_file=None, rules=()):
+    def run(ctx, project, wheels_dir, locked=True, out=None, profile_file=None, policy_file=None, rules=(), strict=False):
         p = WorkflowProject(project, wheels_dir=wheels_dir)
         if name == "lock":
             lock = p.lock()
@@ -727,7 +743,7 @@ def _project_command(name, description):
             result = p.validate() if name == "validate" else p.build(out)
             if name == "validate":
                 _note_starts(ctx, p)
-                _check_around(p.root, wheels_dir, result, profile_file, policy_file, rules)
+                _check_around(p.root, wheels_dir, result, profile_file, policy_file, rules, strict)
             _explain_diagnostics(ctx, result, p.root)
             return result
         if name == "vendor":
@@ -750,6 +766,7 @@ def _project_command(name, description):
             click.Option(["--profile-file"], help="Also check this profile, as JSON, against the project."),
             click.Option(["--policy-file"], help="Also check these grants, as JSON: they must cover what the package uses."),
             click.Option(["--rules"], type=Path, multiple=True, help=_RULES_HELP),
+            click.Option(["--strict"], is_flag=True, help=_STRICT_HELP),
         ]
     if name in {"build", "vendor", "stubs"}:
         params.append(click.Option(["--out"], type=Path, required=True))
@@ -922,45 +939,6 @@ def profile_digest(ctx, file):
     return {"profile_sha256": profile_sha256(_doc(file))}
 
 
-@group.command("render")
-@click.argument("name")
-@click.option("--project", type=Path, default=".")
-@click.option("--wheels-dir", type=Path)
-@click.option("--profile", default="default", show_default=True)
-@click.option("--profile-file", required=True, help="One non-secret profile as JSON.")
-@click.option("--policy-file", help="JSON grants and controls. Defaults to no grants.")
-@click.option("--rules", type=Path, multiple=True, help=_RULES_HELP)
-@click.option("--out", required=True, help="Destination sync YAML with both enabled records.")
-@_command
-def render_command(ctx, name, project, wheels_dir, profile, profile_file, policy_file, rules, out):
-    """Render two v3 Hive records offline. Pushing the enabled policy activates it.
-
-    What the service will refuse is a warning here, in diagnostics: a grant
-    that the package needs and the policy lacks, a config that does not fit
-    its schema, or a rule whose inputs do not fit. workflow validate makes the
-    first two errors.
-    """
-    from ..sdk.configs import _dump_push_config
-
-    values = _doc(profile_file)
-    config = render(
-        project,
-        name,
-        values,
-        profile_name=profile,
-        policy=_doc(policy_file) if policy_file else None,
-        wheels_dir=wheels_dir,
-    )
-    policy = config["hives"]["workflow_policy"][name]["data"]
-    found = [{**f, "severity": "warning"} for f in _findings(project, name, values, policy if policy_file else None, rules, granted=False)]
-    _write(out, _dump_push_config(config).encode())
-    result = {k: policy[k] for k in ("package_sha256", "profile_sha256")}
-    if found:
-        result["diagnostics"] = found
-        _explain_diagnostics(ctx, result, project)
-    return result
-
-
 @group.command("save")
 @click.argument("name")
 @click.option("--package-sha256", required=True)
@@ -1090,7 +1068,10 @@ def _update_policy(ctx, name, file, unset, approvers=(), **values):
             change(key, field, None)
     if not controls:
         raise ValueError("give at least one control to change")
-    return _get_workflows(ctx).update_controls(name, controls)
+    result = _get_workflows(ctx).update_controls(name, controls)
+    if controls.get("approvers"):
+        note(ctx, "Nobody checks these approvers: one with a typing error is saved, and that person cannot decide.")
+    return result
 
 
 _add(
@@ -1972,7 +1953,10 @@ register_explain(
 register_explain(
     "workflow.render",
     "Use one non-secret JSON profile with --profile-file. Pass explicit grants and controls "
-    "with --policy-file. Both records in --out are enabled. Sync the draft before the policy.",
+    "with --policy-file. Both records in --out are enabled. Sync the draft before the policy. "
+    "For organizations with values of their own, keep one small file each with what differs, and render all of them "
+    "with the shared one: --org-values deploy/orgs --org-out 'orgs/{oid}/workflow-NAME.yaml'. In CI, the same command "
+    "with --check fails when a file is not what it would write, or pins another package.",
 )
 register_explain("workflow.package-sha256", "Include both locks, the suite and every locked wheel.")
 register_explain("workflow.profile-sha256", "Supply one JSON profile object with --file.")
@@ -2123,8 +2107,8 @@ def rollback(ctx, name, to, back):
     """Roll a policy back to a retained release with one Hive write.
 
     Writes the old release's package, profile and grants with today's live
-    controls (paused, the max_* limits, queue, source_orgs, monitor),
-    conditional on the live record. Nothing is uploaded or rebuilt. Prints the activation
+    controls (paused, the max_* limits, queue, source_orgs, monitor,
+    approvers), conditional on the live record. Nothing is uploaded or rebuilt. Prints the activation
     status after. A release older than the policy's keep_releases is gone:
     re-publish that commit instead. If the write fails, the error names the
     release that was chosen: try again with --to, because --back counts from
@@ -2210,4 +2194,4 @@ _parent("queue").help = "Key queues and pending keys of keyed (batched) starts."
 _parent("health").help = "Workflow health numbers: backlog, lag, failures and refusals."
 
 # The commands of another file, which use what is defined above.
-from . import _workflow_fleet  # noqa: E402, F401
+from . import _workflow_fleet, _workflow_render  # noqa: E402, F401

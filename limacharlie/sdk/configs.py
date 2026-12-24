@@ -263,6 +263,36 @@ def _unalias(value: Any, _path: tuple[int, ...] = (), _budget: list[int] | None 
 _NESTED_MERGE_CATEGORIES = frozenset({"hives", "exfil", "yara"})
 
 
+def workflow_package_notes(config_file: str) -> list[str]:
+    """Say which workflows of a config file have a draft and a policy on different packages.
+
+    The policy decides what runs. A draft on another package is right while a
+    new release waits, and a mistake when somebody changed only one of the two.
+
+    Args:
+        config_file: Path to the config file, with its includes.
+
+    Returns:
+        list: One sentence for each workflow.
+    """
+    config, _ = Configs(None)._load_effective_config(config_file)  # type: ignore[arg-type]
+    hives = config.get("hives")
+    drafts, policies = (
+        found if isinstance(found := hives.get(hive), dict) else {} for hive in ("workflow", "workflow_policy")
+    ) if isinstance(hives, dict) else ({}, {})
+
+    def package(record: Any) -> str | None:
+        data = record.get("data") if isinstance(record, dict) else None
+        pin = data.get("package_sha256") if isinstance(data, dict) else None
+        return pin if isinstance(pin, str) else None
+
+    return [
+        f"{name}: the draft has package {draft[:12]} and the policy {policy[:12]}, which is the one that runs"
+        for name in drafts
+        if (draft := package(drafts[name])) and (policy := package(policies.get(name))) and draft != policy
+    ]
+
+
 class Configs:
     """Infrastructure-as-Code: fetch and push org configuration.
 

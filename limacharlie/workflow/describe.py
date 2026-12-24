@@ -18,7 +18,7 @@ def operation_name(name: str) -> str | None:
     return max(versions, key=lambda k: int(k.partition("@")[2])) if versions else None
 
 
-def _closure(*models: str) -> dict[str, Any]:
+def referenced(*models: str) -> dict[str, Any]:
     """The named types, and every type that they use"""
     found: dict[str, Any] = {}
     pending = list(models)
@@ -63,5 +63,5 @@ def describe_operation(name: str) -> dict[str, Any]:
         "limits": {k: v for k, v in LIMITS.items() if k == "result_bytes" or http and k.startswith("http_")},
         "inputs": {"$ref": f"#/$defs/{op['inputs']}"},
         "outputs": {"$ref": f"#/$defs/{op['outputs']}"},
-        "$defs": _closure(op["inputs"], op["outputs"]),
+        "$defs": referenced(op["inputs"], op["outputs"]),
     }

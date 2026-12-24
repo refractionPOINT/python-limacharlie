@@ -190,6 +190,14 @@ def collect(root: Path, *, locked: bool, check_suite: bool = True) -> tuple[dict
     return doc, dict(sorted(files.items()))
 
 
+def has_no_case(suite) -> bool:
+    """Whether a suite is that of a project that has no case yet"""
+    return (
+        isinstance(suite, dict) and suite.keys() == {"format", "version", "suites"} and isinstance(suite["suites"], list)
+        and all(isinstance(s, dict) and isinstance(s.get("id"), str) and s.get("cases") == [] for s in suite["suites"])
+    )
+
+
 def _check_named(doc, files, root):
     """Refuse a file that workflow.toml names and the package does not have"""
     names = [(f"include has {p}", p) for p in doc["include"] if not re.search(r"[*?\[]", p)]

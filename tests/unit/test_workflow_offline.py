@@ -320,11 +320,11 @@ def test_a_rule_file_that_is_not_yaml_is_named(tmp_path):
 
 
 def test_the_placeholders_of_a_draft_are_refused(tmp_path):
-    for policy in (
-        {"webhook_secret": "hive://secret/change-me"},
-        {"targets": {"eu": {"oid": "x", "api_key": "hive://secret/change-me"}}},
+    for policy, field in (
+        ({"webhook_secret": "hive://secret/change-me"}, "webhook_secret"),
+        ({"targets": {"eu": {"oid": "x", "api_key": "hive://secret/change-me"}}}, "targets.eu.api_key"),
     ):
-        with pytest.raises(ValueError, match="placeholders of workflow policy draft"):
+        with pytest.raises(ValueError, match=f"^policy: {re.escape(field)} is still a placeholder: "):
             render(FIXTURES / "package", "respond", {}, policy=policy)
 
 

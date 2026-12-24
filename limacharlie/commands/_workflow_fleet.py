@@ -71,6 +71,13 @@ _ORGS = _options(
     click.option("--oid", "oids", multiple=True, help="This organization. Repeatable."),
     click.option("--oids", "oids_file", help="A file with one organization ID per line."),
 )
+_ALL_ORGS = click.option(
+    "--all-orgs", is_flag=True,
+    help="Every organization that you can access. The command lists them first, and does nothing when it cannot list all.",
+)
+_RECONNECT = click.option(
+    "--reconnect-file", help="Write the command that reconnects each host that stays isolated to this file. Runs none."
+)
 _ACT = _options(
     click.option("--dry-run", is_flag=True, help="Show what would happen, and change nothing."),
     click.option("--yes", is_flag=True, help="Do not ask before it changes something."),
@@ -109,9 +116,37 @@ def _selected(oids, oids_file):
     return named or None
 
 
-def _needed(group_id, oids):
-    if group_id is None and oids is None:
-        raise ValueError("name the organizations: --group, --oid or --oids")
+def _uuid(value, message):
+    try:
+        return _oid(value)
+    except ValueError:
+        raise ValueError(message) from None
+
+
+def _needed(group_id, oids, all_orgs=None):
+    """Refuse a command without its organizations. all_orgs is None where a command has no --all-orgs"""
+    if group_id is not None:
+        _uuid(group_id, "--group is the ID of an organization group, a lowercase UUID: see limacharlie group list")
+    if all_orgs and (group_id is not None or oids is not None):
+        raise ValueError("--all-orgs goes without --group, --oid and --oids")
+    if not all_orgs and group_id is None and oids is None:
+        names = "--group, --oid or --oids" if all_orgs is None else "--group, --oid, --oids or --all-orgs"
+        raise ValueError(f"name the organizations: {names}")
+
+
+def _everyone(service):
+    """The names of all organizations that the caller can access, by their IDs, or an error: never a part of them"""
+    try:
+        found = _patient(service.accessible_orgs)
+    except WorkflowsError as exc:
+        exc.hint = (
+            "Your organizations could not be listed to the end, so nothing was asked or changed in any of them. "
+            "Try again, or name them with --group or --oids."
+        )
+        raise
+    if not found:
+        raise ValueError("there is no organization that you can access")
+    return found
 
 
 # ---- texts for people ----
@@ -147,8 +182,9 @@ def _command_line(ctx, *words):
     return shlex.join([*start, "workflow", *words])
 
 
-def _selection_words(group_id, oids, oids_file):
+def _selection_words(group_id, oids, oids_file, all_orgs):
     return [
+        *(("--all-orgs",) if all_orgs else ()),
         *(("--group", group_id) if group_id else ()),
         *(word for oid in oids for word in ("--oid", oid)),
         *(("--oids", oids_file) if oids_file else ()),
@@ -409,21 +445,50 @@ def _status_row(row):
             }
             if "health" in row else {}
         ),
-        "package_sha256": row.get("package_sha256", "-")[:12],
+        "package_sha256": row.get("package_sha256", "-")[:12] + (" (behind)" if row.get("behind") else ""),
         "oid": row["oid"],
     }
+
+
+def _releases(page, workflow, expect, whole):
+    """What the packages of a list say: which organizations are not on the expected one, or that there are several
+
+    An organization that only one release reaches looks healthy everywhere else.
+    """
+    rows = [row for row in page["items"] if row.get("package_sha256")]
+    if expect is None:
+        count = len({row["package_sha256"] for row in rows})
+        if workflow and count > 1:
+            return [f"{workflow} runs from {count} packages here: --expect PACKAGE_SHA256 names who is not on it"], []
+        return [], []
+    behind = [row for row in rows if row["package_sha256"] != expect]
+    for row in behind:
+        row["behind"] = True
+    page["behind_count"] = len(behind)
+    if behind:
+        page.failed = True
+        return [], [f"{_orgs(len(behind))} on another package than {expect[:12]}: {_names(behind)}"]
+    # Organizations without the workflow are not in the list, and nobody can tell them from its absence.
+    has = len({row["oid"] for row in page["items"]})
+    if whole and isinstance(page.get("asked"), int) and page["asked"] > has:
+        return [f"{workflow} is not in {page['asked'] - has} of the {_orgs(page['asked'])} that were asked"], []
+    return [], []
 
 
 @cli._parent("fleet").command("status")
 @click.option("--workflow", help="Only this workflow.")
 @click.option("--package", "package_sha256", help="Only policies on this package_sha256.")
+@click.option(
+    "--expect", metavar="PACKAGE_SHA256",
+    help="The release that every organization should run. One on another is marked as behind. Needs --workflow.",
+)
 @_ORGS
 @click.option("--health", is_flag=True, help="Also the last run and the open alerts. Needs workflow.run.get too.")
 @click.option("--cursor")
 @click.option("--limit", type=click.IntRange(1, 2048), help="Orgs per page.")
 @click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
 @cli._command
-def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, health, cursor, limit, all_pages):
+def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_file, health, cursor, limit, all_pages):
     """Show which release each org runs, across every org you can read.
 
     Filtering happens server side. An org whose site does not answer is listed
@@ -436,6 +501,11 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
     The exit status is 3 when an org is unknown for another reason than
     NOT_OPEN: nobody read it, so the list is not complete. stderr names it.
 
+    After a rollout, use --workflow NAME --expect PACKAGE_SHA256: the rows on
+    another package get behind: true, behind_count says how many, and the exit
+    status is 4 when there is one. An organization without the workflow is not
+    in the list. stderr says how many there are when the list is whole.
+
     A result with a cursor is not complete: pass it back with --cursor, or
     use --all. For a blocked release lift says what brings it back: approve,
     save (the policy again) or release (a new one). If a site stops answering in the middle of an org, --all asks
@@ -445,8 +515,14 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
     the user is covered, whatever the global `limacharlie --oid` is. The --oid of this
     command lists only the orgs named.
     """
-    service = cli._get_workflows(ctx)
+    if expect is not None:
+        validate("hash", expect)
+        if not workflow or package_sha256:
+            raise ValueError("--expect goes with --workflow, and without --package, which leaves the others out")
     named = _selected(oids, oids_file)
+    if group_id is not None:
+        _needed(group_id, named)
+    service = cli._get_workflows(ctx)
     query = dict(
         workflow=workflow, package_sha256=package_sha256, group_id=group_id,
         oids=named, cursor=cursor, limit=limit, **({"health": True} if health else {}),
@@ -456,14 +532,16 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
     else:
         page = cli._Page(service.fleet_activations(**query))
         page.failed = False
+    whole = "cursor" not in page and cursor is None
+    said, late = _releases(page, workflow, expect, whole)
     page.rows = [_status_row({**row, "health": True} if health else row) for row in page["items"]]
     lines = cli._stop_lines(page["items"])
     if not all_pages and "cursor" in page:
         lines.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(page['cursor'])}")
     # An organization can be unknown on more than one page.
     unread, closed = _split({row["oid"]: row for row in page["items"] if row["state"] == "unknown"}.values())
-    page.more = "\n".join(filter(None, (page.more, *lines, *_closed_lines(closed))))
-    problems = [_left_out(page, "workflow_policy.get", cursor), page.problem]
+    page.more = "\n".join(filter(None, (page.more, *lines, *said, *_closed_lines(closed))))
+    problems = [_left_out(page, "workflow_policy.get", cursor), page.problem, *late]
     if _fails(page, bool(group_id or named)):
         page.failed = True
     if unread:
@@ -526,6 +604,26 @@ def _walk(send, results=None, **query):
         if "cursor" not in page:
             return results, None, False
         query["cursor"] = page["cursor"]
+
+
+def _walk_all(send, selections, results=None, **query):
+    """Like _walk, for several selections. What the service did not take for one says nothing about the next"""
+    results = {} if results is None else results
+    failure, maybe = None, False
+    for selection in selections:
+        _, exc, perhaps = _walk(send, results, **selection, **query)
+        if exc is not None:
+            failure, maybe = failure or exc, maybe or perhaps
+            if exc.error_code not in _PASSING:
+                break  # it would refuse the others as well
+    return results, failure, maybe
+
+
+def _requests(group_id, oids):
+    """The selections of a stop: one, or several when there are more organizations than one stop takes"""
+    if oids is None or len(oids) <= FLEET_ORGS:
+        return [{"group_id": group_id, "oids": oids}]
+    return [{"group_id": None, "oids": oids[at:at + FLEET_ORGS]} for at in range(0, len(oids), FLEET_ORGS)]
 
 
 def _unsure(row):
@@ -773,14 +871,108 @@ def _left_problems(left, failure):
     return lines
 
 
-def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file, dry_run, yes):
+def _with_name(row, names):
+    """A row with the name of its organization, which the service leaves out where you lack the permission"""
+    return {**row, "name": names[row["oid"]]} if names.get(row["oid"]) and not row.get("name") else row
+
+
+def _writable(path):
+    """Fail before anything is done when the folder of an output file is not there"""
+    if path == "-" or not Path(path).parent.is_dir():
+        raise ValueError(f"--reconnect-file: there is no folder {Path(path).parent}")
+
+
+def _isolated(left):
+    """The hosts that stay isolated, each once, and how many are not named, by organization"""
+    hosts, hidden = {}, {}
+    for row in left.get("items", ()):
+        if row["change"].get("host_isolated"):
+            if sid := row["change"].get("target_sensor", {}).get("sid"):
+                hosts.setdefault((row["oid"], sid), row)
+            else:
+                hidden[row["oid"]] = hidden.get(row["oid"], 0) + 1
+    return hosts, hidden
+
+
+def _reconnect_command(ctx, oid, sid):
+    environment = ("--env", ctx.obj.environment) if ctx.obj.environment else ()
+    return shlex.join(["limacharlie", *environment, "--oid", oid, "endpoint-policy", "rejoin", "--sid", sid])
+
+
+def _reconnect_lines(ctx, left, path):
+    """How to reconnect the hosts that stay isolated"""
+    hosts, hidden = _isolated(left)
+    lines = []
+    if hosts:
+        lines.append(
+            "Check each host first, since somebody may have isolated it for another reason too. Then reconnect it with:"
+        )
+        lines += [f"  {_reconnect_command(ctx, *host)}" for host in list(hosts)[:_LINES]]
+        if path is not None:
+            lines.append(f"{path} has the commands of all {_many(len(hosts), 'host')}. Nothing was reconnected.")
+        elif len(hosts) > _LINES:
+            lines.append(f"  and {len(hosts) - _LINES} more: --reconnect-file FILE writes all of them to a file")
+    if hidden:
+        lines.append(
+            f"{_many(sum(hidden.values()), 'isolated host')} in {_orgs(len(hidden))} cannot be named, because you lack "
+            "workflow.approve there."
+        )
+    return lines
+
+
+def _whole(left, failure):
+    """Whether a list has every host that a stop left isolated"""
+    return failure is None and not (
+        "cursor" in left or "more" in left or left.get("totals", {}).get("ending") or _split(left.get("unknown", ()))[0]
+        or left.get("not_allowed_count") or not left
+    )
+
+
+def _write_reconnect(ctx, path, left, partial, stop_id):
+    """Write a command for each host that stays isolated, and what the file does not know as comments"""
+    hosts, hidden = _isolated(left)
+    at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    of = f"the stop {stop_id} left isolated" if stop_id else "stay isolated"
+    lines = [
+        f"# {_many(len(hosts), 'host')} that {of}, as of {at}. Each command below reconnects one.",
+        "# Check each host before you run its command: somebody may have isolated it for another reason too.",
+    ]
+    if partial:
+        lines.append("# NOT COMPLETE: more hosts may be isolated. See what the command said, or run fleet stop-changes again.")
+    for (oid, sid), row in hosts.items():
+        change = row["change"]
+        unclear = ", nobody knows whether it was isolated" if change["state"] == "unclear" else ""
+        host = output.format_line_for_reading(change["target_sensor"].get("hostname") or sid)
+        lines += [
+            "", f"# {host}, in {_shown(row)}, isolated by {change['workflow']}, run {row['top_run_id']}{unclear}",
+            _reconnect_command(ctx, oid, sid),
+        ]
+    lines += ["", *(
+        f"# {oid}: {_many(count, 'isolated host')} not named, because you lack workflow.approve" for oid, count in hidden.items()
+    )] if hidden else []
+    lines += [f"# {row['oid']}: not read ({row['reason']}), hosts may be isolated" for row in _split(left.get("unknown", ()))[0]]
+    lines += [f"# {oid}: not read, because you lack workflow.run.get" for oid in left.get("not_allowed", ())]
+    write_file(Path(path), ("\n".join(lines) + "\n").encode())
+
+
+def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file, all_orgs, dry_run, yes, reconnect_file=None):
     """Stop or lift: look, ask, act, and ask again where nobody knows"""
+    if stop_id is not None:
+        _uuid(stop_id, "--stop-id is the ID that fleet stop printed, a lowercase UUID")
+    if reconnect_file is not None:
+        if dry_run:
+            raise ValueError("--reconnect-file is for a stop that is made. fleet stop-changes has it for one that is not")
+        _writable(reconnect_file)
     named = _selected(oids, oids_file)
-    _needed(group_id, named)
-    given, stop_id = stop_id, stop_id or str(uuid.uuid4())
+    _needed(group_id, named, all_orgs)
     service = cli._get_workflows(ctx)
+    everyone = _everyone(service) if all_orgs else {}
+    if all_orgs:
+        named = list(everyone)
+        note(ctx, f"You can access {_orgs(len(everyone))}.")
+    given, stop_id = stop_id, stop_id or str(uuid.uuid4())
     call = service.fleet_stop if action == "stop" else service.fleet_lift
-    query: dict[str, Any] = {**target, "group_id": group_id, "oids": named}
+    selections = _requests(group_id, named)
 
     def send(**more):
         return call(stop_id, reason, **more)
@@ -792,14 +984,15 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     late = False
     if not at_once:
         ended = []
-        look = functools.partial(_walk, send, seen, **query, limit=_PART, dry_run=True)
+        look = functools.partial(_walk_all, send, selections, seen, **target, limit=_PART, dry_run=True)
         if action == "stop" and not dry_run:
             late = not _in_time(lambda: ended.append(look()))
         else:
             ended.append(look())
         if ended:
             failure = ended[0][1]
-    seen = dict(seen)  # a preview that is late goes on in the other one
+    # A preview that is late goes on in the other one.
+    seen = {oid: _with_name(row, everyone) for oid, row in dict(seen).items()}
     planned = [seen[oid] for oid in sorted(seen)]
     # Only what the service refuses ends the command here: it would refuse the stop as well.
     if failure is not None and not (planned if dry_run else yes or action == "stop" and failure.error_code in _PASSING):
@@ -807,7 +1000,7 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     counts = _tally(planned)
     change = counts.get("stopped" if action == "stop" else "lifted", 0)
     unsure = sum(map(_unsure, planned))
-    chosen = _selection_words(group_id, oids, oids_file)
+    chosen = _selection_words(group_id, oids, oids_file, all_orgs)
     aim = []
     for key, value in target.items():
         aim += ["--everything"] if key == "everything" else [f"--{key.replace('_', '-')}", value]
@@ -843,6 +1036,13 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
         said = [*(() if made else (cli.STAYS_DONE,)), *_left_totals(left, made), *map(_left_line, rows[:_LINES])]
         if problems or "cursor" in left or "more" in left or len(rows) > _LINES or left["totals"]["ending"]:
             said.append(f"To see all of it: {_command_line(ctx, 'fleet', 'stop-changes', *words, *chosen, '--all')}")
+        if made:
+            said += _reconnect_lines(ctx, left, reconnect_file)
+            if reconnect_file is not None:
+                try:
+                    _write_reconnect(ctx, reconnect_file, left, not _whole(left, wrong), stop_id)
+                except (OSError, ValueError):
+                    problems.append(f"{reconnect_file} could not be written. The stop is made all the same.")
         page.more = "\n".join([*said, *filter(None, (page.more,))])
         page.problem = "\n".join(filter(None, (page.problem, *problems)))
         return page
@@ -892,7 +1092,7 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     if given is None:
         # Whatever happens next, the ID is what sends it again and lifts it.
         click.echo(f"The stop ID is {stop_id}. To send this again: {again}", err=True)
-    done, failure, maybe = _walk(send, **query, limit=_PART)
+    done, failure, maybe = _walk_all(send, selections, **target, limit=_PART)
     if failure is not None and not done and not maybe:
         raise failure
     if failure is not None and group_id is not None and (at_once or short):
@@ -906,13 +1106,13 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
             if not (rest := [oid for oid, row in done.items() if _unsure(row)]):
                 break
             time.sleep(wait)
-            more, *_ = _walk(send, **{**query, "group_id": None, "oids": sorted(rest)}, limit=_PART)
+            more, *_ = _walk_all(send, _requests(None, sorted(rest)), **target, limit=_PART)
             done.update(more)
     # What the walk did not reach is as unknown as what did not answer, unless the service refused the request.
     missed = {"result": "unknown", **({"reason": _NOT_SENT} if failure is not None and not maybe else {})}
     for oid in {*(named or ()), *seen} - done.keys():
         done[oid] = {k: v for k, v in seen.get(oid, {"oid": oid}).items() if k in ("oid", "name")} | missed
-    page = _stop_page([done[oid] for oid in sorted(done)], action, stop_id, False, again, failure)
+    page = _stop_page([_with_name(done[oid], everyone) for oid in sorted(done)], action, stop_id, False, again, failure)
     if action == "stop" and page["counts"].get("stopped"):
         page.more = f"To lift it: workflow fleet lift --stop-id {stop_id}"
     if action == "stop" and any(
@@ -939,9 +1139,14 @@ def _aim(package_sha256, workflow, everything):
 @click.option("--reason", required=True, help="Why. Everybody who sees the status of the workflow sees it.")
 @click.option("--stop-id", help="A UUID for this stop. Default: a new one, printed before the stop is sent.")
 @_ORGS
+@_ALL_ORGS
 @_ACT
+@_RECONNECT
 @cli._command
-def stop(ctx, package_sha256, workflow, everything, reason, stop_id, group_id, oids, oids_file, dry_run, yes):
+def stop(
+    ctx, package_sha256, workflow, everything, reason, stop_id, group_id, oids, oids_file, all_orgs, dry_run, yes,
+    reconnect_file,
+):
     """Stop workflows in many organizations, until fleet lift.
 
     A stop ends the runs that are under way and refuses new ones. It takes
@@ -954,6 +1159,14 @@ def stop(ctx, package_sha256, workflow, everything, reason, stop_id, group_id, o
     organization, and workflow.run.get for the list. See fleet stop-changes for
     an earlier stop.
 
+    For every organization that you can access use --all-orgs. It needs a login
+    or a user API key, and sends nothing when the list of them breaks off.
+    Organizations that are being deleted are not in that list.
+
+    Nothing reconnects the hosts by itself. The command prints the one that
+    reconnects each of them, and --reconnect-file writes all of these to a file.
+    Check each host first: somebody may have isolated it for another reason too.
+
     After a partial failure send it again with the same --stop-id: nothing is
     done twice. The exit status is 3 when nobody knows whether the stop holds
     somewhere, and 4 when it was refused somewhere or a region cannot do it yet
@@ -965,7 +1178,9 @@ def stop(ctx, package_sha256, workflow, everything, reason, stop_id, group_id, o
         words = "every workflow"
     else:
         words = f"the workflow {workflow}" if workflow is not None else f"the version {package_sha256[:12]}"
-    return _act(ctx, "stop", stop_id, target, words, reason, group_id, oids, oids_file, dry_run, yes)
+    return _act(
+        ctx, "stop", stop_id, target, words, reason, group_id, oids, oids_file, all_orgs, dry_run, yes, reconnect_file
+    )
 
 
 def _left_row(row):
@@ -1024,8 +1239,13 @@ def _left_csv(left):
 @click.option("--cursor", help="Go on where a list ended, with the same options.")
 @click.option("--limit", type=click.IntRange(1, 500), help="Rows per page.")
 @click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
+@_ALL_ORGS
+@_RECONNECT
 @cli._command
-def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, oids, oids_file, cursor, limit, all_pages):
+def stop_changes(
+    ctx, stop_id, package_sha256, workflow, everything, group_id, oids, oids_file, cursor, limit, all_pages, all_orgs,
+    reconnect_file,
+):
     """List what a stop leaves behind in many organizations.
 
     A stop takes nothing back. The hosts that stay isolated until someone
@@ -1036,6 +1256,9 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
     target to see it before you stop. Needs workflow.run.get in each organization, and
     workflow.approve to see the targets.
 
+    --reconnect-file writes the command that reconnects each host that stays
+    isolated to a file, and reads every page for it. It runs none of them.
+
     With `limacharlie --output csv` it prints one line per change, and a line
     with the state not_read for each organization that nobody looked at.
 
@@ -1044,6 +1267,16 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
     isolated there too. Where Workflows is not open (NOT_OPEN) there is nothing
     to list, so that is no failure.
     """
+    if stop_id is not None:
+        _uuid(stop_id, "--stop-id is the ID that fleet stop printed, a lowercase UUID")
+    elif package_sha256 is None and workflow is None and not everything:
+        raise ValueError(
+            "name the stop with --stop-id, or what you would stop with --workflow, --package-sha256 or --everything"
+        )
+    if reconnect_file is not None:
+        if cursor is not None:
+            raise ValueError("--reconnect-file reads the list from its start: leave --cursor out")
+        _writable(reconnect_file)
     if stop_id is None:
         which = _aim(package_sha256, workflow, everything)
     elif package_sha256 is not None or workflow is not None or everything:
@@ -1051,11 +1284,13 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
     else:
         which = {"stop_id": stop_id}
     named = _selected(oids, oids_file)
-    _needed(group_id, named)
+    _needed(group_id, named, all_orgs)
     service = cli._get_workflows(ctx)
+    if all_orgs:
+        named = list(_everyone(service))
     parts = [{"group_id": group_id, "oids": named}] if cursor is not None else _parts(service, group_id, named)
     # The pages of several parts have no common cursor, so all of them are read.
-    everywhere = all_pages or len(parts) > 1
+    everywhere = all_pages or len(parts) > 1 or reconnect_file is not None
     reading = _Left(parts)
     reading.read(service, max_pages=1000 if everywhere else 1, **which, cursor=cursor, limit=limit)
     left, failure = reading.page(), reading.failure
@@ -1081,6 +1316,10 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
     if problems:
         page.failed = True
         page.exit_code = _NOT_SURE if _split(left["unknown"])[0] else _INCOMPLETE
+    if stop_id is not None or reconnect_file is not None:
+        said += _reconnect_lines(ctx, left, reconnect_file)
+    if reconnect_file is not None:
+        _write_reconnect(ctx, reconnect_file, left, not _whole(left, failure), stop_id)
     page.more, page.problem = "\n".join(said), "\n".join(problems)
     return page
 
@@ -1089,17 +1328,18 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
 @click.option("--stop-id", required=True, help="The stop, from fleet stop or fleet status.")
 @click.option("--reason", required=True, help="Why.")
 @_ORGS
+@_ALL_ORGS
 @_ACT
 @cli._command
-def lift(ctx, stop_id, reason, group_id, oids, oids_file, dry_run, yes):
+def lift(ctx, stop_id, reason, group_id, oids, oids_file, all_orgs, dry_run, yes):
     """Lift one stop in many organizations.
 
     New runs start at once on the same release, without a new review. Runs that
     the stop ended do not come back, and no other stop is lifted. An
-    organization without this stop is not an error. Needs workflow.revoke in
+    organization without this stop is not an error, so --all-orgs finds all of them. Needs workflow.revoke in
     each. The exit status is as for fleet stop.
     """
-    return _act(ctx, "lift", stop_id, {}, "", reason, group_id, oids, oids_file, dry_run, yes)
+    return _act(ctx, "lift", stop_id, {}, "", reason, group_id, oids, oids_file, all_orgs, dry_run, yes)
 
 
 # ---- one write per organization ----

@@ -85,6 +85,8 @@ class Gateway:
 
     def __call__(self, url, verb, body, headers, *rest):
         path = urlsplit(url).path.removeprefix("/v1/")
+        if path == "user/orgs":
+            path += "?" + urlsplit(url).query
         form = {}
         if body:
             form = json.loads(body) if body[:1] == b"{" else {k: v[0] for k, v in parse_qs(body.decode()).items()}
@@ -105,8 +107,16 @@ class Gateway:
             return self.left.pop(0) if self.left else left()
         if path == f"groups/{GROUP}":
             return 200, {"group": {"orgs": [{"org_id": oid, "org_name": name} for oid, name in self.orgs.items()]}}
+        if path.startswith("user/orgs?"):
+            return 200, self.mine(parse_qs(path.partition("?")[2]))
         _, hive, oid, *record = path.split("/")
         return (self.secret if hive == "secret" else self.policy)(hive, oid, [unquote(r) for r in record], form)
+
+    def mine(self, query):
+        """One page of the organizations that the user can access"""
+        rows = [{"oid": oid, "name": name} for oid, name in self.orgs.items()]
+        at = int(query["offset"][0])
+        return {"orgs": rows[at:at + self.page] or None, "total": len(rows), "filtered_total": len(rows)}
 
     def _quiet(self, oid):
         self.silent[oid] = self.silent.get(oid, 0) - 1
@@ -753,7 +763,7 @@ def test_a_list_of_what_stays_behind_that_is_too_old_starts_again(gateway):
 
 
 @pytest.mark.parametrize("args, said", [
-    (("--group", GROUP), "say what to stop"), (("--stop-id", STOP), "name the organizations"),
+    (("--group", GROUP), "name the stop with --stop-id, or what you would stop with"), (("--stop-id", STOP), "name the organizations"),
     (("--stop-id", STOP, "--workflow", "a", "--group", GROUP), "not both"),
 ])
 def test_an_incomplete_question_is_not_sent(gateway, args, said):
@@ -1136,6 +1146,117 @@ def test_the_last_run_and_the_stop_of_every_organization(gateway, monkeypatch, s
     assert result.stderr.count("is stopped") == 1
     assert "contain is stopped in 2 organizations since 1970-01-01 00:00:01 UTC by ana@provider.example: wrong\\U0000202E" in result.stderr
     assert "‮" not in result.output and f"fleet lift --stop-id {STOP}" in result.stderr
+
+
+def test_an_organization_on_another_release_is_behind(gateway, monkeypatch):
+    rows = [
+        {"oid": org(n), "name": f"Tenant {n}", "workflow": "contain", "package_sha256": package, "state": "ready"}
+        for n, package in ((1, ID), (2, OLD), (3, ID))
+    ]
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": rows, **reach()}))
+    # Two releases at once say so, also to somebody who does not ask.
+    noted = run("status", "--workflow", "contain", "--group", GROUP)
+    assert noted.exit_code == 0 and "contain runs from 2 packages here: --expect PACKAGE_SHA256 names who is not on it" in noted.stderr
+    asked = ("status", "--workflow", "contain", "--group", GROUP, "--expect", ID)
+    result = run(*asked)
+    shown = json.loads(result.stdout)
+    assert result.exit_code == 4 and shown["behind_count"] == 1
+    assert [row.get("behind", False) for row in shown["items"]] == [False, True, False]
+    assert f"1 organization on another package than {ID[:12]}: Tenant 2 ({org(2)})" in result.stderr
+    assert f"{OLD[:12]} (behind)" in run(*asked, output="table").stdout
+    rows.pop(1)
+    # Nobody is behind, and the organizations without the workflow are not hidden.
+    result = run(*asked)
+    assert result.exit_code == 0 and json.loads(result.stdout)["behind_count"] == 0
+    assert "contain is not in 3 of the 5 organizations that were asked" in result.stderr
+
+
+@pytest.mark.parametrize("args, said", [
+    (("--expect", ID), "--expect goes with --workflow"),
+    (("--expect", ID, "--workflow", "contain", "--package", ID), "without --package"),
+    (("--expect", "v2", "--workflow", "contain"), "hash must be a string of 64"),
+])
+def test_an_expectation_without_effect_is_refused(gateway, args, said):
+    result = run("status", *args)
+    assert result.exit_code == 4 and said in result.stderr and not gateway.calls
+
+
+# ---- every organization that you can access ----
+
+
+def test_a_stop_in_all_organizations_counts_them_shows_the_preview_and_asks(gateway, terminal):
+    result = run(*STOP_IT, "--all-orgs", input="n\n")
+    assert result.exit_code == 4 and not gateway.stops
+    assert "You can access 5 organizations." in result.stderr
+    assert "This stops the workflow contain in 5 organizations and ends 15 runs." in result.stderr
+    result = run(*STOP_IT, "--all-orgs", input="y\n")
+    assert result.exit_code == 0 and outcomes(result) == every("stopped")
+    # They are named, so that one that is new meanwhile is not in it by surprise, and the next command is the same.
+    assert gateway.sent("stops")[-1]["oids"] == [org(n) for n in range(1, 6)] and "--all-orgs" in result.stderr
+    stop_id = document(result)["stop_id"]
+    lifted = run("lift", "--stop-id", stop_id, "--reason", "fixed", "--all-orgs", input="y\n")
+    assert lifted.exit_code == 0 and outcomes(lifted) == every("lifted")
+
+
+def test_a_stop_in_all_organizations_never_hides_who_was_left_out(gateway):
+    gateway.denied, gateway.reasons = {org(4)}, {org(5): "NOT_SUPPORTED"}
+    result = run(*STOP_IT, "--all-orgs", "--yes")
+    assert result.exit_code == 4 and outcomes(result) == every("stopped", (org(4), "not_allowed"), (org(5), "unknown"))
+    assert f"Tenant 4 ({org(4)})" in result.stderr and f"Tenant 5 ({org(5)})" in result.stderr
+
+
+@pytest.mark.parametrize("answers", [
+    [(502, {"error": "x"})] * 4,
+    [None, *[(502, {"error": "x"})] * 4],
+    [(200, {"orgs": [{"oid": org(1), "name": "a"}], "total": 9}), (200, {"orgs": None, "total": 9})] * 12,
+])
+def test_a_part_of_the_organizations_stops_nothing(gateway, answers):
+    gateway.failures = answers
+    result = run(*STOP_IT, "--all-orgs", "--yes")
+    assert result.exit_code == 1 and not gateway.sent("stops") and not gateway.stops
+    assert "so nothing was asked or changed in any of them" in result.stderr
+
+
+def test_all_organizations_and_some_of_them_do_not_go_together(gateway):
+    for more in (("--group", GROUP), ("--oid", org(1))):
+        result = run(*STOP_IT, "--all-orgs", *more, "--yes")
+        assert result.exit_code == 4 and "--all-orgs goes without" in result.stderr and not gateway.calls
+
+
+# ---- how to reconnect what a stop left isolated ----
+
+
+def test_a_stop_prints_and_writes_how_to_reconnect_every_host(gateway, tmp_path):
+    odd = changed(3, state="unclear")
+    odd["change"]["target_sensor"]["hostname"] = "ws\nrm -rf /"
+    gateway.left = [left(changed(1), odd, changed(2, isolated=False))]
+    path = tmp_path / "reconnect.sh"
+    result = run(*STOP_IT, "--group", GROUP, "--yes", "--reconnect-file", str(path))
+    assert result.exit_code == 0, result.stderr
+    commands = [f"limacharlie --oid {org(n)} endpoint-policy rejoin --sid {org(90 + n)}" for n in (1, 3)]
+    assert all(f"  {command}\n" in result.stderr for command in commands)
+    assert f"{path} has the commands of all 2 hosts. Nothing was reconnected." in result.stderr
+    lines = path.read_text().splitlines()
+    assert [line for line in lines if line and not line.startswith("#")] == commands
+    assert "NOT COMPLETE" not in path.read_text() and "nobody knows whether it was isolated" in path.read_text()
+    assert not any("rejoin" in asked for _, asked, _ in gateway.calls)
+
+
+@pytest.mark.parametrize("missing, said", [
+    ({"unknown": [(2, "SITE_UNAVAILABLE")]}, f"# {org(2)}: not read (SITE_UNAVAILABLE), hosts may be isolated"),
+    ({"not_allowed": [4]}, f"# {org(4)}: not read, because you lack workflow.run.get"),
+])
+def test_a_file_that_may_lack_hosts_says_so(gateway, tmp_path, missing, said):
+    gateway.left = [left(changed(1), **missing)] * 5  # a region without an answer is asked again
+    path = tmp_path / "reconnect.sh"
+    run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--reconnect-file", str(path))
+    assert "# NOT COMPLETE: more hosts may be isolated." in path.read_text() and said in path.read_text()
+
+
+def test_a_reconnect_file_that_cannot_be_written_stops_nothing(gateway, tmp_path):
+    for path in (tmp_path / "missing" / "a.sh", "-"):
+        result = run(*STOP_IT, "--group", GROUP, "--yes", "--reconnect-file", str(path))
+        assert result.exit_code == 4 and "--reconnect-file: there is no folder" in result.stderr and not gateway.calls
 
 
 # ---- secrets ----
