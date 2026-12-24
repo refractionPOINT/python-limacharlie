@@ -8,10 +8,12 @@ partial failure.
 from __future__ import annotations
 
 import csv
+import functools
 import io
 import os
 import shlex
 import sys
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -39,11 +41,17 @@ _VALUE_BYTES = 1 << 20
 _VALUES_BYTES = 64 << 20
 # What a stop leaves behind: how many lines of it people get, and how many pages a stop reads for its report.
 _LINES, _REPORT_PAGES = 50, 20
+# How many organizations one request is about, so that each region has the time to count.
+_PART = 1000
+# Seconds that a stop waits for each of the two parts of its preview, before it asks without it.
+_PREVIEW_SECONDS = 15
 # How many names a line for people has.
 _NAMES = 5
 _NOT_SURE, _INCOMPLETE = 3, 4
 # Errors after which the service may have done what was asked, or takes it later.
 _MAYBE = ("outcome_unknown", "unavailable", "request_failed")
+# Errors of a preview that say nothing about the stop itself.
+_PASSING = (*_MAYBE, "budget_exceeded", "invalid_response")
 
 
 # ---- which organizations ----
@@ -225,18 +233,19 @@ def _attention_row(row, ends_first=False):
     }
 
 
-def _attention_lines(page):
+def _attention_lines(page, missing):
+    """The numbers of the first page. missing is how many organizations are in none of them"""
     lines = []
     # With nobody asked, a 0 would read as an all-clear.
     if (totals := page.get("totals")) and page.get("asked") != 0:
         # Where counting stopped, each number can be higher, a 0 as well.
-        few = "at least " if totals["at_least"] else ""
+        few = "at least " if totals["at_least"] or missing else ""
         lines.append(
             f"{few}{totals['failed']} failed since {cli._utc(page['since_ms'])}, {few}{totals['waiting']} waiting for a "
-            f"person, {few}{totals['unclear']} with an outcome that nobody knows."
+            f"person, {few}{totals['unclear']} with an outcome that nobody knows." + _not_counted(missing)
         )
         if "workflows" in totals:
-            few = "at least " if totals.get("workflows_at_least") else ""
+            few = "at least " if totals.get("workflows_at_least") or missing else ""
             lines.append(f"The failed runs are of {few}{_many(totals['workflows'], 'workflow')}, counted in each organization.")
     return lines
 
@@ -352,7 +361,9 @@ def attention(
     if partly:
         result["incomplete"] = [partly[oid] for oid in sorted(partly)]
     result.rows = [_attention_row(row, ends_first) for row in whole["items"]]
-    said, problems = _attention_lines(whole), list(filter(None, (_left_out(whole, "workflow.run.get", cursor),)))
+    # The first page has the numbers, also of a region that only does not know the option.
+    uncounted = [row for row in _split(whole["unknown"])[0] if option is None or "option" not in row]
+    said, problems = _attention_lines(whole, len(uncounted)), list(filter(None, (_left_out(whole, "workflow.run.get", cursor),)))
     result.failed = _fails(whole, bool(group_id or named))
     if "cursor" in whole:
         go_on = f"with --since-ms {since_ms} --cursor={shlex.quote(whole['cursor'])}"
@@ -469,12 +480,35 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
 # ---- stop and lift ----
 
 
-def _walk(send, **query):
+def _in_time(work):
+    """Run work, a preview, for some seconds, and say whether it ended. One that is late goes on, and nobody waits
+
+    It only reads. What it has by then is in the object that it fills.
+    """
+    raised: list[BaseException] = []
+
+    def run():
+        try:
+            work()
+        except BaseException as exc:  # noqa: BLE001 - raised again below, in the thread that waits
+            raised.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(_PREVIEW_SECONDS)
+    if thread.is_alive():
+        return False
+    if raised:
+        raise raised[0]
+    return True
+
+
+def _walk(send, results=None, **query):
     """The results of every page, the error that ended the walk early or None, and whether that page may have worked
 
-    Each request can be sent again: with one stop ID nothing is done twice.
+    Each request can be sent again: with one stop ID nothing is done twice. results is filled page by page.
     """
-    results: dict[str, dict[str, Any]] = {}
+    results = {} if results is None else results
     tries, maybe = 0, False
     while True:
         try:
@@ -511,7 +545,11 @@ def _stop_row(row, stop_id):
     return {
         "organization": _shown(row),
         "result": row["result"] + (f" ({row['reason']})" if row.get("reason") else ""),
-        **({"runs": f"{'at least ' if row.get('runs_at_least') else ''}{row['runs']}"} if "runs" in row else {}),
+        # Where counting stopped before the first run, the number is absent.
+        **(
+            {"runs": f"{'at least ' if row.get('runs_at_least') else ''}{row.get('runs', 0)}"}
+            if "runs" in row or row.get("runs_at_least") else {}
+        ),
         **({"holds": stop["stop_id"]} if stop.get("stop_id") not in (None, stop_id) else {}),
         "oid": row["oid"],
     }
@@ -599,32 +637,82 @@ def _too_old(failure):
     return failure is not None and (failure.error_code, failure.field) == ("invalid", "cursor")
 
 
-def _left(service, *, max_pages, hosts_only=False, **query):
-    """What a stop leaves behind, as one page, and the error that ended the walk early, or None
+def _parts(service, group_id, oids):
+    """The selections to ask about one after the other: one, or several with some of the organizations each"""
+    whole = {"group_id": group_id, "oids": oids}
+    if group_id is not None:
+        try:
+            oids = list(dict.fromkeys([*(oids or ()), *service.group_orgs(group_id)]))
+        except WorkflowsError:
+            return [whole]  # the service still knows the group
+    if len(oids) <= _PART:
+        return [whole]
+    oids = sorted(oids)
+    return [{"group_id": None, "oids": oids[at:at + _PART]} for at in range(0, len(oids), _PART)]
 
-    With hosts_only the walk ends with the page that has the last isolated host. The error page_limit_reached says
-    that there is more, as the cursor does.
-    """
-    whole: dict[str, Any] = {}
-    unknown: dict[str, dict[str, Any]] = {}
-    failure = None
-    try:
-        for page in service.fleet_stop_changes_pages(max_pages=max_pages, **query):
-            items = [*whole.get("items", ()), *page["items"]]
-            unknown.update({row["oid"]: row for row in page["unknown"]})
-            whole = {**page, **whole, "items": items}
-            whole.pop("cursor", None)
-            if "cursor" in page:
-                whole["cursor"] = page["cursor"]
-            if hosts_only and page["items"] and not page["items"][-1]["change"].get("host_isolated"):
-                break
-    except WorkflowsError as exc:
-        failure = exc
-    if whole:
+
+# The reason of an organization in a part that was not read.
+_NOT_READ = "NOT_READ"
+
+
+class _Left:
+    """What a stop leaves behind, read in parts of the organizations and put together"""
+
+    def __init__(self, parts):
+        self._parts = parts
+        self._pages: list[list[dict[str, Any]]] = [[] for _ in parts]
+        self.failure: WorkflowsError | None = None
+
+    def read(self, service, *, max_pages, hosts_only=False, **query):
+        """Read every part. With hosts_only each one ends with the page that has its last isolated host
+
+        The error page_limit_reached says that there is more, as the cursor does.
+        """
+        for part, pages in zip(self._parts, self._pages):
+            try:
+                for page in service.fleet_stop_changes_pages(max_pages=max_pages, **query, **part):
+                    pages.append(page)
+                    if hosts_only and page["items"] and not page["items"][-1]["change"].get("host_isolated"):
+                        break
+            except WorkflowsError as exc:
+                if self.failure is None or self.failure.error_code == "page_limit_reached":
+                    self.failure = exc
+                if exc.error_code not in (*_MAYBE, "page_limit_reached", "invalid_response"):
+                    return  # the service refuses the other parts as well
+        return
+
+    def page(self):
+        """What was read so far, as one page, or an empty one"""
+        read = [list(pages) for pages in self._pages]
+        if not any(read):
+            return {}
+        first = [pages[0] for pages in read if pages]
+        whole = {**first[0], "items": [row for pages in read for page in pages for row in page["items"]]}
+        whole.pop("cursor", None)
+        unknown = {row["oid"]: row for pages in read for page in pages for row in page["unknown"]}
+        if len(read) == 1:
+            if "cursor" in read[0][-1] and not _too_old(self.failure):
+                whole["cursor"] = read[0][-1]["cursor"]
+        else:
+            totals = [page["totals"] for page in first]
+            whole["totals"] = {
+                key: any(row[key] for row in totals) if key in ("at_least", "ending") else sum(row[key] for row in totals)
+                for key in ("runs", "hosts_isolated", "changes", "at_least", "ending")
+            }
+            for key in ("orgs", "not_allowed"):
+                whole[key] = [row for page in first for row in page[key]]
+            for key in ("asked", "not_allowed_count"):
+                if key in whole:
+                    whole[key] = sum(page.get(key, 0) for page in first)
+            # The isolated hosts of all parts come first. Each part has its own in this order already.
+            whole["items"].sort(key=lambda row: (not row["change"].get("host_isolated", False), row["oid"]))
+            for part, pages in zip(self._parts, read):
+                if not pages:
+                    unknown.update({oid: {"oid": oid, "reason": _NOT_READ} for oid in part["oids"]})
+            if any(pages and "cursor" in pages[-1] for pages in read):
+                whole["more"] = True
         whole["unknown"] = [unknown[oid] for oid in sorted(unknown)]
-        if _too_old(failure):
-            whole.pop("cursor", None)
-    return whole, failure
+        return whole
 
 
 def _left_line(row):
@@ -638,20 +726,26 @@ def _left_line(row):
     return f"  {text}, in {where}, run {row['top_run_id']}"
 
 
+def _not_counted(count):
+    """What a person reads after a number that not every organization is in"""
+    return f" Not counted: {_orgs(count)}." if count else ""
+
+
 def _left_totals(left, made):
     """How much a stop leaves behind. made says that the stop is there already"""
     if "totals" not in left:
         return []  # a later page
     totals, lines = left["totals"], []
-    few = "at least " if totals["at_least"] else ""
-    if totals["changes"] or totals["hosts_isolated"] or totals["at_least"]:
+    missing = len(_split(left["unknown"])[0]) + _refused(left)[0]
+    few = "at least " if totals["at_least"] or missing else ""
+    if left.get("asked") == 0:
+        pass  # no number is about anything
+    elif few or totals["changes"] or totals["hosts_isolated"]:
         lines.append(
             f"What stays behind: {few}{_many(totals['changes'], 'change')} by {few}{_many(totals['runs'], 'run')}. "
-            f"Hosts that stay isolated: {few}{totals['hosts_isolated']}."
+            f"Hosts that stay isolated: {few}{totals['hosts_isolated']}." + _not_counted(missing)
         )
-    elif not (
-        _split(left["unknown"])[0] or left["not_allowed"] or left.get("asked") == 0 or totals["ending"] or left["items"]
-    ):
+    elif not (totals["ending"] or left["items"]):
         lines.append(f"Nothing stays behind: the runs that it {'ended' if made else 'would end'} changed nothing.")
     if totals["ending"]:
         lines.append("The stop is still ending runs, so more may follow: look again.")
@@ -691,10 +785,24 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     def send(**more):
         return call(stop_id, reason, **more)
 
-    seen, failure, _ = _walk(send, **query, dry_run=True)
+    seen: dict[str, dict[str, Any]] = {}
+    failure: WorkflowsError | None = None
+    # An emergency does not wait for a preview: --yes sends the stop at once, and the result says what it did.
+    at_once = action == "stop" and yes and not dry_run
+    late = False
+    if not at_once:
+        ended = []
+        look = functools.partial(_walk, send, seen, **query, limit=_PART, dry_run=True)
+        if action == "stop" and not dry_run:
+            late = not _in_time(lambda: ended.append(look()))
+        else:
+            ended.append(look())
+        if ended:
+            failure = ended[0][1]
+    seen = dict(seen)  # a preview that is late goes on in the other one
     planned = [seen[oid] for oid in sorted(seen)]
-    # An emergency does not wait for a preview that fails.
-    if failure is not None and not (planned if dry_run else yes):
+    # Only what the service refuses ends the command here: it would refuse the stop as well.
+    if failure is not None and not (planned if dry_run else yes or action == "stop" and failure.error_code in _PASSING):
         raise failure
     counts = _tally(planned)
     change = counts.get("stopped" if action == "stop" else "lifted", 0)
@@ -704,50 +812,78 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     for key, value in target.items():
         aim += ["--everything"] if key == "everything" else [f"--{key.replace('_', '-')}", value]
 
-    def with_left(page, words, made, **which):
+    def with_left(page, words, made, in_time=False, **which):
         """Add what stays behind to the page. That it cannot be read says nothing about the stop"""
-        for wait in (*_WAITS, None):
-            left, wrong = _left(
-                service, max_pages=_REPORT_PAGES, hosts_only=True, limit=500, group_id=group_id, oids=named, **which
-            )
-            # A stop ends the runs one after the other.
-            if not made or wait is None or not left.get("totals", {}).get("ending"):
-                break
-            time.sleep(wait)
+        reads: list[_Left] = []
+
+        def look():
+            parts = _parts(service, group_id, named)
+            for wait in (*_WAITS, None):
+                reads.append(_Left(parts))
+                reads[-1].read(
+                    service, max_pages=max(1, _REPORT_PAGES // len(parts)), hosts_only=True, limit=500, **which
+                )
+                # A stop ends the runs one after the other.
+                if not made or wait is None or not reads[-1].page().get("totals", {}).get("ending"):
+                    break
+                time.sleep(wait)
+
+        slow = in_time and not _in_time(look)
+        if not in_time:
+            look()
+        left, wrong = (reads[-1].page(), reads[-1].failure) if reads else ({}, None)
         if left:
             page["left_behind"] = left
         if wrong is not None and wrong.error_code == "page_limit_reached":
             wrong = None
         problems, rows = _left_problems(left, wrong), left.get("items", [])
+        if slow:
+            problems.insert(0, f"What stays behind was not read in {_PREVIEW_SECONDS} seconds, so there may be more.")
         # Before a stop that is sent, somebody read this already.
         said = [*(() if made else (cli.STAYS_DONE,)), *_left_totals(left, made), *map(_left_line, rows[:_LINES])]
-        if problems or "cursor" in left or len(rows) > _LINES or left["totals"]["ending"]:
+        if problems or "cursor" in left or "more" in left or len(rows) > _LINES or left["totals"]["ending"]:
             said.append(f"To see all of it: {_command_line(ctx, 'fleet', 'stop-changes', *words, *chosen, '--all')}")
         page.more = "\n".join([*said, *filter(None, (page.more,))])
         page.problem = "\n".join(filter(None, (page.problem, *problems)))
         return page
 
+    # Every number of the preview is a lower bound when somebody was not counted.
+    missing = len(_split([row for row in planned if row["result"] == "unknown"])[0])
+    short = failure is not None or late
+    runs = sum(row.get("runs", 0) for row in planned if row["result"] == "stopped")
+    few = "at least " if short or missing or any(row.get("runs_at_least") for row in planned) else ""
+    plan = (
+        f"This stops {words} in {'at least ' if short or unsure else ''}{_orgs(change)} and ends {few}{_many(runs, 'run')}."
+        f"{_not_counted(missing)} New runs are refused until it is lifted."
+    )
     if dry_run:
         page = _stop_page(planned, action, stop_id, True, failure=failure)
-        return with_left(page, aim, False, **target) if action == "stop" and (change or unsure) else page
-    if failure is not None:
-        note(ctx, f"The preview is not complete ({failure.reason_code or failure.error_code}): more may change than it says.")
-    if action == "stop":
-        runs = sum(row.get("runs", 0) for row in planned if row["result"] == "stopped")
-        few = "at least " if any(row.get("runs_at_least") for row in planned) else ""
-        note(ctx, f"This stops {words} in {_orgs(change)} and ends {few}{_many(runs, 'run')}. "
-                  "New runs are refused until it is lifted.")
-        if yes:
-            note(ctx, cli.STAYS_DONE)  # an emergency does not wait for the list either: it comes with the result
-        elif change or unsure:
-            seen_left = with_left(cli._Page(), aim, False, **target)
+        if action == "stop" and (change or unsure):
+            page.more = plan
+            return with_left(page, aim, False, **target)
+        return page
+    if at_once:
+        note(ctx, f"Stopping {words}, without a preview. New runs are refused until it is lifted.")
+        note(ctx, cli.STAYS_DONE)
+    elif late or failure is not None:
+        why = f"not read in {_PREVIEW_SECONDS} seconds" if late else failure.reason_code or failure.error_code
+        note(ctx, f"The preview is not complete ({why}): more may change than it says.")
+    if at_once:
+        pass
+    elif action == "stop":
+        if planned or not short:
+            note(ctx, plan)
+        else:
+            note(ctx, "Nobody knows how many runs this ends. You can stop all the same.")
+        if change or unsure or short:
+            seen_left = with_left(cli._Page(), aim, False, in_time=True, **target)
             for line in filter(None, (seen_left.more, seen_left.problem)):
                 note(ctx, line)
     else:
         note(ctx, f"This lifts the stop in {_orgs(change)}. New runs start at once. Ended runs do not come back.")
     for line in _stop_problems(planned, action, stop_id, None):
         note(ctx, line)
-    if failure is None and not change and not unsure:
+    if not at_once and not short and not change and not unsure:
         page = _stop_page(planned, action, stop_id, True)
         page.more = "Nothing was sent, because it would change nothing."
         return page
@@ -756,15 +892,21 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     if given is None:
         # Whatever happens next, the ID is what sends it again and lifts it.
         click.echo(f"The stop ID is {stop_id}. To send this again: {again}", err=True)
-    done, failure, maybe = _walk(send, **query)
+    done, failure, maybe = _walk(send, **query, limit=_PART)
     if failure is not None and not done and not maybe:
         raise failure
+    if failure is not None and group_id is not None and (at_once or short):
+        # No preview named all organizations of the group, and the result has to name those that were not reached.
+        try:
+            seen.update({oid: {"oid": oid, "name": name} for oid, name in service.group_orgs(group_id).items()})
+        except WorkflowsError:
+            note(ctx, "The result does not name the organizations of the group that this did not reach.")
     if failure is None:
         for wait in _WAITS:
             if not (rest := [oid for oid, row in done.items() if _unsure(row)]):
                 break
             time.sleep(wait)
-            more, *_ = _walk(send, **{**query, "group_id": None, "oids": sorted(rest)})
+            more, *_ = _walk(send, **{**query, "group_id": None, "oids": sorted(rest)}, limit=_PART)
             done.update(more)
     # What the walk did not reach is as unknown as what did not answer, unless the service refused the request.
     missed = {"result": "unknown", **({"reason": _NOT_SENT} if failure is not None and not maybe else {})}
@@ -806,9 +948,11 @@ def stop(ctx, package_sha256, workflow, everything, reason, stop_id, group_id, o
     nothing back: what the workflow already did stays done, and hosts that it
     isolated stay isolated until someone reconnects them. The command shows
     first how many runs would end in how many organizations and what they leave
-    behind, the isolated hosts first, and asks. With --yes that list comes only
-    with the result. Needs workflow.revoke in each organization, and
-    workflow.run.get for the list. See fleet stop-changes for an earlier stop.
+    behind, the isolated hosts first, and asks. When that cannot be read in some
+    seconds it says so and asks all the same. With --yes it stops at once, and
+    says all of this only with the result. Needs workflow.revoke in each
+    organization, and workflow.run.get for the list. See fleet stop-changes for
+    an earlier stop.
 
     After a partial failure send it again with the same --stop-id: nothing is
     done twice. The exit status is 3 when nobody knows whether the stop holds
@@ -887,7 +1031,8 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
     A stop takes nothing back. The hosts that stay isolated until someone
     reconnects them come first, over all organizations, then every other change
     of the runs that the stop ended. Every page shows the moment of the first,
-    so --cursor works for less than an hour. Name a stop with --stop-id, or a
+    so --cursor works for less than an hour. More than 1000 organizations are
+    read in parts and completely, as with --all. Name a stop with --stop-id, or a
     target to see it before you stop. Needs workflow.run.get in each organization, and
     workflow.approve to see the targets.
 
@@ -907,15 +1052,18 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
         which = {"stop_id": stop_id}
     named = _selected(oids, oids_file)
     _needed(group_id, named)
-    left, failure = _left(
-        cli._get_workflows(ctx), max_pages=1000 if all_pages else 1, **which,
-        group_id=group_id, oids=named, cursor=cursor, limit=limit,
-    )
+    service = cli._get_workflows(ctx)
+    parts = [{"group_id": group_id, "oids": named}] if cursor is not None else _parts(service, group_id, named)
+    # The pages of several parts have no common cursor, so all of them are read.
+    everywhere = all_pages or len(parts) > 1
+    reading = _Left(parts)
+    reading.read(service, max_pages=1000 if everywhere else 1, **which, cursor=cursor, limit=limit)
+    left, failure = reading.page(), reading.failure
     if not left:
         if _too_old(failure):
             failure.hint = _TOO_OLD
         raise failure
-    if failure is not None and failure.error_code == "page_limit_reached" and not all_pages:
+    if failure is not None and failure.error_code == "page_limit_reached" and not everywhere:
         failure = None
     page = cli._Page(left)
     page.failed = False

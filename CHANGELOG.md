@@ -37,6 +37,9 @@ Workflows is not open in its region, which is no failure.
 - A stop, a cancel and a revocation take nothing back: hosts that a workflow isolated stay isolated until someone
   reconnects them. `fleet stop` lists what stays behind before it asks and with its result, the isolated hosts first.
   `workflow fleet stop-changes` lists it for an earlier stop, also as CSV with `--output csv`. `run cancel` and `policy revoke` say it too.
+- `workflow fleet stop --yes` sends the stop at once, without a preview. Without `--yes`, a preview that fails or is slow
+  does not block the stop: the command says so and asks. Numbers that miss an organization say "at least", also at 0, and
+  how many were not counted. More than 1,000 organizations are sent and read in parts.
 - `workflow run changes` marks the hosts that a run left isolated (`host_isolated`), and `--hosts-isolated` lists only
   these. `run get` names them for a run that was cancelled or cut short. `workflow test` names the steps in your tests
   whose host stays isolated.

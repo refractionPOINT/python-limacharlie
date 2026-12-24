@@ -1079,9 +1079,14 @@ limacharlie workflow fleet lift --stop-id "$STOP_ID" --group "$GROUP" --reason "
 - A stop takes nothing back: what the workflow already did stays done, and hosts that it isolated stay isolated until
   someone reconnects them. The command lists what stays behind, the isolated hosts of all organizations first, before it
   asks and again with the result (`left_behind`). That needs `workflow.run.get`.
-- The command first shows in how many organizations it stops and how many runs end, and asks. In a script add
-  `--yes`: then the list of what stays behind comes only with the result, so that the stop does not wait for it. With
-  `--dry-run` it only looks.
+- **In an emergency add `--yes`: the stop is then the first request.** There is no preview, and what stays behind comes
+  with the result.
+- Without `--yes` the command first shows in how many organizations it stops, how many runs end and what stays behind,
+  and asks. A preview that fails, or is not there after 15 seconds for each of its two parts, does not block the stop:
+  the command says what it could not read and asks all the same. With `--dry-run` it only looks.
+- A number that may be too low is never shown as final. It says "at least" when counting stopped somewhere or an
+  organization was not counted, also at 0, and how many organizations were not counted.
+- The organizations are sent in parts of 1,000, and the command adds up the results.
 - It prints the stop ID before it sends anything, with the command to send the same stop again. Sending it again does
   nothing twice. `counts` and `results` say what happened in each organization:
 
@@ -1110,7 +1115,9 @@ limacharlie workflow fleet stop-changes --workflow contain-host --group "$GROUP"
 
 `items` has the hosts that stay isolated first, over all organizations, and then every other change. `top_run_id` is the
 run to open. `totals` and `orgs` count them. `at_least` says that counting stopped, so there may be more, also when a
-number is 0. With `ending: true` the stop is still ending runs, so ask again. Hosts may
+number is 0. With `ending: true` the stop is still ending runs, so ask again. More than 1,000 organizations are read in
+parts and completely, as with `--all`: `totals` has the sums, there is no `cursor`, and the organizations of a part that
+could not be read are in `unknown` with `NOT_READ`. Hosts may
 also be isolated in the organizations in `unknown`, whose region did not answer or cannot tell yet (exit 3; `NOT_OPEN`
 is no failure, as above), and in `not_allowed`, where
 you lack `workflow.run.get` (exit 4). `not_allowed` ends at 1,000 organizations: `not_allowed_count` has the number

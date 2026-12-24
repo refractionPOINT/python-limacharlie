@@ -4,6 +4,7 @@ import csv
 import json
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -263,20 +264,20 @@ def test_a_stop_goes_on_after_a_partial_failure_and_does_nothing_twice(gateway):
 
 
 def test_a_region_that_answers_late_is_stopped_in_one_command(gateway):
-    gateway.silent = {org(3): 2}  # the preview and the first request
+    gateway.silent = {org(3): 2}  # the first two requests
     result = run(*STOP_IT, "--group", GROUP, "--yes")
     assert result.exit_code == 0 and outcomes(result) == every("stopped")
 
 
 def test_an_answer_that_is_lost_is_asked_for_again(gateway):
-    gateway.failures = [None, None, None, (502, {"error": "x"}), WorkflowsError("unavailable")]
+    gateway.failures = [(502, {"error": "x"}), WorkflowsError("unavailable")]
     result = run(*STOP_IT, "--group", GROUP, "--yes")
     assert result.exit_code == 0, result.stderr
     assert outcomes(result) == every("stopped")
 
 
 def test_a_stop_that_ends_early_names_what_it_did_not_reach(gateway):
-    gateway.failures = [None, None, None, None, *[(502, {"error": "x"})] * 4]
+    gateway.failures = [None, *[(502, {"error": "x"})] * 4]
     result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
     shown = json.loads(result.stdout)
     assert result.exit_code == 3 and shown["ok"] is False and shown["error_code"] == "outcome_unknown"
@@ -285,7 +286,7 @@ def test_a_stop_that_ends_early_names_what_it_did_not_reach(gateway):
 
 
 def test_a_request_that_the_service_refuses_stops_nothing(gateway):
-    gateway.failures = [None, None, None, None, *[refused(429, "budget_exceeded")] * 4]
+    gateway.failures = [None, *[refused(429, "budget_exceeded")] * 4]
     result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
     assert result.exit_code == 4 and gateway.waits[:3] == [2, 4, 8]
     rows = {row["oid"]: row for row in json.loads(result.stdout)["results"]}
@@ -297,18 +298,131 @@ def test_a_request_that_the_service_refuses_stops_nothing(gateway):
 
     # The first try may have worked, whatever became of the second.
     gateway.stops.clear()
-    gateway.failures = [None, None, None, None, (502, {"error": "x"}), refused(403, "denied")]
+    gateway.failures = [None, (502, {"error": "x"}), refused(403, "denied")]
     result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
     assert result.exit_code == 3 and "Nobody knows whether it worked in 3 organizations" in result.stderr
 
 
-def test_an_emergency_does_not_wait_for_a_preview_that_fails(gateway):
-    down = [(502, {"error": "x"})] * 4
-    gateway.failures = [*down]
-    assert run(*STOP_IT, "--group", GROUP).exit_code != 0 and not gateway.stops
-    gateway.failures = [*down]
+def test_an_emergency_has_no_preview(gateway):
     result = run(*STOP_IT, "--group", GROUP, "--yes")
     assert result.exit_code == 0 and outcomes(result) == every("stopped")
+    assert not any("dry_run" in form for form in gateway.sent("stops"))
+    # The stop is the first request, and what it leaves behind is read after it.
+    assert gateway.calls[0][1] == "workflows-fleet/stops" and gateway.calls[-1][1] == "workflows-fleet/stop-changes"
+    assert "Stopping the workflow contain, without a preview." in result.stderr
+
+
+def test_a_preview_that_fails_does_not_block_the_stop(gateway, terminal):
+    gateway.failures = [(502, {"error": "x"})] * 4
+    result = run(*STOP_IT, "--group", GROUP, input="y\n")
+    assert result.exit_code == 0 and outcomes(result) == every("stopped")
+    before = result.stderr.split("Go on?")[0]
+    assert "The preview is not complete (request_failed): more may change than it says." in before
+    assert "Nobody knows how many runs this ends. You can stop all the same." in before and " 0 " not in before
+
+    # A preview that ends early has lower bounds and no number that reads as final.
+    gateway.stops.clear()
+    gateway.failures = [None, *[(502, {"error": "x"})] * 4]
+    result = run(*STOP_IT, "--group", GROUP, input="y\n")
+    assert result.exit_code == 0 and outcomes(result) == every("stopped")
+    assert "This stops the workflow contain in at least 2 organizations and ends at least 6 runs." in result.stderr
+
+    # What the service refuses in the preview it would refuse in the stop.
+    gateway.stops.clear()
+    gateway.failures = [refused(403, "denied")]
+    result = run(*STOP_IT, "--group", GROUP, input="y\n")
+    assert result.exit_code == 2 and "Go on?" not in result.stderr and not gateway.stops
+
+
+@pytest.mark.parametrize("slow", ["stops", "stop-changes"])
+def test_a_preview_that_is_slow_does_not_block_the_stop(gateway, terminal, monkeypatch, slow):
+    monkeypatch.setattr(fleet, "_PREVIEW_SECONDS", 0.05)
+    answer, go_on = gateway.answer, threading.Event()
+
+    def late(path, form):
+        preview = form.get("dry_run") or path.endswith("stop-changes") and "stop_id" not in form
+        if path.endswith(slow) and preview:
+            assert go_on.wait(30)
+        return answer(path, form)
+
+    monkeypatch.setattr(gateway, "answer", late)
+    try:
+        result = run(*STOP_IT, "--group", GROUP, input="y\n")
+    finally:
+        go_on.set()
+    assert result.exit_code == 0, result.stderr
+    assert outcomes(result) == every("stopped")
+    before = result.stderr.split("Go on?")[0]
+    if slow == "stops":
+        assert "The preview is not complete (not read in 0.05 seconds)" in before
+    else:
+        assert "in 5 organizations and ends 15 runs." in before
+        assert "What stays behind was not read in 0.05 seconds, so there may be more." in before
+
+
+def test_the_numbers_of_a_preview_are_lower_bounds_when_somebody_is_not_counted(gateway, monkeypatch):
+    gateway.reasons = {org(4): "NOT_SUPPORTED", org(5): "NOT_OPEN"}
+    result = run(*STOP_IT, "--group", GROUP, "--dry-run")
+    assert "in 3 organizations and ends at least 9 runs. Not counted: 1 organization. New runs" in result.stderr
+    gateway.silent = {org(1): 99}
+    result = run(*STOP_IT, "--group", GROUP, "--dry-run")
+    assert "in at least 2 organizations and ends at least 6 runs. Not counted: 2 organizations." in result.stderr
+
+    # Counting that stopped before the first run is not none.
+    gateway.reasons, gateway.silent, one = {}, {}, gateway.stop_one
+    monkeypatch.setattr(gateway, "stop_one", lambda oid, form: {
+        k: v for k, v in one(oid, form).items() if k != "runs"
+    } | {"runs_at_least": True})
+    result = run(*STOP_IT, "--group", GROUP, "--dry-run", output="table")
+    assert "ends at least 0 runs" in result.stderr and result.stdout.count("at least 0") == 5
+
+
+def test_a_stop_and_its_report_go_in_parts(gateway, monkeypatch):
+    monkeypatch.setattr(fleet, "_PART", 2)
+    gateway.page = 9
+    answer = gateway.answer
+
+    def cut(path, form):
+        if path.endswith("stops"):
+            gateway.page = form["limit"]
+        return answer(path, form)
+
+    monkeypatch.setattr(gateway, "answer", cut)
+    gateway.left = [
+        left(changed(2, "http.send@1", False)), left(changed(3), changed(4, "http.send@1", False), unknown=[(4, "NOT_OPEN")]),
+        left(changed(5), cursor="c5"), left(changed(5, "http.send@1", False), later=True),
+    ]
+    result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
+    assert result.exit_code == 0 and outcomes(result) == every("stopped")
+    assert [form["limit"] for form in gateway.sent("stops")] == [2, 2, 2]
+    asked = [form["oids"] for form in gateway.sent("stop-changes")]
+    assert asked == [[org(1), org(2)], [org(3), org(4)], [org(5)], [org(5)]]
+    behind = document(result)["left_behind"]
+    # The isolated hosts of all parts come first, and the numbers are the sums.
+    assert [(row["oid"], row["change"]["host_isolated"] if "host_isolated" in row["change"] else False) for row in behind["items"]] == [
+        (org(3), True), (org(5), True), (org(2), False), (org(4), False), (org(5), False),
+    ]
+    assert behind["totals"] == {"runs": 4, "hosts_isolated": 2, "changes": 4, "at_least": False, "ending": False}
+    assert behind["asked"] == 15 and "cursor" not in behind and "more" not in behind
+    assert "What stays behind: 4 changes by 4 runs. Hosts that stay isolated: 2." in result.stderr
+
+
+def test_a_part_that_is_not_read_is_named_and_not_none(gateway, monkeypatch):
+    monkeypatch.setattr(fleet, "_PART", 2)
+    down = (502, {"error": "x"})
+    for failed, unread in ((down, [org(3), org(4)]), (refused(429, "budget_exceeded"), [org(3), org(4), org(5)])):
+        gateway.left = [left(changed(1)), failed, left()]
+        result = run("stop-changes", "--stop-id", STOP, "--group", GROUP)
+        shown = json.loads(result.stdout)
+        assert result.exit_code == 3 and shown["ok"] is False
+        assert shown["unknown"] == [{"oid": oid, "reason": "NOT_READ"} for oid in unread]
+        assert f"by at least 1 run. Hosts that stay isolated: at least 1. Not counted: {len(unread)} organizations." in result.stderr
+        assert f"Hosts may be isolated there: {unread[0]}" in result.stderr
+    # A group that cannot be read here is asked about as a whole.
+    monkeypatch.setattr(Workflows, "group_orgs", lambda self, group: (_ for _ in ()).throw(WorkflowsError("denied", 403)))
+    gateway.left = [left(changed(1))]
+    assert run("stop-changes", "--stop-id", STOP, "--group", GROUP).exit_code == 0
+    assert gateway.sent("stop-changes")[-1] == {"stop_id": STOP, "group_id": GROUP}
 
 
 def test_a_refusal_is_an_error_and_not_an_unknown_result(gateway):
@@ -389,6 +503,9 @@ def test_where_workflows_is_not_open_there_is_nothing_to_stop(gateway):
     # Nothing is sent to organizations that are all closed.
     gateway.calls.clear()
     result = run(*STOP_IT, "--oid", org(5), "--yes")
+    assert result.exit_code == 0 and said in result.stderr and not gateway.sent("stop-changes")
+    gateway.calls.clear()
+    result = run(*STOP_IT, "--oid", org(5))
     assert result.exit_code == 0 and said in result.stderr and "Nothing was sent" in result.stderr
     assert all(form["dry_run"] for form in gateway.sent("stops"))
 
@@ -814,6 +931,7 @@ def test_what_nobody_knows_is_named_and_fails(gateway):
     assert result.exit_code == 3 and gateway.waits == [1, 2, 4]
     assert [row["oid"] for row in json.loads(result.stdout)["unknown"]] == [org(2), org(3)]
     assert f"Nothing is known of 2 organizations, whose region did not answer or cannot tell: {org(2)}, {org(3)}" in result.stderr
+    assert "at least 1 failed since" in result.stderr and "nobody knows. Not counted: 2 organizations." in result.stderr
 
 
 def test_where_workflows_is_not_open_no_run_needs_a_person(gateway):
