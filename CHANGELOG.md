@@ -76,6 +76,8 @@ These need a workflow service of generation 4. Run `limacharlie workflow lock` i
   ends with `decision_outdated` when the list of copies has another version of it: nobody is asked, nothing is sent.
 - `changed` in the answers of `cases.merge@1` and `cases.add_entity@1` is missing when nobody knows who made the change.
   Read it with `result.get("changed", default)`. In a test, `Fakes().ok("cases.merge@1", changed=None)` leaves it out.
+- `cases.find_by_entity@1` gives the case that is left when a case was merged, once, with the numbers of the merged ones
+  in `merged_from`. `merged: true` marks a merged case that no other case is left of.
 - A project can include `.md` and `.txt` files, such as the instructions of a question. They were refused before.
 - `workflow run events` lists each question that a run asked, with its agent, model and tokens (`ask` of an event), and
   `run jobs` the last one of a step.
@@ -89,6 +91,8 @@ These need a workflow service of generation 4. An older region says that it does
   `find_in` of `Workflows.list_runs`. A run says what it is `about`: its `subject`, sensor, detection and case.
 - `workflow run changes --run-id ID` (SDK `Workflows.list_run_changes`) lists what a run and its child runs changed, what
   nobody knows about, and what will be undone. It needs `workflow.run.get`, and `workflow.approve` to see the targets.
+  The service stops counting at a high number (`at_least` of `counts`). The command then says "at least", and never that
+  nothing happened, and `run get` says that hosts may stay isolated.
 - `workflow run approval` shows why the workflow asks (`reason`) and who may decide (`deciders`).
 - `workflow policy update NAME --approver EMAIL` says who may decide the approvals of a workflow, and
   `--monitor-approval-channel` sends their messages to another channel. `approvers` is a live control: a rollback keeps
@@ -96,6 +100,11 @@ These need a workflow service of generation 4. An older region says that it does
 - In a terminal `workflow run list` and `run events` now show a table of the runs and of the events. They only said how
   many there are.
 - The SDK takes the AI questions (`asks`, `agents`), reminders and escalation, and stops of a later service.
+- `list_monitors` says in `message` what became of the last message about a workflow: `waiting`, `sent`, `not_sent` or
+  `unconfirmed`. Health events have the step (`at`), the action (`effect_id`), what is still to be undone
+  (`obligation_id`) and the run at the top (`top_run_id`).
+- `workflow test` counted an attempt that a case ends with a fault as started code, also when a build starts nothing for
+  it. A suite close to the limit could fail for that reason.
 
 ### Workflows: child runs, the longest wait first, and why something is blocked, disabled or closed
 

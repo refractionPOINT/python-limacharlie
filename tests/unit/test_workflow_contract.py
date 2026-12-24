@@ -16,10 +16,10 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "78edb09389cb31008cd7b0fbea94cc188e543f7726b1a0ceeed97c64ea7c0ba8",
+        "schema": "3173f519c3950817464447543746ee11222afddfa3fcc9095c875adbee5581a8",
         "routes": "796571aab89d85bf00f38e61046d7fa523edf38b2d1a42bb2d47a8ce1dc2a772",
         "vectors": "965b82bfa87be9847a22c628b31db5a3ce54504dc8e0abaef1057f6e62135fa8",
-        "catalog": "8d52c89538f2fede31dae2393673a62fcae504ccb1643ac82641bad37301b015",
+        "catalog": "3a921e2b5603741456242b3521db42a30c14c90ed1b9bc9a96d9aef7fd372d4e",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))

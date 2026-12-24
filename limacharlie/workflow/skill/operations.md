@@ -26,12 +26,12 @@ Ask the organization's own AI agent record one question and get an answer in the
 
 ### `cases.find_by_entity@1`
 
-List up to 100 cases that hold an entity, such as an IP, a hash or a user, newest first. more: true means there may be older ones.
+List up to 100 cases that hold an entity, such as an IP or a hash, newest first. Instead of a merged case it names the one that is left. more: true means there may be older ones.
 
 - args: `type`, `value`
 - result: `items`, `more`, `value`
 - permissions of the key: `investigation.get`
-- can refuse with: `access_denied`, `invalid_request`
+- can refuse with: `access_denied`, `invalid_request`, `request_refused`
 
 ### `cases.get@1`
 
@@ -66,6 +66,7 @@ Read the receipt of a case note by its operation key. found: false when nothing 
 - args: `operation_key`
 - result: `found`, `receipt`?, `resource_state`?
 - permissions of the key: `ext.request`
+- can refuse with: `access_denied`, `gateway_refused`, `request_refused`, `tenant_inactive`
 
 ### `cases.notes@1`
 
@@ -91,6 +92,7 @@ Read the receipt of a case creation by its operation key. found: false when noth
 - args: `operation_key`
 - result: `found`, `receipt`?, `resource_state`?
 - permissions of the key: `ext.request`
+- can refuse with: `access_denied`, `gateway_refused`, `request_refused`, `tenant_inactive`
 
 ### `detection.get@1`
 
@@ -392,9 +394,9 @@ Move an email to quarantine under the organization's mail policy.
 
 ### `mail.quarantine_copies@1`
 
-Quarantine exactly the listed copies of one email. A copy that changed since it was listed is left alone. mail.copies_action@1 tells the outcome.
+Quarantine the listed copies of one email. decided_on is the one whose verdict was read, at that version. A copy that changed later is left alone. mail.copies_action@1 tells the outcome.
 
-- args: `copies`, `event_id`, `group_id`, `reason`
+- args: `copies`, `decided_on`, `event_id`, `group_id`, `reason`
 - result: `accepted`, `bulk_id`
 - needs an approval
 - permissions of the key: `mailsec.act`, `mailsec.get`

@@ -111,6 +111,27 @@ def test_a_list_that_may_miss_changes_says_so(cli_sdk, send):  # noqa: F811
     assert "there may be more" in result.stderr
 
 
+def test_counts_that_stopped_early_are_no_all_clear(cli_sdk, send):  # noqa: F811
+    none = {**dict.fromkeys(COUNTS, 0), "at_least": True}
+    send.return_value = pages({**changes(), "counts": none})[0]
+    result = invoke(*CHANGES)
+    assert result.exit_code == 0 and "No action went out" not in result.stderr
+    assert "there may be more of every kind" in result.stderr
+    assert "Hosts may stay isolated that were not counted" in result.stderr
+    send.return_value = pages({**changes(change()), "counts": {**COUNTS, "hosts_isolated": 1, "at_least": True}})[0]
+    result = invoke(*CHANGES)
+    assert "What the whole run changed: at least 1 applied, at least 1 unclear." in result.stderr
+    assert "At least 1 host stays isolated until someone reconnects it." in result.stderr
+
+    # A page of the isolated hosts can be empty and still not be the last.
+    look = f"workflow run changes --run-id {RUN['run_id']} --hosts-isolated --all"
+    for hosts, said in ((0, "it may have left hosts isolated."), (3, "until someone reconnects them: at least 3")):
+        counts = {**none, "hosts_isolated": hosts}
+        send.side_effect = pages({**RUN, "state": "cancelled"}, {**changes(cursor="c1"), "counts": counts})
+        result = invoke("run", "get", "--run-id", ID)
+        assert result.exit_code == 0 and said in result.stderr and look in result.stderr, result.stderr
+
+
 def test_the_hosts_that_a_run_left_isolated(cli_sdk, send):  # noqa: F811
     lost = change(CHILD, state="unclear", target_sensor={"sid": SID, "hostname": "ws-14‮"}, host_isolated=True)
     only = {**changes(lost), "counts": {**COUNTS, "hosts_isolated": 1}}

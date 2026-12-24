@@ -495,15 +495,16 @@ class CaseSession(_Session):
         return o["result"]["value"], o["offset_ms"]
 
     def _activity(self, message):
-        # Every attempt counts, also a child's and one that the case ends with a fault.
-        self.project._activities[self.ref] += 1
         at = message["at"]
         fault = self._find("fault", at, "python")
         reads = any(
             o["kind"] == "read" and canonical(o["at"]) == canonical(at) for o in self.case["observations"]
         )
         if fault is not None and not reads:
+            # The case says how the attempt ended, and a build starts no code for it.
             return self._reply(fault)
+        # Every attempt whose code runs counts, also a child's.
+        self.project._activities[self.ref] += 1
         self.lost = fault is not None
         reply = self._call_activity(message)
         if fault is None:

@@ -761,7 +761,9 @@ in `made_by_run_id`). `by_person` says that somebody settled it. `maker_unknown`
 the reply to the request was lost, so nobody knows whether this run made it. `undo` is the promised action that takes
 the change back: `owed` with its time in `due_ms`, `running`, `done`, `needs_person` or `not_needed`. `ai_asks` names the AI
 questions that the change may depend on. `counts` are those of the whole run on every page. `complete: false` means
-that the run began before the service kept this list, so there may be more. Without `workflow.approve` a change has
+that the run began before the service kept this list, so there may be more. `at_least: true` in `counts` means that the
+service stopped counting early: there may be more of each than it says, also where it says 0. Read every page then, also
+after a page that is empty but has a `cursor`. Without `workflow.approve` a change has
 `targets_withheld` in place of its target.
 
 A cancel, a stop, a revocation and the deadline of a run take nothing back: what the workflow already did stays done,

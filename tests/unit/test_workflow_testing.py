@@ -1006,6 +1006,16 @@ def test_suite_case_reports_what_does_not_hold(scoring):
         report(observations=[o for o in case["observations"] if o.get("op") != "sensor.get@1"])
 
 
+def test_only_an_attempt_whose_code_runs_is_counted(scoring):
+    """A build starts nothing for an attempt that the case ends with a fault, unless the attempt made reads."""
+    explode = CaseSession(scoring, "loop/explode")
+    faults = [o for o in explode.case["observations"] if o["kind"] == "fault"]
+    assert [explode._activity({"at": o["at"]})["fault"] for o in faults] == [o["result"] for o in faults]
+    assert len(faults) == 3 and scoring._activities["loop/explode"] == 0
+    for ref, count in (("loop/batch", 1), ("loop/explode", 0)):
+        assert CaseSession(scoring, ref).run()["passed"] and scoring._activities[ref] == count
+
+
 def test_a_suite_case_whose_activity_fails(scoring, monkeypatch, capsys):
     """The code runs and fails its step, as in the build. A fault says how the platform ended the attempt."""
     case = CaseSession(scoring, "loop/batch").case
@@ -1033,6 +1043,8 @@ def test_a_suite_case_whose_activity_fails(scoring, monkeypatch, capsys):
     ends(reads, "user_error", 3)
     assert "RuntimeError: boom" in capsys.readouterr().out
     assert ends([*reads, fault], "oom", 1) == 9000
+    # Its code ran, for the read that it made.
+    assert scoring._activities["loop/batch"] == 1
     # Each attempt asks again for a read that failed, and ends when its answer comes.
     owner = next(o for o in reads if o.get("key") == "owner")
     others = [o for o in reads if o is not owner]
@@ -1543,6 +1555,44 @@ if NATIVE:
         good, bad = run.step("hosts").output
         assert good == {"state": "completed", "value": {"hostname": "ws1"}}
         assert bad["state"] == fault[0] and bad["reason"] and "value" not in bad
+
+    COPIES = """@workflow
+async def tidy(w, event):
+    request = w.value("request", {"event_id": "e1", "group_id": event["group"], "reason": "Reported as phishing",
+                                  "decided_on": event["read"], "copies": event["copies"]})
+    intent = w.intent("move", "mail.quarantine_copies@1", connection="lc", target=event["group"], args=request,
+                      operation_key="e1")
+    ok = await w.approval("ask", intent, timeout_s=600)
+    done = await w.effect("send", intent, approval=ok)
+    return {"accepted": done.accepted}
+"""
+
+    @pytest.mark.parametrize("read, detail", [
+        ({}, None),
+        ({"updated_at": "2026-01-01T00:00:00Z"}, "the message changed since the verdict was read"),
+        ({"msg_uuid": "33333333-4444-4444-8444-444444444444"}, "is not one of `copies`"),
+    ])
+    def test_native_copies_are_quarantined_on_the_verdict_that_was_read(tmp_path, monkeypatch, read, detail):
+        native_install(tmp_path, monkeypatch)
+        message = {"msg_uuid": "44444444-4444-4444-8444-444444444444", "updated_at": "2026-01-02T00:00:00Z"}
+        copy = {**message, "mailbox_id": "u1", "mailbox_address": "u1@corp.example", "provider": "m365", "placement": "delivered"}
+        inputs = {"group": "ab" * 32, "read": message, "copies": [copy]}
+        # The unused activity keeps the shape of the example.
+        wf = skill_project(
+            tmp_path, COPIES, "def same(ctx, inputs):\n    return inputs\n",
+            closed(group=TEXT, read=closed(**dict.fromkeys(message, TEXT)),
+                   copies={"type": "array", "items": closed(**dict.fromkeys(copy, TEXT))}),
+            closed(accepted={"type": "boolean"}), {},
+            toml='effects = ["mail.quarantine_copies@1"]\napprovals = ["ask"]\n\n' + LC.format('"mail.quarantine_copies@1"'),
+            case={"inputs": inputs, "observations": [], "expect": {"state": "completed", "assertions": []}},
+        )
+        fakes, asked = Fakes().ok("mail.quarantine_copies@1"), []
+        fakes.approvals["ask"] = lambda *a: asked.append(a) or True
+        run = wf.run(inputs={**inputs, "read": {**message, **read}}, fakes=fakes)
+        if detail is None:
+            assert run.state == "completed" and run.output == {"accepted": True} and len(asked) == 1, run
+        else:
+            assert run.state == "failed" and detail in run.detail and not asked and not run.effects, run.detail
 
     SEEDS = """async def draw(w, item):
     out = await w.activity("draw", "draw", item, timeout_s=30, retry={"max_attempts": 2, "backoff_s": 60, "on": ["exception"]})

@@ -778,8 +778,8 @@ SHA-256 of `suite/case` as its `run_id` and an all-zero `org`.
 before the suite. The suite must fit again for `limacharlie workflow test` and `build`.
 
 A regional build starts at most 64 activities for the whole suite (`suite_activities` in the
-catalog). Every attempt counts, also those of children, and a test build with a config runs the
-suite twice. `limacharlie workflow test` counts them: more than 64 fail the run
+catalog). Every attempt whose code runs counts, also those of children. One that the case ends
+with a `fault` and that made no reads starts nothing. A test build with a config runs the suite twice. `limacharlie workflow test` counts them: more than 64 fail the run
 (`budget_exceeded`), more than 32 give a warning. Keep the cases that prove the flow in the
 suite, and test the rest of the code with pytest.
 

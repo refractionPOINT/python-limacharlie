@@ -432,6 +432,8 @@ CaseCreateResult = TypedDict("CaseCreateResult", {
 CaseEntityHit = TypedDict("CaseEntityHit", {
     'added_at': 'str',
     'case_number': 'int',
+    'merged': NotRequired['bool'],
+    'merged_from': 'list[int]',
     'status': "Literal['new', 'in_progress', 'resolved', 'closed']",
     'verdict': NotRequired["Literal['malicious', 'suspicious', 'benign', 'unknown', 'informational']"],
 })
@@ -719,6 +721,7 @@ CaughtFailure = TypedDict("CaughtFailure", {
 ChangeCounts = TypedDict("ChangeCounts", {
     'already_done': 'int',
     'applied': 'int',
+    'at_least': NotRequired['bool'],
     'hosts_isolated': 'int',
     'in_progress': 'int',
     'not_applied': 'int',
@@ -1133,6 +1136,7 @@ FleetAttentionRequest = TypedDict("FleetAttentionRequest", {
 
 FleetStopChangesRequest = TypedDict("FleetStopChangesRequest", {
     'after': NotRequired['StopChangePosition'],
+    'as_of_ms': NotRequired['int'],
     'counts': NotRequired['bool'],
     'limit': 'int',
     'oids': 'list[str]',
@@ -1351,13 +1355,16 @@ HealthEvent = TypedDict("HealthEvent", {
 })
 
 HealthEventBody = TypedDict("HealthEventBody", {
+    'at': NotRequired['Occurrence'],
     'count': NotRequired['int'],
+    'effect_id': NotRequired['str'],
     'event_id': 'str',
     'failed_step': NotRequired['str'],
     'home_oid': NotRequired['str'],
     'key': NotRequired['str'],
     'late_ms': NotRequired['int'],
     'limit': NotRequired["Literal['max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']"],
+    'obligation_id': NotRequired['str'],
     'package_sha256': NotRequired['str'],
     'reason': NotRequired['str'],
     'refused': NotRequired['int'],
@@ -1370,6 +1377,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'subject_from': NotRequired["Literal['workflow', 'parent', 'event_host', 'key']"],
     'threshold': NotRequired['float'],
     'too_old': NotRequired['int'],
+    'top_run_id': NotRequired['str'],
     'trigger': NotRequired["Literal['manual', 'dr', 'webhook', 'schedule', 'key', 'subflow']"],
     'value': NotRequired['float'],
     'window_s': NotRequired['int'],
@@ -1383,7 +1391,7 @@ HealthPage = TypedDict("HealthPage", {
 
 HealthRouting = TypedDict("HealthRouting", {
     'event_time': 'int',
-    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled']",
+    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled', 'workflow_run_unclear', 'workflow_run_unclear_cleared']",
     'oid': 'str',
 })
 
@@ -1726,6 +1734,7 @@ MailCopiesDispatch = TypedDict("MailCopiesDispatch", {
 
 MailCopiesQuarantineInput = TypedDict("MailCopiesQuarantineInput", {
     'copies': 'list[MailCopy]',
+    'decided_on': 'MailDecision',
     'event_id': 'str',
     'group_id': 'str',
     'reason': 'str',
@@ -1743,6 +1752,11 @@ MailCopy = TypedDict("MailCopy", {
 MailCopyOutcome = TypedDict("MailCopyOutcome", {
     'msg_uuid': 'str',
     'result': "Literal['pending', 'ok', 'skipped', 'changed', 'failed', 'alert_only', 'not_found']",
+})
+
+MailDecision = TypedDict("MailDecision", {
+    'msg_uuid': 'str',
+    'updated_at': 'str',
 })
 
 MailDispatch = TypedDict("MailDispatch", {
@@ -1840,6 +1854,7 @@ Monitor = TypedDict("Monitor", {
 
 MonitorStatus = TypedDict("MonitorStatus", {
     'changed_ms': 'int',
+    'message': NotRequired["Literal['waiting', 'sent', 'not_sent', 'unconfirmed']"],
     'reason': NotRequired['str'],
     'state': 'str',
     'workflow': 'str',

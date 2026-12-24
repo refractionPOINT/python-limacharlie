@@ -429,7 +429,7 @@
     "cases.find_by_entity@1": {
       "adapter": "cases",
       "approval": false,
-      "description": "List up to 100 cases that hold an entity, such as an IP, a hash or a user, newest first. more: true means there may be older ones.",
+      "description": "List up to 100 cases that hold an entity, such as an IP or a hash, newest first. Instead of a merged case it names the one that is left. more: true means there may be older ones.",
       "inputs": "CaseEntityQuery",
       "kind": "read",
       "outputs": "CaseEntityHits",
@@ -439,7 +439,8 @@
       "receipt": "none",
       "refusals": [
         "access_denied",
-        "invalid_request"
+        "invalid_request",
+        "request_refused"
       ],
       "version": "1"
     },
@@ -574,6 +575,12 @@
         "ext.request"
       ],
       "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "gateway_refused",
+        "request_refused",
+        "tenant_inactive"
+      ],
       "version": "1"
     },
     "cases.notes@1": {
@@ -617,6 +624,12 @@
         "ext.request"
       ],
       "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "gateway_refused",
+        "request_refused",
+        "tenant_inactive"
+      ],
       "version": "1"
     },
     "cases.update@1": {
@@ -918,7 +931,7 @@
     "mail.quarantine_copies@1": {
       "adapter": "lc",
       "approval": true,
-      "description": "Quarantine exactly the listed copies of one email. A copy that changed since it was listed is left alone. mail.copies_action@1 tells the outcome.",
+      "description": "Quarantine the listed copies of one email. decided_on is the one whose verdict was read, at that version. A copy that changed later is left alone. mail.copies_action@1 tells the outcome.",
       "inputs": "MailCopiesQuarantineInput",
       "kind": "effect",
       "outputs": "MailCopiesDispatch",

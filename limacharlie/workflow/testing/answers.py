@@ -127,8 +127,18 @@ def _case_merge(value, request, args):
 
 
 def _case_find(value, request, args):
-    if value["more"] and len(value["items"]) != 100:
-        return f"items must have 100 cases when more is true, not {len(value['items'])}"
+    seen, most = set(), 0
+    for item in value["items"]:
+        if item.get("merged") and item["merged_from"]:
+            return f"merged_from of case {item['case_number']} must be empty when merged is true"
+        for number in (item["case_number"], *item["merged_from"]):
+            if number in seen:
+                return f"case {number} must be in the answer once: as an item, or in merged_from of one item"
+            seen.add(number)
+        # The case that is left may have the entity itself, or not.
+        most += 1 + len(item["merged_from"])
+    if value["more"] and most < 100:
+        return f"items must have 100 cases when more is true, with those in merged_from, not {most}"
     return _same(value, "value", entity_value(args["type"], args["value"]), _STORED)
 
 

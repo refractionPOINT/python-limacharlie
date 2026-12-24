@@ -233,18 +233,29 @@ def _event_row(event):
 
 def _change_lines(result):
     counts = result["counts"]
+    # Where counting stopped, each number can be higher, a 0 as well.
+    early = counts.get("at_least", False)
+    few = "at least " if early else ""
     said = ", ".join(
-        f"{counts[k]} {k.replace('_', ' ')}" for k in ("applied", "not_applied", "unclear", "in_progress", "already_done")
+        f"{few}{counts[k]} {k.replace('_', ' ')}" for k in ("applied", "not_applied", "unclear", "in_progress", "already_done")
         if counts[k]
     )
-    lines = [f"What the whole run changed: {said}." if said else "No action went out that is in this list."]
+    if said:
+        lines = [f"What the whole run changed: {said}."]
+    else:
+        lines = [] if early else ["No action went out that is in this list."]
+    if early:
+        lines.append("The service stopped counting early, so there may be more of every kind. To see all: --all")
     if not result["complete"]:
         lines.append("The run began before the service kept this list, so there may be more. See run events.")
     if hosts := counts["hosts_isolated"]:
-        said = "1 host stays" if hosts == 1 else f"{hosts} hosts stay"
+        said = f"{few}1 host stays" if hosts == 1 else f"{few}{hosts} hosts stay"
+        said = said[0].upper() + said[1:]
         lines.append(
             f"{said} isolated until someone reconnects {'it' if hosts == 1 else 'them'}. To list only that: --hosts-isolated"
         )
+    elif early:
+        lines.append("Hosts may stay isolated that were not counted. To list only them: --hosts-isolated --all")
     if counts["unclear"]:
         lines.append("Nobody knows whether an unclear action happened: look at its target, then use run reconcile.")
     return lines
@@ -264,14 +275,20 @@ def _isolated_lines(service, run):
     except WorkflowsError as exc:
         # The run itself was read. An older region has no such list.
         return [] if exc.reason_code == "NOT_SUPPORTED" else [f"To see which hosts it left isolated: {look}"]
-    if not (hosts := found["counts"]["hosts_isolated"]):
+    hosts, early = found["counts"]["hosts_isolated"], found["counts"].get("at_least", False)
+    if not hosts and not early:
         return []
-    lines = [f"Hosts that the run left isolated, until someone reconnects them: {hosts}"]
+    if hosts:
+        few = "at least " if early else ""
+        lines = [f"Hosts that the run left isolated, until someone reconnects them: {few}{hosts}"]
+    else:
+        lines = ["The run changed more than the service counts, so it may have left hosts isolated."]
     lines += [
         f"  {_target_shown(change)}" + (" (nobody knows whether it was isolated)" if change["state"] == "unclear" else "")
         for change in found["items"]
     ]
-    if hosts > len(found["items"]):
+    # A page can be short, or empty, and still not be the last.
+    if early or hosts > len(found["items"]):
         lines.append(f"  All of them: {look} --all")
     return lines
 
