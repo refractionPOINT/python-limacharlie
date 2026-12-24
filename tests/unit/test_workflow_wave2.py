@@ -1404,7 +1404,8 @@ def test_fleet_keeps_a_given_token(send, monkeypatch):
 def test_cli_fleet_status_incomplete(cli_sdk, send, no_wait):
     send.side_effect = [(200, canonical(p)) for p in STAYS_DOWN]
     result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "fleet", "status", "--all"])
-    assert result.exit_code == 4
+    assert result.exit_code == 3 and "not complete for 1 organization, whose region" in result.stderr
+    assert "resume with --cursor=c0" in result.stderr
     assert loads(result.stdout) == {
         "ok": False, "error_code": "unavailable", "reason_code": "SITE_UNAVAILABLE",
         "items": [*FIRST_PAGE["items"], *STAYS_DOWN[1]["items"]],

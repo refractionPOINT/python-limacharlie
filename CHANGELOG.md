@@ -45,7 +45,7 @@ Workflows is not open in its region, which is no failure.
 - `workflow fleet save-policies` saves the policy of a workflow and of those that start it again, to accept a changed
   record.
 - `workflow fleet status` lists an organization where Workflows is not open as `unknown` with `NOT_OPEN`. Before, it was
-  missing.
+  missing. It exits 3 when an organization is `unknown` for another reason, because nobody read it. Before, it exited 0.
 - `workflow fleet status --health` adds the last run and the open alerts. In a terminal the command now shows a table,
   and it says who stopped a workflow and why. `--oids FILE` reads the organizations from a file.
 - In the SDK: `fleet_attention`, `fleet_attention_pages`, `fleet_stop`, `fleet_lift`, `fleet_stop_changes`,

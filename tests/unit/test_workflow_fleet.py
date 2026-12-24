@@ -359,6 +359,14 @@ def test_what_does_not_go_away_is_not_sent_again(gateway, reason, said):
     assert not gateway.waits
 
 
+def test_a_stop_that_no_region_can_do_fails(gateway):
+    gateway.reasons = {org(5): "NOT_SUPPORTED"}
+    for more in (("--yes",), ("--dry-run",), ()):
+        result = run(*STOP_IT, "--oid", org(5), *more)
+        assert result.exit_code == 4 and outcomes(result) == {org(5): "unknown"} and not gateway.stops
+        assert "Not done in 1 organization, because their region cannot do this yet, so what runs there goes on" in result.stderr
+
+
 def test_a_lift_that_a_region_cannot_do_says_nothing_of_runs(gateway):
     gateway.reasons = {org(5): "NOT_SUPPORTED"}
     result = run("lift", "--stop-id", STOP, "--reason", "fixed", "--group", GROUP, "--yes")
@@ -372,6 +380,9 @@ def test_where_workflows_is_not_open_there_is_nothing_to_stop(gateway):
     assert result.exit_code == 0 and outcomes(result) == every("stopped", (org(5), "unknown"))
     assert said in result.stderr and "Not done" not in result.stderr and "Send the same again" not in result.stderr
     assert not gateway.waits
+    result = run("lift", "--stop-id", STOP, "--reason", "fixed", "--group", GROUP, "--yes")
+    assert result.exit_code == 0 and outcomes(result) == every("lifted", (org(5), "unknown"))
+    assert said in result.stderr and "Not done" not in result.stderr
     # What else went wrong still counts.
     gateway.denied = {org(4)}
     assert run(*STOP_IT, "--group", GROUP, "--dry-run").exit_code == 4
@@ -828,6 +839,23 @@ def test_an_attention_page_is_bound_to_its_request(gateway, sdk, page):  # noqa:
 
 
 # ---- the state of the fleet ----
+
+
+@pytest.mark.parametrize("all_pages", [(), ("--all",)])
+@pytest.mark.parametrize("reasons, code, unread", [
+    (("NOT_OPEN",), 0, 0), (("NOT_SUPPORTED",), 3, 1), (("SITE_UNAVAILABLE",), 3, 1), (("ORG_NOT_IN_REGION",), 3, 1),
+    (("SOMETHING_NEW",), 3, 1), (("NOT_OPEN", "NOT_SUPPORTED"), 3, 1),
+])
+def test_a_status_that_nobody_read_is_not_complete(gateway, monkeypatch, reasons, code, unread, all_pages):
+    rows = [{"oid": org(n), "workflow": "contain", "state": "unknown", "reason": reason} for n, reason in enumerate(reasons, 2)]
+    ready = {"oid": org(1), "workflow": "contain", "package_sha256": ID, "state": "ready"}
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": [ready, *rows], **reach()}))
+    result = run("status", "--workflow", "contain", "--group", GROUP, *all_pages)
+    assert result.exit_code == code and json.loads(result.stdout)["items"] == [ready, *rows]
+    said = f"The list is not complete for 1 organization, whose region did not answer or cannot tell: {rows[-1]['oid']}"
+    assert (said in result.stderr) == bool(unread)
+    closed = f"Workflows is not open in the region of 1 organization: {org(2)}"
+    assert (closed in result.stderr) == ("NOT_OPEN" in reasons)
 
 
 def test_the_last_run_and_the_stop_of_every_organization(gateway, monkeypatch, sdk):  # noqa: F811

@@ -197,8 +197,8 @@ _NOT_OPEN = "NOT_OPEN"
 
 def _split(rows):
     """The unknown organizations that nobody read, and those that have no Workflows"""
-    unread = [row for row in rows if row["reason"] != _NOT_OPEN]
-    return unread, [row for row in rows if row["reason"] == _NOT_OPEN]
+    unread = [row for row in rows if row.get("reason") != _NOT_OPEN]
+    return unread, [row for row in rows if row.get("reason") == _NOT_OPEN]
 
 
 def _closed_lines(rows):
@@ -357,12 +357,15 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
     says how many orgs are left out because you lack it. The exit status is
     then 4 if you named orgs or a group, or if nothing is left to ask.
 
+    The exit status is 3 when an org is unknown for another reason than
+    NOT_OPEN: nobody read it, so the list is not complete. stderr names it.
+
     A result with a cursor is not complete: pass it back with --cursor, or
     use --all. For a blocked release lift says what brings it back: approve,
     save (the policy again) or release (a new one). If a site stops answering in the middle of an org, --all asks
     again for some seconds, then lists the org as unknown and goes on. If a
     later page fails, it prints what it read with the error and the cursor to
-    resume from, and exits 4. With a user API key or a login, every org of
+    resume from, and exits 4, or 3 if an org is unknown. With a user API key or a login, every org of
     the user is covered, whatever the global `limacharlie --oid` is. The --oid of this
     command lists only the orgs named.
     """
@@ -381,10 +384,20 @@ def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, healt
     lines = cli._stop_lines(page["items"])
     if not all_pages and "cursor" in page:
         lines.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(page['cursor'])}")
-    page.more = "\n".join(filter(None, (page.more, *lines)))
-    page.problem = "\n".join(filter(None, (_left_out(page, "workflow_policy.get", cursor), page.problem)))
+    # An organization can be unknown on more than one page.
+    unread, closed = _split({row["oid"]: row for row in page["items"] if row["state"] == "unknown"}.values())
+    page.more = "\n".join(filter(None, (page.more, *lines, *_closed_lines(closed))))
+    problems = [_left_out(page, "workflow_policy.get", cursor), page.problem]
     if _fails(page, bool(group_id or named)):
         page.failed = True
+    if unread:
+        page.failed = True
+        page.exit_code = _NOT_SURE
+        # Some of its workflows may be in the list, from the page before.
+        problems.append(
+            f"The list is not complete for {_orgs(len(unread))}, whose region did not answer or cannot tell: {_names(unread)}"
+        )
+    page.problem = "\n".join(filter(None, problems))
     return page
 
 
