@@ -47,6 +47,13 @@ def test_a_question_that_no_step_asks_is_an_error(policy, said):
     assert said is None or said in found[0]["message"]
 
 
+def test_a_question_with_a_computed_name_can_be_any():
+    policy = {"monitor": {"questions": ["goo"], "channel": "soc"}}
+    helper = b"async def ask(w, name):\n    return await w.signal('ask', name, timeout_s=60)\n"
+    assert check_settings(DOC, {**FILES, "helper.py": helper}, policy) == []
+    assert check_settings(DOC, {**FILES, "helper.py": helper.replace(b"'ask', name", b"'ask', 'other'")}, policy)
+
+
 @pytest.mark.parametrize("policy, said", [
     ({"monitor": {"approval_reminders_seconds": [30, 59], "approvals": True, "channel": "soc"}}, None),
     ({"monitor": {"approval_reminders_seconds": [30, 60], "approvals": True, "channel": "soc"}},

@@ -664,12 +664,18 @@ class Workflows(Fleet, Packages):
 
     def __init__(self, org: Organization):
         self._org = org
-        self._oid = _oid(org.oid)
+        # Without one only the calls about many organizations work.
+        self._oid = _oid(org.oid) if org.oid else None
         self._fleet_auth: _FleetAuth | None = None
 
     @property
     def oid(self) -> str:
-        """Return the immutable organization scope"""
+        """Return the immutable organization scope, or raise ValueError when the client has none"""
+        if self._oid is None:
+            raise ValueError(
+                "name an organization of yours: limacharlie --oid ID workflow ..., or once limacharlie auth use-org ID. "
+                "In Python give the Client its oid"
+            )
         return self._oid
 
     def _invoke(self, operation: str, request: dict[str, Any], *, timeout: float = 40) -> Any:

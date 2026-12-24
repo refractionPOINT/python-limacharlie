@@ -9,6 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -346,8 +347,15 @@ def test_a_preview_that_fails_does_not_block_the_stop(gateway, terminal):
 
 @pytest.mark.parametrize("slow", ["stops", "stop-changes"])
 def test_a_preview_that_is_slow_does_not_block_the_stop(gateway, terminal, monkeypatch, slow):
-    monkeypatch.setattr(fleet, "_PREVIEW_SECONDS", 0.05)
-    answer, go_on = gateway.answer, threading.Event()
+    """Only the part that never answers has a short limit: the other one must end however slow the machine is"""
+    answer, go_on, waits, in_time = gateway.answer, threading.Event(), iter(("stops", "stop-changes")), fleet._in_time
+
+    def limited(work):
+        monkeypatch.setattr(fleet, "_PREVIEW_SECONDS", 0.05 if next(waits) == slow else 30)
+        return in_time(work)
+
+    monkeypatch.setattr(fleet, "_in_time", limited)
+    before = set(threading.enumerate())
 
     def late(path, form):
         preview = form.get("dry_run") or path.endswith("stop-changes") and "stop_id" not in form
@@ -360,14 +368,16 @@ def test_a_preview_that_is_slow_does_not_block_the_stop(gateway, terminal, monke
         result = run(*STOP_IT, "--group", GROUP, input="y\n")
     finally:
         go_on.set()
+        for thread in set(threading.enumerate()) - before:
+            thread.join(30)
     assert result.exit_code == 0, result.stderr
     assert outcomes(result) == every("stopped")
-    before = result.stderr.split("Go on?")[0]
+    shown = result.stderr.split("Go on?")[0]
     if slow == "stops":
-        assert "The preview is not complete (not read in 0.05 seconds)" in before
+        assert "The preview is not complete (not read in 0.05 seconds)" in shown
     else:
-        assert "in 5 organizations and ends 15 runs." in before
-        assert "What stays behind was not read in 0.05 seconds, so there may be more." in before
+        assert "in 5 organizations and ends 15 runs." in shown
+        assert "What stays behind was not read in 0.05 seconds, so there may be more." in shown
 
 
 def test_the_numbers_of_a_preview_are_lower_bounds_when_somebody_is_not_counted(gateway, monkeypatch):
@@ -1263,6 +1273,77 @@ def test_all_organizations_and_some_of_them_do_not_go_together(gateway):
         assert result.exit_code == 4 and "--all-orgs goes without" in result.stderr and not gateway.calls
 
 
+# ---- the credentials and the organization of the command itself ----
+
+
+@pytest.fixture
+def account(monkeypatch, tmp_path):
+    """The real client and its environment. Only the token service and the gateway are not there"""
+    made, minted = Gateway(), []
+    monkeypatch.setattr(http, "_http", made)
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    for name in ("LC_OID", "LC_UID", "LC_API_KEY", "LC_CURRENT_ENV", "LC_EPHEMERAL_CREDS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LC_CREDS_FILE", str(tmp_path / "none"))
+    monkeypatch.setenv("LC_NO_JWT_CACHE", "1")
+    monkeypatch.setattr(Client, "mint_jwt", lambda self, *, oid=None, **_: minted.append(oid) or "test-only")
+    monkeypatch.setattr(Client, "refresh_jwt", lambda self, **_: minted.append(self.oid) or setattr(self, "_jwt", "test-only"))
+    made.minted = minted
+    return made
+
+
+NO_ORG = "name an organization of yours: limacharlie --oid ID workflow"
+
+
+def test_a_fleet_command_needs_no_organization_of_its_own(account, monkeypatch):
+    monkeypatch.setenv("LC_API_KEY", "key")
+    monkeypatch.setenv("LC_UID", "user")
+    result = run(*STOP_IT, "--all-orgs", "--yes")
+    assert result.exit_code == 0, result.stderr
+    assert outcomes(result) == every("stopped") and set(account.minted) == {"-"}
+    account.attention = [look(needs("failed", 1500, 1))]
+    assert run("attention").exit_code == 0
+
+    # Every other command does, and says so before it asks for anything.
+    account.calls.clear()
+    for args in (("status", "get", "contain"), ("run", "list"), ("records", "list", "--table", "t")):
+        result = CliRunner(mix_stderr=False).invoke(cli, ["workflow", *args])
+        assert result.exit_code == 4 and NO_ORG in result.stderr and not account.calls
+    status = {"workflow": "contain", "state": "ready"}
+    monkeypatch.setattr(account, "answer", lambda path, form: (200, status))
+    result = CliRunner(mix_stderr=False).invoke(cli, ["--oid", org(1), "--output", "json", "workflow", "status", "get", "contain"])
+    assert result.exit_code == 0 and json.loads(result.stdout) == status and account.minted[-1] == org(1)
+
+
+def test_what_is_missing_of_the_credentials_is_said_before_a_request(account, monkeypatch):
+    for args in ((*STOP_IT, "--group", GROUP), ("attention",)):
+        result = run(*args)
+        assert result.exit_code == 4 and "not logged in: run limacharlie auth login" in result.stderr
+    # The API key of an organization works in that one only, and does not say which it is.
+    monkeypatch.setenv("LC_API_KEY", "key")
+    result = run("attention")
+    assert result.exit_code == 4 and NO_ORG in result.stderr
+    assert not account.calls and not account.minted
+
+
+def test_a_signed_webhook_needs_no_login(account, monkeypatch, tmp_path):
+    for name, data in (("secret", "s" * 32), ("event.json", "{}")):
+        (tmp_path / name).write_text(data)
+
+    def webhook(*args):
+        return CliRunner(mix_stderr=False).invoke(cli, ["--oid", org(1), "--output", "json", "workflow", "webhook", *args])
+
+    signed = webhook(
+        "sign", "contain", "--secret-file", str(tmp_path / "secret"), "--delivery-id", "d1", "--file", str(tmp_path / "event.json"),
+    )
+    assert signed.exit_code == 0, signed.stderr
+    (tmp_path / "signed.json").write_text(signed.stdout)
+    receipt = {"state": "accepted", "run_id": ID}
+    monkeypatch.setattr(account, "answer", lambda path, form: (202, receipt))
+    sent = webhook("send", "--file", str(tmp_path / "signed.json"))
+    assert sent.exit_code == 0 and json.loads(sent.stdout) == receipt and not account.minted
+
+
 # ---- how to reconnect what a stop left isolated ----
 
 
@@ -1280,6 +1361,18 @@ def test_a_stop_prints_and_writes_how_to_reconnect_every_host(gateway, tmp_path)
     assert [line for line in lines if line and not line.startswith("#")] == commands
     assert "NOT COMPLETE" not in path.read_text() and "nobody knows whether it was isolated" in path.read_text()
     assert not any("rejoin" in asked for _, asked, _ in gateway.calls)
+
+
+def test_a_reason_is_a_code_and_never_a_line_of_the_file(gateway, tmp_path):
+    path = tmp_path / "reconnect.sh"
+    for args in (("--reconnect-file", str(path)), ()):
+        gateway.left = [left(changed(1), unknown=[(2, "x\nrm -rf /")])]
+        result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, *args)
+        assert result.exit_code == 1 and "invalid_response" in result.stderr and "rm -rf" not in result.stderr + result.stdout
+    assert not path.exists()
+    # The file escapes it all the same.
+    fleet._write_reconnect(click.Context(cli), path, {"unknown": [{"oid": org(2), "reason": "x\nrm -rf /"}]}, True, STOP)
+    assert [line for line in path.read_text().splitlines() if line and not line.startswith("#")] == []
 
 
 @pytest.mark.parametrize("missing, said", [

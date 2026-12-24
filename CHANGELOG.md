@@ -88,6 +88,8 @@ Workflows is not open in its region, which is no failure.
   all of them to a file, also from `fleet stop-changes`. Nothing is reconnected for you.
 - A list that was begun more than 50 minutes ago cannot go on from its cursor. The commands say to read it again from the
   start. `run events` says who answered a question ("answered by").
+- With a login or a user API key the `workflow fleet` commands need no `limacharlie --oid` and no default organization.
+  Without credentials, or without an organization where one is needed, each command says which of the two is missing.
 - `workflow lock` accepts a project without a test case yet. `workflow schema TYPE` prints only what the type needs.
 - In the SDK: `accessible_orgs` of `Workflows`, `count_kinds` of `fleet_attention`, and
   `limacharlie.sdk.configs.workflow_package_notes`.

@@ -950,7 +950,7 @@ def _write_reconnect(ctx, path, left, partial, stop_id):
     lines += ["", *(
         f"# {oid}: {_many(count, 'isolated host')} not named, because you lack workflow.approve" for oid, count in hidden.items()
     )] if hidden else []
-    lines += [f"# {row['oid']}: not read ({row['reason']}), hosts may be isolated" for row in _split(left.get("unknown", ()))[0]]
+    lines += [f"# {row['oid']}: not read ({output.format_line_for_reading(row['reason'])}), hosts may be isolated" for row in _split(left.get("unknown", ()))[0]]
     lines += [f"# {oid}: not read, because you lack workflow.run.get" for oid in left.get("not_allowed", ())]
     write_file(Path(path), ("\n".join(lines) + "\n").encode())
 

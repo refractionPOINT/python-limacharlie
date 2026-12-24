@@ -89,7 +89,7 @@ def _listed(names) -> str:
 
 def _questions(doc: Mapping[str, Any], files: Mapping[str, bytes], named: list[Any]) -> Iterator[dict[str, Any]]:
     """The names in monitor.questions that no w.signal of the package waits for: their message can never be sent"""
-    known, flow = set(), _flow_file(doc)
+    known: set[str] = set()
     for path in files:
         if not path.endswith(".py"):
             continue
@@ -99,9 +99,9 @@ def _questions(doc: Mapping[str, Any], files: Mapping[str, bytes], named: list[A
             name = step.argument("name", 1)
             if isinstance(name, ast.Constant) and isinstance(name.value, str):
                 known.add(name.value)
-            elif path == flow:
-                return  # A name that is computed can be any of them.
-    if _tree(files, flow) is None:
+            else:
+                return  # A name that is computed can be any of them, also in a file that the flow imports.
+    if _tree(files, _flow_file(doc)) is None:
         return
     for name in named:
         if name in known or not isinstance(name, str):

@@ -1065,7 +1065,8 @@ holds. stderr says since when, by whom, why and how to lift it. `status get` and
 
 All `fleet` commands take the organizations with `--group ID`, `--oid OID` (repeatable) and `--oids FILE`, a file with
 one organization ID per line. Use a user API key or a login: an API key of an organization works in that organization
-only. Permissions are checked in each organization.
+only. Permissions are checked in each organization. With a login or a user API key these commands need no organization of
+their own: `limacharlie --oid` and `auth use-org` do not matter to them.
 
 `fleet stop`, `fleet lift` and `fleet stop-changes` also take `--all-orgs`: every organization that you can access. The
 command reads the whole list first and says how many there are. When it cannot read all of it, it stops there, and

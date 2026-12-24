@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -55,6 +56,11 @@ def _cursor(out, sent):
     following = out.get("cursor") or None
     _require(following is None or isinstance(following, str) and len(following) <= 4096 and following != sent)
     return following
+
+
+def _code(value):
+    """Whether a value has the form of a reason. A later service may have one that this version does not know"""
+    return isinstance(value, str) and re.fullmatch("[A-Za-z][A-Za-z0-9_]{0,63}", value) is not None
 
 
 def _named(row, model):
@@ -257,7 +263,7 @@ class Fleet:
                 _require(previous is None or previous < position)
                 previous = position
             for row in out["unknown"]:
-                _require(isinstance(row, dict) and isinstance(row.get("reason"), str) and _oid(row.get("oid")))
+                _require(isinstance(row, dict) and _code(row.get("reason")) and _oid(row.get("oid")))
             counted = ATTENTION_KINDS if count_kinds is None else count_kinds
             for row in out.get("orgs", []):
                 _named(row, "AttentionCounts")
@@ -520,7 +526,7 @@ class Fleet:
                 _require(previous is None or previous <= position)
                 previous = position
             for row in out["unknown"]:
-                _require(isinstance(row, dict) and isinstance(row.get("reason"), str) and _oid(row.get("oid")))
+                _require(isinstance(row, dict) and _code(row.get("reason")) and _oid(row.get("oid")))
             for row in out.get("orgs", []):
                 _named(row, "StopChangeCounts")
             for row in (*out["items"], *out["unknown"], *out.get("orgs", [])):
@@ -638,7 +644,7 @@ class Fleet:
         Raises:
             ValueError: The credentials are for one other organization.
         """
-        if _oid(oid) == self.oid:
+        if _oid(oid) == self._oid:
             return self
         client = self._org.client
         _require(

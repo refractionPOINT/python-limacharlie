@@ -21,7 +21,7 @@ from ..errors import LimaCharlieError
 from ..sdk.organization import Organization
 from ..sdk._workflow_packages import _wait
 from ..sdk._workflow_wire import RUN_FILTERS
-from ..sdk.workflows import LIVE_CONTROLS, Workflows, WorkflowsError, render, webhook_headers
+from ..sdk.workflows import _SIGNED, LIVE_CONTROLS, Workflows, WorkflowsError, render, webhook_headers
 from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha256
 from ..workflow.check import check_policy, check_profile, check_rules, draft_policy, start_rules
 from ..workflow.contract import CATALOG, DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
@@ -34,7 +34,8 @@ from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note
 
 
-def _get_workflows(ctx):
+def _get_workflows(ctx, *, login=True):
+    """The SDK for a command. Without login for a request that its own signature protects"""
     client = Client(
         oid=ctx.obj.oid,
         environment=ctx.obj.environment,
@@ -44,13 +45,13 @@ def _get_workflows(ctx):
         debug_verbose=ctx.obj.debug_verbose,
     )
     # Without these the ID of an organization would be what is wrong, also of a command that has a right one.
-    if client._api_key is None and client._oauth_creds is None:
+    if login and client._api_key is None and client._oauth_creds is None:
         raise ValueError("not logged in: run limacharlie auth login, or set LC_API_KEY")
-    if not client.oid:
-        raise ValueError(
-            "name an organization of yours: limacharlie --oid ID workflow ..., or once limacharlie auth use-org ID"
-        )
-    return Workflows(Organization(client))
+    service = Workflows(Organization(client))
+    if login and client._oauth_creds is None and client._uid is None:
+        service.oid  # noqa: B018 - the API key of an organization works in that one only, so it has to be named
+    # A login or a user API key needs no organization for a fleet command. Every other call says that it needs one.
+    return service
 
 
 class _Raw(str):
@@ -1821,7 +1822,7 @@ def _remote(op, path):
         elif op == "answer":
             _new_key(data)
         validate(route["request"], data)
-        service = _get_workflows(ctx)
+        service = _get_workflows(ctx, **({"login": False} if op in _SIGNED else {}))
         if op in {"cancel_run", "revoke"}:
             note(ctx, STAYS_DONE)
         if op == "run_usage" and "by" in data and not {"cursor", "limit"} & data.keys():
