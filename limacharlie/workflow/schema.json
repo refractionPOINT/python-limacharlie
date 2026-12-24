@@ -6870,8 +6870,14 @@
         "reason": {
           "$ref": "#/$defs/s"
         },
+        "run_id": {
+          "$ref": "#/$defs/hash"
+        },
         "state": {
           "$ref": "#/$defs/s"
+        },
+        "step_id": {
+          "$ref": "#/$defs/id"
         },
         "workflow": {
           "$ref": "#/$defs/s"
@@ -11295,6 +11301,9 @@
     "RunPage": {
       "additionalProperties": false,
       "properties": {
+        "changes_not_searched": {
+          "$ref": "#/$defs/b"
+        },
         "cursor": {
           "$ref": "#/$defs/s"
         },

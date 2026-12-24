@@ -295,7 +295,19 @@ def _isolated_lines(service, run):
 
 
 # Lists that a table shows as rows with the columns a person needs. Without: the reply's own fields.
-_ROWS = {"RunPage": _run_row, "RunChanges": _change_row, "EventPage": _event_row}
+def _monitor_row(alert):
+    """One alert, with the run to open and the step in it"""
+    return {
+        "workflow": alert["workflow"],
+        "state": alert["state"] + (f" ({alert['reason']})" if alert.get("reason") else ""),
+        "since": _utc(alert["changed_ms"]),
+        "message": alert.get("message", "-"),
+        "step": alert.get("step_id", "-"),
+        "run_id": alert.get("run_id", "-"),
+    }
+
+
+_ROWS = {"RunPage": _run_row, "RunChanges": _change_row, "EventPage": _event_row, "Monitors": _monitor_row}
 
 
 def _output_shown(ctx, result):

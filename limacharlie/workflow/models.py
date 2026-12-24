@@ -1856,7 +1856,9 @@ MonitorStatus = TypedDict("MonitorStatus", {
     'changed_ms': 'int',
     'message': NotRequired["Literal['waiting', 'sent', 'not_sent', 'unconfirmed']"],
     'reason': NotRequired['str'],
+    'run_id': NotRequired['str'],
     'state': 'str',
+    'step_id': NotRequired['str'],
     'workflow': 'str',
 })
 
@@ -3054,6 +3056,7 @@ RunOrigin = TypedDict("RunOrigin", {
 })
 
 RunPage = TypedDict("RunPage", {
+    'changes_not_searched': NotRequired['bool'],
     'cursor': NotRequired['str'],
     'find_from_ms': NotRequired['int'],
     'incomplete': NotRequired['bool'],

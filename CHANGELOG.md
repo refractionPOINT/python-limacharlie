@@ -105,7 +105,9 @@ These need a workflow service of generation 4. An older region says that it does
   many there are.
 - The SDK takes the AI questions (`asks`, `agents`), reminders and escalation, and stops of a later service.
 - `list_monitors` says in `message` what became of the last message about a workflow: `waiting`, `sent`, `not_sent` or
-  `unconfirmed`. Health events have the step (`at`), the action (`effect_id`), what is still to be undone
+  `unconfirmed`. `run_id` is the run to open, which can be a child run and so of another workflow, and `step_id` the
+  step in it. An alert without `run_id` is about no run, or about several. In a terminal `workflow monitors` shows a
+  table. Health events have the step (`at`), the action (`effect_id`), what is still to be undone
   (`obligation_id`) and the run at the top (`top_run_id`).
 - `workflow test` counted an attempt that a case ends with a fault as started code, also when a build starts nothing for
   it. A suite close to the limit could fail for that reason.
