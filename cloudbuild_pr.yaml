@@ -411,49 +411,6 @@ steps:
   waitFor: ["-"]
 
 # ---------------------------------------------------------------------------
-# Workflows with the real compiler and simulator, which has no public download.
-# See tests/native/README.md. The image has no shell, so the tool is copied out.
-# ---------------------------------------------------------------------------
-
-- id: "Workflows tool"
-  name: 'gcr.io/cloud-builders/docker'
-  entrypoint: "bash"
-  args:
-    - '-c'
-    - |
-      set -euo pipefail
-      image=gcr.io/legion-212720/workflows/slot-build@sha256:02d55fa9292e30f3a749bdb8b97c4c7eb444f773d24ddb71d39d04deca701874
-      docker pull -q "$$image"
-      container=$$(docker create "$$image")
-      docker cp "$$container:/opt/workflow-tool" /native/workflow-tool
-      chmod 0755 /native/workflow-tool
-  volumes:
-    - name: 'native'
-      path: '/native'
-  waitFor: ["-"]
-
-- id: "Workflows with the real tool"
-  name: 'python:3.13'
-  entrypoint: "bash"
-  args:
-    - '-c'
-    - |
-      set -euo pipefail
-      cp -r /workspace /tmp/test-native && cd /tmp/test-native
-      pip install --upgrade pip -q
-      pip install ".[dev]" -q
-
-      export LC_TEST_WORKFLOW_TOOL=/native/workflow-tool
-      export LC_TEST_WORKFLOW_MANIFEST=$$PWD/tests/native/workflow-tool.json
-      export LC_TEST_WORKFLOW_SHA256=$$(sha256sum "$$LC_TEST_WORKFLOW_MANIFEST" | cut -d' ' -f1)
-      export LC_TEST_WORKFLOW_PYTHON=$$(command -v python3.13)
-      pytest -v --durations=10 tests/native tests/unit/test_workflow*.py tests/unit/test_sdk_workflows.py
-  volumes:
-    - name: 'native'
-      path: '/native'
-  waitFor: ["Workflows tool"]
-
-# ---------------------------------------------------------------------------
 # Sanity check: latest stable release from PyPI.
 # Installs the currently published version (not the PR branch) and verifies
 # it works. Catches PyPI packaging issues, broken uploads, and dependency

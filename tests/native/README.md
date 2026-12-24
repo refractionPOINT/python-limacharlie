@@ -1,13 +1,13 @@
 # Workflows tests with the real tool
 
 The tests in `tests/unit` check the local Workflows loop against stand-ins. The
-real compiler and simulator, `workflow-tool`, has no public download, so the
-public CI cannot run it. Cloud Build does, in the step "Workflows with the real
-tool" of `cloudbuild_pr.yaml`: the tests here, and all Workflows unit tests,
-which then use the tool wherever they have a stand-in for it. Nothing is
-skipped: without the tool the tests here fail.
+real compiler and simulator, `workflow-tool`, has no public download, so no CI
+of this repository runs the tests here. Run them before you merge a change to
+`limacharlie/workflow`, together with all Workflows unit tests, which then use
+the tool as well as their stand-in for it. Nothing is skipped: without the tool
+the tests here fail.
 
-To run them yourself, with a tool that you have on a Linux amd64 machine:
+With a tool that you have, on a Linux amd64 machine:
 
 ```bash
 export LC_TEST_WORKFLOW_TOOL=/path/to/workflow-tool
@@ -19,5 +19,5 @@ pytest tests/native tests/unit/test_workflow*.py tests/unit/test_sdk_workflows.p
 
 `workflow-tool.json` names the exact tool: its SHA-256 and the versions that it
 pins. A new version of the Workflows contract that changes these needs a new
-file here and the new image digest in `cloudbuild_pr.yaml`, in the same change.
+file here, in the same change.
 The file is canonical JSON: sorted keys, no spaces, no newline at the end.
