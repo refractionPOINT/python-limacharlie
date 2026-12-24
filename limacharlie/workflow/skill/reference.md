@@ -126,7 +126,7 @@ An `except` handler cannot do that (`branch_rebinding_unsupported`).
 
 - `and`, `or` and `not` take conditions: true or false. Any other value fails the run, and one written in
   the code is refused. `and` and `or` stop at the first side that decides, so
-  `answer.get("user") is not None and answer.user.vip` reads `vip` only when there is a user.
+  `event.get("user") is not None and event.user.vip` reads `vip` only when there is a user.
 - `x in [...]` and `x not in [...]` take a list written there, of 1 to 64 texts, numbers, `True`, `False` or `None`.
 - `rows[0]` reads a fixed place of a list, counted from the start. An empty list fails the run: check it before.
 - `True` is not equal to 1, nor `False` to 0.
