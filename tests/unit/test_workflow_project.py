@@ -17,11 +17,11 @@ from limacharlie.sdk.workflows import WorkflowsError
 from limacharlie.workflow import Toolchain, WorkflowProject, toolchain
 from limacharlie.workflow.toolchain import COMPILER
 from limacharlie.workflow.contract import CATALOG, binary, canonical, loads, sha256
-from limacharlie.workflow.files import check_path, collect
+from limacharlie.workflow.files import check_path, collect, lock_bytes
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "dd5e70e8f6b9d8065ac9cf899078bca2f79bd57472080ca4c2339371457d4dbc"
+ARTIFACT = "a4c97f51935bf9d199e79ce45c1bd1260d22adfb91f19e48788642387869e8db"
 BUNDLE = loads(GOLDEN.read_bytes())
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 
@@ -573,6 +573,15 @@ def test_lock_names_a_missing_fixture_config_of_a_child(project):
     assert (root / "workflow.lock").read_bytes() == before
     (root / name).write_text('{"host-owner": {}}')
     assert project.lock()["children"] == {"host-owner": "a" * 64}
+
+
+def test_lock_pins_what_a_question_uses(project):
+    # A question is no connection. The platform asks, so the lock pins its own adapter.
+    doc, files = collect(project.root, locked=True)
+    pins = {**LOCK, "adapters": {"lc": {"version": "1", "blob": LOCK["pylock"]}}}
+    assert loads(lock_bytes(doc, files, pins))["adapters"] == {}
+    asks = {"verdict": {"agent": "analyst"}}
+    assert loads(lock_bytes({**doc, "asks": asks}, files, pins))["adapters"] == pins["adapters"]
 
 
 def test_wheels(project, tmp_path):

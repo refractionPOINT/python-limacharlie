@@ -1,0 +1,1 @@
+{"additionalProperties":false,"properties":{"verdict":{"enum":["malicious","benign","unsure"],"type":"string"},"why":{"maxLength":200,"type":"string"}},"required":["verdict","why"],"type":"object"}

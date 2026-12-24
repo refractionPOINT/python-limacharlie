@@ -28,9 +28,10 @@ import pytest
 
 from ..contract import LIMITS, canonical, loads
 from ..diagnostics import render as render_diagnostics
-from .fakes import ASKS_AGAIN, Fakes, Fault
+from .fakes import ASK, ASKS_AGAIN, Fakes, Fault
 from .run import (
     _DEFAULT_WHEELS,
+    _ISOLATED,
     _TRIED,
     NOT_DECIDED,
     UNSETTLED,
@@ -99,6 +100,7 @@ def _undecided(report) -> bool:
 
 def pytest_configure(config):
     _TRIED.clear()
+    _ISOLATED.clear()
     # For project(".") in the tests too, which seldom names it.
     _DEFAULT_WHEELS[:] = [Path(w).resolve() for w in [config.getoption("--workflow-wheels-dir")] if w]
     config.stash[_SUITE] = _Suite()
@@ -232,6 +234,7 @@ def _activity_limit(started: int) -> str | None:
 
 def pytest_terminal_summary(terminalreporter, config):
     _note_untried(terminalreporter)
+    _note_isolated(terminalreporter)
     if text := _activity_limit(config.stash[_SUITE].started):
         terminalreporter.section("workflow suite", yellow=True)
         terminalreporter.line(text)
@@ -254,6 +257,15 @@ def _note_untried(terminalreporter):
     terminalreporter.section("workflow handlers that no case ran")
     terminalreporter.line(f"No test or suite case here ran the `except Failed` of: {', '.join(untried)}")
     terminalreporter.line('Make the step fail in one, with Fault("failed", ...) in its fake.')
+
+
+def _note_isolated(terminalreporter):
+    """Name the steps whose host stays isolated at the end of a run. A note: a containment is meant to do that"""
+    if not (steps := sorted(set().union(*_ISOLATED.values()))):
+        return
+    terminalreporter.section("workflow hosts that stay isolated")
+    terminalreporter.line(f"A run here ended with a host still isolated by: {', '.join(steps)}")
+    terminalreporter.line("Nothing reconnects it after the run: a person must. run.changes has the hosts of a run.")
 
 
 def suite_case(project: Project, ref: str) -> dict[str, Any]:
@@ -398,6 +410,9 @@ class CaseSession(_Session):
             return {"fault": {"status": "timed_out", "code": "not_ready"}, "offset_ms": o["offset_ms"]}
         return self._reply(o)
 
+    def _ask(self, message):
+        return self._answer({**message, "call": "read"}, ASK, request={"data": message["request"]})
+
     def _later_check(self, message, place):
         """Whether the case has the answer to a later check of this poll"""
         return any(
@@ -480,15 +495,16 @@ class CaseSession(_Session):
         return o["result"]["value"], o["offset_ms"]
 
     def _activity(self, message):
-        # Every attempt counts, also a child's and one that the case ends with a fault.
-        self.project._activities[self.ref] += 1
         at = message["at"]
         fault = self._find("fault", at, "python")
         reads = any(
             o["kind"] == "read" and canonical(o["at"]) == canonical(at) for o in self.case["observations"]
         )
         if fault is not None and not reads:
+            # The case says how the attempt ended, and a build starts no code for it.
             return self._reply(fault)
+        # Every attempt whose code runs counts, also a child's.
+        self.project._activities[self.ref] += 1
         self.lost = fault is not None
         reply = self._call_activity(message)
         if fault is None:

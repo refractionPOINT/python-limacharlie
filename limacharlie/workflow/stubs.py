@@ -143,7 +143,16 @@ def generate(doc, files):
                     f"    async def poll(self, step: str, alias: Literal[{alias!r}], {params}, "
                     f"until: Callable[[{returns}], bool], every_s: int, timeout_s: int) -> {returns}: ..."
                 )
-    if methods:
+    asks = doc.get("asks", {})
+    for alias, definition in asks.items():
+        validate("id", alias)
+        if len(asks) > 1:
+            polls.append("    @overload")
+        polls.append(
+            f"    async def ask(self, step: str, alias: Literal[{alias!r}], /, data: dict[str, Any], *, "
+            f"timeout_s: int = ..., retry: m.Retry = ...) -> {hint(schema(definition['answer']))}: ..."
+        )
+    if methods or polls:
         out.extend(["class ProjectFlow(BaseFlow, Protocol):", *methods, *polls])
     else:
         out.append("ProjectFlow = BaseFlow")

@@ -17,13 +17,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote_plus, urlencode
 
-from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, validate
+from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, unknown_fields, validate
 from ..workflow.project import CHANNEL_PLACEHOLDER, IDENTITY_PLACEHOLDER
 from ..workflow.source import package_sha256, profile_sha256
+from ._workflow_fleet import _CREATE_ONLY, Fleet, _reached
 from ._workflow_http import WorkflowsError, _request
 from ._workflow_packages import Packages
 from ._workflow_wire import (
     USAGE_SOURCES,
+    _all_known,
     _key_header,
     _keyed_inputs,
     _oid,
@@ -32,6 +34,7 @@ from ._workflow_wire import (
     _require,
     _response_limit,
     _secret_ref,
+    _settings,
     _text,
     _drop_expired,
     _verify,
@@ -48,7 +51,6 @@ _HIVES = {
     "workflow_library",
     "workflow_table",
 }
-_CREATE_ONLY = "create-only: the record must not exist"
 # Seconds before each new try of an org whose site did not answer. The service
 # moves on after its third retry. When that page lists only the org, it looks
 # like another retry, and one more request, without a wait, tells them apart.
@@ -435,8 +437,12 @@ def render(
             "each target to your secrets",
         )
         grant.update(policy)
-    validate("Policy", grant)
-    _policy(grant)
+    try:
+        validate("Policy", grant)
+        _policy(grant)
+        _settings(grant)
+    except ValueError as exc:
+        raise ValueError(f"policy: {exc}") from None
     return {
         "version": 3,
         "hives": {
@@ -648,7 +654,7 @@ def answer_headers(
 _SIGNED = frozenset({"start_webhook_run", "answer_webhook"})
 
 
-class Workflows(Packages):
+class Workflows(Fleet, Packages):
     """Use an organization's explicit grants for the public Workflows APIs"""
 
     def __init__(self, org: Organization):
@@ -844,7 +850,10 @@ class Workflows(Packages):
         etag: str,
         expected_version: str,
     ) -> dict[str, Any]:
-        """Save only the candidate with workflow.set. Leave existing grants and metadata untouched.
+        """Save only the candidate with workflow.get and workflow.set. Leave existing grants and metadata untouched.
+
+        An existing record is read first. When it has a field that this version
+        does not know, nothing is written: the new record would not have it.
 
         Args:
             name: Workflow slug.
@@ -857,11 +866,15 @@ class Workflows(Packages):
             dict: Committed record identity, etag and new write_version.
 
         Raises:
-            ValueError: Invalid candidate or precondition.
+            ValueError: Invalid candidate or precondition, or a stored field
+                that this version does not know.
             WorkflowsError: Authorization failure, conflict or uncertain result.
         """
         data = {"version": 3, "package_sha256": package_sha256, "profiles": profiles}
         _candidate(data, self.oid)
+        _version_precondition(etag, expected_version)
+        if etag != "0":
+            _all_known("WorkflowRecord", self.get_record("workflow", name)["data"] or {}, "workflow")
         return self._write("workflow", name, data, etag, expected_version)
 
     def save_policy(
@@ -879,11 +892,18 @@ class Workflows(Packages):
             dict: Committed record identity, etag and write_version.
 
         Raises:
-            ValueError: Invalid policy or precondition.
+            ValueError: Invalid policy or precondition, or a field that this
+                version does not know.
             WorkflowsError: Write refused or outcome uncertain.
         """
+        if isinstance(policy, dict) and (later := unknown_fields("Policy", policy)):
+            raise ValueError(
+                f"this version does not know these fields of a policy: {', '.join(later)}. Nothing was written. Check "
+                "the names. If they are right, update first: pip install --upgrade limacharlie"
+            )
         validate("Policy", policy)
         _policy(policy)
+        _settings(policy)
         return self._write("workflow_policy", name, policy, etag, expected_version)
 
     def set_resource(self, hive: str, name: str, data: dict, *, etag: str) -> dict[str, Any]:
@@ -1147,6 +1167,7 @@ class Workflows(Packages):
                 policy[key] = value
         write = None
         if canonical(policy) != canonical(before):
+            _all_known("Policy", before, "policy")
             system = current["sys_mtd"]
             write = self.save_policy(
                 workflow, policy, etag=system.get("etag", ""), expected_version=system.get("write_version", "")
@@ -1193,6 +1214,7 @@ class Workflows(Packages):
         # Read the record first: the conditional write then also covers any
         # change made while the history is read.
         current = self.get_record("workflow_policy", workflow)
+        _known_controls(current["data"] or {})
         history = self.release_history(workflow)
         if to is not None:
             validate("hash", to)
@@ -1256,6 +1278,7 @@ class Workflows(Packages):
         oids: list[str] | None = None,
         cursor: str | None = None,
         limit: int | None = None,
+        health: bool = False,
     ) -> dict[str, Any]:
         """List activation status across every org the caller can read, with workflow_policy.get in each.
 
@@ -1263,7 +1286,9 @@ class Workflows(Packages):
         or every org the caller holds workflow_policy.get in) and filters by
         workflow and package. Items are sorted by org, then workflow. An org
         whose site cannot answer comes back as state unknown with reason
-        SITE_UNAVAILABLE, never silently omitted.
+        SITE_UNAVAILABLE, never silently omitted. NOT_SUPPORTED means that its
+        region does not have Workflows, and ORG_NOT_IN_REGION that the region
+        does not have the org: asking again does not help.
 
         A page may end inside an org's policies, and may be empty while still
         carrying a cursor: only a page without one is the last. When the rest
@@ -1284,10 +1309,20 @@ class Workflows(Packages):
             oids: Explicit org IDs (at most 10000).
             cursor: Previous page's opaque cursor, sent with the same filters.
             limit: Orgs per page, up to 2048.
+            health: Add ``last_run_ms``, ``last_state`` and ``open_alerts`` to
+                each item. This also needs workflow.run.get in the org: without
+                it the item has ``health_withheld``. An item with
+                ``health_unsupported`` is in a region that cannot tell yet, so
+                a missing last run does not mean that it never ran.
 
         Returns:
             dict: ``{"items": [FleetActivation + optional name], "cursor"?}``.
-                An unknown item has no workflow unless one was requested.
+                An unknown item has no workflow unless one was requested. The
+                first page also has ``asked``, how many orgs the list is about,
+                ``not_allowed``, the orgs that were left out because the caller
+                lacks workflow_policy.get there, at most 1000, and
+                ``not_allowed_count``, the number of all of them. An older
+                service has none of the three, so it cannot tell.
 
         Raises:
             ValueError: Invalid filter.
@@ -1311,6 +1346,8 @@ class Workflows(Packages):
         if limit is not None:
             _require(type(limit) is int and 1 <= limit <= 2048, "limit is 1-2048")
             body["limit"] = limit
+        if health:
+            body["health"] = True
         out = _request(
             self._fleet_client(),
             "fleet_activations",
@@ -1344,13 +1381,14 @@ class Workflows(Packages):
                 _require(workflow is None or row["workflow"] == workflow)
                 _require(package_sha256 is None or unknown or row.get("package_sha256") == package_sha256)
                 _require(requested is None or row["oid"] in requested)
+            _reached(out, requested)
             page = {**{k: v for k, v in out.items() if k != "cursor"}, "items": items}
             following = out.get("cursor") or None
             if following is not None:
                 _require(_fleet_cursor(following))
                 _require(following != cursor)
                 page["cursor"] = following
-        except ValueError:
+        except (TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None
         return page
 
@@ -1498,6 +1536,15 @@ LIVE_CONTROLS = (
 )
 
 
+def _known_controls(live_policy):
+    """Refuse a rollback from a policy with a field that can be a live control of a later version
+
+    An unknown field inside one that comes from the release anyway is no loss.
+    """
+    released = DEFS["Policy"]["properties"].keys() - set(LIVE_CONTROLS)
+    _all_known("Policy", {k: v for k, v in live_policy.items() if k not in released}, "policy")
+
+
 def rollback_policy_document(release_policy: dict, live_policy: dict) -> dict[str, Any]:
     """Combine a retained release's executable fields with today's live controls.
 
@@ -1509,12 +1556,16 @@ def rollback_policy_document(release_policy: dict, live_policy: dict) -> dict[st
         dict: A complete version 3 policy ready for save_policy.
 
     Raises:
-        ValueError: The result is not a valid policy.
+        ValueError: The result is not a valid policy, or the current one has
+            a field that this version does not know. It may be a live control,
+            such as who may decide, that the rollback would lose.
     """
     _require(isinstance(release_policy, dict) and isinstance(live_policy, dict), "invalid policy")
+    _known_controls(live_policy)
     policy = {k: v for k, v in release_policy.items() if k not in LIVE_CONTROLS}
     policy.update({k: live_policy[k] for k in LIVE_CONTROLS if k in live_policy})
     policy.setdefault("version", 3)
     validate("Policy", policy)
     _policy(policy)
+    _settings(policy)
     return policy

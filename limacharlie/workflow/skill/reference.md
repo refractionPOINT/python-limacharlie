@@ -6,8 +6,9 @@ test failures and suite assertions.
 
 `timeout_s` is required for `approval`, `signal`, `sleep_until`, `collect`,
 `map`, `spawn`, `join`, `group`, `subflow` and `restore`. An activity defaults
-to its `timeout_seconds` in `workflow.toml`; reads, effects and table steps
-default to 10 seconds. `sleep`, `reference` and `claim` take none.
+to its `timeout_seconds` in `workflow.toml`, and `ask` to 60 seconds, its most.
+Reads, effects and table steps default to 10 seconds. `sleep`, `reference` and
+`claim` take none.
 
 ## `workflow.toml`
 
@@ -15,7 +16,7 @@ default to 10 seconds. `sleep`, `reference` and `claim` take none.
 format = 1
 name = "score-entity"
 entry = "flow:score"                      # module:function
-include = ["flow.py", "activities/*.py", "schemas/*.json"]
+include = ["flow.py", "activities/*.py", "prompts/*.md", "schemas/*.json"]
 inputs = "schemas/event.json"
 outputs = "schemas/result.json"
 config = "schemas/config.json"
@@ -25,6 +26,15 @@ target = "linux-amd64"
 triggers = ["dr", "manual"]               # dr, manual, schedule, subflow, webhook
 effects = ["adapter.disable@1"]           # every operation a w.intent names
 approvals = ["ask"]                       # every w.approval step ID
+
+[about]                                   # see "What a run is about"
+subject = "Score {input.hostname}"
+
+[asks.verdict]                            # see "Ask an AI"
+agent = "analyst"                         # a name of your own: the profile binds it to an ai_agent record
+instructions = "prompts/verdict.md"
+answer = "schemas/verdict.json"
+max_output_tokens = 400
 
 [connections.lc]                          # exactly the operations the project uses
 adapter = "lc@1"
@@ -57,6 +67,29 @@ Only the inputs of an activity may have open objects, below the top level: `{"ty
 "additionalProperties": true}`. Use one for the entries of a settled map, or for
 `failure.get("response", {})`. What it declares is still checked. Its content comes from
 outside: read what you need from it, and return that.
+
+## What a run is about
+
+```toml
+[about]
+subject = "Isolate {input.hostname} for {trigger.rule}"
+sensor = "input.sid"
+detection = "input.detect_id"
+case = "input.case_number"
+```
+
+People see the subject in the list of runs and on approvals, and find the run by it.
+The events of the run in the `deployment` stream have it too.
+
+- A place in the subject is `{input.FIELD}`, `{trigger.key}` or `{trigger.rule}`. The field is a text or a
+  whole number at the top level of the input schema. The other three name one such value, without braces.
+- The subject has at most 160 bytes, and a value at most 100: longer ones are cut. Characters that
+  cannot be seen are taken out of a value.
+- When a value of the subject is missing, the run takes the next that it has: the subject of its parent
+  run, the host of the event that started it, or its key. A missing value never fails a run.
+- Everybody who can see runs sees the subject. A field with the name of a secret is refused.
+- In a test, `run.subject` and `run.about`. `cause={"sid": ..., "hostname": ..., "detect_id": ...}` of
+  `Project.run` is the event of a start of kind `dr`: the flow does not see it, `about` does.
 
 ## Values and branches
 
@@ -175,28 +208,105 @@ except NoAnswer:
   check got an answer. `except NoAnswer` takes both, and without it `except Failed` does.
 - Each check is one provider call of the run's limit (4096, or what the policy says).
 
+## Ask an AI
+
+```python
+try:
+    said = await w.ask("judge", "verdict", data={"host": event["hostname"], "command": event["command"]},
+                       timeout_s=60, retry={"max_attempts": 3, "backoff_s": 5})
+except Failed as failure:
+    return {"verdict": "unsure", "why": failure.reason}
+if w.branch("is_bad", said["verdict"] == "malicious"):
+    ...
+```
+
+`w.ask` sends one question to an AI agent of the organization (a record of the hive `ai_agent`) and gives
+the flow an answer in the form of your schema. It uses the provider, the key and the model of that record.
+The AI has no tools and does not remember the last question.
+
+- `[asks.ALIAS]` in `workflow.toml` names the agent, the file with the instructions, the schema of the
+  answer and `max_output_tokens` (at most 32768). Both files must match `include`. The instructions are UTF-8
+  text of at most 16384 bytes. The schema has at most 8192 bytes and describes an object. Every field is in
+  `required`, a text has `maxLength` or `enum`, and a list `maxItems`. Use `enum` for a value that a branch
+  compares.
+- `data` is an object of at most 65536 bytes. What changes from run to run goes there, never into the
+  instructions. The answer has at most 16384 bytes.
+- **The answer is an opinion.** `data` holds text that an attacker can write, and that text can talk the AI into
+  an answer. Say in the instructions that the data is untrusted, keep the choices few, and put a
+  `w.approval` before an action that hurts when the answer is wrong. The approval, the run and the
+  release review show that an AI was asked.
+- With `retry`, a question is asked again when it got no answer, and also after `ai_unavailable`, `ai_answer_invalid`
+  and `rate_limited`. Every attempt costs tokens.
+- `except Failed` catches every refusal below. `except NoAnswer` takes only a question that was lost.
+  Write one of them: a provider is sometimes down, and a flow without a handler then fails.
+- The profile binds the agent: `"agents": {"analyst": "soc-analyst"}`. The policy needs an `identity` whose
+  key has `ai_agent.exec`, `"ai_agents": ["soc-analyst"]` and `"limits": {"ai_tokens": 40000}`, the most tokens
+  that one run may use. Before a question goes out, the service counts one token for each byte that it sends
+  (your instructions, the schema, the data and the prompt of the record), 2048 more, and `max_output_tokens`.
+  A question that does not fit in what is left fails with `ai_limit_reached`. `workflow policy draft` writes a start.
+- The release pins the agent's record. When somebody changes it, the release is `blocked` until the policy is
+  written again: a reviewed flow never gets another model without a new release.
+
+| `reason` | What happened |
+|---|---|
+| `ai_unavailable` | The provider did not answer in time, or had an error |
+| `rate_limited` | The provider was busy for as long as the step could wait |
+| `ai_answer_invalid`, `ai_answer_cut` | The answer does not fit the schema, or ended at `max_output_tokens` |
+| `ai_refused` | The model declined to answer |
+| `ai_limit_reached` | `limits.ai_tokens` of the policy |
+| `ai_key_rejected`, `ai_request_refused` | The provider refuses the record's key, or its model or request |
+| `agent_not_found`, `agent_disabled`, `agent_changed`, `access_denied` | The record is gone, off, another one than the release has, or the key may not use it |
+
+No test and no suite asks a real AI. `fakes.asks["verdict"]` is the answer, or a function of `data`:
+
+```python
+fakes.asks["verdict"] = lambda data: {"verdict": "malicious", "why": "It hides a download."}
+```
+
+Test the flow with an answer that is wrong, and with a function that raises
+`Fault("failed", "ai_answer_invalid")`.
+
 ## Effects and approvals
 
 ```python
 i = w.intent("open_case", "cases.create@1", connection="cases", target=host,
              args={...}, operation_key=event["detect_id"])
-ok = await w.approval("approve", i, timeout_s=3600)          # for reviewed operations
+ok = await w.approval("approve", i, timeout_s=3600,          # for reviewed operations
+                      reason="Open a case for {host}: {count} files were renamed in a minute.",
+                      facts={"host": event["hostname"], "count": judged["count"]})
 receipt = await w.effect("do_open", i, approval=ok, timeout_s=10)
 ```
 
+`reason` tells the person why the run asks. It is a literal of at most 300 bytes, and data comes in only
+through `facts`: at most 8, each a text, a number or a boolean. A value is cut at 100 bytes and shown in quotes, so it
+cannot pass for your words. Each fact is named in the reason, and each `{place}` has a fact. Write `{{` and `}}` for
+braces. In a test, `run.step("approve").approval_reason` is the text that the person reads.
+
 `operation_key` makes the effect idempotent. Approval-gated operations
-(`quota.sensor_raise@1`, `mail.quarantine@1`, `okta.suspend@1`,
+(`quota.sensor_raise@1`, `mail.quarantine@1`, `mail.quarantine_copies@1`, `cases.merge@1`, `okta.suspend@1`,
 `jira.sync@1`, `sensor.isolate@1`) need `approval=`. So do `cases.note@1` with a `public`
 note and `sensor.tag@1` with a tag that starts with `acl:` or `lc:`, or when these are
 computed. LimaCharlie stores tags in lower case: adding `Vip` gives `vip` in the result,
 and a fake that answers with `Vip` is refused. The `target` of an effect on a sensor, a case or a channel equals the `sid`,
-`case_number` or `channel` in its `args`. A denied or late approval ends the run
+`case_number` or `channel` in its `args`. That of `mail.quarantine_copies@1` is the `group_id`, and its
+`operation_key` is the `event_id` in its `args`. A denied or late approval ends the run
 (`blocked` or `timed_out`), unless the flow catches it (below). After a denial the same
 action (operation, connection, target and arguments) can no longer be asked for or sent
 in that run or its children: the step fails with `denied_by_person`. The approver is a user or an org API key with
 `workflow.approve` that neither started the run nor gave it input. A user's
-API keys count as that user; an org API key is its own person. `w.on_cancel("undo", intent)` registers a
-compensation; `await w.restore("restore", intent, timeout_s=...)` runs one.
+API keys count as that user; an org API key is its own person.
+
+`mail.quarantine_copies@1` also takes `decided_on`: the `msg_uuid` and `updated_at` of the message whose verdict you
+read. `mail.copies@1` lists no verdicts and is read later. If the list does not have that message at exactly that
+version, the run ends at the intent with `decision_outdated`. Nobody is asked and nothing is sent, in a deployed run
+and in a test, where `run.detail` says why. No `try` goes around `w.intent`. A changed message is a normal case: let
+the activity that prepares the arguments compare the two versions, and branch on it. Read the message again when they
+differ, or ask a person. In a `map` with `mode="settled"` only that item fails, with the reason `decision_outdated`.
+
+A cancel, a stop, a revocation and the deadline of the run take nothing back. A step that would reconnect a host
+later does not run any more, so the host stays isolated until someone reconnects it. `w.on_cancel("undo", intent)`
+and `await w.restore("restore", intent, timeout_s=...)` are for an intent with `restore`, which no operation of
+today's catalog takes.
 
 ## When nobody answers, or a person denies
 
@@ -213,10 +323,10 @@ receipt = await w.effect("do_it", i, approval=ok)
 ```
 
 - The `try` has exactly one awaited step. `except Denied:` is for `w.approval` only.
-  `except NoAnswer:` is for `w.approval`, `w.signal`, `w.collect`, `w.subflow`, `w.poll`, a `w.read` that
+  `except NoAnswer:` is for `w.approval`, `w.signal`, `w.collect`, `w.subflow`, `w.poll`, a `w.read` or `w.ask` that
   stays without an answer after its retries, and an effect with a callback. These two take no
   `as`. There is no `else` or `finally` (`invalid_try`): steps after the `try` run on both paths,
-  and `w.on_cancel` is for a cancelled run.
+  and none of them runs after a cancel.
 - The name that the step assigns has no value in a handler. After the `try` it has one only
   when every handler returns (`unanswered_name`, `handler_name`).
 - A step that fails still ends the run, unless you catch that too: see the next section.
@@ -237,7 +347,7 @@ except Failed as failure:
     raise
 ```
 
-- `Failed` goes around one awaited `w.activity`, `w.read`, `w.poll`, `w.effect`, `w.map`, `w.group`,
+- `Failed` goes around one awaited `w.activity`, `w.read`, `w.ask`, `w.poll`, `w.effect`, `w.map`, `w.group`,
   `w.join`, `w.subflow`, `w.reference`, `w.flags` or table step. `retry` runs first.
 - `raise` alone, as the last statement of the handler, ends the run as `failed` with the step and
   the reason of the failure. Without it the run goes on, and ends as `completed` with
@@ -590,8 +700,8 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | Name | Use |
 |---|---|
 | `project(path=".", *, package=None, wheels_dir=None, children=())` | Build once, then `.run(...)`. `children`: the projects of child workflows, which then really run |
-| `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1)` | One offline run |
-| `Fakes(clock_ms=...)` | `reads`, `effects`, `approvals`, `activities`, `children`, `signals`, `events`, `references`, `claims`, `tables`, `table_faults` |
+| `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1, cause=None)` | One offline run. `cause` is the event of a start of kind `dr`, for `run.about` |
+| `Fakes(clock_ms=...)` | `reads`, `asks`, `effects`, `approvals`, `activities`, `children`, `signals`, `events`, `references`, `claims`, `tables`, `table_faults` |
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
 | `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal`. Without a time it comes when a step waits. One that comes before the wait is kept, at most 8 |
 | `fakes.claims[step_id] = {"joined": True, "run_id": "<64 hex digits>"}` | Another run owns the key. Without a fake this run owns it |
@@ -605,6 +715,8 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run |
 | `run.run_id` | What the flow read as `w.run_id`. `w.org` is all zeros |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
+| `run.subject`, `run.about` | What people read of the run, and its links to a sensor, detection, case and event |
+| `run.changes` | What it changed outside, with the `state` of each change and of its `undo`. `host_isolated` is on the isolation of each host that the run did not reconnect. `workflow test` names those steps at its end |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"`, `"else"`, or `"denied"`, `"timed_out"` and `"error"` when an `except` took over), `.failure` (why it failed, when `except Failed` took over), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
 | `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
 | `run.step("check", path=[{"scope": "each", "key": "ws1"}])` | The step of one `w.map` item, also with `run.ran`. In a `w.spawn` the key is `""`, in a `w.group` the scope is `"<step ID>_child"` and the key `""`. A misspelled item key gives `False`. Without `path`, the last one that ran |
@@ -617,6 +729,7 @@ What each step can report (the first code is the default):
 |---|---|
 | read | `failed` (`unknown`, `not_sent`, `conflict`, `send_window_passed`, `destination_busy`, `gateway_refused`, `request_refused`, or a code of the operation's `refusals` in the catalog), `denied` (`denied`, `authorization_revoked`), `timed_out` |
 | `w.poll` | as a read, for the check that the fake answers. It asks again after `unknown`, `not_sent`, `send_window_passed`, `destination_busy`, `capacity_busy` and `rate_limited`. `timed_out` (`not_ready`, or `unknown`: no check got an answer) ends it |
+| `w.ask` | as a read, and `failed` with one of the reasons under "Ask an AI". `rate_limited` is the end of the wait: a test does not wait |
 | effect | `failed` (`not_sent`, `conflict`, `not_applied` when a person or a check found that it did not happen, the four other codes of a read that say why nothing was sent, or one of the operation's `refusals`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |
 | approval | `denied`, `timed_out`; return `False` for a plain denial |
 | `w.reference` | `failed` (`reference_in_use`) |
@@ -648,10 +761,12 @@ model, not the projection. Tables a test seeds must be declared under
 the start is held. An activity's output, real or
 faked, must match its output schema and stay within 128 KiB.
 
-`run.to_case` records reads, effects, approvals, signals, references, claims, faked children, events, table seeds
+`run.to_case` records reads, questions, effects, approvals, signals, references, claims, faked children, events, table seeds
 and faults, and checks the case with the tool. It asserts the final state, the
 output, the intents and each failure that a handler took over
-(`{"kind": "handled", "at": {...}, "equals": "not_sent"}`, with `null` for none). Add `{"kind": "table", "pointer":
+(`{"kind": "handled", "at": {...}, "equals": "not_sent"}`, with `null` for none), and the texts for people:
+`{"kind": "subject", "equals": "Isolate ws-14"}` when `[about]` gives the subject, and
+`{"kind": "approval_reason", "at": {...}, "equals": "..."}`. Add `{"kind": "table", "pointer":
 "/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
 cancels a run with activities runs only in the regional build.
 
@@ -663,8 +778,8 @@ SHA-256 of `suite/case` as its `run_id` and an all-zero `org`.
 before the suite. The suite must fit again for `limacharlie workflow test` and `build`.
 
 A regional build starts at most 64 activities for the whole suite (`suite_activities` in the
-catalog). Every attempt counts, also those of children, and a test build with a config runs the
-suite twice. `limacharlie workflow test` counts them: more than 64 fail the run
+catalog). Every attempt whose code runs counts, also those of children. One that the case ends
+with a `fault` and that made no reads starts nothing. A test build with a config runs the suite twice. `limacharlie workflow test` counts them: more than 64 fail the run
 (`budget_exceeded`), more than 32 give a warning. Keep the cases that prove the flow in the
 suite, and test the rest of the code with pytest.
 
@@ -719,6 +834,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 - Every effect needs that `intent` assertion: `at` is the `w.effect` step, not
   the `w.intent`, and `equals` is the whole request.
 - `ctx.read`: a `read` at the activity's step, with its `"key"`.
+- `w.ask`: `kind` `read`, `op` `ai.ask@1`, `request` `{"data": {...}}`, and `value` the answer.
 - Approval: `kind` `approval` at its step, `op` and `request` as the effect,
   `value` true or false. Signal: `kind` `signal`, `op` and `"key"` both the name
   of the signal, no `request`.
@@ -777,6 +893,9 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_group` | `fn=` names another async function of the module, without recursion. |
 | `invalid_collect` | `max_items` 1 to 256, `max_bytes` 16384 to 524288, `release` a literal. |
 | `unknown_activity`, `undeclared_read`, `undeclared_child`, `undeclared_table` | Declare it in `workflow.toml`. An activity also lists its reads. |
+| `undeclared_ask` | Declare the question under `[asks.ALIAS]`, and ask it with `w.ask`, not `w.read`. |
+| `invalid_ask` | `data` is an object, and `timeout_s` 1 to 60. |
+| `invalid_reason` | The `reason` of an approval is a text in the code. Each `{place}` has a fact, and each fact a place. |
 | `table_write_denied` | Declare the table as `"write"`. |
 | `invalid_table_key`, `invalid_table_op` | Dict literals as shown under Tables: at most 32, over 4 tables. |
 | `read_key_required` | `ctx.read("alias", args, key="...")`. |
@@ -808,14 +927,20 @@ workflow run answer --workflow W --kind K --reference R --name N --value-file F
 workflow run list --state needs_person --all               # runs that wait for an approval, a signal or an answer
 workflow run list --waits-for approval|signal|outcome [--waits-for ...] [--wait-counts]   # only these, and how many of each
 workflow run list --find TEXT [--find-in case]            # by subject or a word of it, host, sensor, key, detection, case, rule, person
-workflow run changes --run-id ID [--all]                  # what the run and its child runs changed, and what will be undone
+workflow run changes --run-id ID [--hosts-isolated] [--all]   # what the run and its child runs changed, or only the hosts it left isolated
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
 workflow run reconcile --run-id ID --outcome applied|not_applied --evidence-ref REF [--answer JSON] [--note TEXT]
 workflow policy update NAME [--max-start-delay 30m] [--monitor-approvals] [--unset CONTROL]
 workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...
 workflow history NAME           workflow rollback NAME --back N | --to SHA
-workflow fleet status [--workflow W] [--package P] [--group G] [--oid O ...] [--all]
+workflow fleet status [--workflow W] [--package P] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
+workflow fleet attention [--kind failed|waiting|unclear] [--since 24h] [--all]   # runs that need a person, in all organizations
+workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G [--dry-run] [--yes]
+workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G [--all]   # what a stop leaves behind, isolated hosts first
+workflow fleet lift --stop-id ID --reason R --group G [--dry-run] [--yes]
+workflow fleet set-secret --name S --values KEYS.csv | --value-file F --group G [--results DONE.csv] [--yes]
+workflow fleet save-policies --workflow W --group G [--results DONE.csv] [--yes]   # accept a changed shared record
 workflow usage --period YYYY-MM [--workflow W] [--by source]    # --by source returns every source org
 workflow review list            workflow webhook sign NAME ... [--key K] [--delay S] [--flush]
 workflow skill install [--dir .claude/skills]

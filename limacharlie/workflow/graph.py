@@ -17,6 +17,7 @@ _SHAPES = {
     "branch": ("{", "}"),
     "python": ("[[", "]]"),
     "read": ("[/", "/]"),
+    "ask": ("[/", "/]"),
     "signal": ("[\\", "\\]"),
     "collect": ("[\\", "\\]"),
     "sleep": ("([", "])"),
@@ -48,14 +49,20 @@ def _literal(value: Any) -> Any:
     return None
 
 
+def _use(node: Mapping[str, Any]) -> str:
+    """What a step does, in the word of the flow: in a plan a ``w.ask`` is a read with the one argument ``data``"""
+    args = node.get("with", {}).get("args", {}).get("args", [])
+    return "ask" if node["use"] == "read" and len(args) == 2 and _literal(args[0]) == "data" else node["use"]
+
+
 def _detail(node: Mapping[str, Any]) -> str:
-    use = node["use"]
+    use = _use(node)
     w = node.get("with", {})
     if use == "python":
         return f"activity {node.get('activity', '')}"
     if use == "read" and "every_s" in w:
         return f"poll {_literal(w.get('alias'))} every {_literal(w['every_s'])}s"
-    if use in ("read", "subflow"):
+    if use in ("read", "ask", "subflow"):
         name = _literal(w.get("alias")) or _literal(w.get("child"))
         return f"{use} {name}" if name else use
     if use == "signal":
@@ -106,7 +113,7 @@ def model(plan: Mapping[str, Any], source_map: Mapping[str, Any] | None = None,
         first.setdefault(scope, n["id"])
         entry = {
             "id": n["id"],
-            "use": n["use"],
+            "use": _use(n),
             "scope": list(scope),
             "label": _detail(n),
         }

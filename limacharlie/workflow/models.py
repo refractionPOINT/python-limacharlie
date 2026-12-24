@@ -126,6 +126,7 @@ AgentAnswer = TypedDict("AgentAnswer", {
     'provider': NotRequired['str'],
     'retry_after_ms': NotRequired['int'],
     'usage': NotRequired['AgentUsage'],
+    'usage_unknown': NotRequired['bool'],
 })
 
 AgentQuestion = TypedDict("AgentQuestion", {
@@ -252,6 +253,7 @@ AttentionCounts = TypedDict("AttentionCounts", {
 })
 
 AttentionItem = TypedDict("AttentionItem", {
+    'about': NotRequired['RunAbout'],
     'at_ms': 'int',
     'expires_at_ms': NotRequired['int'],
     'kind': "Literal['failed', 'waiting', 'unclear']",
@@ -266,6 +268,7 @@ AttentionPage = TypedDict("AttentionPage", {
     'as_of_ms': 'int',
     'counts': NotRequired['list[AttentionCounts]'],
     'items': 'list[AttentionItem]',
+    'missing_oids': NotRequired['list[str]'],
     'through': NotRequired['AttentionPosition'],
 })
 
@@ -429,6 +432,8 @@ CaseCreateResult = TypedDict("CaseCreateResult", {
 CaseEntityHit = TypedDict("CaseEntityHit", {
     'added_at': 'str',
     'case_number': 'int',
+    'merged': NotRequired['bool'],
+    'merged_from': 'list[int]',
     'status': "Literal['new', 'in_progress', 'resolved', 'closed']",
     'verdict': NotRequired["Literal['malicious', 'suspicious', 'benign', 'unknown', 'informational']"],
 })
@@ -454,7 +459,7 @@ CaseEntityQuery = TypedDict("CaseEntityQuery", {
 
 CaseEntityResult = TypedDict("CaseEntityResult", {
     'case_number': 'int',
-    'changed': 'bool',
+    'changed': NotRequired['bool'],
     'type': "Literal['ip', 'domain', 'hash', 'url', 'user', 'email', 'file', 'process', 'registry', 'other']",
     'value': 'str',
     'verdict': NotRequired["Literal['malicious', 'suspicious', 'benign', 'unknown', 'informational']"],
@@ -505,7 +510,7 @@ CaseMergeInput = TypedDict("CaseMergeInput", {
 
 CaseMergeResult = TypedDict("CaseMergeResult", {
     'case_number': 'int',
-    'changed': 'bool',
+    'changed': NotRequired['bool'],
     'last_updated_at': 'str',
     'merged': 'list[int]',
 })
@@ -716,6 +721,8 @@ CaughtFailure = TypedDict("CaughtFailure", {
 ChangeCounts = TypedDict("ChangeCounts", {
     'already_done': 'int',
     'applied': 'int',
+    'at_least': NotRequired['bool'],
+    'hosts_isolated': 'int',
     'in_progress': 'int',
     'not_applied': 'int',
     'unclear': 'int',
@@ -937,6 +944,7 @@ Escalation = TypedDict("Escalation", {
 })
 
 Event = TypedDict("Event", {
+    'ask': NotRequired['JobAsk'],
     'at': 'Occurrence',
     'call': NotRequired['OutsideCall'],
     'committed_at': 'str',
@@ -1123,6 +1131,18 @@ FleetAttentionRequest = TypedDict("FleetAttentionRequest", {
     'limit': 'int',
     'oids': 'list[str]',
     'since_ms': NotRequired['int'],
+    'workflow': NotRequired['str'],
+})
+
+FleetStopChangesRequest = TypedDict("FleetStopChangesRequest", {
+    'after': NotRequired['StopChangePosition'],
+    'as_of_ms': NotRequired['int'],
+    'counts': NotRequired['bool'],
+    'limit': 'int',
+    'oids': 'list[str]',
+    'package_sha256': NotRequired['str'],
+    'scope': NotRequired["Literal['package', 'workflow', 'everything']"],
+    'stop_id': NotRequired['str'],
     'workflow': NotRequired['str'],
 })
 
@@ -1335,13 +1355,16 @@ HealthEvent = TypedDict("HealthEvent", {
 })
 
 HealthEventBody = TypedDict("HealthEventBody", {
+    'at': NotRequired['Occurrence'],
     'count': NotRequired['int'],
+    'effect_id': NotRequired['str'],
     'event_id': 'str',
     'failed_step': NotRequired['str'],
     'home_oid': NotRequired['str'],
     'key': NotRequired['str'],
     'late_ms': NotRequired['int'],
     'limit': NotRequired["Literal['max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']"],
+    'obligation_id': NotRequired['str'],
     'package_sha256': NotRequired['str'],
     'reason': NotRequired['str'],
     'refused': NotRequired['int'],
@@ -1354,6 +1377,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'subject_from': NotRequired["Literal['workflow', 'parent', 'event_host', 'key']"],
     'threshold': NotRequired['float'],
     'too_old': NotRequired['int'],
+    'top_run_id': NotRequired['str'],
     'trigger': NotRequired["Literal['manual', 'dr', 'webhook', 'schedule', 'key', 'subflow']"],
     'value': NotRequired['float'],
     'window_s': NotRequired['int'],
@@ -1367,7 +1391,7 @@ HealthPage = TypedDict("HealthPage", {
 
 HealthRouting = TypedDict("HealthRouting", {
     'event_time': 'int',
-    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled']",
+    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled', 'workflow_run_unclear', 'workflow_run_unclear_cleared']",
     'oid': 'str',
 })
 
@@ -1608,6 +1632,7 @@ ListRevocationsRequest = TypedDict("ListRevocationsRequest", {
 
 ListRunChangesRequest = TypedDict("ListRunChangesRequest", {
     'cursor': NotRequired['str'],
+    'hosts_isolated': NotRequired['bool'],
     'limit': NotRequired['int'],
     'run_id': 'str',
 })
@@ -1709,6 +1734,7 @@ MailCopiesDispatch = TypedDict("MailCopiesDispatch", {
 
 MailCopiesQuarantineInput = TypedDict("MailCopiesQuarantineInput", {
     'copies': 'list[MailCopy]',
+    'decided_on': 'MailDecision',
     'event_id': 'str',
     'group_id': 'str',
     'reason': 'str',
@@ -1726,6 +1752,11 @@ MailCopy = TypedDict("MailCopy", {
 MailCopyOutcome = TypedDict("MailCopyOutcome", {
     'msg_uuid': 'str',
     'result': "Literal['pending', 'ok', 'skipped', 'changed', 'failed', 'alert_only', 'not_found']",
+})
+
+MailDecision = TypedDict("MailDecision", {
+    'msg_uuid': 'str',
+    'updated_at': 'str',
 })
 
 MailDispatch = TypedDict("MailDispatch", {
@@ -1823,6 +1854,7 @@ Monitor = TypedDict("Monitor", {
 
 MonitorStatus = TypedDict("MonitorStatus", {
     'changed_ms': 'int',
+    'message': NotRequired["Literal['waiting', 'sent', 'not_sent', 'unconfirmed']"],
     'reason': NotRequired['str'],
     'state': 'str',
     'workflow': 'str',
@@ -2960,7 +2992,9 @@ RunChange = TypedDict("RunChange", {
     'by_person': NotRequired['bool'],
     'change_id': 'str',
     'connection': NotRequired['str'],
+    'host_isolated': NotRequired['bool'],
     'made_by_run_id': NotRequired['str'],
+    'maker_unknown': NotRequired['bool'],
     'operation': 'str',
     'reason': NotRequired['str'],
     'run_id': 'str',
@@ -3264,7 +3298,7 @@ Span = TypedDict("Span", {
 })
 
 StaleReference = TypedDict("StaleReference", {
-    'kind': "Literal['connection', 'table', 'secret']",
+    'kind': "Literal['connection', 'table', 'secret', 'ai_agent']",
     'name': 'str',
 })
 
@@ -3353,6 +3387,35 @@ Stop = TypedDict("Stop", {
     'reason': 'str',
     'scope': "Literal['package', 'workflow', 'everything']",
     'stop_id': 'str',
+})
+
+StopChange = TypedDict("StopChange", {
+    'at': 'str',
+    'change': 'RunChange',
+    'oid': 'str',
+    'top_run_id': 'str',
+})
+
+StopChangeCounts = TypedDict("StopChangeCounts", {
+    'at_least': NotRequired['bool'],
+    'changes': 'int',
+    'ending': NotRequired['bool'],
+    'hosts_isolated': 'int',
+    'oid': 'str',
+    'runs': 'int',
+})
+
+StopChangePage = TypedDict("StopChangePage", {
+    'counts': NotRequired['list[StopChangeCounts]'],
+    'items': 'list[StopChange]',
+    'missing_oids': NotRequired['list[str]'],
+    'through': NotRequired['StopChangePosition'],
+})
+
+StopChangePosition = TypedDict("StopChangePosition", {
+    'at': 'str',
+    'host_isolated': 'bool',
+    'oid': 'str',
 })
 
 Success = TypedDict("Success", {

@@ -664,12 +664,15 @@ def test_cli_file_and_explicit_args(monkeypatch, sdk, send):
 
 
 def test_hive_stale_cas_is_a_conflict(sdk, send):
-    send.return_value = 400, canonical({"error": "lc_error_code:ETAG_MISMATCH - private"})
+    stored = {"data": {"version": 3, "package_sha256": ARTIFACT, "profiles": {"default": {}}}}
+    send.side_effect = [
+        (200, canonical(stored)), (400, canonical({"error": "lc_error_code:ETAG_MISMATCH - private"})),
+    ]
     with pytest.raises(WorkflowsError) as error:
         sdk.save_workflow("demo", ARTIFACT, {"default": {}}, etag="p1", expected_version="previous-version")
     assert error.value.status_code == 409 and error.value.error_code == "conflict"
     assert "private" not in str(error.value)
-    assert send.call_count == 1
+    assert [call.args[1] for call in send.call_args_list] == ["GET", "POST"]
 
 
 def test_wait_deadline_and_resume_handle(sdk, send, monkeypatch):

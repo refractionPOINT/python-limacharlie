@@ -16,6 +16,7 @@ through the real tool when one is installed. Standard library only.
 import base64
 import hashlib
 import json
+import re
 import sys
 
 CATALOG_RESPONSE = None  # replaced by the installer with the canonical catalog response
@@ -26,6 +27,8 @@ STATE_STEPS = ("reference", "claim", "collect")
 ASKS_AGAIN = ("unknown", "not_sent", "send_window_passed", "destination_busy", "capacity_busy", "rate_limited")
 # What a retry on "lost" is for: nobody answered a read, or the platform lost the attempt of an activity.
 LOST = {"read": ("unknown", "not_sent", "send_window_passed"), "python": ("infrastructure", "lease_expired")}
+# A question with a retry is also asked again after these.
+ASK, ASK_AGAIN = "ai.ask@1", ("ai_unavailable", "ai_answer_invalid", "rate_limited")
 INPUT_BYTES = 524288
 EDGES = {"blocked": "denied", "timed_out": "timed_out"}
 STATES = {"failed": "failed", "denied": "blocked", "timed_out": "timed_out", "unknown": "needs_resolution"}
@@ -49,6 +52,11 @@ def pointer(doc, ptr):
         part = part.replace("~1", "/").replace("~0", "~")
         doc = doc[int(part)] if isinstance(doc, list) else doc[part]
     return doc
+
+
+def filled(text, value, quote=""):
+    """A subject or a reason with its values. The real tool also cuts and cleans them, which no scenario here needs"""
+    return re.sub(r"{([a-z._]+)}", lambda m: f"{quote}{value(m[1])}{quote}", text)
 
 
 def answered(value, pointers):
@@ -105,6 +113,8 @@ class Observations:
         return [o for o in self.case["observations"] if o["kind"] == "event"]
 
     def step(self, interp, kind, at, **fields):
+        if kind == "ask":
+            kind, fields = "read", {**fields, "op": ASK, "request": {"data": fields["request"]}}
         op = {"signal": fields.get("name"), "subflow": fields.get("name"), "activity": "python"}.get(kind, fields.get("op", kind))
         for o in self.left:
             if not same(o["at"], at) or o["op"] != op:
@@ -160,6 +170,20 @@ class Interp:
         }
         self.steps = []
         self.owns = False  # whether a claim got its key
+        self.changes = []
+
+    def about(self):
+        """What the run is about: the author's line, or else the host of its cause"""
+        line, cause = self.plan.get("about", {}).get("subject"), self.case.get("cause", {})
+        found = {}
+        if line:
+            found = {"subject": filled(line, lambda name: pointer(self.env, "/" + name.replace(".", "/"))), "subject_from": "workflow"}
+        elif "hostname" in cause:
+            found = {"subject": cause["hostname"], "subject_from": "event_host"}
+        if "sid" in cause:
+            host = {"hostname": cause["hostname"]} if "hostname" in cause else {}
+            found["sensor"] = {"sid": cause["sid"], **host, "from": "event"}
+        return found
 
     def value(self, v):
         if "literal" in v:
@@ -260,9 +284,15 @@ class Interp:
             retry = n.get("retry", {"max_attempts": 1})
             retried = {"lost": LOST.get(n["use"], ()), "exception": ("user_error",)}
             codes = [c for on in retry.get("on", ["lost"]) for c in retried[on]]
+            if self.asks(n):
+                codes += ASK_AGAIN
             if fault is None or attempt >= retry["max_attempts"] or fault.get("code") not in codes:
                 return state, trace.get("branch")
             self.now += min(60, retry["backoff_s"] * 2 ** (attempt - 1)) * 1000
+
+    def asks(self, n):
+        """The question of a step, or None"""
+        return self.m["capabilities"].get("asks", {}).get(n["with"]["alias"]["literal"]) if n["use"] == "read" else None
 
     def poll(self, n):
         """A read that asks again, every_s seconds after an answer, until the condition holds for one"""
@@ -352,6 +382,8 @@ class Interp:
                 self, "activity", at, alias=n["activity"], input=args,
                 clock_ms=self.now, budget_ms=n["timeout_seconds"] * 1000, seed=self.case["seed"],
             )
+        if use == "read" and self.asks(n):
+            return self.host.step(self, "ask", at, alias=w["alias"]["literal"], request=self.value(w["args"])["data"])
         if use == "read":
             if len(json.dumps(self.value(w["args"]))) > INPUT_BYTES:
                 return {"fault": {"status": "failed", "code": "input_too_large"}}
@@ -366,7 +398,18 @@ class Interp:
             intent = self.value(w["intent"])
             if use == "effect":
                 trace["intent"] = intent
-            reply = self.host.step(self, use, at, alias=intent["connection"], op=intent["operation"], request=intent)
+            if "reason" in w:
+                facts = self.value(w.get("facts", {"literal": {}}))
+                text = filled(self.value(w["reason"]), facts.__getitem__, '"')
+                trace["approval_reason"] = {"text": text, "parts": [{"text": text}]}
+            reply =self.host.step(self, use, at, alias=intent["connection"], op=intent["operation"], request=intent)
+            if use == "effect":
+                state = "not_applied" if reply.get("fault", {}).get("status") in ("failed", "denied") else "applied"
+                self.changes.append({
+                    "at": at, "operation": intent["operation"], "connection": intent["connection"], "state": state,
+                    "change_id": f"{n['id']}-{at['attempt']}", "run_id": self.env["run"]["run_id"],
+                    "workflow": self.m["name"], "sent_ms": self.now,
+                })
             if use == "approval" and reply.get("result") is False:
                 return {**reply, "fault": {"status": "denied", "code": "denied"}}
             if named := w.get("projection", {}).get("literal"):
@@ -416,6 +459,10 @@ class Interp:
             return sum("intent" in s for s in self.steps) == a["equals"]
         if a["kind"] == "handled":
             return bool(at) and at[0].get("failure") == a["equals"]
+        if a["kind"] == "subject":
+            return report["about"].get("subject") == a["equals"]
+        if a["kind"] == "approval_reason":
+            return bool(at) and at[0].get("approval_reason", {}).get("text") == a["equals"]
         if a["kind"] in ("intent", "branch", "reason"):
             return bool(at) and same(at[0].get(a["kind"]), a["equals"])
         raise ValueError("unsupported assertion " + a["kind"])
@@ -438,7 +485,10 @@ def evaluate(req, callback):
         return refused("invalid_suite")
     host = Callbacks() if callback else Observations(case)
     interp = Interp(package, suite_id, case, host, req.get("files"))
-    report = {"suite_id": suite_id, "case_id": case_id, "steps": interp.steps, "issues": [], "passed": False}
+    report = {
+        "suite_id": suite_id, "case_id": case_id, "steps": interp.steps, "issues": [], "passed": False,
+        "about": interp.about(), "changes": interp.changes,
+    }
     code = "test_failed"
     try:
         try:

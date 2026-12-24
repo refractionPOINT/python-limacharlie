@@ -12,6 +12,8 @@ from .answers import _Ready, ready_answer
 
 # 2026-01-01T00:00:00Z: a fixed default so runs are reproducible.
 DEFAULT_CLOCK_MS = 1767225600000
+# The operation of a w.ask, which only a step of a flow has.
+ASK = "ai.ask@1"
 # The largest answer that reconcile_run takes from a person.
 MAX_ENTERED = 64 << 10
 
@@ -28,6 +30,8 @@ ASKS_AGAIN = ("unknown", "not_sent", "send_window_passed", "destination_busy", "
 # A child workflow that did not complete has no code.
 _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "read": {**_ADAPTER_FAULTS, "failed": ("unknown", "not_sent", "conflict", *_REFUSED)},
+    # With the reasons of ai.ask@1, which failures() adds.
+    "ask": {**_ADAPTER_FAULTS, "failed": ("unknown", "not_sent", "conflict", *_REFUSED)},
     # A poll asks again until its time passed: with answers that were not ready, or without any.
     "poll": {
         **_ADAPTER_FAULTS, "failed": ("unknown", "not_sent", "conflict", *_REFUSED), "timed_out": ("not_ready", "unknown"),
@@ -54,7 +58,7 @@ _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
 def failures(kind: str, *operations: str) -> dict[str, tuple[str, ...]]:
     """The codes with which a ``kind`` step can fail, by status, with those for which its operations refuse"""
     faults = dict(_FAULTS[kind])
-    for operation in operations:
+    for operation in (ASK,) if kind == "ask" else operations:
         refusals = CATALOG["operations"][operation].get("refusals", ())
         faults["failed"] += tuple(r for r in refusals if r not in faults["failed"])
     return faults
@@ -71,6 +75,12 @@ class Fault(Exception):
       ``failed`` with ``unknown``, ``not_sent``, ``rate_limited`` and others that say
       nothing about the answer it asks again. ``timed_out`` ends the poll:
       ``not_ready``, or ``unknown`` when no check got an answer
+    - ``w.ask``: as a read, and ``failed`` also with ``ai_unavailable`` (the
+      provider had no answer), ``ai_answer_invalid`` and ``ai_answer_cut`` (it did
+      not fit the schema or ``max_output_tokens``), ``ai_refused``,
+      ``ai_limit_reached`` (the policy's ``limits.ai_tokens``), ``agent_not_found``
+      and the other ``refusals`` of ``ai.ask@1``. ``rate_limited`` is the end of the
+      wait that the engine does first, within the time of the step
     - effect: ``failed`` (``not_sent``, ``conflict``, and ``not_applied``: the
       action went out and had no effect, which a person can also say of an
       unknown outcome), ``denied`` as a read, and ``unknown`` or
@@ -344,6 +354,10 @@ class Fakes:
       only the declared projection of it. Raise :class:`Fault` to fail it.
       A ``w.poll`` asks its fake once for each check, and ``fakes.now_ms`` is the
       time of the check: ``lambda args: DONE if fakes.now_ms >= fakes.clock_ms + 60_000 else RUNNING``.
+    - ``asks[alias]``: the answer of the AI to a ``w.ask``, in the form of the
+      question's answer schema, or ``callable(data) -> answer``. No local run and
+      no suite asks a real AI. A test with an answer that is wrong, or that the
+      data talked the AI into, shows what the flow does then.
     - ``effects[operation]``: the operation's receipt (its ``outputs``
       model), or ``callable(intent) -> receipt``. :meth:`ok` writes it for
       you: ``fakes.ok("cases.create@1", case_number=7)``.
@@ -365,7 +379,7 @@ class Fakes:
       ``later.tables = fakes.tables`` gives a later run the same records.
     - ``table_faults[step_id] = Fault(...)``: fail that table step.
 
-    A read, effect, approval or child with no fake fails the test with the step ID.
+    A read, question, effect, approval or child with no fake fails the test with the step ID.
     Any of these can also be a :class:`Fault` itself.
     """
 
@@ -375,6 +389,7 @@ class Fakes:
         self.clock_ms = clock_ms
         self.now_ms = clock_ms
         self.reads: dict[str, Any] = {}
+        self.asks: dict[str, Any] = {}
         self.effects: dict[str, Any] = {}
         self.approvals: dict[str, Any] = {}
         self.activities: dict[str, Any] = {}
@@ -413,13 +428,19 @@ class Fakes:
         - ``cases.create@1``: ``case_number`` (default: 1, 2, ...), ``case_id``,
           ``outcome="existing_detection"`` for a case that already had the detection
         - ``cases.note@1``: ``event_id``; ``cases.link@1``: ``changed``
-        - ``cases.update@1``, ``@2``: ``last_updated_at``, ``changed``
+        - ``cases.update@1``, ``@2``, ``cases.merge@1``: ``last_updated_at``, ``changed``
+        - ``cases.add_entity@1``: ``changed``, and ``verdict``, the one that an entity
+          which was there already had
+        - ``changed=None`` of ``cases.merge@1`` and ``cases.add_entity@1`` leaves it out: the
+          reply was lost, and the result is there, but nobody knows whether this request
+          made it. A flow reads it with ``result.get("changed", default)``
         - ``http.send@1``: ``status`` (default 200), ``json``, ``text``
         - ``sensor.isolate@1``, ``sensor.rejoin@1``: ``isolated``, ``changed``
         - ``sensor.tag@1``: ``tags``, those the sensor had before
         - ``adapter.enable@1``, ``adapter.disable@1``: ``changed``
         - ``mail.quarantine@1``: ``action_id``, ``result`` (default ``pending``)
-        - ``notify.person@1``, ``@2``: ``notification_id``
+        - ``mail.quarantine_copies@1``: ``bulk_id``
+        - ``notify.person@1``, ``@2``, ``notify.fleet@1``: ``notification_id``
         - ``adapter.restart@1``, ``jira.sync@1``, ``okta.suspend@1`` and
           ``quota.sensor_raise@1``: none
 
@@ -442,6 +463,7 @@ class Fakes:
         """
         registry: dict[str, Any] = {
             "read": self.reads,
+            "ask": self.asks,
             "effect": self.effects,
             "approval": self.approvals,
             "activity": self.activities,

@@ -160,6 +160,45 @@ def test_pull_push_keeps_the_source_bytes(tmp_path, direct_sync, source):
     ) == source.encode("utf-8")
 
 
+def test_pull_push_keeps_policy_fields_of_a_later_service(tmp_path, direct_sync):
+    """new_field stands for any field that this version does not know."""
+    hives = {"workflow_policy": _hives(SOURCES[0])["workflow_policy"]}
+    hives["workflow_policy"]["inventory"]["data"].update(
+        {
+            "approvers": ["ana@provider.example"],
+            "max_start_delay_seconds": 0,
+            "monitor": {
+                "approvals": True,
+                "approval_reminders_seconds": [600, 3600],
+                "approval_escalation": {"after_seconds": 7200, "approvers": ["lead@provider.example"]},
+                "questions": ["reply"],
+                "new_field": {"on": False, "list": [2, 1], "none": None},
+            },
+            "limits": {"ai_tokens": 1000, "new_field": 0},
+            "new_field": {"on": False, "text": "", "list": [], "nested": {"ratio": 0.5}},
+        }
+    )
+    expected = {"version": 3, "hives": hives}
+    seen = []
+
+    def transport(*args, **kwargs):
+        action, payload = decode_request(*args, **kwargs)
+        seen.append(action)
+        if action == "fetch":
+            return {"data": {"org": copy.deepcopy(expected)}}
+        assert yaml.safe_load(payload["config"]) == expected
+        return {"data": {"ops": []}}
+
+    direct_sync[1].side_effect = transport
+    for action in ("pull", "push"):
+        result = CliRunner().invoke(
+            cli, ["sync", action, "--config-file", str(tmp_path / "o.yaml"), "--hive-workflow-policy"]
+        )
+        assert result.exit_code == 0, result.output
+    assert seen == ["fetch", "push"]
+    assert yaml.safe_load((tmp_path / "o.yaml").read_text()) == expected
+
+
 @pytest.mark.parametrize("source", SOURCES)
 def test_push_document_is_double_quoted(source):
     """Every string in the push document is a double-quoted scalar, which YAML 1.1 and 1.2 read alike."""

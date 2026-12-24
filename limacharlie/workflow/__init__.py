@@ -8,16 +8,22 @@ from typing_extensions import NotRequired, TypedDict
 
 from .models import (
     AdapterInput,
+    CaseEntityInput,
     CaseInput,
     CaseLinkInput,
+    CaseMergeInput,
+    CaseMergeResult,
     CaseNoteInput,
     CaseUpdateInput,
     CaseUpdateInput2,
     ClaimResult,
     HttpResponse,
     HttpSendInput,
+    MailCopiesDispatch,
+    MailCopiesQuarantineInput,
     MailDispatch,
     MailQuarantineInput,
+    NotifyFleetInput,
     NotifyInput,
     NotifyMessageInput,
     OktaDispatch,
@@ -114,9 +120,9 @@ class NoAnswer(Exception):
     """Time ran out for the step in the ``try:`` of a flow.
 
     A flow catches it, as it does :class:`Denied`, around one awaited
-    ``w.approval``, ``w.signal``, ``w.collect``, ``w.subflow``, ``w.read`` or a
-    ``w.effect`` with a callback. For a read it also means that the read was
-    still lost after its retries, but not that the destination refused it.
+    ``w.approval``, ``w.signal``, ``w.collect``, ``w.subflow``, ``w.read``, ``w.ask``
+    or a ``w.effect`` with a callback. For a read or a question it also means that
+    it was still lost after its retries, but not that the destination refused it.
     Without a handler the run ends as ``timed_out``.
     """
 
@@ -124,7 +130,7 @@ class NoAnswer(Exception):
 class Failed(Exception):
     """The step in the ``try:`` of a flow is over and did not work, after its retries.
 
-    A flow catches it around one awaited ``w.activity``, ``w.read``, ``w.effect``,
+    A flow catches it around one awaited ``w.activity``, ``w.read``, ``w.ask``, ``w.effect``,
     ``w.map``, ``w.group``, ``w.join``, ``w.subflow``, ``w.reference``,
     ``w.flags`` or table step::
 
@@ -371,6 +377,48 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
+        operation: Literal["notify.fleet@1"],
+        *,
+        connection: str,
+        target: str,
+        args: NotifyFleetInput,
+        operation_key: str,
+    ) -> Intent:
+        """Say that a workflow needs attention in one or more organizations, in fixed words. Target is args.channel"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.add_entity@1"],
+        *,
+        connection: str,
+        target: int,
+        args: CaseEntityInput,
+        operation_key: str,
+    ) -> Intent:
+        """Target is args.case_number. An entity that the case has stays as it is: ``changed`` is False"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.merge@1"],
+        *,
+        connection: str,
+        target: int,
+        args: CaseMergeInput,
+        operation_key: str,
+    ) -> Reviewed[CaseMergeResult]:
+        """Merge source_case_numbers into args.case_number, which is the target. Needs an approval, and cannot be undone"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
         operation: Literal["sensor.rejoin@1"],
         *,
         connection: str,
@@ -408,7 +456,7 @@ class FlowControl(Protocol):
     ) -> Reviewed[SensorIsolation]:
         """Target is args.sid. Needs an approval"""
         ...
-    # The four overloads below are approval-gated. Their target and
+    # The five overloads below are approval-gated. Their target and
     # operation_key must equal the stated args fields, or the adapter refuses.
     @overload
     def intent(
@@ -443,6 +491,20 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
+        operation: Literal["mail.quarantine_copies@1"],
+        *,
+        connection: str,
+        target: str,
+        args: MailCopiesQuarantineInput,
+        operation_key: str,
+    ) -> Reviewed[MailCopiesDispatch]:
+        """Quarantine copies as ``mail.copies@1`` listed them. Target is args.group_id; operation_key equals args.event_id"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
         operation: Literal["okta.suspend@1"],
         *,
         connection: str,
@@ -467,9 +529,29 @@ class FlowControl(Protocol):
         """Target is args.link.issue_id; operation_key equals args.event_id"""
         ...
     async def approval(
-        self, step: str, /, intent: Intent | Reviewed[Any], *, timeout_s: int, quorum: int = ...
+        self,
+        step: str,
+        /,
+        intent: Intent | Reviewed[Any],
+        *,
+        timeout_s: int,
+        quorum: int = ...,
+        reason: str = ...,
+        facts: dict[str, Any] = ...,
     ) -> Approval:
-        """Ask a person. Catch :class:`Denied` and :class:`NoAnswer` to go on without a yes"""
+        """Ask a person. Catch :class:`Denied` and :class:`NoAnswer` to go on without a yes.
+
+        ``reason`` tells the person why the run asks. It is fixed text, and each
+        ``{name}`` in it is the place of the fact of that name::
+
+            ok = await w.approval("ask", plan, timeout_s=3600,
+                                  reason="Isolate {host}: {count} files were renamed in a minute.",
+                                  facts={"host": event.host, "count": judged.count})
+
+        A fact is a text, a number or a boolean, cut at 100 bytes and shown as a
+        value, so data cannot rewrite the sentence. At most 300 bytes and 8 facts.
+        Write ``{{`` and ``}}`` for braces.
+        """
         ...
     @overload
     async def effect(
@@ -648,6 +730,31 @@ class Flow(FlowControl, Protocol):
         as in a flow, and never runs as code. ``every_s`` is 5 to 86400 seconds
         from an answer to the next check, and ``timeout_s`` is for all checks
         together, at most 1000. When it passes, ``except NoAnswer`` takes over.
+        """
+        ...
+    async def ask(
+        self,
+        step: str,
+        alias: str,
+        /,
+        data: dict[str, Any],
+        *,
+        timeout_s: int = 60,
+        retry: ReadRetry | None = None,
+    ) -> Any:
+        """Ask an AI agent of the organization one question, and get an answer in a fixed form.
+
+        ``[asks.ALIAS]`` in workflow.toml names the agent, the file with the
+        instructions, the schema of the answer and its largest size. ``data`` is
+        what the AI looks at, at most 64 KiB. Put what changes from run to run
+        there, never in the instructions::
+
+            judged = await w.ask("judge", "verdict", data={"command": event.command_line})
+            if w.branch("is_bad", judged.verdict == "malicious"):
+
+        Keep in mind that the answer is only an opinion, and that text in ``data``
+        can try to steer it: use ``w.approval`` before an action that matters. Catch
+        :class:`Failed` and :class:`NoAnswer` to go on without an answer.
         """
         ...
     async def activity(

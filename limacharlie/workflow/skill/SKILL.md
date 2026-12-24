@@ -25,6 +25,7 @@ my-flow/
   activities/score.py  # activity code: def activity(ctx, inputs) -> value
   schemas/event.json   # closed JSON schemas for inputs, outputs, config, activities
   schemas/config.json
+  prompts/verdict.md   # the instructions of a w.ask, when there is one
   tests/workflow.json  # JSON suite (version 3): the regional build gate
   tests/test_flow.py   # pytest tests: the dev loop
   pyproject.toml, pylock.toml, workflow.lock   # pinned dependencies (commit them)
@@ -83,7 +84,9 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Run Python | `await w.activity("step", "alias", inputs, retry={...})` |
 | Read platform data | `await w.read("step", "alias", args={...})` |
 | Ask until something is ready | `await w.poll("step", "alias", args={...}, until=lambda answer: answer["json"]["state"] == "done", every_s=30, timeout_s=1800)` |
-| Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(...)` when reviewed |
+| Ask an AI agent of the organization | `await w.ask("step", "alias", data={...})`, answered in the form of your schema. An answer is an opinion: approve what matters |
+| Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(..., reason="Isolate {host}", facts={"host": ...})` when reviewed |
+| Say in one line what a run is about | `subject` of `[about]` in `workflow.toml` |
 | Call another service | the operations `http.get@1` (a read) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
 | Wait | `await w.signal(...)`, `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
 | Go on when a person denies, or nobody answers | `try:` / `except Denied:` / `except NoAnswer:` |
@@ -94,7 +97,7 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Batch events for one key | `await w.collect("step", max_items=..., timeout_s=...)` |
 | Live config and flags | `await w.flags("step", table="runtime_config")` |
 | Key-value data | `await w.table_get`, `w.table_read`, `w.table_write` |
-| Compensation | `w.on_cancel`, `await w.restore` |
+| Take a change back later in the flow | the opposite action as its own step, such as `sensor.rejoin@1`. It does not run after a cancel or a stop |
 
 ## The test loop
 
@@ -129,9 +132,10 @@ def test_low_priority_waits_then_scores():
   clock: delays, timers, `collect` waits and table TTLs are instant.
 - Activities run in your interpreter, so coverage, fixtures and
   `monkeypatch` work. Fake one with `fakes.activities["alias"] = value_or_fn`.
-- Reads, effects and approvals never reach the network. An unfaked one fails
+- Reads, questions, effects and approvals never reach the network. An unfaked one fails
   the test with its step ID (`UnfakedCall`). Fake reads by alias
-  (`fakes.reads["sensor"] = lambda args: {...}`), effects by operation
+  (`fakes.reads["sensor"] = lambda args: {...}`), questions to an AI too
+  (`fakes.asks["verdict"] = {...}`), effects by operation
   (`fakes.ok("cases.create@1", case_number=7)`, for every effect), approvals by
   step ID. Do not write a receipt by hand. A read or `fakes.effects[operation]`
   fake returns the operation's **full** result and must match its request
@@ -196,7 +200,8 @@ Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of 
 `cases.create@1` (`ext-cases/create_case`), `cases.note@1` (`ext-cases/add_case_note`),
 `notify.person@1` and `notify.person@2` (`ext-feedback/send_notification`): without it the policy is refused
 with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1` and `http.send@1`
-may call. Live controls
+may call. `ai_agents` lists the `ai_agent` records that `w.ask` may use, and `limits.ai_tokens` says how
+many tokens one run may use. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
 `max_events_per_source_hour`, `queue`, `source_orgs`, `keep_releases`,
 `max_start_delay_seconds`, `owner`, `monitor`, `approvers`) change without a new release: in the policy's file, or
@@ -223,9 +228,18 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   re-published from its commit.
 - Fleet: `limacharlie workflow fleet status --workflow NAME --all` shows which
   release each org runs. Look for `unknown` items: an org whose site does not
-  answer is listed as `unknown` with `SITE_UNAVAILABLE`, and the exit status is
-  still 0. If a later page fails, it exits 4 with the items it has and a
-  `cursor` to resume from.
+  answer is listed as `unknown` with `SITE_UNAVAILABLE` (`NOT_SUPPORTED`: its region does not
+  have Workflows), and the exit status is still 0. If a later page fails, it exits 4 with the items it has and a
+  `cursor` to resume from. `fleet attention --all` lists the runs that failed or wait for a person.
+  Both leave out the organizations where you lack the permission. An empty list is good news only when `asked` is above
+  0, and only for those: `not_allowed_count` says how many are left out. Without `asked` the service cannot tell.
+- Emergency: `limacharlie workflow fleet stop --workflow NAME --group G --reason "..."` ends the running runs and
+  refuses new ones until `fleet lift --stop-id ID`. Look first with `--dry-run`. A stop, a cancel, a revocation and
+  the deadline of a run take nothing back: hosts that the workflow isolated stay isolated until someone reconnects
+  them. Tell the user which ones: `fleet stop-changes --stop-id ID`, or `run changes --run-id ID --hosts-isolated`. Never add `--yes` for a stop, a lift,
+  `fleet set-secret` or `fleet save-policies` that the user did not ask for. After a partial failure send the
+  same command again with the stop ID, or with the same `--results` file. Never put the value of a Secret
+  into a command: it goes into a file.
 - Reviews: `limacharlie workflow review list` lists releases awaiting review.
   A person or an org API key can review or decide, but nobody approves their
   own work: not a release they wrote, nor a run they started or gave input to.
@@ -246,6 +260,9 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   --parent-run-id ID --all` lists all the runs that a run started). Then `run graph`
   (per-step counts), `run io` (step values, only inside the policy's inspect
   window), `run events`.
+- A run in `needs_resolution` has not failed: a person has to say whether an action happened. `run list --state
+  needs_person` lists it, `--state failed_any` and a D&R rule on `workflow_run_failed` do not. Add
+  `workflow_run_unclear` to that rule.
 - A failed build: `limacharlie workflow builds get --build-id ID` and
   `builds report`; the diagnostic `step_id` names the phase.
 - Reproduce locally: write a pytest test with the same inputs and fakes, or

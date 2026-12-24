@@ -226,6 +226,9 @@ def test_low_priority_waits_then_scores():
   the field that is wrong. The flow and its activities see only the declared
   projection. Raise `Fault(status, code)` from a fake to fail its step, or set
   `fakes.table_faults[step_id]` for a table step.
+- No local run asks a real AI: `fakes.asks["alias"]` answers a `w.ask`, and must fit the answer schema of the
+  question. `run.subject`, `run.about` and `run.step("ask").approval_reason` are what people read of the run, and
+  `run.changes` what it changed outside.
 - A JSON suite case with activities runs them in your Python and answers
   everything else from the case. A case that cancels a run with activities
   runs only in the regional build.
@@ -246,6 +249,41 @@ that runs a function of yours has its `description`: the first line of the docst
 `limacharlie workflow skill install [--dir .claude/skills]` installs an AI
 agent skill for writing, testing and shipping flows, versioned with this
 SDK.
+
+### Ask an AI agent in a flow
+
+`w.ask` sends one question to an AI agent record of your organization, and the flow gets an answer in the form
+of a schema of the project. The question uses the provider, the key and the model of that record, and your provider
+bills you for it. `workflow.toml` declares the question:
+
+```toml
+[asks.verdict]
+agent = "analyst"
+instructions = "prompts/verdict.md"
+answer = "schemas/verdict.json"
+max_output_tokens = 400
+```
+
+```python
+said = await w.ask("judge", "verdict", data={"command": event["command"]})
+```
+
+The profile names the record, and the policy allows it. `limits.ai_tokens` is the most that one run may use:
+
+```json
+{"agents": {"analyst": "soc-analyst"}}
+{"ai_agents": ["soc-analyst"], "limits": {"ai_tokens": 40000}, "identity": "hive://secret/workflow-key"}
+```
+
+The key in `identity` needs `ai_agent.exec`. `policy draft` writes these fields, with a limit that is enough to ask
+each question once, and `validate` says what is missing. The answer is an opinion, and the data can hold text that
+tries to steer it: put an approval before an action that matters. The `reference.md` of the skill has every limit
+and every reason for which a question can fail.
+
+`run events` lists each question of a run below its table, also one that failed or was asked again: the agent, the
+model and the tokens. It says "at most" when the provider did not say how many. In JSON this is `ask` of an event,
+with `estimated`. `run jobs` shows the last question of the step that a job is at. Neither has the data, the
+instructions or the answer.
 
 ### Project inputs and outputs
 
@@ -698,6 +736,17 @@ brings up the run that started it. `--find-in` looks in one of them only: `subje
 `case`, `rule`, `started_by` or `decided_by`. Both go with `--workflow`, `--release-sha256`, `--source-oid`, `--state`,
 `--from-ms` and `--until-ms`. A `find_from_ms` in the answer says that runs created before it may be missing.
 
+The author writes the subject in `workflow.toml`, and can name the sensor, the detection and the case:
+
+```toml
+[about]
+subject = "Isolate {input.hostname}"
+sensor = "input.sid"
+```
+
+Without it, a run has the subject of the run that started it, the host of its event or its key. Everybody who can
+see runs sees the subject.
+
 Subjects can hold text from an event, which somebody else chose. Treat them as text.
 
 ### See what a run changed
@@ -708,11 +757,26 @@ limacharlie workflow run changes --run-id "$RUN_ID" --all
 
 It lists every action that the run and the runs below it sent out, the oldest first. `state` is `applied`,
 `not_applied`, `in_progress`, `unclear` (nobody knows whether it happened) or `already_done` (another run did it, named
-in `made_by_run_id`). `by_person` says that somebody settled it. `undo` is the promised action that takes the change
-back: `owed` with its time in `due_ms`, `running`, `done`, `needs_person` or `not_needed`. `ai_asks` names the AI
+in `made_by_run_id`). `by_person` says that somebody settled it. `maker_unknown` says that the change is there, but that
+the reply to the request was lost, so nobody knows whether this run made it. `undo` is the promised action that takes
+the change back: `owed` with its time in `due_ms`, `running`, `done`, `needs_person` or `not_needed`. `ai_asks` names the AI
 questions that the change may depend on. `counts` are those of the whole run on every page. `complete: false` means
-that the run began before the service kept this list, so there may be more. Without `workflow.approve` a change has
+that the run began before the service kept this list, so there may be more. `at_least: true` in `counts` means that the
+service stopped counting early: there may be more of each than it says, also where it says 0. Read every page then, also
+after a page that is empty but has a `cursor`. Without `workflow.approve` a change has
 `targets_withheld` in place of its target.
+
+A cancel, a stop, a revocation and the deadline of a run take nothing back: what the workflow already did stays done,
+and hosts that it isolated stay isolated until someone reconnects them. `host_isolated` marks the isolation of each host
+that the run did not reconnect, and `counts.hosts_isolated` counts them. It is about what the run did: the sensor itself
+says whether somebody reconnected it since. To list only these:
+
+```bash
+limacharlie workflow run changes --run-id "$RUN_ID" --hosts-isolated
+```
+
+`run get` names them on stderr when the run was cancelled, failed or was cut short in another way. In a project,
+`workflow test` ends with the steps whose host stays isolated.
 
 ### Find the step that failed
 
@@ -927,6 +991,116 @@ walks the same way and yields each page. If a request fails, it raises the error
 after the last page, so keep the items and the cursor of each page as it comes.
 With a user API key or a login, both cover every org of the user, not only the
 selected one. An org API key covers its own org.
+An org where you lack `workflow_policy.get` is left out: stderr says how many there are, and the first page has
+`asked`, `not_allowed` and `not_allowed_count`, as in `fleet attention` below.
+
+With `--health`, each row also has `last_run_ms`, `last_state` and `open_alerts`. That needs `workflow.run.get` in the
+organization: without it the row has `health_withheld`. `health_unsupported` means that the region cannot tell yet, so
+a missing last run does not say that the workflow never ran. A row with a `stop` is a workflow that an emergency stop
+holds. stderr says since when, by whom, why and how to lift it. `status get` and `status list` say so too.
+
+### Work in many organizations
+
+All `fleet` commands take the organizations with `--group ID`, `--oid OID` (repeatable) and `--oids FILE`, a file with
+one organization ID per line. Use a user API key or a login: an API key of an organization works in that organization
+only. Permissions are checked in each organization.
+
+To see what needs a person:
+
+```bash
+limacharlie workflow fleet attention --all
+limacharlie workflow fleet attention --kind waiting --workflow contain-host --group "$GROUP"
+limacharlie workflow fleet attention --since 7d --all --output json
+```
+
+`failed` are the runs that failed in the last 24 hours, or since `--since` (up to 90 days). `waiting` are the runs that
+wait for an approval or an answer, and `unclear` those with a change of which nobody knows whether it happened: both
+are listed however old they are. `subject` says what the run is about: its subject, or else its host. `totals` has the
+number of each kind. `at_least` says that counting stopped, so there may be more, also when a number is 0. When the
+region of an organization does not answer, the command asks again for some seconds. Then it names the organization, lists
+it in `unknown` and exits 3, because its rows and numbers are missing. It needs `workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
+
+An empty list is not an all-clear for the organizations that nobody asked. The first page says which those are, and
+`--all` keeps it:
+
+- `asked` is how many organizations the list is about, also those in `unknown`. When it is 0, nothing was asked: the
+  command says so, prints no totals and exits 4.
+- `not_allowed` has the organizations where you lack `workflow.run.get`, at most 1,000 of them, and `not_allowed_count`
+  the number of all of them. stderr says how many are left out. The exit status is then 4 if you named organizations or
+  a group, and 0 for the list of every organization.
+- Members of a group that you cannot access at all are not mentioned.
+- An older service has none of the three, and the command says that it cannot tell.
+
+To stop a workflow in an emergency:
+
+```bash
+limacharlie workflow fleet stop --workflow contain-host --group "$GROUP" --reason "isolates the wrong hosts"
+limacharlie workflow fleet lift --stop-id "$STOP_ID" --group "$GROUP" --reason "fixed in the new release"
+```
+
+- `--workflow` stops all versions of a workflow, `--package-sha256` one version, and `--everything` every workflow.
+  A stop ends the runs that are under way and refuses new ones until it is lifted. An organization that joins the
+  group later is not covered.
+- A stop takes nothing back: what the workflow already did stays done, and hosts that it isolated stay isolated until
+  someone reconnects them. The command lists what stays behind, the isolated hosts of all organizations first, before it
+  asks and again with the result (`left_behind`). That needs `workflow.run.get`.
+- The command first shows in how many organizations it stops and how many runs end, and asks. In a script add
+  `--yes`: then the list of what stays behind comes only with the result, so that the stop does not wait for it. With
+  `--dry-run` it only looks.
+- It prints the stop ID before it sends anything, with the command to send the same stop again. Sending it again does
+  nothing twice. `counts` and `results` say what happened in each organization:
+
+| `result` | Meaning |
+|---|---|
+| `stopped`, `lifted` | Done. `lifted` after `fleet stop` means that this stop was lifted before, so nothing was stopped: use a new stop ID |
+| `already_stopped` | A stop of the same target holds. It can be an earlier one: `stop` says which, and only its ID lifts it |
+| `not_stopped` | After `fleet lift`: there was no such stop |
+| `other_stop` | After `fleet lift`: this stop is lifted, and another one is still in force |
+| `not_allowed` | You lack `workflow.revoke` there |
+| `unknown` | Without a `reason`, or with `SITE_UNAVAILABLE`: nobody knows, so send the same again. With another `reason` nothing was done |
+
+- A lift starts new runs at once, on the same release, without a new review. The runs that ended do not come back.
+
+To see what an earlier stop left behind, also after its lift, or what a stop would leave behind now:
+
+```bash
+limacharlie workflow fleet stop-changes --stop-id "$STOP_ID" --group "$GROUP" --all
+limacharlie workflow fleet stop-changes --workflow contain-host --group "$GROUP" --all --output json
+```
+
+`items` has the hosts that stay isolated first, over all organizations, and then every other change. `top_run_id` is the
+run to open. `totals` and `orgs` count them. `at_least` says that counting stopped, so there may be more, also when a
+number is 0. With `ending: true` the stop is still ending runs, so ask again. Hosts may
+also be isolated in the organizations in `unknown`, whose region did not answer (exit 3), and in `not_allowed`, where
+you lack `workflow.run.get` (exit 4). `not_allowed` ends at 1,000 organizations: `not_allowed_count` has the number
+of all of them, and with `asked: 0` nothing was asked. Without `workflow.approve` a change has `targets_withheld`.
+
+In the SDK these are `fleet_stop`, `fleet_lift`, `fleet_stop_changes` and `fleet_stop_changes_pages`.
+
+To change a key, or to accept a changed record, in many organizations:
+
+```bash
+limacharlie workflow fleet set-secret --name vendor-key --values keys.csv --results done.csv
+limacharlie workflow fleet set-secret --name vendor-key --value-file key.txt --group "$GROUP" --results done.csv
+limacharlie workflow fleet save-policies --workflow contain-host --group "$GROUP" --results saved.csv
+```
+
+- `set-secret` writes a new value of one Secret. Workflows use it from their next request on, without a new release.
+  `keys.csv` has one organization ID and its value on each line. `--value-file` has one value for all of them, and `-`
+  reads it from stdin. The value is never an option and never printed. Delete the file when you are done. A Secret that
+  is not there is `not_found`, unless you add `--create`. One that somebody changed in the meantime is `conflict`, and
+  is left alone. It needs `secret.get.mtd` and `secret.set`.
+- `save-policies` writes the policy of a workflow back as it is, then those of the workflows that start it. That
+  accepts a change in a record that they use, after which the release was `blocked` with `STALE_REFERENCES`. A policy
+  with `require_review` waits for a review again. When a child waits for its review, its parent fails with
+  `CHILD_NOT_READY`: approve the child, then send the command again. It needs `workflow.get`, `workflow_policy.get` and
+  `workflow_policy.set`.
+- Both show first what they would write and ask, as `fleet stop` does. `--results` keeps the result of each
+  organization in a CSV file. The same command with the same file goes on with those that are not `done`. It refuses
+  the file of another command, or of other values, and a value from stdin, which it could not tell from another one.
+
+Each of these commands exits 0 when all is done, 3 when nobody knows the result in some organization, and 4 when it
+was refused or failed in some.
 
 If a job shows a `sensor_quota` or `ticket_pair` hold in
 `held_reservation`, check the destination and record what you found.
@@ -1032,7 +1206,9 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   revocation would stop before you send it, and changes nothing: the releases it
   covers, also through a pinned child (`via_child`), and their unfinished runs.
   The selector is `org`, `workflow`, `artifact` or `bindings`. Pass its
-  `generation` as `--expected-generation` to `policy revoke`. The totals are for
+  `generation` as `--expected-generation` to `policy revoke`. A revocation takes
+  nothing back: hosts that these runs isolated stay isolated until someone
+  reconnects them. The totals are for
   the whole scope on every page. With `incomplete` they are lower bounds. A run
   that needs a resolution is not counted as unfinished.
 - `--selector connection --value GUID` shows what uses a `workflow_connection`

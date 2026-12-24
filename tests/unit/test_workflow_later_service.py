@@ -2,11 +2,12 @@
 
 import json
 from copy import deepcopy
+from urllib.parse import parse_qs
 
 import pytest
 
 from limacharlie.commands import workflow
-from limacharlie.sdk.workflows import WorkflowsError
+from limacharlie.sdk.workflows import WorkflowsError, rollback_policy_document
 from limacharlie.workflow.contract import canonical, loads
 from tests.unit.test_sdk_workflows import (  # noqa: F401
     DONE, FUTURE, ID, OID, QUEUED, TARGET, _release, sdk, send,
@@ -128,7 +129,7 @@ def test_unknown_field_never_decides_the_exit_status(cli_sdk, send):
         (["replays", "get", "--replay-id", ID], {"replay_id": ID, "state": "failed", "revision": "2"}, 4),
         (["replays", "list"], {"items": []}, 0),
         (["records", "list", "--table", "t"], {"table": "t", "items": []}, 0),
-        (["fleet", "status"], {"items": []}, 0),
+        (["fleet", "status"], {"items": [], "asked": 1, "not_allowed": [], "not_allowed_count": 0}, 0),
         (["builds", "get", "--build-id", ID, "--wait", "1"], DONE, 0),
         (["builds", "get", "--build-id", ID, "--wait", "1"], {**QUEUED, "state": "failed"}, 4),
         (["builds", "get", "--build-id", ID], QUEUED, 0),
@@ -260,6 +261,63 @@ def test_unknown_field_of_a_policy_refuses_the_release(sdk, send):
     send.return_value = 200, canonical(_later(release, ("policy",)))
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.get_release(release_sha256=release["release_sha256"])
+
+
+def test_unknown_field_of_a_policy_is_never_lost(cli_sdk, sdk, send, tmp_path):
+    # An older command line that changes a policy keeps what a later service can set in it, or sends nothing.
+    policy = _release()["policy"]
+    receipt = {
+        "record_id": {"hive": {"name": "workflow_policy", "partition": OID}, "name": "demo", "guid": "g"},
+        "etag": "e2", "write_version": "w2",
+    }
+
+    for later in (_later(policy), _later({**policy, "monitor": {"failures": True}}, ("monitor",))):
+        record = {"data": later, "usr_mtd": {"enabled": True}, "sys_mtd": {"etag": "e1", "write_version": "w1"}}
+        file = tmp_path / "policy.json"
+        file.write_bytes(canonical(later))
+        send.side_effect = lambda path, method, *a, **k: (200, canonical(receipt if method == "POST" else record))
+        send.reset_mock()
+        shown = invoke("policy", "get", "demo")
+        assert shown.exit_code == 0 and json.loads(shown.output)["data"] == later
+        for args in (
+            ("policy", "set", "demo", "--file", str(file), "--etag", "e1", "--expected-version", "w1"),
+            ("policy", "update", "demo", "--paused"),
+        ):
+            refused = invoke(*args)
+            assert refused.exit_code == 4, args
+            field = "monitor.new_field" if "monitor" in later else "new_field"
+            assert field in refused.output and "pip install --upgrade limacharlie" in refused.output
+        with pytest.raises(ValueError):
+            rollback_policy_document(policy, later)
+        assert all(call.args[1] == "GET" for call in send.call_args_list)
+        # Saved again as it is, it goes out complete.
+        assert sdk.save_policy_again("demo", etag="e1", expected_version="w1") == receipt
+        assert loads(parse_qs(send.call_args.args[2].decode())["data"][0]) == later
+    with pytest.raises(ValueError, match="remove them: new_field. Nothing was written. Update first: pip install"):
+        rollback_policy_document(policy, _later(policy))
+    # What the release brings anyway is no loss.
+    assert rollback_policy_document(policy, {**policy, "limits": {"new_field": 1}}) == policy
+
+
+@pytest.mark.parametrize("path", [(), ("profiles", "default")])
+def test_saving_a_workflow_never_loses_an_unknown_field(cli_sdk, sdk, send, tmp_path, path):
+    stored = {"version": 3, "package_sha256": ID, "profiles": {"default": {}}}
+    send.return_value = 200, canonical({"data": _later(stored, path) if path else _later(stored)})
+    bindings = tmp_path / "bindings.json"
+    bindings.write_text('{"default": {}}')
+    refused = invoke(
+        "save", "demo", "--package-sha256", ID, "--bindings-file", str(bindings), "--etag", "e1", "--expected-version", "w1",
+    )
+    assert refused.exit_code == 4 and "new_field" in refused.output and "--upgrade limacharlie" in refused.output
+    assert [call.args[1] for call in send.call_args_list] == ["GET"]
+
+
+def test_a_rollback_from_an_unknown_field_reads_nothing_more(sdk, send):
+    record = {"data": _later(_release()["policy"]), "sys_mtd": {"etag": "e1", "write_version": "w1"}}
+    send.return_value = 200, canonical(record)
+    with pytest.raises(ValueError, match="new_field"):
+        sdk.rollback_policy("demo", back=1)
+    assert send.call_count == 1
 
 
 def test_unknown_field_of_a_request_is_refused(sdk, send):

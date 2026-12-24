@@ -270,6 +270,17 @@
     "response": "FleetStops",
     "success_status": 200
   },
+  "fleet_stop_changes": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "FleetStopChangesRequest",
+    "response": "StopChangePage",
+    "success_status": 200
+  },
   "get_activation_status": {
     "method": "GET",
     "mutation": false,

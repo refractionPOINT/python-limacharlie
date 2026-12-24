@@ -64,6 +64,18 @@ def test_every_effect_has_a_ready_answer():
     assert sorted(seen) == EFFECTS
 
 
+@pytest.mark.parametrize("operation", ["cases.merge@1", "cases.add_entity@1"])
+def test_an_answer_may_not_know_who_made_the_change(operation):
+    request = next(a[3] for a in ANSWERS if a[0] == operation and a[1])
+    _, value = Fakes().ok(operation, changed=None).answer("effect", operation, request)
+    validate(CATALOG["operations"][operation]["outputs"], value)
+    assert "changed" not in value and wrong_answer(operation, value, request) is None
+    if operation == "cases.add_entity@1":
+        # The entity was found with what the request asked for: another verdict would be another change.
+        other = next(v for v in ("malicious", "benign") if v != request["args"].get("verdict"))
+        assert "verdict" in wrong_answer(operation, {**value, "verdict": other}, request)
+
+
 def test_a_ready_case_has_its_own_number():
     fakes = Fakes().ok("cases.create@1")
     first, second = ({"args": {"summary": s}} for s in "ab")
@@ -492,6 +504,14 @@ def test_validate_compares_a_project_with_its_surroundings(local_project, tmp_pa
     found = answer(bad)
     assert bad.exit_code == 4 and not found["ok"]
     assert {d["code"] for d in found["diagnostics"]} >= {"config_invalid", "never_starts"}
+    # A setting that could never have an effect.
+    unheard = tmp_path / "unheard.json"
+    unheard.write_text(json.dumps({"monitor": {"approvals": True, "approval_escalation": {
+        "after_seconds": 60, "channel": "leads", "approvers": ["key:k-1"],
+    }}}))
+    refused = invoke("validate", *where, "--policy-file", unheard)
+    assert refused.exit_code == 4
+    assert "policy: monitor.approval_escalation.approvers needs approvers: without that list everybody" in refused.output
     # render writes its file and says the same as warnings.
     out = tmp_path / "sync.yaml"
     rendered = invoke("render", "demo", *where, *around, "--out", out)

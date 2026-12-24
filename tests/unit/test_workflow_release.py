@@ -221,6 +221,8 @@ def test_deadline_covers_every_step(refused, monkeypatch, status, line):
         monkeypatch.setattr(release, "_BASE_SECONDS", 0.3 if url.endswith("/tool") else 60)
         return download(url, size)
 
+    # The size of the stand-in does not move the deadline: a newer Python stops at 100 interim answers by itself.
+    monkeypatch.setattr(release, "_MIN_BYTES_PER_SECOND", 1 << 40)
     monkeypatch.setattr(release, "download", hurry)
     try:
         refused((status, {"Content-Length": str(1 << 20)}, forever), "cannot download .*/1/tool: too slow")
