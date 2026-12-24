@@ -967,6 +967,13 @@ workflow that keeps the release from running: `status get NAME` says why. The po
 `max_events_per_hour` and `max_events_per_source_hour` bound it; a start over
 a limit is refused with a reason, never dropped silently.
 
+The organization is told as well: its `deployment` stream gets one event `workflow_rebuild_required` for all the
+workflows that run and need a rebuild. `state` is `first` when they come to need it, `14_days` and `3_days` when no more
+than that is left, and `added` when more workflows came to need one, at most once a day. `workflows` names at most 100 of
+them. `count` is how many there are, and 1000 means that many or more. They stop at `rebuild_by_ms`. A policy with a
+`monitor.channel` that can send messages gets the same as a message, and `workflow monitors` then has an entry with the
+reason `rebuild`.
+
 ### Late starts
 
 When the workflow service of a region is away, the starts of D&R rules wait for it. A run that began

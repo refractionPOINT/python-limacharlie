@@ -141,6 +141,8 @@ These need a workflow service of generation 4. An older region says that it does
   step in it. An alert without `run_id` is about no run, or about several. In a terminal `workflow monitors` shows a
   table. Health events have the step (`at`), the action (`effect_id`), what is still to be undone
   (`obligation_id`) and the run at the top (`top_run_id`).
+- The event `workflow_rebuild_required` tells an organization once which of its workflows stop at `rebuild_by_ms` unless
+  you build and release them again (`workflows` and `count`), and again 14 and 3 days before.
 - `workflow test` counted an attempt that a case ends with a fault as started code, also when a build starts nothing for
   it. A suite close to the limit could fail for that reason.
 
