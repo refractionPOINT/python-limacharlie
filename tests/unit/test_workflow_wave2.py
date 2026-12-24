@@ -1071,6 +1071,16 @@ def test_hive_command_bounds_the_refusal():
     assert e.raw_message == "API error (400): a [31m b " + "x" * 1015 + "... (invalid)"
 
 
+def test_no_code_is_said_twice():
+    text = "identity: the secret robot is disabled; enable it (unprocessable)"
+    body = {"error_code": "unprocessable", "retryable": False, "http_status": 422, "error": text}
+    e = http._error("hive", 422, body, True)
+    assert e.raw_message == e.message == text and e.error_code == "unprocessable"
+    assert error_from_status_code(422, body).raw_message == f"Validation error: {text}"
+    # The code of another refusal is not this one.
+    assert http._error("hive", 422, dict(body, error="x (invalid)"), True).raw_message == "unprocessable: x (invalid)"
+
+
 def test_refusal_says_what_to_do():
     e = http._error("hive", 400, {"error": "lc_error_code:INVALID - workflow_policy/score: a table could not be read now",
                                   "retry": True}, True)

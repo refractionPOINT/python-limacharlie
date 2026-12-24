@@ -93,7 +93,8 @@ class WorkflowsError(ApiError):
         if field is not None:
             body["field"] = field
         super().__init__(
-            code if message is None else f"{code}: {message}",
+            # The gateway can end its sentence with the code.
+            code if message is None else message if message.endswith(f"({code})") else f"{code}: {message}",
             status_code=status,
             response_body=body,
             suggestion="Try again later."

@@ -407,13 +407,13 @@ def _refusal_text(status_code: int, body: Any) -> str | None:
     text, code = one_sentence(body.get("error")), body.get("error_code")
     if text is None or not is_refusal(code, status_code) or not isinstance(body.get("retryable"), bool):
         return None
-    details = [str(code)]
+    details = [] if text.endswith(f"({code})") else [str(code)]
     reason, field = body.get("reason_code"), body.get("field")
     if isinstance(reason, str) and re.fullmatch("[A-Za-z][A-Za-z_]{0,63}", reason) and reason not in text:
         details.append(reason)
     if isinstance(field, str) and re.fullmatch(r"[A-Za-z0-9_./\[\]-]{1,256}", field):
         details.append(f"field {field}")
-    return f"{text} ({', '.join(details)})"
+    return f"{text} ({', '.join(details)})" if details else text
 
 
 def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieError:
