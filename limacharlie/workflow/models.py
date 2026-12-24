@@ -260,6 +260,8 @@ AttentionItem = TypedDict("AttentionItem", {
     'oid': 'str',
     'release_sha256': 'str',
     'run_id': 'str',
+    'runs': NotRequired['int'],
+    'runs_at_least': NotRequired['bool'],
     'state': 'str',
     'workflow': 'str',
 })
@@ -267,13 +269,16 @@ AttentionItem = TypedDict("AttentionItem", {
 AttentionPage = TypedDict("AttentionPage", {
     'as_of_ms': 'int',
     'counts': NotRequired['list[AttentionCounts]'],
+    'incomplete_oids': NotRequired['list[str]'],
     'items': 'list[AttentionItem]',
     'missing_oids': NotRequired['list[str]'],
     'through': NotRequired['AttentionPosition'],
+    'workflows': NotRequired['int'],
 })
 
 AttentionPosition = TypedDict("AttentionPosition", {
     'at_ms': 'int',
+    'expires_at_ms': NotRequired['int'],
     'oid': 'str',
     'run_id': 'str',
 })
@@ -1126,11 +1131,14 @@ FleetActivationStatusRequest = TypedDict("FleetActivationStatusRequest", {
 
 FleetAttentionRequest = TypedDict("FleetAttentionRequest", {
     'after': NotRequired['AttentionPosition'],
+    'by_workflow': NotRequired['bool'],
     'counts': NotRequired['bool'],
     'kind': "Literal['failed', 'waiting', 'unclear']",
     'limit': 'int',
     'oids': 'list[str]',
+    'order': NotRequired["Literal['newest', 'ends_first']"],
     'since_ms': NotRequired['int'],
+    'until_ms': NotRequired['int'],
     'workflow': NotRequired['str'],
 })
 

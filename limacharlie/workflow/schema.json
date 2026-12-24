@@ -936,6 +936,12 @@
         "run_id": {
           "$ref": "#/$defs/hash"
         },
+        "runs": {
+          "$ref": "#/$defs/u"
+        },
+        "runs_at_least": {
+          "$ref": "#/$defs/b"
+        },
         "state": {
           "$ref": "#/$defs/s"
         },
@@ -968,6 +974,12 @@
           "minItems": 0,
           "type": "array"
         },
+        "incomplete_oids": {
+          "items": {
+            "$ref": "#/$defs/oid"
+          },
+          "type": "array"
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/AttentionItem"
@@ -984,6 +996,9 @@
         },
         "through": {
           "$ref": "#/$defs/AttentionPosition"
+        },
+        "workflows": {
+          "$ref": "#/$defs/u"
         }
       },
       "required": [
@@ -996,6 +1011,9 @@
       "additionalProperties": false,
       "properties": {
         "at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "expires_at_ms": {
           "$ref": "#/$defs/epoch"
         },
         "oid": {
@@ -4179,6 +4197,9 @@
         "after": {
           "$ref": "#/$defs/AttentionPosition"
         },
+        "by_workflow": {
+          "$ref": "#/$defs/b"
+        },
         "counts": {
           "$ref": "#/$defs/b"
         },
@@ -4201,7 +4222,16 @@
           "type": "array",
           "uniqueItems": true
         },
+        "order": {
+          "enum": [
+            "newest",
+            "ends_first"
+          ]
+        },
         "since_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "until_ms": {
           "$ref": "#/$defs/epoch"
         },
         "workflow": {

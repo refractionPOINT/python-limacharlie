@@ -858,6 +858,118 @@ def test_a_list_that_breaks_off_keeps_what_it_has(gateway):
     assert "repeat the command with --since-ms 1000 --cursor=c1" in result.stderr
 
 
+OTHER = "b" * 64
+
+
+def test_the_wait_that_ends_first_is_at_the_top(gateway):
+    first = needs("waiting", 1200, 1, expires_at_ms=9000)
+    gateway.attention = [
+        look(first, needs("waiting", 1900, 2, expires_at_ms=9500), cursor="c1"), look(later=True, cursor="c2"),
+        # The first wait of this run was answered meanwhile: it comes again with the end of the next one.
+        look(needs("waiting", 1100, 3, expires_at_ms=9900), {**first, "expires_at_ms": 86400000}, later=True),
+    ]
+    result = run("attention", "--since-ms", "1000", "--ends-first", "--all", output="table")
+    assert result.exit_code == 0, result.stderr
+    asked = {"since_ms": 1000, "kinds": ["waiting"], "order": "ends_first"}
+    assert gateway.sent("attention") == [asked, {**asked, "cursor": "c1"}, {**asked, "cursor": "c2"}]
+    rows = [line for line in result.stdout.splitlines() if "Tenant" in line]
+    assert [re.search(r"Tenant \d", line)[0] for line in rows] == ["Tenant 2", "Tenant 3", "Tenant 1"]
+    assert "ends (UTC)" in result.stdout and "1970-01-02 00:00:00" in rows[2] and "until" not in result.stdout
+
+
+def test_one_row_for_each_workflow_that_fails(gateway):
+    totals = {"failed": 130, "waiting": 0, "unclear": 0, "at_least": False, "workflows": 2}
+    gateway.attention = [
+        look(needs("failed", 1500, 1, runs=100, runs_at_least=True), cursor="c1", totals=totals),
+        look(needs("failed", 1400, 1, workflow="triage", run_id=OTHER, runs=3), later=True),
+    ]
+    pages = list(gateway.attention)
+    result = run("attention", "--since-ms", "1000", "--by-workflow", "--kind", "failed", "--all", output="table")
+    assert result.exit_code == 0, result.stderr
+    assert gateway.sent("attention")[0] == {"since_ms": 1000, "kinds": ["failed"], "by_workflow": True}
+    assert re.search(r"failed +100\+ .+contain ", result.stdout) and re.search(r"failed +3 .+triage ", result.stdout)
+    assert "The failed runs are of 2 workflows" in result.stderr
+    totals["workflows_at_least"] = True
+    gateway.attention = pages
+    assert "of at least 2 workflows" in run("attention", "--since-ms", "1000", "--by-workflow").stderr
+
+
+@pytest.mark.parametrize("flag, kind, missing", [
+    ("--ends-first", "waiting", "a wait that ends sooner"), ("--by-workflow", "failed", "a workflow that fails"),
+])
+def test_a_list_that_may_miss_the_top_says_where(gateway, flag, kind, missing):
+    more = {"incomplete": [{"oid": org(1), "name": "Tenant 1"}]}
+    late = {"incomplete": [{"oid": org(3)}]}
+    gateway.attention = [look(cursor="c1", **more), look(later=True, **late)]
+    result = run("attention", "--since-ms", "1000", flag, "--all")
+    assert result.exit_code == 4 and json.loads(result.stdout)["incomplete"] == [*more["incomplete"], *late["incomplete"]]
+    assert f"2 organizations have more runs than one list reads, and {missing} may be missing" in result.stderr
+    assert f"Tenant 1 ({org(1)}), {org(3)}" in result.stderr and f"--kind {kind} --all without {flag}" in result.stderr
+
+    # A region that has the runs and does not know the option, and one that has nothing to tell.
+    option = "order" if kind == "waiting" else "by_workflow"
+    unknown = [{"oid": org(1), "reason": "NOT_SUPPORTED", "option": option}, {"oid": org(2), "reason": "NOT_SUPPORTED"}]
+    status, page = look(**late)
+    gateway.attention = [(status, {**page, "unknown": unknown})]
+    result = run("attention", "--since-ms", "1000", flag)
+    assert result.exit_code == 3 and json.loads(result.stdout)["unknown"] == unknown
+    assert f"The region of 1 organization does not know {flag} yet" in result.stderr
+    assert f"{org(1)}. For its runs use --kind {kind} without {flag}." in result.stderr
+    assert f"Nothing is known of 1 organization, whose region did not answer or cannot tell: {org(2)}" in result.stderr
+
+
+@pytest.mark.parametrize("answer", [
+    (400, {"error": "invalid fleet request: unknown or mistyped field"}),
+    refused(400, "invalid", field="order", reason_code="REQUEST_INVALID"),
+])
+def test_an_older_service_does_not_know_the_order(gateway, answer):
+    gateway.attention = [answer]
+    result = run("attention", "--since-ms", "1000", "--ends-first")
+    said = json.loads(result.stderr)
+    assert result.exit_code == 4 and said["error_code"] == "invalid"
+    assert said["hint"] == "This service may not know --ends-first yet. Use --kind waiting without it."
+
+
+def test_an_order_is_for_one_kind(gateway, sdk):  # noqa: F811
+    for args, said in (
+        (("--ends-first", "--by-workflow"), "give --ends-first or --by-workflow"),
+        (("--ends-first", "--kind", "failed"), "--ends-first is only for --kind waiting"),
+        (("--by-workflow", "--kind", "failed", "--kind", "waiting"), "--by-workflow is only for --kind failed"),
+    ):
+        result = run("attention", *args)
+        assert result.exit_code == 4 and said in result.stderr
+    for query in (
+        {"order": "ends_first"}, {"order": "ends_first", "kinds": ["waiting", "failed"]}, {"order": "oldest"},
+        {"by_workflow": True}, {"by_workflow": True, "kinds": ["waiting"]},
+    ):
+        with pytest.raises(ValueError):
+            sdk.fleet_attention(**query)
+    assert not gateway.calls
+
+
+@pytest.mark.parametrize("query, items", [
+    ({"kinds": ["waiting"], "order": "ends_first"}, [needs("waiting", 5, 1)]),
+    ({"kinds": ["waiting"], "order": "ends_first"}, [
+        needs("waiting", 9, 1, expires_at_ms=20), needs("waiting", 5, 1, expires_at_ms=10),
+    ]),
+    ({"kinds": ["failed"], "by_workflow": True}, [needs("failed", 5, 1)]),
+    ({"kinds": ["failed"], "by_workflow": True}, [needs("failed", 5, 1, runs=0)]),
+    ({"kinds": ["failed"], "by_workflow": True}, [
+        needs("failed", 9, 1, runs=2), needs("failed", 5, 1, runs=2, run_id=OTHER),
+    ]),
+])
+def test_a_page_in_another_order_is_refused(gateway, sdk, query, items):  # noqa: F811
+    gateway.attention = [look(*items)]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention(**query)
+
+
+def test_a_page_names_only_organizations_that_were_asked_for(gateway, sdk):  # noqa: F811
+    gateway.attention = [look(incomplete=[{"oid": org(3)}])]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention(kinds=["failed"], by_workflow=True, oids=[org(1)])
+
+
 @pytest.mark.parametrize("page", [
     look(needs("waiting", 5, 1)), look(needs("failed", 5, 1), needs("failed", 9, 1)), look(needs("failed", 5, 4)),
     look(needs("failed", 5, 1), cursor="c0"), look(needs("failed", 5, 1, workflow="other")),

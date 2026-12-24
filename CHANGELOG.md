@@ -29,6 +29,9 @@ Workflows is not open in its region, which is no failure.
 
 - `workflow fleet attention` lists the runs that failed, wait for a person or have an unclear outcome, in every
   organization that you can read, each with its subject or host.
+- `workflow fleet attention --ends-first` lists the wait that ends first at the top, and `--by-workflow` one row for each
+  workflow that failed in an organization, with the number of failed runs. They need a service that knows them: a region
+  that does not is named, with exit status 3. In the SDK: `order` and `by_workflow` of `fleet_attention`.
 - `workflow fleet stop` stops a workflow, one version of it or everything in many organizations, and `workflow fleet
   lift` ends that stop. They show first what would happen, ask, report each organization, and can be repeated.
 - A stop, a cancel and a revocation take nothing back: hosts that a workflow isolated stay isolated until someone

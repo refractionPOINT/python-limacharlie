@@ -210,10 +210,12 @@ def _fails(page, selected):
     return page.get("asked") == 0 or selected and page.get("not_allowed_count", 0) > 0
 
 
-def _attention_row(row):
-    until = f" (until {cli._utc(row['expires_at_ms'])})" if "expires_at_ms" in row else ""
+def _attention_row(row, ends_first=False):
+    until = f" (until {cli._utc(row['expires_at_ms'])})" if "expires_at_ms" in row and not ends_first else ""
     return {
         "kind": row["kind"],
+        **({"ends (UTC)": cli._utc(row["expires_at_ms"]).removesuffix(" UTC")} if ends_first else {}),
+        **({"failed runs": f"{row['runs']}{'+' if row.get('runs_at_least') else ''}"} if "runs" in row else {}),
         "since (UTC)": cli._utc(row["at_ms"]).removesuffix(" UTC"),
         "subject": cli._about_shown(row),
         "workflow": row["workflow"],
@@ -233,7 +235,35 @@ def _attention_lines(page):
             f"{few}{totals['failed']} failed since {cli._utc(page['since_ms'])}, {few}{totals['waiting']} waiting for a "
             f"person, {few}{totals['unclear']} with an outcome that nobody knows."
         )
+        if "workflows" in totals:
+            few = "at least " if totals.get("workflows_at_least") else ""
+            lines.append(f"The failed runs are of {few}{_many(totals['workflows'], 'workflow')}, counted in each organization.")
     return lines
+
+
+# An older service refuses an option by its status alone. A later one that lacks it names it.
+_OPTION_REFUSED = (("invalid", None), ("invalid", "order"), ("invalid", "by_workflow"))
+# What a list with one of the two options says where it cannot be complete: the flag and the kind of its runs.
+_FIRST = {"ends_first": ("--ends-first", "waiting"), "by_workflow": ("--by-workflow", "failed")}
+
+
+def _not_supported(rows, flag, kind):
+    """The organizations whose region has the runs, but does not know the option"""
+    return (
+        f"The region of {_orgs(len(rows))} does not know {flag} yet, so the list says nothing about "
+        f"{'it' if len(rows) == 1 else 'them'}: {_names(rows)}. For {'its' if len(rows) == 1 else 'their'} runs use "
+        f"--kind {kind} without {flag}."
+    )
+
+
+def _not_whole(rows, flag, kind):
+    """The organizations with more runs than a region reads for such a list"""
+    missing = "a wait that ends sooner" if kind == "waiting" else "a workflow that fails"
+    return (
+        f"{_orgs(len(rows))} {'has' if len(rows) == 1 else 'have'} more runs than one list reads, and {missing} may be "
+        f"missing: {_names(rows)}. To see all of them, repeat this for one organization with --oid, or use --kind {kind} "
+        f"--all without {flag}."
+    )
 
 
 @cli._parent("fleet").command("attention")
@@ -241,12 +271,16 @@ def _attention_lines(page):
 @click.option("--workflow", help="Only this workflow.")
 @click.option("--since", help="Runs that failed in this time: 12h, 7d (up to 90d). Default: 24h.")
 @click.option("--since-ms", type=int, help="The same as a time in milliseconds, to go on with a list.")
+@click.option("--ends-first", is_flag=True, help="Only what waits, and the wait that ends first at the top.")
+@click.option("--by-workflow", is_flag=True, help="Only failed runs: one row for each workflow of an organization.")
 @_ORGS
 @click.option("--cursor", help="Go on where a list ended, with the same filters and its --since-ms.")
 @click.option("--limit", type=click.IntRange(1, 500), help="Rows per page.")
 @click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
 @cli._command
-def attention(ctx, kinds, workflow, since, since_ms, group_id, oids, oids_file, cursor, limit, all_pages):
+def attention(
+    ctx, kinds, workflow, since, since_ms, ends_first, by_workflow, group_id, oids, oids_file, cursor, limit, all_pages,
+):
     """List the runs that need a person, in every organization that you can read.
 
     failed are the runs that failed since --since. waiting are those that wait
@@ -261,9 +295,23 @@ def attention(ctx, kinds, workflow, since, since_ms, group_id, oids, oids_file, 
     (NOT_SUPPORTED), stderr names it and the exit status is 3: the list says
     nothing about it. Where Workflows is not open (NOT_OPEN) nothing is missing,
     so that is no failure.
+
+    --ends-first shows which approval or question ends first. --by-workflow
+    shows one row for each workflow that failed in an organization, its newest
+    failed run, with the number of them. Where an organization has more runs
+    than such a list reads, stderr names it and the exit status is 4: a row may
+    be missing, also one that belongs at the top.
     """
     if since is not None and since_ms is not None:
         raise ValueError("give --since or --since-ms")
+    if ends_first and by_workflow:
+        raise ValueError("give --ends-first or --by-workflow")
+    option = "ends_first" if ends_first else "by_workflow" if by_workflow else None
+    if option is not None:
+        flag, only = _FIRST[option]
+        if set(kinds) - {only}:
+            raise ValueError(f"{flag} is only for --kind {only}")
+        kinds = (only,)
     if since_ms is None:
         if cursor is not None:
             raise ValueError("--cursor goes with the --since-ms of its list")
@@ -275,25 +323,35 @@ def attention(ctx, kinds, workflow, since, since_ms, group_id, oids, oids_file, 
     query: dict[str, Any] = {
         "kinds": list(dict.fromkeys(kinds)) or None, "workflow": workflow, "since_ms": since_ms,
         "group_id": group_id, "oids": named, "cursor": cursor, "limit": limit,
+        **({"order": "ends_first"} if ends_first else {}), **({"by_workflow": True} if by_workflow else {}),
     }
     whole: dict[str, Any] = {}
     unknown: dict[str, dict[str, Any]] = {}
+    partly: dict[str, dict[str, Any]] = {}
     failure = None
     try:
         for page in cli._get_workflows(ctx).fleet_attention_pages(max_pages=1000 if all_pages else 1, **query):
-            items = [*whole.get("items", ()), *page["items"]]
+            # A run comes again when its wait ended between two pages: the later row has the end of its next wait.
+            again = {(row["oid"], row["run_id"]) for row in page["items"]} if ends_first else set()
+            items = [row for row in whole.get("items", ()) if (row["oid"], row["run_id"]) not in again] + page["items"]
             unknown.update({row["oid"]: row for row in page["unknown"]})
+            if option is not None:
+                partly.update({row["oid"]: row for row in page.get("incomplete", ())})
             whole = {**page, **whole, "items": items}
             whole.pop("cursor", None)
             if "cursor" in page:
                 whole["cursor"] = page["cursor"]
     except WorkflowsError as exc:
         if not whole:
+            if option is not None and cursor is None and (exc.error_code, exc.field) in _OPTION_REFUSED:
+                exc.hint = f"This service may not know {flag} yet. Use --kind {only} without it."
             raise
         if all_pages or exc.error_code != "page_limit_reached":
             failure = exc
     result = cli._Page({**whole, "unknown": [unknown[oid] for oid in sorted(unknown)]})
-    result.rows = [_attention_row(row) for row in whole["items"]]
+    if partly:
+        result["incomplete"] = [partly[oid] for oid in sorted(partly)]
+    result.rows = [_attention_row(row, ends_first) for row in whole["items"]]
     said, problems = _attention_lines(whole), list(filter(None, (_left_out(whole, "workflow.run.get", cursor),)))
     result.failed = _fails(whole, bool(group_id or named))
     if "cursor" in whole:
@@ -306,10 +364,17 @@ def attention(ctx, kinds, workflow, since, since_ms, group_id, oids, oids_file, 
             problems.append(
                 f"The list is incomplete ({failure.reason_code or failure.error_code}): repeat the command {go_on}"
             )
+    if partly:
+        result.failed = True
+        problems.append(_not_whole(result["incomplete"], flag, only))
     unread, closed = _split(result["unknown"])
     if unread:
         result.failed = True
         result.exit_code = _NOT_SURE
+    older = [row for row in unread if option is not None and "option" in row]
+    if older:
+        problems.append(_not_supported(older, flag, only))
+    if unread := [row for row in unread if row not in older]:
         problems.append(
             f"Nothing is known of {_orgs(len(unread))}, whose region did not answer or cannot tell: {_names(unread)}"
         )

@@ -1020,6 +1020,8 @@ To see what needs a person:
 limacharlie workflow fleet attention --all
 limacharlie workflow fleet attention --kind waiting --workflow contain-host --group "$GROUP"
 limacharlie workflow fleet attention --since 7d --all --output json
+limacharlie workflow fleet attention --ends-first
+limacharlie workflow fleet attention --by-workflow --since 7d --all
 ```
 
 `failed` are the runs that failed in the last 24 hours, or since `--since` (up to 90 days). `waiting` are the runs that
@@ -1037,6 +1039,21 @@ it in `unknown` and exits 3, because its rows and numbers are missing. The `reas
 | `NOT_OPEN` | Workflows is not open in the region, so nothing is missing | 0 |
 
 The command needs `workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
+
+Two options put the most urgent rows first:
+
+- `--ends-first` lists what waits, and the wait that ends first is at the top. When a wait ends while the command reads
+  the pages, its run is listed once, with the end of its next wait.
+- `--by-workflow` lists one row for each workflow that failed in an organization: its newest failed run, with the number
+  of them in `runs`. Counting stops at 100, and `runs_at_least` says that there may be more. `totals.workflows` is the
+  number of rows of the whole list.
+
+A region reads a bounded number of runs for such a list. An organization that has more is in `incomplete`: its rows are
+right, but others may be missing, also one that belongs at the top. stderr names it, and the exit status is 4. The same
+list for this organization alone (`--oid`) reads more, and the list without the option has all of its runs. A region
+that does not know the option yet is in `unknown` with `NOT_SUPPORTED` and `option`, and the exit status is 3: ask for
+its organizations without the option. In the SDK the options are `order="ends_first"` with `kinds=["waiting"]`, and
+`by_workflow=True` with `kinds=["failed"]`.
 
 An empty list is not an all-clear for the organizations that nobody asked. The first page says which those are, and
 `--all` keeps it:
