@@ -91,6 +91,8 @@ These need a workflow service of generation 4. An older region says that it does
 - `workflow run list --find TEXT` finds runs by their subject or a word of it, or by a whole host name, sensor ID, key,
   detection ID, case number, rule or person. `--find-in` looks in one of them only. In the SDK they are `find` and
   `find_in` of `Workflows.list_runs`. A run says what it is `about`: its `subject`, sensor, detection and case.
+  Without `workflow.approve`, a search for a host or a case does not look at what the runs changed. The answer then has
+  `changes_not_searched`, and the command says it.
 - `workflow run changes --run-id ID` (SDK `Workflows.list_run_changes`) lists what a run and its child runs changed, what
   nobody knows about, and what will be undone. It needs `workflow.run.get`, and `workflow.approve` to see the targets.
   The service stops counting at a high number (`at_least` of `counts`). The command then says "at least", and never that

@@ -736,6 +736,10 @@ brings up the run that started it. `--find-in` looks in one of them only: `subje
 `case`, `rule`, `started_by` or `decided_by`. Both go with `--workflow`, `--release-sha256`, `--source-oid`, `--state`,
 `--from-ms` and `--until-ms`. A `find_from_ms` in the answer says that runs created before it may be missing.
 
+A search for a host or a case also finds the runs that changed it, if you have `workflow.approve`. Without it the answer
+has `changes_not_searched`, and stderr says so: an empty list then means that no run is about this host or case, and
+not that no run changed it. The field says nothing about whether there is such a run. An older service leaves it out.
+
 The author writes the subject in `workflow.toml`, and can name the sensor, the detection and the case:
 
 ```toml
