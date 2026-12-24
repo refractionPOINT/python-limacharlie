@@ -27,7 +27,8 @@ from typing import Any
 
 from ..contract import CATALOG, LIMITS, MAX_SAFE, SCHEMA, canonical, loads, sha256, validate
 from ..diagnostics import render as render_diagnostics
-from ..files import CHILD_CONFIGS
+from ..files import CHILD_CONFIGS, has_no_case
+from ..flowcheck import case_request_fault
 from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
 from .answers import wrong_answer
@@ -756,6 +757,8 @@ class _Session:
     def _effect(self, message):
         self.effects.append(copy.deepcopy(message["request"]))
         op = message["op"]
+        if op == "cases.create@1" and (wrong := case_request_fault(message["request"]["args"])):
+            raise WorkflowTestError(f"step {message['at']['step_id']!r}: Cases refuses this {wrong[0]}: {wrong[1]}")
         try:
             value = self._fake("effect", op, message["request"], message)
         except Fault as fault:
@@ -1570,7 +1573,8 @@ def write_case(suite_path: str | Path, run: Run, ref: str, *, name: str | None =
     promoted = run.to_case(ref, name=name)
     path = Path(suite_path)
     suite = loads(path.read_bytes())
-    validate("Suite", suite)
+    if not has_no_case(suite):
+        validate("Suite", suite)
     for entry in suite["suites"]:
         if entry["id"] == promoted["suite_id"]:
             entry["cases"] = [c for c in entry["cases"] if c["id"] != promoted["case"]["id"]]

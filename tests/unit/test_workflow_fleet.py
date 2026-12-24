@@ -4,10 +4,12 @@ import csv
 import json
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -84,6 +86,8 @@ class Gateway:
 
     def __call__(self, url, verb, body, headers, *rest):
         path = urlsplit(url).path.removeprefix("/v1/")
+        if path == "user/orgs":
+            path += "?" + urlsplit(url).query
         form = {}
         if body:
             form = json.loads(body) if body[:1] == b"{" else {k: v[0] for k, v in parse_qs(body.decode()).items()}
@@ -104,8 +108,16 @@ class Gateway:
             return self.left.pop(0) if self.left else left()
         if path == f"groups/{GROUP}":
             return 200, {"group": {"orgs": [{"org_id": oid, "org_name": name} for oid, name in self.orgs.items()]}}
+        if path.startswith("user/orgs?"):
+            return 200, self.mine(parse_qs(path.partition("?")[2]))
         _, hive, oid, *record = path.split("/")
         return (self.secret if hive == "secret" else self.policy)(hive, oid, [unquote(r) for r in record], form)
+
+    def mine(self, query):
+        """One page of the organizations that the user can access"""
+        rows = [{"oid": oid, "name": name} for oid, name in self.orgs.items()]
+        at = int(query["offset"][0])
+        return {"orgs": rows[at:at + self.page] or None, "total": len(rows), "filtered_total": len(rows)}
 
     def _quiet(self, oid):
         self.silent[oid] = self.silent.get(oid, 0) - 1
@@ -263,20 +275,20 @@ def test_a_stop_goes_on_after_a_partial_failure_and_does_nothing_twice(gateway):
 
 
 def test_a_region_that_answers_late_is_stopped_in_one_command(gateway):
-    gateway.silent = {org(3): 2}  # the preview and the first request
+    gateway.silent = {org(3): 2}  # the first two requests
     result = run(*STOP_IT, "--group", GROUP, "--yes")
     assert result.exit_code == 0 and outcomes(result) == every("stopped")
 
 
 def test_an_answer_that_is_lost_is_asked_for_again(gateway):
-    gateway.failures = [None, None, None, (502, {"error": "x"}), WorkflowsError("unavailable")]
+    gateway.failures = [(502, {"error": "x"}), WorkflowsError("unavailable")]
     result = run(*STOP_IT, "--group", GROUP, "--yes")
     assert result.exit_code == 0, result.stderr
     assert outcomes(result) == every("stopped")
 
 
 def test_a_stop_that_ends_early_names_what_it_did_not_reach(gateway):
-    gateway.failures = [None, None, None, None, *[(502, {"error": "x"})] * 4]
+    gateway.failures = [None, *[(502, {"error": "x"})] * 4]
     result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
     shown = json.loads(result.stdout)
     assert result.exit_code == 3 and shown["ok"] is False and shown["error_code"] == "outcome_unknown"
@@ -285,7 +297,7 @@ def test_a_stop_that_ends_early_names_what_it_did_not_reach(gateway):
 
 
 def test_a_request_that_the_service_refuses_stops_nothing(gateway):
-    gateway.failures = [None, None, None, None, *[refused(429, "budget_exceeded")] * 4]
+    gateway.failures = [None, *[refused(429, "budget_exceeded")] * 4]
     result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
     assert result.exit_code == 4 and gateway.waits[:3] == [2, 4, 8]
     rows = {row["oid"]: row for row in json.loads(result.stdout)["results"]}
@@ -297,18 +309,140 @@ def test_a_request_that_the_service_refuses_stops_nothing(gateway):
 
     # The first try may have worked, whatever became of the second.
     gateway.stops.clear()
-    gateway.failures = [None, None, None, None, (502, {"error": "x"}), refused(403, "denied")]
+    gateway.failures = [None, (502, {"error": "x"}), refused(403, "denied")]
     result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
     assert result.exit_code == 3 and "Nobody knows whether it worked in 3 organizations" in result.stderr
 
 
-def test_an_emergency_does_not_wait_for_a_preview_that_fails(gateway):
-    down = [(502, {"error": "x"})] * 4
-    gateway.failures = [*down]
-    assert run(*STOP_IT, "--group", GROUP).exit_code != 0 and not gateway.stops
-    gateway.failures = [*down]
+def test_an_emergency_has_no_preview(gateway):
     result = run(*STOP_IT, "--group", GROUP, "--yes")
     assert result.exit_code == 0 and outcomes(result) == every("stopped")
+    assert not any("dry_run" in form for form in gateway.sent("stops"))
+    # The stop is the first request, and what it leaves behind is read after it.
+    assert gateway.calls[0][1] == "workflows-fleet/stops" and gateway.calls[-1][1] == "workflows-fleet/stop-changes"
+    assert "Stopping the workflow contain, without a preview." in result.stderr
+
+
+def test_a_preview_that_fails_does_not_block_the_stop(gateway, terminal):
+    gateway.failures = [(502, {"error": "x"})] * 4
+    result = run(*STOP_IT, "--group", GROUP, input="y\n")
+    assert result.exit_code == 0 and outcomes(result) == every("stopped")
+    before = result.stderr.split("Go on?")[0]
+    assert "The preview is not complete (request_failed): more may change than it says." in before
+    assert "Nobody knows how many runs this ends. You can stop all the same." in before and " 0 " not in before
+
+    # A preview that ends early has lower bounds and no number that reads as final.
+    gateway.stops.clear()
+    gateway.failures = [None, *[(502, {"error": "x"})] * 4]
+    result = run(*STOP_IT, "--group", GROUP, input="y\n")
+    assert result.exit_code == 0 and outcomes(result) == every("stopped")
+    assert "This stops the workflow contain in at least 2 organizations and ends at least 6 runs." in result.stderr
+
+    # What the service refuses in the preview it would refuse in the stop.
+    gateway.stops.clear()
+    gateway.failures = [refused(403, "denied")]
+    result = run(*STOP_IT, "--group", GROUP, input="y\n")
+    assert result.exit_code == 2 and "Go on?" not in result.stderr and not gateway.stops
+
+
+@pytest.mark.parametrize("slow", ["stops", "stop-changes"])
+def test_a_preview_that_is_slow_does_not_block_the_stop(gateway, terminal, monkeypatch, slow):
+    """Only the part that never answers has a short limit: the other one must end however slow the machine is"""
+    answer, go_on, waits, in_time = gateway.answer, threading.Event(), iter(("stops", "stop-changes")), fleet._in_time
+
+    def limited(work):
+        monkeypatch.setattr(fleet, "_PREVIEW_SECONDS", 0.05 if next(waits) == slow else 30)
+        return in_time(work)
+
+    monkeypatch.setattr(fleet, "_in_time", limited)
+    before = set(threading.enumerate())
+
+    def late(path, form):
+        preview = form.get("dry_run") or path.endswith("stop-changes") and "stop_id" not in form
+        if path.endswith(slow) and preview:
+            assert go_on.wait(30)
+        return answer(path, form)
+
+    monkeypatch.setattr(gateway, "answer", late)
+    try:
+        result = run(*STOP_IT, "--group", GROUP, input="y\n")
+    finally:
+        go_on.set()
+        for thread in set(threading.enumerate()) - before:
+            thread.join(30)
+    assert result.exit_code == 0, result.stderr
+    assert outcomes(result) == every("stopped")
+    shown = result.stderr.split("Go on?")[0]
+    if slow == "stops":
+        assert "The preview is not complete (not read in 0.05 seconds)" in shown
+    else:
+        assert "in 5 organizations and ends 15 runs." in shown
+        assert "What stays behind was not read in 0.05 seconds, so there may be more." in shown
+
+
+def test_the_numbers_of_a_preview_are_lower_bounds_when_somebody_is_not_counted(gateway, monkeypatch):
+    gateway.reasons = {org(4): "NOT_SUPPORTED", org(5): "NOT_OPEN"}
+    result = run(*STOP_IT, "--group", GROUP, "--dry-run")
+    assert "in 3 organizations and ends at least 9 runs. Not counted: 1 organization. New runs" in result.stderr
+    gateway.silent = {org(1): 99}
+    result = run(*STOP_IT, "--group", GROUP, "--dry-run")
+    assert "in at least 2 organizations and ends at least 6 runs. Not counted: 2 organizations." in result.stderr
+
+    # Counting that stopped before the first run is not none.
+    gateway.reasons, gateway.silent, one = {}, {}, gateway.stop_one
+    monkeypatch.setattr(gateway, "stop_one", lambda oid, form: {
+        k: v for k, v in one(oid, form).items() if k != "runs"
+    } | {"runs_at_least": True})
+    result = run(*STOP_IT, "--group", GROUP, "--dry-run", output="table")
+    assert "ends at least 0 runs" in result.stderr and result.stdout.count("at least 0") == 5
+
+
+def test_a_stop_and_its_report_go_in_parts(gateway, monkeypatch):
+    monkeypatch.setattr(fleet, "_PART", 2)
+    gateway.page = 9
+    answer = gateway.answer
+
+    def cut(path, form):
+        if path.endswith("stops"):
+            gateway.page = form["limit"]
+        return answer(path, form)
+
+    monkeypatch.setattr(gateway, "answer", cut)
+    gateway.left = [
+        left(changed(2, "http.send@1", False)), left(changed(3), changed(4, "http.send@1", False), unknown=[(4, "NOT_OPEN")]),
+        left(changed(5), cursor="c5"), left(changed(5, "http.send@1", False), later=True),
+    ]
+    result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
+    assert result.exit_code == 0 and outcomes(result) == every("stopped")
+    assert [form["limit"] for form in gateway.sent("stops")] == [2, 2, 2]
+    asked = [form["oids"] for form in gateway.sent("stop-changes")]
+    assert asked == [[org(1), org(2)], [org(3), org(4)], [org(5)], [org(5)]]
+    behind = document(result)["left_behind"]
+    # The isolated hosts of all parts come first, and the numbers are the sums.
+    assert [(row["oid"], row["change"]["host_isolated"] if "host_isolated" in row["change"] else False) for row in behind["items"]] == [
+        (org(3), True), (org(5), True), (org(2), False), (org(4), False), (org(5), False),
+    ]
+    assert behind["totals"] == {"runs": 4, "hosts_isolated": 2, "changes": 4, "at_least": False, "ending": False}
+    assert behind["asked"] == 15 and "cursor" not in behind and "more" not in behind
+    assert "What stays behind: 4 changes by 4 runs. Hosts that stay isolated: 2." in result.stderr
+
+
+def test_a_part_that_is_not_read_is_named_and_not_none(gateway, monkeypatch):
+    monkeypatch.setattr(fleet, "_PART", 2)
+    down = (502, {"error": "x"})
+    for failed, unread in ((down, [org(3), org(4)]), (refused(429, "budget_exceeded"), [org(3), org(4), org(5)])):
+        gateway.left = [left(changed(1)), failed, left()]
+        result = run("stop-changes", "--stop-id", STOP, "--group", GROUP)
+        shown = json.loads(result.stdout)
+        assert result.exit_code == 3 and shown["ok"] is False
+        assert shown["unknown"] == [{"oid": oid, "reason": "NOT_READ"} for oid in unread]
+        assert f"by at least 1 run. Hosts that stay isolated: at least 1. Not counted: {len(unread)} organizations." in result.stderr
+        assert f"Hosts may be isolated there: {unread[0]}" in result.stderr
+    # A group that cannot be read here is asked about as a whole.
+    monkeypatch.setattr(Workflows, "group_orgs", lambda self, group: (_ for _ in ()).throw(WorkflowsError("denied", 403)))
+    gateway.left = [left(changed(1))]
+    assert run("stop-changes", "--stop-id", STOP, "--group", GROUP).exit_code == 0
+    assert gateway.sent("stop-changes")[-1] == {"stop_id": STOP, "group_id": GROUP}
 
 
 def test_a_refusal_is_an_error_and_not_an_unknown_result(gateway):
@@ -389,6 +523,9 @@ def test_where_workflows_is_not_open_there_is_nothing_to_stop(gateway):
     # Nothing is sent to organizations that are all closed.
     gateway.calls.clear()
     result = run(*STOP_IT, "--oid", org(5), "--yes")
+    assert result.exit_code == 0 and said in result.stderr and not gateway.sent("stop-changes")
+    gateway.calls.clear()
+    result = run(*STOP_IT, "--oid", org(5))
     assert result.exit_code == 0 and said in result.stderr and "Nothing was sent" in result.stderr
     assert all(form["dry_run"] for form in gateway.sent("stops"))
 
@@ -575,6 +712,36 @@ def test_nothing_stays_behind_is_not_said_when_nobody_was_asked(gateway):
     assert "Nothing was asked" in dry.stderr and "Nothing stays behind" not in dry.stderr
 
 
+def test_what_stays_behind_as_csv(gateway):
+    pages = [
+        left(changed(1), cursor="c1", unknown=[(2, "NOT_SUPPORTED"), (3, "NOT_OPEN")], not_allowed=[4]),
+        left(
+            changed(5, target_sensor={"sid": org(95), "hostname": "=ws,\u202e5"}),
+            changed(1, "http.send@1", False, "unclear", connection="@vendor", reason="timeout"),
+            changed(1, "cases.note@1", False, targets_withheld=True), later=True,
+        ),
+    ]
+    gateway.left = list(pages)
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--all", output="csv")
+    assert result.exit_code == 3 and "What stays behind" in result.stderr
+    rows = list(csv.DictReader(result.stdout.splitlines()))
+    assert [(row["oid"], row["organization"], row["host_isolated"], row["state"], row["reason"]) for row in rows] == [
+        (org(1), "Tenant 1", "yes", "applied", ""), (org(5), "Tenant 5", "yes", "applied", ""),
+        (org(1), "Tenant 1", "no", "unclear", "timeout"), (org(1), "Tenant 1", "no", "applied", ""),
+        (org(2), "", "unknown", "not_read", "NOT_SUPPORTED"), (org(4), "", "unknown", "not_read", "NOT_ALLOWED"),
+    ]
+    first = rows[0]
+    assert (first["operation"], first["sensor_id"], first["hostname"]) == ("sensor.isolate@1", org(91), "ws-1")
+    assert (first["workflow"], first["step"], first["sent"], first["top_run_id"]) == ("contain", "act", "1970-01-01 00:00:01 UTC", ID)
+    # No spreadsheet runs what an event chose, and no terminal does.
+    assert rows[1]["hostname"] == "'=ws,\\U0000202E5" and rows[2]["target"] == "'@vendor"
+    assert rows[3]["target"] == "needs workflow.approve"
+
+    # Nothing left behind is a header without lines.
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, output="csv")
+    assert result.exit_code == 0 and result.stdout.startswith("oid,organization,host_isolated,") and result.stdout.count("\n") == 1
+
+
 def test_a_silent_region_is_waited_for_once_and_not_on_every_page(gateway):
     down = [(2, "SITE_UNAVAILABLE")]
     gateway.left = [
@@ -599,14 +766,14 @@ def test_a_list_of_what_stays_behind_that_is_too_old_starts_again(gateway):
     result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--all")
     shown = json.loads(result.stdout)
     assert result.exit_code == 4 and shown["ok"] is False and "cursor" not in shown and len(shown["items"]) == 1
-    assert "Start it again, without --cursor" in result.stderr and "--cursor=" not in result.stderr
+    assert "Read it again from the start, without --cursor" in result.stderr and "--cursor=" not in result.stderr
     gateway.left = [old]
     result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--cursor", "c1")
-    assert result.exit_code == 4 and "Start it again, without --cursor" in json.loads(result.stderr)["hint"]
+    assert result.exit_code == 4 and "Read it again from the start, without --cursor" in json.loads(result.stderr)["hint"]
 
 
 @pytest.mark.parametrize("args, said", [
-    (("--group", GROUP), "say what to stop"), (("--stop-id", STOP), "name the organizations"),
+    (("--group", GROUP), "name the stop with --stop-id, or what you would stop with"), (("--stop-id", STOP), "name the organizations"),
     (("--stop-id", STOP, "--workflow", "a", "--group", GROUP), "not both"),
 ])
 def test_an_incomplete_question_is_not_sent(gateway, args, said):
@@ -763,6 +930,46 @@ def test_the_other_pages_are_asked_for_as_the_first_was(sdk, gateway):  # noqa: 
     assert gateway.sent("attention") == [{"workflow": "contain"}, {"workflow": "contain", "cursor": "c1"}]
 
 
+@pytest.mark.parametrize("counted, totals, said", [
+    (["waiting"], {"waiting": 3, "at_least": False}, "3 waiting for a person."),
+    (["failed", "unclear"], {"failed": 0, "unclear": 2, "at_least": True},
+     "at least 0 failed since 1970-01-01 00:00:01 UTC, at least 2 with an outcome that nobody knows."),
+])
+def test_a_kind_that_was_not_counted_has_no_number(gateway, sdk, counted, totals, said):  # noqa: F811
+    page = look(totals=totals, orgs=[{"oid": org(1), **totals}])
+    gateway.attention = [page, page]
+    assert sdk.fleet_attention(count_kinds=counted)["totals"] == totals
+    assert gateway.sent("attention") == [{"count_kinds": counted}]
+    # An answer without a number that was asked for is not one.
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention()
+    # Nor is one where only an organization lacks it.
+    gateway.attention = [look(orgs=[{"oid": org(1), **totals}])]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention()
+    assert fleet._attention_lines(page[1], 0) == [said]
+
+
+def test_nothing_is_counted_on_request(gateway, sdk):  # noqa: F811
+    page = look(needs("failed", 1500, 1))[1]
+    plain = {k: v for k, v in page.items() if k not in ("totals", "orgs")}
+    gateway.attention = [(200, plain)]
+    assert sdk.fleet_attention(count_kinds=[]) == plain and gateway.sent("attention") == [{"count_kinds": []}]
+    assert fleet._attention_lines(plain, 0) == []
+    for wrong in (["other"], ["failed", "failed"]):
+        with pytest.raises(ValueError, match="count_kinds are failed, waiting and unclear"):
+            sdk.fleet_attention(count_kinds=wrong)
+
+
+def test_a_walk_that_took_too_long_starts_again(gateway):
+    stale = refused(400, "invalid", reason_code="REQUEST_INVALID", field="cursor")
+    gateway.attention = [look(needs("failed", 1500, 1), cursor="c1"), stale]
+    result = run("attention", "--since-ms", "1000", "--all")
+    shown = json.loads(result.stdout)
+    assert result.exit_code == 4 and len(shown["items"]) == 1 and "cursor" not in shown and shown["ok"] is False
+    assert "Read it again from the start, without --cursor." in result.stderr and "--cursor=" not in result.stderr
+
+
 def test_a_page_that_a_region_did_not_answer_for_is_asked_for_again(gateway):
     down = [(2, "SITE_UNAVAILABLE")]
     gateway.attention = [
@@ -784,6 +991,7 @@ def test_what_nobody_knows_is_named_and_fails(gateway):
     assert result.exit_code == 3 and gateway.waits == [1, 2, 4]
     assert [row["oid"] for row in json.loads(result.stdout)["unknown"]] == [org(2), org(3)]
     assert f"Nothing is known of 2 organizations, whose region did not answer or cannot tell: {org(2)}, {org(3)}" in result.stderr
+    assert "at least 1 failed since" in result.stderr and "nobody knows. Not counted: 2 organizations." in result.stderr
 
 
 def test_where_workflows_is_not_open_no_run_needs_a_person(gateway):
@@ -826,6 +1034,118 @@ def test_a_list_that_breaks_off_keeps_what_it_has(gateway):
     shown = json.loads(result.stdout)
     assert result.exit_code == 4 and shown["ok"] is False and len(shown["items"]) == 1
     assert "repeat the command with --since-ms 1000 --cursor=c1" in result.stderr
+
+
+OTHER = "b" * 64
+
+
+def test_the_wait_that_ends_first_is_at_the_top(gateway):
+    first = needs("waiting", 1200, 1, expires_at_ms=9000)
+    gateway.attention = [
+        look(first, needs("waiting", 1900, 2, expires_at_ms=9500), cursor="c1"), look(later=True, cursor="c2"),
+        # The first wait of this run was answered meanwhile: it comes again with the end of the next one.
+        look(needs("waiting", 1100, 3, expires_at_ms=9900), {**first, "expires_at_ms": 86400000}, later=True),
+    ]
+    result = run("attention", "--since-ms", "1000", "--ends-first", "--all", output="table")
+    assert result.exit_code == 0, result.stderr
+    asked = {"since_ms": 1000, "kinds": ["waiting"], "order": "ends_first"}
+    assert gateway.sent("attention") == [asked, {**asked, "cursor": "c1"}, {**asked, "cursor": "c2"}]
+    rows = [line for line in result.stdout.splitlines() if "Tenant" in line]
+    assert [re.search(r"Tenant \d", line)[0] for line in rows] == ["Tenant 2", "Tenant 3", "Tenant 1"]
+    assert "ends (UTC)" in result.stdout and "1970-01-02 00:00:00" in rows[2] and "until" not in result.stdout
+
+
+def test_one_row_for_each_workflow_that_fails(gateway):
+    totals = {"failed": 130, "waiting": 0, "unclear": 0, "at_least": False, "workflows": 2}
+    gateway.attention = [
+        look(needs("failed", 1500, 1, runs=100, runs_at_least=True), cursor="c1", totals=totals),
+        look(needs("failed", 1400, 1, workflow="triage", run_id=OTHER, runs=3), later=True),
+    ]
+    pages = list(gateway.attention)
+    result = run("attention", "--since-ms", "1000", "--by-workflow", "--kind", "failed", "--all", output="table")
+    assert result.exit_code == 0, result.stderr
+    assert gateway.sent("attention")[0] == {"since_ms": 1000, "kinds": ["failed"], "by_workflow": True}
+    assert re.search(r"failed +100\+ .+contain ", result.stdout) and re.search(r"failed +3 .+triage ", result.stdout)
+    assert "The failed runs are of 2 workflows" in result.stderr
+    totals["workflows_at_least"] = True
+    gateway.attention = pages
+    assert "of at least 2 workflows" in run("attention", "--since-ms", "1000", "--by-workflow").stderr
+
+
+@pytest.mark.parametrize("flag, kind, missing", [
+    ("--ends-first", "waiting", "a wait that ends sooner"), ("--by-workflow", "failed", "a workflow that fails"),
+])
+def test_a_list_that_may_miss_the_top_says_where(gateway, flag, kind, missing):
+    more = {"incomplete": [{"oid": org(1), "name": "Tenant 1"}]}
+    late = {"incomplete": [{"oid": org(3)}]}
+    gateway.attention = [look(cursor="c1", **more), look(later=True, **late)]
+    result = run("attention", "--since-ms", "1000", flag, "--all")
+    assert result.exit_code == 4 and json.loads(result.stdout)["incomplete"] == [*more["incomplete"], *late["incomplete"]]
+    assert f"2 organizations have more runs than one list reads, and {missing} may be missing" in result.stderr
+    assert f"Tenant 1 ({org(1)}), {org(3)}" in result.stderr and f"--kind {kind} --all without {flag}" in result.stderr
+
+    # A region that has the runs and does not know the option, and one that has nothing to tell.
+    option = "order" if kind == "waiting" else "by_workflow"
+    unknown = [{"oid": org(1), "reason": "NOT_SUPPORTED", "option": option}, {"oid": org(2), "reason": "NOT_SUPPORTED"}]
+    status, page = look(**late)
+    gateway.attention = [(status, {**page, "unknown": unknown})]
+    result = run("attention", "--since-ms", "1000", flag)
+    assert result.exit_code == 3 and json.loads(result.stdout)["unknown"] == unknown
+    assert f"The region of 1 organization does not know {flag} yet" in result.stderr
+    assert f"{org(1)}. For its runs use --kind {kind} without {flag}." in result.stderr
+    assert f"Nothing is known of 1 organization, whose region did not answer or cannot tell: {org(2)}" in result.stderr
+
+
+@pytest.mark.parametrize("answer", [
+    (400, {"error": "invalid fleet request: unknown or mistyped field"}),
+    refused(400, "invalid", field="order", reason_code="REQUEST_INVALID"),
+])
+def test_an_older_service_does_not_know_the_order(gateway, answer):
+    gateway.attention = [answer]
+    result = run("attention", "--since-ms", "1000", "--ends-first")
+    said = json.loads(result.stderr)
+    assert result.exit_code == 4 and said["error_code"] == "invalid"
+    assert said["hint"] == "This service may not know --ends-first yet. Use --kind waiting without it."
+
+
+def test_an_order_is_for_one_kind(gateway, sdk):  # noqa: F811
+    for args, said in (
+        (("--ends-first", "--by-workflow"), "give --ends-first or --by-workflow"),
+        (("--ends-first", "--kind", "failed"), "--ends-first is only for --kind waiting"),
+        (("--by-workflow", "--kind", "failed", "--kind", "waiting"), "--by-workflow is only for --kind failed"),
+    ):
+        result = run("attention", *args)
+        assert result.exit_code == 4 and said in result.stderr
+    for query in (
+        {"order": "ends_first"}, {"order": "ends_first", "kinds": ["waiting", "failed"]}, {"order": "oldest"},
+        {"by_workflow": True}, {"by_workflow": True, "kinds": ["waiting"]},
+    ):
+        with pytest.raises(ValueError):
+            sdk.fleet_attention(**query)
+    assert not gateway.calls
+
+
+@pytest.mark.parametrize("query, items", [
+    ({"kinds": ["waiting"], "order": "ends_first"}, [needs("waiting", 5, 1)]),
+    ({"kinds": ["waiting"], "order": "ends_first"}, [
+        needs("waiting", 9, 1, expires_at_ms=20), needs("waiting", 5, 1, expires_at_ms=10),
+    ]),
+    ({"kinds": ["failed"], "by_workflow": True}, [needs("failed", 5, 1)]),
+    ({"kinds": ["failed"], "by_workflow": True}, [needs("failed", 5, 1, runs=0)]),
+    ({"kinds": ["failed"], "by_workflow": True}, [
+        needs("failed", 9, 1, runs=2), needs("failed", 5, 1, runs=2, run_id=OTHER),
+    ]),
+])
+def test_a_page_in_another_order_is_refused(gateway, sdk, query, items):  # noqa: F811
+    gateway.attention = [look(*items)]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention(**query)
+
+
+def test_a_page_names_only_organizations_that_were_asked_for(gateway, sdk):  # noqa: F811
+    gateway.attention = [look(incomplete=[{"oid": org(3)}])]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention(kinds=["failed"], by_workflow=True, oids=[org(1)])
 
 
 @pytest.mark.parametrize("page", [
@@ -876,6 +1196,200 @@ def test_the_last_run_and_the_stop_of_every_organization(gateway, monkeypatch, s
     assert result.stderr.count("is stopped") == 1
     assert "contain is stopped in 2 organizations since 1970-01-01 00:00:01 UTC by ana@provider.example: wrong\\U0000202E" in result.stderr
     assert "‮" not in result.output and f"fleet lift --stop-id {STOP}" in result.stderr
+
+
+def test_an_organization_on_another_release_is_behind(gateway, monkeypatch):
+    rows = [
+        {"oid": org(n), "name": f"Tenant {n}", "workflow": "contain", "package_sha256": package, "state": "ready"}
+        for n, package in ((1, ID), (2, OLD), (3, ID))
+    ]
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": rows, **reach()}))
+    # Two releases at once say so, also to somebody who does not ask.
+    noted = run("status", "--workflow", "contain", "--group", GROUP)
+    assert noted.exit_code == 0 and "contain runs from 2 packages here: --expect PACKAGE_SHA256 names who is not on it" in noted.stderr
+    asked = ("status", "--workflow", "contain", "--group", GROUP, "--expect", ID)
+    result = run(*asked)
+    shown = json.loads(result.stdout)
+    assert result.exit_code == 4 and shown["behind_count"] == 1
+    assert [row.get("behind", False) for row in shown["items"]] == [False, True, False]
+    assert f"1 organization on another package than {ID[:12]}: Tenant 2 ({org(2)})" in result.stderr
+    assert f"{OLD[:12]} (behind)" in run(*asked, output="table").stdout
+    rows.pop(1)
+    # Nobody is behind, and the organizations without the workflow are not hidden.
+    result = run(*asked)
+    assert result.exit_code == 0 and json.loads(result.stdout)["behind_count"] == 0
+    assert "contain is not in 3 of the 5 organizations that were asked" in result.stderr
+
+
+@pytest.mark.parametrize("args, said", [
+    (("--expect", ID), "--expect goes with --workflow"),
+    (("--expect", ID, "--workflow", "contain", "--package", ID), "without --package"),
+    (("--expect", "v2", "--workflow", "contain"), "hash must be a string of 64"),
+])
+def test_an_expectation_without_effect_is_refused(gateway, args, said):
+    result = run("status", *args)
+    assert result.exit_code == 4 and said in result.stderr and not gateway.calls
+
+
+# ---- every organization that you can access ----
+
+
+def test_a_stop_in_all_organizations_counts_them_shows_the_preview_and_asks(gateway, terminal):
+    result = run(*STOP_IT, "--all-orgs", input="n\n")
+    assert result.exit_code == 4 and not gateway.stops
+    assert "You can access 5 organizations." in result.stderr
+    assert "This stops the workflow contain in 5 organizations and ends 15 runs." in result.stderr
+    result = run(*STOP_IT, "--all-orgs", input="y\n")
+    assert result.exit_code == 0 and outcomes(result) == every("stopped")
+    # They are named, so that one that is new meanwhile is not in it by surprise, and the next command is the same.
+    assert gateway.sent("stops")[-1]["oids"] == [org(n) for n in range(1, 6)] and "--all-orgs" in result.stderr
+    stop_id = document(result)["stop_id"]
+    lifted = run("lift", "--stop-id", stop_id, "--reason", "fixed", "--all-orgs", input="y\n")
+    assert lifted.exit_code == 0 and outcomes(lifted) == every("lifted")
+
+
+def test_a_stop_in_all_organizations_never_hides_who_was_left_out(gateway):
+    gateway.denied, gateway.reasons = {org(4)}, {org(5): "NOT_SUPPORTED"}
+    result = run(*STOP_IT, "--all-orgs", "--yes")
+    assert result.exit_code == 4 and outcomes(result) == every("stopped", (org(4), "not_allowed"), (org(5), "unknown"))
+    assert f"Tenant 4 ({org(4)})" in result.stderr and f"Tenant 5 ({org(5)})" in result.stderr
+
+
+@pytest.mark.parametrize("answers", [
+    [(502, {"error": "x"})] * 4,
+    [None, *[(502, {"error": "x"})] * 4],
+    [(200, {"orgs": [{"oid": org(1), "name": "a"}], "total": 9}), (200, {"orgs": None, "total": 9})] * 12,
+])
+def test_a_part_of_the_organizations_stops_nothing(gateway, answers):
+    gateway.failures = answers
+    result = run(*STOP_IT, "--all-orgs", "--yes")
+    assert result.exit_code == 1 and not gateway.sent("stops") and not gateway.stops
+    assert "so nothing was asked or changed in any of them" in result.stderr
+
+
+def test_all_organizations_and_some_of_them_do_not_go_together(gateway):
+    for more in (("--group", GROUP), ("--oid", org(1))):
+        result = run(*STOP_IT, "--all-orgs", *more, "--yes")
+        assert result.exit_code == 4 and "--all-orgs goes without" in result.stderr and not gateway.calls
+
+
+# ---- the credentials and the organization of the command itself ----
+
+
+@pytest.fixture
+def account(monkeypatch, tmp_path):
+    """The real client and its environment. Only the token service and the gateway are not there"""
+    made, minted = Gateway(), []
+    monkeypatch.setattr(http, "_http", made)
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    for name in ("LC_OID", "LC_UID", "LC_API_KEY", "LC_CURRENT_ENV", "LC_EPHEMERAL_CREDS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LC_CREDS_FILE", str(tmp_path / "none"))
+    monkeypatch.setenv("LC_NO_JWT_CACHE", "1")
+    monkeypatch.setattr(Client, "mint_jwt", lambda self, *, oid=None, **_: minted.append(oid) or "test-only")
+    monkeypatch.setattr(Client, "refresh_jwt", lambda self, **_: minted.append(self.oid) or setattr(self, "_jwt", "test-only"))
+    made.minted = minted
+    return made
+
+
+NO_ORG = "name an organization of yours: limacharlie --oid ID workflow"
+
+
+def test_a_fleet_command_needs_no_organization_of_its_own(account, monkeypatch):
+    monkeypatch.setenv("LC_API_KEY", "key")
+    monkeypatch.setenv("LC_UID", "user")
+    result = run(*STOP_IT, "--all-orgs", "--yes")
+    assert result.exit_code == 0, result.stderr
+    assert outcomes(result) == every("stopped") and set(account.minted) == {"-"}
+    account.attention = [look(needs("failed", 1500, 1))]
+    assert run("attention").exit_code == 0
+
+    # Every other command does, and says so before it asks for anything.
+    account.calls.clear()
+    for args in (("status", "get", "contain"), ("run", "list"), ("records", "list", "--table", "t")):
+        result = CliRunner(mix_stderr=False).invoke(cli, ["workflow", *args])
+        assert result.exit_code == 4 and NO_ORG in result.stderr and not account.calls
+    status = {"workflow": "contain", "state": "ready"}
+    monkeypatch.setattr(account, "answer", lambda path, form: (200, status))
+    result = CliRunner(mix_stderr=False).invoke(cli, ["--oid", org(1), "--output", "json", "workflow", "status", "get", "contain"])
+    assert result.exit_code == 0 and json.loads(result.stdout) == status and account.minted[-1] == org(1)
+
+
+def test_what_is_missing_of_the_credentials_is_said_before_a_request(account, monkeypatch):
+    for args in ((*STOP_IT, "--group", GROUP), ("attention",)):
+        result = run(*args)
+        assert result.exit_code == 4 and "not logged in: run limacharlie auth login" in result.stderr
+    # The API key of an organization works in that one only, and does not say which it is.
+    monkeypatch.setenv("LC_API_KEY", "key")
+    result = run("attention")
+    assert result.exit_code == 4 and NO_ORG in result.stderr
+    assert not account.calls and not account.minted
+
+
+def test_a_signed_webhook_needs_no_login(account, monkeypatch, tmp_path):
+    for name, data in (("secret", "s" * 32), ("event.json", "{}")):
+        (tmp_path / name).write_text(data)
+
+    def webhook(*args):
+        return CliRunner(mix_stderr=False).invoke(cli, ["--oid", org(1), "--output", "json", "workflow", "webhook", *args])
+
+    signed = webhook(
+        "sign", "contain", "--secret-file", str(tmp_path / "secret"), "--delivery-id", "d1", "--file", str(tmp_path / "event.json"),
+    )
+    assert signed.exit_code == 0, signed.stderr
+    (tmp_path / "signed.json").write_text(signed.stdout)
+    receipt = {"state": "accepted", "run_id": ID}
+    monkeypatch.setattr(account, "answer", lambda path, form: (202, receipt))
+    sent = webhook("send", "--file", str(tmp_path / "signed.json"))
+    assert sent.exit_code == 0 and json.loads(sent.stdout) == receipt and not account.minted
+
+
+# ---- how to reconnect what a stop left isolated ----
+
+
+def test_a_stop_prints_and_writes_how_to_reconnect_every_host(gateway, tmp_path):
+    odd = changed(3, state="unclear")
+    odd["change"]["target_sensor"]["hostname"] = "ws\nrm -rf /"
+    gateway.left = [left(changed(1), odd, changed(2, isolated=False))]
+    path = tmp_path / "reconnect.sh"
+    result = run(*STOP_IT, "--group", GROUP, "--yes", "--reconnect-file", str(path))
+    assert result.exit_code == 0, result.stderr
+    commands = [f"limacharlie --oid {org(n)} endpoint-policy rejoin --sid {org(90 + n)}" for n in (1, 3)]
+    assert all(f"  {command}\n" in result.stderr for command in commands)
+    assert f"{path} has the commands of all 2 hosts. Nothing was reconnected." in result.stderr
+    lines = path.read_text().splitlines()
+    assert [line for line in lines if line and not line.startswith("#")] == commands
+    assert "NOT COMPLETE" not in path.read_text() and "nobody knows whether it was isolated" in path.read_text()
+    assert not any("rejoin" in asked for _, asked, _ in gateway.calls)
+
+
+def test_a_reason_is_a_code_and_never_a_line_of_the_file(gateway, tmp_path):
+    path = tmp_path / "reconnect.sh"
+    for args in (("--reconnect-file", str(path)), ()):
+        gateway.left = [left(changed(1), unknown=[(2, "x\nrm -rf /")])]
+        result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, *args)
+        assert result.exit_code == 1 and "invalid_response" in result.stderr and "rm -rf" not in result.stderr + result.stdout
+    assert not path.exists()
+    # The file escapes it all the same.
+    fleet._write_reconnect(click.Context(cli), path, {"unknown": [{"oid": org(2), "reason": "x\nrm -rf /"}]}, True, STOP)
+    assert [line for line in path.read_text().splitlines() if line and not line.startswith("#")] == []
+
+
+@pytest.mark.parametrize("missing, said", [
+    ({"unknown": [(2, "SITE_UNAVAILABLE")]}, f"# {org(2)}: not read (SITE_UNAVAILABLE), hosts may be isolated"),
+    ({"not_allowed": [4]}, f"# {org(4)}: not read, because you lack workflow.run.get"),
+])
+def test_a_file_that_may_lack_hosts_says_so(gateway, tmp_path, missing, said):
+    gateway.left = [left(changed(1), **missing)] * 5  # a region without an answer is asked again
+    path = tmp_path / "reconnect.sh"
+    run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--reconnect-file", str(path))
+    assert "# NOT COMPLETE: more hosts may be isolated." in path.read_text() and said in path.read_text()
+
+
+def test_a_reconnect_file_that_cannot_be_written_stops_nothing(gateway, tmp_path):
+    for path in (tmp_path / "missing" / "a.sh", "-"):
+        result = run(*STOP_IT, "--group", GROUP, "--yes", "--reconnect-file", str(path))
+        assert result.exit_code == 4 and "--reconnect-file: there is no folder" in result.stderr and not gateway.calls
 
 
 # ---- secrets ----

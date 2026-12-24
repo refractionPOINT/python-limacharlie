@@ -20,6 +20,8 @@
   `fleet stop` and `fleet lift` need `workflow.revoke`, `fleet set-secret` needs `secret.get.mtd` and `secret.set`, and
   `fleet save-policies` needs `workflow.get`, `workflow_policy.get` and `workflow_policy.set`.
 - A workflow that uses `w.ask` needs `ai_agent.exec` on the API key in the `identity` of its policy.
+- `workflow records put`, `merge`, `incr`, `delete`, `get` and `list` (SDK `change_records` and `search_records`) need
+  `workflow.evidence.get` as well: a record can hold what a run read.
 
 ### Workflows: look at, stop and change many organizations
 
@@ -29,11 +31,17 @@ Workflows is not open in its region, which is no failure.
 
 - `workflow fleet attention` lists the runs that failed, wait for a person or have an unclear outcome, in every
   organization that you can read, each with its subject or host.
+- `workflow fleet attention --ends-first` lists the wait that ends first at the top, and `--by-workflow` one row for each
+  workflow that failed in an organization, with the number of failed runs. They need a service that knows them: a region
+  that does not is named, with exit status 3. In the SDK: `order` and `by_workflow` of `fleet_attention`.
 - `workflow fleet stop` stops a workflow, one version of it or everything in many organizations, and `workflow fleet
   lift` ends that stop. They show first what would happen, ask, report each organization, and can be repeated.
 - A stop, a cancel and a revocation take nothing back: hosts that a workflow isolated stay isolated until someone
   reconnects them. `fleet stop` lists what stays behind before it asks and with its result, the isolated hosts first.
-  `workflow fleet stop-changes` lists it for an earlier stop. `run cancel` and `policy revoke` say it too.
+  `workflow fleet stop-changes` lists it for an earlier stop, also as CSV with `--output csv`. `run cancel` and `policy revoke` say it too.
+- `workflow fleet stop --yes` sends the stop at once, without a preview. Without `--yes`, a preview that fails or is slow
+  does not block the stop: the command says so and asks. Numbers that miss an organization say "at least", also at 0, and
+  how many were not counted. More than 1,000 organizations are sent and read in parts.
 - `workflow run changes` marks the hosts that a run left isolated (`host_isolated`), and `--hosts-isolated` lists only
   these. `run get` names them for a run that was cancelled or cut short. `workflow test` names the steps in your tests
   whose host stays isolated.
@@ -59,6 +67,32 @@ Workflows is not open in its region, which is no failure.
   organization, which names none, `fleet attention` and `fleet status` exit 4 only when nothing was asked. The first
   page has `asked`, `not_allowed` (at most 1,000) and `not_allowed_count` (all of them), also in the SDK. An older
   service cannot tell, and the first two commands say so.
+
+### Workflows: one release for many organizations, and settings that do nothing
+
+- `workflow render --org-values DIR --org-out 'orgs/{oid}/workflow-NAME.yaml'` renders one shared policy and one file for
+  each organization with values of its own, all from the same package. The file of an organization has only what differs.
+  Before, a policy was copied for such an organization, and it stayed on the old release without an error.
+- `workflow render --check` writes nothing and fails when a file is not what the command would write, or when an
+  organization has a policy on another package. Use it in CI.
+- `workflow fleet status --workflow W --expect PACKAGE_SHA256` marks the organizations on another package (`behind`) and
+  exits 4 when there is one. `sync push` says when the draft and the policy of a workflow name different packages.
+- `workflow validate` and `render` refuse a name in `monitor.questions` that the workflow never waits for, and warn about
+  settings that do nothing: messages without a channel, a reminder or an escalation after the end of the approval, more
+  votes than there are approvers, and a run limit that is shorter than a wait. `--strict` makes warnings errors.
+- `workflow validate` and local runs refuse a `cases.create@1` request that Cases refuses: an unknown `severity`, and a
+  `detection` without its `detect_id`.
+- `workflow fleet stop`, `lift` and `stop-changes` take `--all-orgs`, for every organization that you can access. When the
+  list of them cannot be read to its end, nothing is changed.
+- `workflow fleet stop` prints the command that reconnects each host that stays isolated, and `--reconnect-file` writes
+  all of them to a file, also from `fleet stop-changes`. Nothing is reconnected for you.
+- A list that was begun more than 50 minutes ago cannot go on from its cursor. The commands say to read it again from the
+  start. `run events` says who answered a question ("answered by").
+- With a login or a user API key the `workflow fleet` commands need no `limacharlie --oid` and no default organization.
+  Without credentials, or without an organization where one is needed, each command says which of the two is missing.
+- `workflow lock` accepts a project without a test case yet. `workflow schema TYPE` prints only what the type needs.
+- In the SDK: `accessible_orgs` of `Workflows`, `count_kinds` of `fleet_attention`, and
+  `limacharlie.sdk.configs.workflow_package_notes`.
 
 ### Workflows: ask an AI, say what a run is about and why an approval is asked
 
@@ -91,6 +125,8 @@ These need a workflow service of generation 4. An older region says that it does
 - `workflow run list --find TEXT` finds runs by their subject or a word of it, or by a whole host name, sensor ID, key,
   detection ID, case number, rule or person. `--find-in` looks in one of them only. In the SDK they are `find` and
   `find_in` of `Workflows.list_runs`. A run says what it is `about`: its `subject`, sensor, detection and case.
+  Without `workflow.approve`, a search for a host or a case does not look at what the runs changed. The answer then has
+  `changes_not_searched`, and the command says it.
 - `workflow run changes --run-id ID` (SDK `Workflows.list_run_changes`) lists what a run and its child runs changed, what
   nobody knows about, and what will be undone. It needs `workflow.run.get`, and `workflow.approve` to see the targets.
   The service stops counting at a high number (`at_least` of `counts`). The command then says "at least", and never that
@@ -103,8 +139,12 @@ These need a workflow service of generation 4. An older region says that it does
   many there are.
 - The SDK takes the AI questions (`asks`, `agents`), reminders and escalation, and stops of a later service.
 - `list_monitors` says in `message` what became of the last message about a workflow: `waiting`, `sent`, `not_sent` or
-  `unconfirmed`. Health events have the step (`at`), the action (`effect_id`), what is still to be undone
+  `unconfirmed`. `run_id` is the run to open, which can be a child run and so of another workflow, and `step_id` the
+  step in it. An alert without `run_id` is about no run, or about several. In a terminal `workflow monitors` shows a
+  table. Health events have the step (`at`), the action (`effect_id`), what is still to be undone
   (`obligation_id`) and the run at the top (`top_run_id`).
+- The event `workflow_rebuild_required` tells an organization once which of its workflows stop at `rebuild_by_ms` unless
+  you build and release them again (`workflows` and `count`), and again 14 and 3 days before.
 - `workflow test` counted an attempt that a case ends with a fault as started code, also when a build starts nothing for
   it. A suite close to the limit could fail for that reason.
 

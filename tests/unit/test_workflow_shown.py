@@ -176,6 +176,13 @@ def test_the_history_shows_each_question_to_an_ai(cli_sdk, send):  # noqa: F811
     send.return_value = 200, canonical({"items": [event("approval")]})
     assert "Questions" not in events("--output", "table")
 
+    # Who answered a question did not decide an approval.
+    for waits, said in (("signal", "answered by ana@example.com"), ("approval", "ana@example.com")):
+        done = event("completed", reason="next", decided_by="user:ana", decided_by_label="ana@example.com")
+        send.return_value = 200, canonical({"items": [event(waits), done]})
+        shown = events("--output", "table", "-W")
+        assert said in shown and ("answered by" in shown) == (waits == "signal")
+
     # A job knows only the question of the step that it is at.
     job = {"job_id": ID, "at": page["items"][0]["at"], "state": "failed", "revision": "3", "ask": guessed}
     send.return_value = 200, canonical({"items": [job]})

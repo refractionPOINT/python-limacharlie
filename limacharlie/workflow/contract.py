@@ -122,13 +122,14 @@ _LATER_VALUE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 _NEVER_PROJECTED = frozenset({"Policy", "Capabilities", "BindingDetail", "Manifest"})
 
 
-def project(name: str, value: Any, *, later_values: bool = True) -> tuple[Any, list[str]]:
+def project(name: str, value: Any) -> tuple[Any, list[str]]:
     """Check a reply, setting aside the object fields that this contract does not know
 
     A released SDK then keeps working with a service that has more optional
-    fields. With later_values, a value that a closed list of this contract does
-    not have stays as it is, as text: a caller shows it, and never takes it for
-    one it knows. Everything else is checked as validate does. Returns the known part
+    fields. A value that a closed list of this contract does not have stays as
+    it is, as text: a caller shows it, and never takes it for one it knows. Only
+    where alternatives are told apart by their values must each one be known.
+    Everything else is checked as validate does. Returns the known part
     and the sorted paths of the other fields: "*" stands for a map key or an
     index, and a path never holds a value. The given value is not changed: give
     that one to the caller, who then sees every field that the service sent.
@@ -144,9 +145,9 @@ def project(name: str, value: Any, *, later_values: bool = True) -> tuple[Any, l
     except ValueError:
         dropped: set[str] = set()
         try:
-            known = _prune(ref, value, "", dropped, later_values)
+            known = _prune(ref, value, "", dropped)
             _check(known)
-            _shape(ref, known, name, later_values)
+            _shape(ref, known, name, later=True)
         except (KeyError, ValueError):
             known = None
         if known is None:
@@ -182,7 +183,7 @@ def unknown_fields(name: str, value: Any) -> list[str]:
     return sorted(found)
 
 
-def _prune(s, value, path, dropped, later):
+def _prune(s, value, path, dropped):
     # Only removes. The caller checks what is left. Raises ValueError when the
     # value cannot match whatever is removed.
     if "$ref" in s:
@@ -190,9 +191,9 @@ def _prune(s, value, path, dropped, later):
         if name in _NEVER_PROJECTED:
             _shape(DEFS[name], value, path)
             return value
-        return _prune(DEFS[name], value, path, dropped, later)
+        return _prune(DEFS[name], value, path, dropped)
     if "oneOf" in s:
-        return _prune_one_of(s["oneOf"], value, path, dropped, later)
+        return _prune_one_of(s["oneOf"], value, path, dropped)
     if isinstance(value, dict):
         props, extra = s.get("properties", {}), s.get("additionalProperties", {})
         for key in s.get("required", ()):
@@ -202,18 +203,18 @@ def _prune(s, value, path, dropped, later):
         out = {}
         for key, child in value.items():
             if key in props:
-                out[key] = _prune(props[key], child, f"{path}/{key}", dropped, later)
+                out[key] = _prune(props[key], child, f"{path}/{key}", dropped)
             elif extra is False:
                 dropped.add(f"{path}/{key if re.fullmatch('[A-Za-z0-9_.-]{1,64}', key) else '?'}")
             else:
-                out[key] = _prune(extra, child, path + "/*", dropped, later)
+                out[key] = _prune(extra, child, path + "/*", dropped)
         return out
     if isinstance(value, list) and "items" in s:
-        return [_prune(s["items"], item, path + "/*", dropped, later) for item in value]
+        return [_prune(s["items"], item, path + "/*", dropped) for item in value]
     return value
 
 
-def _prune_one_of(variants, value, path, dropped, later):
+def _prune_one_of(variants, value, path, dropped):
     # As sent, or else pruned for it: exactly one alternative must match.
     # With two, nothing says which one the sender meant.
     strict = sum(_accepts(variant, value) for variant in variants)
@@ -225,8 +226,8 @@ def _prune_one_of(variants, value, path, dropped, later):
     for variant in variants:
         mine: set[str] = set()
         try:
-            known = _prune(variant, value, path, mine, later)
-            _shape(variant, known, path, later)
+            known = _prune(variant, value, path, mine)
+            _shape(variant, known, path)
         except ValueError:
             continue
         found.append((known, mine))
@@ -258,7 +259,7 @@ def _shape(s, value, path, later=False):
         matches = 0
         for variant in s["oneOf"]:
             try:
-                _shape(variant, value, path, later)
+                _shape(variant, value, path)
             except ValueError:
                 continue
             matches += 1

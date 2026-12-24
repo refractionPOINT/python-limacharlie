@@ -446,6 +446,24 @@ def test_push_returns_unapplied_records(direct_sync, tmp_path):
     assert "not allowed" in result.output and "held back by workflow/demo" in result.output
 
 
+def test_a_draft_and_a_policy_on_two_packages_are_named(direct_sync, tmp_path):
+    _, send = direct_sync
+    send.return_value = {"data": {"ops": []}}
+    hives = _hives("sample")
+    path = tmp_path / "push.yaml"
+    push = ["sync", "push", "--config-file", str(path), "--hive-workflow"]
+    path.write_text(yaml.safe_dump({"version": 3, "hives": hives}))
+    assert "Note:" not in CliRunner().invoke(cli, [*push, "--hive-workflow-policy"]).output
+    hives["workflow"]["inventory"]["data"]["package_sha256"] = "b" * 64
+    path.write_text(yaml.safe_dump({"version": 3, "hives": hives}))
+    result = CliRunner().invoke(cli, [*push, "--hive-workflow-policy"])
+    assert result.exit_code == 0
+    pinned = hives["workflow_policy"]["inventory"]["data"]["package_sha256"][:12]
+    assert f"Note: inventory: the draft has package {'b' * 12} and the policy {pinned}, which is the one that runs" in result.output
+    # A push of one of the two says nothing about the other.
+    assert "Note:" not in CliRunner().invoke(cli, push).output
+
+
 def test_record_without_codes_keeps_hive_key_and_message():
     from limacharlie.sdk.configs import _record_errors
 

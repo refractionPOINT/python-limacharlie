@@ -16,9 +16,9 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "3173f519c3950817464447543746ee11222afddfa3fcc9095c875adbee5581a8",
-        "routes": "796571aab89d85bf00f38e61046d7fa523edf38b2d1a42bb2d47a8ce1dc2a772",
-        "vectors": "965b82bfa87be9847a22c628b31db5a3ce54504dc8e0abaef1057f6e62135fa8",
+        "schema": "85e762f381fd6370699609196c6cd9cf7c7815745f6d6e1811a98c399f51a895",
+        "routes": "ccb0cb3a4ae3c58a4f60fdd303b3cc9ae014c95652930509a36bb996887249b1",
+        "vectors": "fb8af4029bc455cac481e3a6db9060dbfc158f58eaea5e3424eef1381f5bdbca",
         "catalog": "3a921e2b5603741456242b3521db42a30c14c90ed1b9bc9a96d9aef7fd372d4e",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
@@ -38,17 +38,21 @@ def test_contract_provenance():
 
 @pytest.mark.parametrize("case", VECTORS["reply"], ids=lambda case: case["name"])
 def test_replies_of_a_later_service(case):
-    # The vectors are the rules of the gateway, which passes no value on that it does not know.
     model, text = case["model"], case["text"]
-    if "projected" not in case:
+    if "projected" not in case and not case.get("gateway"):
         with pytest.raises(ValueError):
-            c.project(model, c.loads(text), later_values=False)
+            c.project(model, c.loads(text))
         return
     sent = c.loads(text)
-    known, dropped = c.project(model, sent, later_values=False)
-    assert known == case["projected"] and dropped == case["dropped"]
+    known, dropped = c.project(model, sent)
+    # What only the gateway refuses, because it decides by it, a client passes on.
+    assert known == case.get("projected", sent) and dropped == case.get("dropped", [])
     assert sent == c.loads(text), "the reply was changed in place"
-    c.validate(model, known)
+    if case.get("later"):
+        with pytest.raises(ValueError):
+            c.validate(model, known)
+    elif not case.get("gateway"):
+        c.validate(model, known)
     if dropped:
         with pytest.raises(ValueError):
             c.validate(model, sent)
@@ -85,7 +89,7 @@ def _with_later_values(s, inside=()):
             yield from (((name, *at), v) for at, v in _with_later_values(c.DEFS[name], (*inside, name)))
     elif "oneOf" in s:
         for variant in s["oneOf"]:
-            yield from _with_later_values(variant, inside)
+            yield from (((ONE_OF, *at), v) for at, v in _with_later_values(variant, inside))
     elif "enum" in s:
         yield (), LATER
     elif s.get("type") == "array":
@@ -102,15 +106,19 @@ def _with_later_values(s, inside=()):
 
 
 LATER = "a_later_value2"
+ONE_OF = "<alternative>"
 
 
 @pytest.mark.parametrize("model", sorted({route["response"] for route in c.ROUTES.values()}))
 def test_later_value_of_every_closed_list(model):
-    """A reply passes it on as text. What a caller sends, and what a reviewer grants, has known values only"""
+    """A reply passes it on as text
+
+    What a caller sends, what a reviewer grants and what tells alternatives apart has known values only.
+    """
     for at, reply in _with_later_values({"$ref": f"#/$defs/{model}"}):
         with pytest.raises(ValueError):
-            c.project(model, reply, later_values=False)
-        if GRANTED & set(at):
+            c.validate(model, reply)
+        if {*GRANTED, ONE_OF} & set(at):
             with pytest.raises(ValueError):
                 c.project(model, reply)
             continue

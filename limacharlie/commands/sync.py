@@ -19,7 +19,7 @@ import click
 from ..cli import pass_context
 from ..client import Client
 from ..sdk.organization import Organization
-from ..sdk.configs import Configs
+from ..sdk.configs import Configs, workflow_package_notes
 from ..output import format_output, detect_output_format
 from ..discovery import register_explain
 
@@ -545,6 +545,9 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
             click.echo("Errors:", err=True)
             for err in errors:
                 click.echo(f"  {err}", err=True)
+        if hive_workflow and hive_workflow_policy:
+            for text in workflow_package_notes(config_file):
+                click.echo(f"Note: {text}", err=True)
     _output(ctx, [{"op": op, "type": rtype, "name": name} for op, rtype, name in results])
     if errors:
         ctx.exit(min(len(errors), 125))

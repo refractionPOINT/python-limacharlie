@@ -246,10 +246,10 @@ Assertion = TypedDict("Assertion", {
 
 AttentionCounts = TypedDict("AttentionCounts", {
     'at_least': NotRequired['bool'],
-    'failed': 'int',
+    'failed': NotRequired['int'],
     'oid': 'str',
-    'unclear': 'int',
-    'waiting': 'int',
+    'unclear': NotRequired['int'],
+    'waiting': NotRequired['int'],
 })
 
 AttentionItem = TypedDict("AttentionItem", {
@@ -260,6 +260,8 @@ AttentionItem = TypedDict("AttentionItem", {
     'oid': 'str',
     'release_sha256': 'str',
     'run_id': 'str',
+    'runs': NotRequired['int'],
+    'runs_at_least': NotRequired['bool'],
     'state': 'str',
     'workflow': 'str',
 })
@@ -267,13 +269,16 @@ AttentionItem = TypedDict("AttentionItem", {
 AttentionPage = TypedDict("AttentionPage", {
     'as_of_ms': 'int',
     'counts': NotRequired['list[AttentionCounts]'],
+    'incomplete_oids': NotRequired['list[str]'],
     'items': 'list[AttentionItem]',
     'missing_oids': NotRequired['list[str]'],
     'through': NotRequired['AttentionPosition'],
+    'workflows': NotRequired['int'],
 })
 
 AttentionPosition = TypedDict("AttentionPosition", {
     'at_ms': 'int',
+    'expires_at_ms': NotRequired['int'],
     'oid': 'str',
     'run_id': 'str',
 })
@@ -1126,11 +1131,15 @@ FleetActivationStatusRequest = TypedDict("FleetActivationStatusRequest", {
 
 FleetAttentionRequest = TypedDict("FleetAttentionRequest", {
     'after': NotRequired['AttentionPosition'],
+    'by_workflow': NotRequired['bool'],
+    'count_kinds': NotRequired["list[Literal['failed', 'waiting', 'unclear']]"],
     'counts': NotRequired['bool'],
     'kind': "Literal['failed', 'waiting', 'unclear']",
     'limit': 'int',
     'oids': 'list[str]',
+    'order': NotRequired["Literal['newest', 'ends_first']"],
     'since_ms': NotRequired['int'],
+    'until_ms': NotRequired['int'],
     'workflow': NotRequired['str'],
 })
 
@@ -1367,6 +1376,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'obligation_id': NotRequired['str'],
     'package_sha256': NotRequired['str'],
     'reason': NotRequired['str'],
+    'rebuild_by_ms': NotRequired['int'],
     'refused': NotRequired['int'],
     'release_sha256': NotRequired['str'],
     'rule': NotRequired['str'],
@@ -1382,6 +1392,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'value': NotRequired['float'],
     'window_s': NotRequired['int'],
     'workflow': 'str',
+    'workflows': NotRequired['list[str]'],
 })
 
 HealthPage = TypedDict("HealthPage", {
@@ -1391,7 +1402,7 @@ HealthPage = TypedDict("HealthPage", {
 
 HealthRouting = TypedDict("HealthRouting", {
     'event_time': 'int',
-    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled', 'workflow_run_unclear', 'workflow_run_unclear_cleared']",
+    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled', 'workflow_run_unclear', 'workflow_run_unclear_cleared', 'workflow_rebuild_required']",
     'oid': 'str',
 })
 
@@ -1856,7 +1867,9 @@ MonitorStatus = TypedDict("MonitorStatus", {
     'changed_ms': 'int',
     'message': NotRequired["Literal['waiting', 'sent', 'not_sent', 'unconfirmed']"],
     'reason': NotRequired['str'],
+    'run_id': NotRequired['str'],
     'state': 'str',
+    'step_id': NotRequired['str'],
     'workflow': 'str',
 })
 
@@ -3054,6 +3067,7 @@ RunOrigin = TypedDict("RunOrigin", {
 })
 
 RunPage = TypedDict("RunPage", {
+    'changes_not_searched': NotRequired['bool'],
     'cursor': NotRequired['str'],
     'find_from_ms': NotRequired['int'],
     'incomplete': NotRequired['bool'],

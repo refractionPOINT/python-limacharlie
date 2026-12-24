@@ -1548,9 +1548,83 @@
       "text": "{\"Retryable\":false,\"error_code\":\"denied\"}"
     },
     {
-      "name": "unknown enum value",
+      "name": "unknown error code",
       "model": "Error",
-      "text": "{\"debug\":1,\"error_code\":\"other\",\"field\":\"inputs.host\",\"retryable\":false}"
+      "text": "{\"error_code\":\"other\",\"field\":\"inputs.host\",\"retryable\":false}",
+      "gateway": true
+    },
+    {
+      "name": "unknown reason",
+      "model": "Error",
+      "text": "{\"error_code\":\"denied\",\"field\":\"inputs.host\",\"reason_code\":\"OTHER_REASON\",\"retryable\":false}",
+      "gateway": true
+    },
+    {
+      "name": "unknown value",
+      "model": "StaleReference",
+      "text": "{\"kind\":\"later_kind\",\"name\":\"x\"}",
+      "dropped": [],
+      "projected": {
+        "kind": "later_kind",
+        "name": "x"
+      },
+      "later": true
+    },
+    {
+      "name": "unknown value beside an unknown field",
+      "model": "StaleReference",
+      "text": "{\"kind\":\"later_kind\",\"name\":\"x\",\"note\":1}",
+      "dropped": [
+        "/note"
+      ],
+      "projected": {
+        "kind": "later_kind",
+        "name": "x"
+      },
+      "later": true
+    },
+    {
+      "name": "unknown value in another form",
+      "model": "StaleReference",
+      "text": "{\"kind\":\"later kind\",\"name\":\"x\"}"
+    },
+    {
+      "name": "unknown value that is empty",
+      "model": "StaleReference",
+      "text": "{\"kind\":\"\",\"name\":\"x\"}"
+    },
+    {
+      "name": "unknown value that is too long",
+      "model": "StaleReference",
+      "text": "{\"kind\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"name\":\"x\"}"
+    },
+    {
+      "name": "unknown value of another type",
+      "model": "StaleReference",
+      "text": "{\"kind\":1,\"name\":\"x\"}"
+    },
+    {
+      "name": "unknown event type",
+      "model": "HealthRouting",
+      "text": "{\"event_time\":1,\"event_type\":\"workflow_later\",\"oid\":\"00000000-0000-4000-8000-000000000001\"}",
+      "dropped": [],
+      "projected": {
+        "oid": "00000000-0000-4000-8000-000000000001",
+        "event_type": "workflow_later",
+        "event_time": 1
+      },
+      "later": true
+    },
+    {
+      "name": "unknown kind of assertion",
+      "model": "Assertion",
+      "text": "{\"equals\":true,\"kind\":\"later_kind\"}",
+      "dropped": [],
+      "projected": {
+        "kind": "later_kind",
+        "equals": true
+      },
+      "later": true
     },
     {
       "name": "wrong type",
@@ -1617,7 +1691,36 @@
     {
       "name": "invalid item",
       "model": "RevocationPage",
-      "text": "{\"items\":[{\"actor\":\"user:x\",\"changed_ms\":1,\"generation\":\"1\",\"note\":\"x\",\"reason\":\"synthetic\",\"revocation_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"selector\":\"org\",\"value\":\"x\"},{\"actor\":\"user:x\",\"changed_ms\":1,\"generation\":\"1\",\"reason\":\"synthetic\",\"revocation_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"selector\":\"other\",\"value\":\"x\"}]}"
+      "text": "{\"items\":[{\"actor\":\"user:x\",\"changed_ms\":1,\"generation\":\"1\",\"note\":\"x\",\"reason\":\"synthetic\",\"revocation_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"selector\":\"org\",\"value\":\"x\"},{\"actor\":\"user:x\",\"changed_ms\":\"1\",\"generation\":\"1\",\"reason\":\"synthetic\",\"revocation_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"selector\":\"org\",\"value\":\"x\"}]}"
+    },
+    {
+      "name": "unknown value in one item",
+      "model": "RevocationPage",
+      "text": "{\"items\":[{\"actor\":\"user:x\",\"changed_ms\":1,\"generation\":\"1\",\"reason\":\"synthetic\",\"revocation_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"selector\":\"org\",\"value\":\"x\"},{\"actor\":\"user:x\",\"changed_ms\":1,\"generation\":\"1\",\"reason\":\"synthetic\",\"revocation_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"selector\":\"other\",\"value\":\"x\"}]}",
+      "dropped": [],
+      "projected": {
+        "items": [
+          {
+            "revocation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "selector": "org",
+            "value": "x",
+            "generation": "1",
+            "actor": "user:x",
+            "reason": "synthetic",
+            "changed_ms": 1
+          },
+          {
+            "revocation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "selector": "other",
+            "value": "x",
+            "generation": "1",
+            "actor": "user:x",
+            "reason": "synthetic",
+            "changed_ms": 1
+          }
+        ]
+      },
+      "later": true
     },
     {
       "name": "map keys stay",
@@ -1646,9 +1749,34 @@
       }
     },
     {
-      "name": "map key outside its names",
+      "name": "unknown name in a map",
       "model": "Health",
-      "text": "{\"active\":\"0\",\"alerts\":[],\"events_last_hour\":\"0\",\"failures_last_hour\":\"0\",\"lag_ms\":0,\"oldest_pending_ms\":0,\"pending_keys\":\"0\",\"queued_events\":\"0\",\"refusals_last_hour\":{\"other\":\"1\"},\"starts_last_hour\":\"0\",\"state\":\"ok\",\"thresholds\":{},\"waiting\":\"0\",\"workflow\":\"sample\"}"
+      "text": "{\"active\":\"0\",\"alerts\":[],\"events_last_hour\":\"0\",\"failures_last_hour\":\"0\",\"lag_ms\":0,\"oldest_pending_ms\":0,\"pending_keys\":\"0\",\"queued_events\":\"0\",\"refusals_last_hour\":{\"other\":\"1\"},\"starts_last_hour\":\"0\",\"state\":\"ok\",\"thresholds\":{},\"waiting\":\"0\",\"workflow\":\"sample\"}",
+      "dropped": [],
+      "projected": {
+        "workflow": "sample",
+        "active": "0",
+        "waiting": "0",
+        "pending_keys": "0",
+        "queued_events": "0",
+        "oldest_pending_ms": 0,
+        "lag_ms": 0,
+        "starts_last_hour": "0",
+        "events_last_hour": "0",
+        "failures_last_hour": "0",
+        "refusals_last_hour": {
+          "other": "1"
+        },
+        "thresholds": {},
+        "state": "ok",
+        "alerts": []
+      },
+      "later": true
+    },
+    {
+      "name": "name in a map in another form",
+      "model": "Health",
+      "text": "{\"active\":\"0\",\"alerts\":[],\"events_last_hour\":\"0\",\"failures_last_hour\":\"0\",\"lag_ms\":0,\"oldest_pending_ms\":0,\"pending_keys\":\"0\",\"queued_events\":\"0\",\"refusals_last_hour\":{\"o ther\":\"1\"},\"starts_last_hour\":\"0\",\"state\":\"ok\",\"thresholds\":{},\"waiting\":\"0\",\"workflow\":\"sample\"}"
     },
     {
       "name": "open JSON stays",
@@ -1879,6 +2007,12 @@
       }
     },
     {
+      "name": "unknown state of a release",
+      "model": "Release",
+      "text": "{\"artifact_sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"author\":\"user:x\",\"bindings_sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"blockers\":[],\"intent_sha256\":\"28cec63edfc9d6ae9b16a892d41a233341b7074e681b859f0bebae19d640fe49\",\"package_sha256\":\"68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969\",\"policy\":{\"activity_classes\":[\"small\"],\"allow_manual\":true,\"package_sha256\":\"68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969\",\"profile\":\"standard\",\"profile_sha256\":\"be8300af44dbab2d00683c6e11dc4db9d6264eaf0effd60d7d1987907177a8ae\",\"version\":3},\"policy_etag\":\"e\",\"profile\":\"standard\",\"proof_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"release_sha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"revision\":\"1\",\"state\":\"other\",\"workflow\":\"sample\"}",
+      "gateway": true
+    },
+    {
       "name": "unknown field beside a policy",
       "model": "Release",
       "text": "{\"artifact_sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"author\":\"user:x\",\"bindings_sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"blockers\":[],\"intent_sha256\":\"28cec63edfc9d6ae9b16a892d41a233341b7074e681b859f0bebae19d640fe49\",\"note\":\"x\",\"package_sha256\":\"68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969\",\"policy\":{\"activity_classes\":[\"small\"],\"allow_manual\":true,\"package_sha256\":\"68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969\",\"profile\":\"standard\",\"profile_sha256\":\"be8300af44dbab2d00683c6e11dc4db9d6264eaf0effd60d7d1987907177a8ae\",\"version\":3},\"policy_etag\":\"e\",\"profile\":\"standard\",\"proof_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"release_sha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"revision\":\"1\",\"state\":\"ready\",\"workflow\":\"sample\"}",
@@ -1963,6 +2097,11 @@
       "name": "unknown field in a binding",
       "model": "ReleaseDetails",
       "text": "{\"artifact_sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"author\":\"user:a\",\"bindings\":[{\"adapter\":\"cases@1\",\"alias\":\"cases\",\"kind\":\"connection\",\"name\":\"cases-prod\",\"write\":true}],\"bindings_sha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"config\":{\"any\":{\"thing\":1}},\"gate\":{\"approved\":false,\"revoked\":false},\"intent_sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"package_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"profile\":\"default\",\"proof_sha256\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"release_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"revision\":\"1\",\"tested\":true}"
+    },
+    {
+      "name": "unknown value in a binding",
+      "model": "ReleaseDetails",
+      "text": "{\"artifact_sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"author\":\"user:a\",\"bindings\":[{\"adapter\":\"cases@1\",\"alias\":\"cases\",\"kind\":\"other\",\"name\":\"cases-prod\"}],\"bindings_sha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"config\":{\"any\":{\"thing\":1}},\"gate\":{\"approved\":false,\"revoked\":false},\"intent_sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"package_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"profile\":\"default\",\"proof_sha256\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"release_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"revision\":\"1\",\"tested\":true}"
     },
     {
       "name": "manifest",

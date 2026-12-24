@@ -240,7 +240,7 @@ class WorkflowRoutes:
         idempotency_key: str,
         ops: list[m.RecordOp],
     ) -> m.RecordChanges:
-        """Change records with workflow_policy.get, workflow_policy.set.
+        """Change records with workflow_policy.get, workflow_policy.set, workflow.evidence.get.
 
         Args:
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
@@ -1863,7 +1863,7 @@ class WorkflowRoutes:
         limit: int | None = None,
         table: str,
     ) -> m.RecordPage:
-        """Search records with workflow_policy.get.
+        """Search records with workflow_policy.get, workflow.evidence.get.
 
         Args:
             cursor: Opaque next page token for the unchanged query.

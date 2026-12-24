@@ -371,6 +371,14 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
 - `validate` fails for each missing operation, extension, activity class, table,
   connection and target, and for a profile whose config does not fit its schema.
   `render` writes its file and reports the same as warnings, in `diagnostics`.
+- Both compare the policy with the steps of the flow. A name in `monitor.questions` that no `w.signal` waits for is
+  an error (`question_unknown`), and `render` then writes nothing. A setting that is valid and does nothing is a warning
+  (`no_effect`): messages without a channel, a reminder or an escalation after the end of the longest approval, more
+  votes than `approvers` has people, or a run limit that ends before a step stops waiting.
+- `validate` refuses a fixed value in a `cases.create@1` request that Cases refuses: another `severity` than
+  `critical`, `high`, `medium`, `low` or `info`, or a `detection` without its `detect_id` (1 to 128 bytes). A local run
+  refuses the same.
+- `--strict` makes every warning an error, on `validate` and on `render`. Use it in CI.
 - Both read the YAML files of the project, and of each `--rules PATH`, for D&R rules
   with `action: start workflow` and this workflow's name (`validate` takes the `name` of
   `workflow.toml`), and warn when their `inputs` do not fit the input schema. A template
@@ -427,6 +435,35 @@ one sync YAML document with two enabled version 3 records under `hives`.
   `cases.note@1` and `ext-feedback/send_notification` for `notify.person@1` and `notify.person@2`. Without
   it the policy is refused with `GRANT_EXCEEDED`.
 
+#### Many organizations with values of their own
+
+Most organizations share one policy. Where one needs its own channel, limit or approvers, do not copy the policy: a copy
+keeps its old `package_sha256`, so that organization stays on the old release, and nothing reports an error. Write only
+what differs, in one file per organization, named by its ID:
+
+```json
+{"max_active": 50, "monitor": {"channel": "soc-emea"}, "profile": {"config": {"threshold": 80}}}
+```
+
+```bash
+limacharlie workflow render decision --project demo --profile-file profile.json --policy-file grants.json \
+  --out shared/workflow-decision.yaml \
+  --org-values values/ --org-out 'orgs/{oid}/workflow-decision.yaml'
+```
+
+- An object is merged with that of the shared policy, a list or a value replaces it, and `null` removes it. `profile` is
+  merged with `--profile-file` in the same way.
+- One command renders the shared file and one file for each `values/<organization ID>.json`, all with the same package.
+  When one of them is wrong, nothing is written. Leave `--out` out if every organization has values of its own.
+- Push the shared file to the organizations without values, and the file of an organization to that one only.
+- The command also looks into the folders that `--org-out` names, for a policy of this workflow on another package: one
+  that somebody copied, or of an organization whose values were removed. It warns (`other_package`).
+- In CI, run the same command with `--check`. It writes nothing, and fails when a file is not what the command would
+  write (`not_rendered`) or such a policy is there.
+
+After the rollout, `fleet status --workflow decision --expect PACKAGE_SHA256` says which organizations run another
+package. See [Work in many organizations](#work-in-many-organizations).
+
 In Python, `limacharlie.workflow` exports `package_sha256` and
 `profile_sha256`. The SDK renderer returns a dictionary for `Configs.push`.
 
@@ -468,6 +505,9 @@ limacharlie --oid "$OID" sync push --config-file deploy.yaml \
 limacharlie --oid "$OID" workflow status get --workflow decision
 limacharlie --oid "$OID" workflow status list --limit 50
 ```
+
+When a pushed file has a draft and a policy of one workflow on different packages, `sync push` says so. The policy is
+the one that runs.
 
 Check that publication succeeds and the reported `package_sha256` matches
 the rendered file before pushing. Publishing requires `workflow.get` and
@@ -736,6 +776,10 @@ brings up the run that started it. `--find-in` looks in one of them only: `subje
 `case`, `rule`, `started_by` or `decided_by`. Both go with `--workflow`, `--release-sha256`, `--source-oid`, `--state`,
 `--from-ms` and `--until-ms`. A `find_from_ms` in the answer says that runs created before it may be missing.
 
+A search for a host or a case also finds the runs that changed it, if you have `workflow.approve`. Without it the answer
+has `changes_not_searched`, and stderr says so: an empty list then means that no run is about this host or case, and
+not that no run changed it. The field says nothing about whether there is such a run. An older service leaves it out.
+
 The author writes the subject in `workflow.toml`, and can name the sensor, the detection and the case:
 
 ```toml
@@ -923,6 +967,13 @@ workflow that keeps the release from running: `status get NAME` says why. The po
 `max_events_per_hour` and `max_events_per_source_hour` bound it; a start over
 a limit is refused with a reason, never dropped silently.
 
+The organization is told as well: its `deployment` stream gets one event `workflow_rebuild_required` for all the
+workflows that run and need a rebuild. `state` is `first` when they come to need it, `14_days` and `3_days` when no more
+than that is left, and `added` when more workflows came to need one, at most once a day. `workflows` names at most 100 of
+them. `count` is how many there are, and 1000 means that many or more. They stop at `rebuild_by_ms`. A policy with a
+`monitor.channel` that can send messages gets the same as a message, and `workflow monitors` then has an entry with the
+reason `rebuild`.
+
 ### Late starts
 
 When the workflow service of a region is away, the starts of D&R rules wait for it. A run that began
@@ -937,7 +988,8 @@ The policy's `max_start_delay_seconds` says how late a run may still begin: 7200
 A flow reads and writes table records with `w.table_get`, `w.table_read`,
 `w.table_write` and `w.flags`. A write commits with the step, exactly once.
 From the CLI, `records put|merge|incr|delete` change one record and `records
-get|list` read them, with `workflow_policy.get` and `workflow_policy.set`.
+get|list` read them. All of them need `workflow_policy.get` and
+`workflow.evidence.get`, and a change `workflow_policy.set` too.
 A flag flip is a records write, not a release:
 
 ```bash
@@ -999,6 +1051,11 @@ selected one. An org API key covers its own org.
 An org where you lack `workflow_policy.get` is left out: stderr says how many there are, and the first page has
 `asked`, `not_allowed` and `not_allowed_count`, as in `fleet attention` below.
 
+To check a rollout, add `--expect PACKAGE_SHA256` to `--workflow W`. Each row on another package gets `behind: true`, and
+`behind_count` says how many there are. stderr names them, and the exit status is 4. An organization without the
+workflow has no row: stderr says how many of those that were asked these are, when the list is complete. Without
+`--expect`, stderr says when the workflow runs from several packages. During a rollout in stages that is as it should be.
+
 With `--health`, each row also has `last_run_ms`, `last_state` and `open_alerts`. That needs `workflow.run.get` in the
 organization: without it the row has `health_withheld`. `health_unsupported` means that the region cannot tell yet, so
 a missing last run does not say that the workflow never ran. A row with a `stop` is a workflow that an emergency stop
@@ -1008,7 +1065,13 @@ holds. stderr says since when, by whom, why and how to lift it. `status get` and
 
 All `fleet` commands take the organizations with `--group ID`, `--oid OID` (repeatable) and `--oids FILE`, a file with
 one organization ID per line. Use a user API key or a login: an API key of an organization works in that organization
-only. Permissions are checked in each organization.
+only. Permissions are checked in each organization. With a login or a user API key these commands need no organization of
+their own: `limacharlie --oid` and `auth use-org` do not matter to them.
+
+`fleet stop`, `fleet lift` and `fleet stop-changes` also take `--all-orgs`: every organization that you can access. The
+command reads the whole list first and says how many there are. When it cannot read all of it, it stops there, and
+nothing was changed anywhere. The result has each organization, also those where you lack the permission or whose region
+did not answer, and the exit status is then not 0.
 
 To see what needs a person:
 
@@ -1016,6 +1079,8 @@ To see what needs a person:
 limacharlie workflow fleet attention --all
 limacharlie workflow fleet attention --kind waiting --workflow contain-host --group "$GROUP"
 limacharlie workflow fleet attention --since 7d --all --output json
+limacharlie workflow fleet attention --ends-first
+limacharlie workflow fleet attention --by-workflow --since 7d --all
 ```
 
 `failed` are the runs that failed in the last 24 hours, or since `--since` (up to 90 days). `waiting` are the runs that
@@ -1033,6 +1098,24 @@ it in `unknown` and exits 3, because its rows and numbers are missing. The `reas
 | `NOT_OPEN` | Workflows is not open in the region, so nothing is missing | 0 |
 
 The command needs `workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
+
+Two options put the most urgent rows first:
+
+- `--ends-first` lists what waits, and the wait that ends first is at the top. When a wait ends while the command reads
+  the pages, its run is listed once, with the end of its next wait.
+- `--by-workflow` lists one row for each workflow that failed in an organization: its newest failed run, with the number
+  of them in `runs`. Counting stops at 100, and `runs_at_least` says that there may be more. `totals.workflows` is the
+  number of rows of the whole list.
+
+A region reads a bounded number of runs for such a list. An organization that has more is in `incomplete`: its rows are
+right, but others may be missing, also one that belongs at the top. stderr names it, and the exit status is 4. The same
+list for this organization alone (`--oid`) reads more, and the list without the option has all of its runs. A region
+that does not know the option yet is in `unknown` with `NOT_SUPPORTED` and `option`, and the exit status is 3: ask for
+its organizations without the option. In the SDK the options are `order="ends_first"` with `kinds=["waiting"]`, and
+`by_workflow=True` with `kinds=["failed"]`.
+
+In the SDK, `count_kinds` says whose numbers the first page has. A kind that was not counted has no number in `totals` and
+`orgs`: that is not 0.
 
 An empty list is not an all-clear for the organizations that nobody asked. The first page says which those are, and
 `--all` keeps it:
@@ -1058,9 +1141,14 @@ limacharlie workflow fleet lift --stop-id "$STOP_ID" --group "$GROUP" --reason "
 - A stop takes nothing back: what the workflow already did stays done, and hosts that it isolated stay isolated until
   someone reconnects them. The command lists what stays behind, the isolated hosts of all organizations first, before it
   asks and again with the result (`left_behind`). That needs `workflow.run.get`.
-- The command first shows in how many organizations it stops and how many runs end, and asks. In a script add
-  `--yes`: then the list of what stays behind comes only with the result, so that the stop does not wait for it. With
-  `--dry-run` it only looks.
+- **In an emergency add `--yes`: the stop is then the first request.** There is no preview, and what stays behind comes
+  with the result.
+- Without `--yes` the command first shows in how many organizations it stops, how many runs end and what stays behind,
+  and asks. A preview that fails, or is not there after 15 seconds for each of its two parts, does not block the stop:
+  the command says what it could not read and asks all the same. With `--dry-run` it only looks.
+- A number that may be too low is never shown as final. It says "at least" when counting stopped somewhere or an
+  organization was not counted, also at 0, and how many organizations were not counted.
+- The organizations are sent in parts of 1,000, and the command adds up the results.
 - It prints the stop ID before it sends anything, with the command to send the same stop again. Sending it again does
   nothing twice. `counts` and `results` say what happened in each organization:
 
@@ -1089,11 +1177,35 @@ limacharlie workflow fleet stop-changes --workflow contain-host --group "$GROUP"
 
 `items` has the hosts that stay isolated first, over all organizations, and then every other change. `top_run_id` is the
 run to open. `totals` and `orgs` count them. `at_least` says that counting stopped, so there may be more, also when a
-number is 0. With `ending: true` the stop is still ending runs, so ask again. Hosts may
+number is 0. With `ending: true` the stop is still ending runs, so ask again. More than 1,000 organizations are read in
+parts and completely, as with `--all`: `totals` has the sums, there is no `cursor`, and the organizations of a part that
+could not be read are in `unknown` with `NOT_READ`. Hosts may
 also be isolated in the organizations in `unknown`, whose region did not answer or cannot tell yet (exit 3; `NOT_OPEN`
 is no failure, as above), and in `not_allowed`, where
 you lack `workflow.run.get` (exit 4). `not_allowed` ends at 1,000 organizations: `not_allowed_count` has the number
 of all of them, and with `asked: 0` nothing was asked. Without `workflow.approve` a change has `targets_withheld`.
+
+For a list to work through, write it as CSV:
+
+```bash
+limacharlie --output csv workflow fleet stop-changes --stop-id "$STOP_ID" --group "$GROUP" --all > left-behind.csv
+```
+
+Each line is one change, the isolated hosts first (`host_isolated` is `yes`), with the host in `hostname` and
+`sensor_id`. An organization that nobody looked at has a line too, with the state `not_read` and the reason, so that the
+file does not read as an all-clear for it: at most 1,000 of those where you lack the permission. Where Workflows is not
+open there is no line. A text that a spreadsheet would read as a formula starts with `'`.
+
+A stop also prints the command that reconnects each host that stays isolated. `--reconnect-file FILE`, on `fleet stop`
+and `fleet stop-changes`, writes the commands of all of them to a file, with the name of the host, the organization and
+the run above each:
+
+```bash
+limacharlie workflow fleet stop-changes --stop-id "$STOP_ID" --group "$GROUP" --reconnect-file reconnect.sh
+```
+
+Nothing is reconnected for you. Check each host before you run its command, since somebody may have isolated it for
+another reason too. When hosts may be missing, the file says so in its first lines and names the organizations.
 
 In the SDK these are `fleet_stop`, `fleet_lift`, `fleet_stop_changes` and `fleet_stop_changes_pages`.
 
@@ -1310,8 +1422,8 @@ whole month's totals, so never add the totals of two pages together.
 | `reads open` | `create_read_session` | `CreateReadSessionRequest` | 200 `ReadSession` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
 | `reads preview` | `preview_read` | `PreviewReadRequest` | 200 `Sample` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
 | `reads sample` | `draft_read` | `DraftReadRequest` | 200 `Sample` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
-| `records change` | `change_records` | `ChangeRecordsRequest` | 200 `RecordChanges` | `workflow_policy.get`, `workflow_policy.set` |
-| `records search` | `search_records` | `SearchRecordsRequest` | 200 `RecordPage` | `workflow_policy.get` |
+| `records change` | `change_records` | `ChangeRecordsRequest` | 200 `RecordChanges` | `workflow_policy.get`, `workflow_policy.set`, `workflow.evidence.get` |
+| `records search` | `search_records` | `SearchRecordsRequest` | 200 `RecordPage` | `workflow_policy.get`, `workflow.evidence.get` |
 | `release current` | `get_current_release` | `GetCurrentReleaseRequest` | 200 `Release` | `workflow_policy.get` |
 | `release details` | `get_release_details` | `GetReleaseDetailsRequest` | 200 `ReleaseDetails` | `workflow.get`, `workflow_policy.get` |
 | `release get` | `get_release` | `GetReleaseRequest` | 200 `Release` | `workflow_policy.get` |

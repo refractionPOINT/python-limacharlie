@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -55,6 +56,11 @@ def _cursor(out, sent):
     following = out.get("cursor") or None
     _require(following is None or isinstance(following, str) and len(following) <= 4096 and following != sent)
     return following
+
+
+def _code(value):
+    """Whether a value has the form of a reason. A later service may have one that this version does not know"""
+    return isinstance(value, str) and re.fullmatch("[A-Za-z][A-Za-z0-9_]{0,63}", value) is not None
 
 
 def _named(row, model):
@@ -129,6 +135,9 @@ class Fleet:
         oids: list[str] | None = None,
         cursor: str | None = None,
         limit: int | None = None,
+        order: str = "newest",
+        by_workflow: bool = False,
+        count_kinds: list[str] | None = None,
     ) -> dict[str, Any]:
         """List the runs that need a person across organizations, with workflow.run.get in each.
 
@@ -145,6 +154,14 @@ class Fleet:
         its region does not have it. NOT_OPEN: Workflows is not open in its
         region, so nothing is missing.
 
+        ``order`` and ``by_workflow`` put the most urgent rows first. A region
+        that does not know the option is in ``unknown`` with NOT_SUPPORTED and
+        ``option``: ask for these organizations again without it. A region
+        reads a bounded number of runs for such a list. The organizations that
+        have more are in ``incomplete``: their rows are right, but others may
+        be missing, also one that belongs at the top. Add up ``incomplete``
+        over all pages, as ``unknown``.
+
         Args:
             kinds: Only these of failed, waiting and unclear.
             workflow: Only this workflow name.
@@ -157,13 +174,28 @@ class Fleet:
                 arguments. Leave since_ms out when the first page had none: the
                 cursor keeps its time.
             limit: Rows per page, up to 500.
+            order: ``newest``, or ``ends_first`` for the wait that ends first,
+                only with kinds ["waiting"]. When the wait of a run ends
+                between two pages, the run can come again with the end of its
+                next wait: the later row is the right one.
+            by_workflow: One row for each organization and workflow, its
+                newest failed run, only with kinds ["failed"]. ``runs`` says
+                how many failed since since_ms, up to 100, and
+                ``runs_at_least`` that there may be more. The ``totals`` of
+                the first page then have ``workflows``, the number of rows of
+                the whole list, and ``workflows_at_least``.
+            count_kinds: The kinds whose numbers the first page has, whatever
+                ``kinds`` is. By default all three, and none with an empty
+                list. Counting takes the regions time, so leave out what you
+                do not show. It needs a service that knows it.
 
         Returns:
             dict: ``items``, ``unknown``, ``since_ms``, ``as_of_ms`` and a
                 ``cursor`` when more may follow, even after an empty page. The
                 first page also has ``totals`` and ``orgs`` with the numbers of
-                each organization, for all kinds. ``at_least`` says that there
-                are more than were counted. And it has ``asked``, how many
+                each organization. A kind without a number was not counted:
+                that is not 0. ``at_least`` says that there are more than were
+                counted. And it has ``asked``, how many
                 organizations the list is about, also those in ``unknown``,
                 ``not_allowed``, those without the permission, at most 1000,
                 and ``not_allowed_count``, the number of all of them. An older
@@ -193,6 +225,21 @@ class Fleet:
         if limit is not None:
             _require(type(limit) is int and 1 <= limit <= 500, "limit is 1-500")
             body["limit"] = limit
+        _require(order in ("newest", "ends_first"), "order is newest or ends_first")
+        ends_first = order == "ends_first"
+        _require(not ends_first or body.get("kinds") == ["waiting"], 'order ends_first needs kinds ["waiting"]')
+        _require(not by_workflow or body.get("kinds") == ["failed"], 'by_workflow needs kinds ["failed"]')
+        # An older service refuses a field that it does not know, so a plain list has neither.
+        if count_kinds is not None:
+            _require(
+                len(count_kinds) == len(set(count_kinds)) and set(count_kinds) <= set(ATTENTION_KINDS),
+                "count_kinds are failed, waiting and unclear, each at most once",
+            )
+            body["count_kinds"] = list(count_kinds)
+        if ends_first:
+            body["order"] = order
+        if by_workflow:
+            body["by_workflow"] = True
         out = _request(
             self._fleet_client(), "fleet_attention", "POST", "workflows-fleet/attention", canonical(body),
             mutation=False, limit=8 << 20,
@@ -202,24 +249,36 @@ class Fleet:
             _require(len(out["items"]) <= (limit or 500))
             requested = set(oids) if oids is not None and group_id is None else None
             wanted = [k for k in ATTENTION_KINDS if kinds is None or k in kinds]
-            previous = None
+            previous, groups = None, set()
             for row in out["items"]:
                 _named(row, "AttentionItem")
                 _require(row["kind"] in wanted and (workflow is None or row["workflow"] == workflow))
-                position = (wanted.index(row["kind"]), -row["at_ms"], row["oid"], row["run_id"])
+                position = (
+                    wanted.index(row["kind"]), row["expires_at_ms"] if ends_first else -row["at_ms"], row["oid"],
+                    row["run_id"],
+                )
+                if by_workflow:
+                    _require(row["runs"] > 0 and (row["oid"], row["workflow"]) not in groups)
+                    groups.add((row["oid"], row["workflow"]))
                 _require(previous is None or previous < position)
                 previous = position
             for row in out["unknown"]:
-                _require(isinstance(row, dict) and isinstance(row.get("reason"), str) and _oid(row.get("oid")))
+                _require(isinstance(row, dict) and _code(row.get("reason")) and _oid(row.get("oid")))
+            counted = ATTENTION_KINDS if count_kinds is None else count_kinds
             for row in out.get("orgs", []):
                 _named(row, "AttentionCounts")
-            for row in (*out["items"], *out["unknown"], *out.get("orgs", [])):
+                _require(all(kind in row for kind in counted))
+            for row in out.get("incomplete", []):
+                _require(isinstance(row, dict) and isinstance(row.get("name", ""), str) and _oid(row.get("oid")))
+            for row in (*out["items"], *out["unknown"], *out.get("orgs", []), *out.get("incomplete", [])):
                 _require(requested is None or row["oid"] in requested)
             _reached(out, requested)
             _require(all(type(out[k]) is int for k in ("since_ms", "as_of_ms")))
             if cursor is None:
-                _require(all(type(out["totals"][k]) is int for k in ATTENTION_KINDS))
-                _require(type(out["totals"]["at_least"]) is bool)
+                totals = out["totals"] if counted else out.get("totals", {"at_least": False})
+                _require(all(type(totals[k]) is int for k in counted))
+                _require(all(type(totals.get(k, 0)) is int for k in (*ATTENTION_KINDS, "workflows")))
+                _require(type(totals["at_least"]) is bool)
             following = _cursor(out, cursor)
         except (KeyError, TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None
@@ -233,7 +292,8 @@ class Fleet:
         for again after 1, 2 and 4 seconds, because the next one starts after
         the rows that it may still have. An organization that stays silent is
         in ``unknown`` of that page, and can answer on the next: add up
-        ``unknown`` over all pages before you call the list complete.
+        ``unknown`` over all pages before you call the list complete, and
+        ``incomplete`` as well.
 
         Args:
             max_pages: The most pages to yield.
@@ -466,7 +526,7 @@ class Fleet:
                 _require(previous is None or previous <= position)
                 previous = position
             for row in out["unknown"]:
-                _require(isinstance(row, dict) and isinstance(row.get("reason"), str) and _oid(row.get("oid")))
+                _require(isinstance(row, dict) and _code(row.get("reason")) and _oid(row.get("oid")))
             for row in out.get("orgs", []):
                 _named(row, "StopChangeCounts")
             for row in (*out["items"], *out["unknown"], *out.get("orgs", [])):
@@ -528,6 +588,46 @@ class Fleet:
         except (AttributeError, KeyError, TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None
 
+    def accessible_orgs(self) -> dict[str, str]:
+        """Read every organization that you can access, complete or not at all.
+
+        It needs a login or a user API key. Organizations that are being
+        deleted or are not active are not in it.
+
+        Returns:
+            dict: The name of each organization by its ID.
+
+        Raises:
+            ValueError: The credentials are for one organization.
+            WorkflowsError: Request refused, or the list could not be read to
+                its end. No part of a list is ever returned.
+        """
+        client = self._fleet_client()
+        inner = self._org.client
+        _require(
+            inner._given_jwt is not None or inner._oauth_creds is not None or inner._uid is not None,
+            "an API key of an organization works in that organization only: use a user API key or log in",
+        )
+        # Pages are cut from a list that can change in between: then their number is not that of the last page.
+        for _ in range(3):
+            found: dict[str, str] = {}
+            while True:
+                query = urlencode({"fields": "oid,name", "limit": 500, "offset": len(found)})
+                out = _request(client, "orgs", "GET", f"user/orgs?{query}", None, mutation=False, limit=8 << 20)
+                try:
+                    page = {_oid(row["oid"]): str(row.get("name") or "") for row in out["orgs"] or []}
+                    total = out["filtered_total"] if "filtered_total" in out else out["total"]
+                    _require(type(total) is int and total >= 0)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    raise WorkflowsError("invalid_response") from None
+                more = page.keys() - found.keys()
+                found.update(page)
+                if len(found) >= total or not more:
+                    break
+            if len(found) == total:
+                return dict(sorted(found.items()))
+        raise WorkflowsError("unavailable")
+
     def for_org(self, oid: str) -> Any:
         """Use the same credentials for another organization.
 
@@ -544,7 +644,7 @@ class Fleet:
         Raises:
             ValueError: The credentials are for one other organization.
         """
-        if _oid(oid) == self.oid:
+        if _oid(oid) == self._oid:
             return self
         client = self._org.client
         _require(

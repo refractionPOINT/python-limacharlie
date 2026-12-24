@@ -5,13 +5,16 @@ from copy import deepcopy
 from urllib.parse import parse_qs
 
 import pytest
+from click.testing import CliRunner
 
+from limacharlie.cli import cli
 from limacharlie.commands import workflow
 from limacharlie.sdk.workflows import WorkflowsError, rollback_policy_document
-from limacharlie.workflow.contract import canonical, loads
+from limacharlie.workflow.contract import canonical, loads, project, validate
 from tests.unit.test_sdk_workflows import (  # noqa: F401
     DONE, FUTURE, ID, OID, QUEUED, TARGET, _release, sdk, send,
 )
+from tests.unit.test_workflow_contract import _least
 from tests.unit.test_workflow_wave2 import invoke
 
 
@@ -186,6 +189,42 @@ def test_later_value_of_a_list_is_shown_as_text(cli_sdk, sdk, send):
     send.return_value = 200, canonical(health)
     result = invoke("health", "get", "triage")
     assert result.exit_code == 0 and json.loads(result.stdout) == health
+
+
+STALE = {"workflow": "triage", "state": "blocked", "reason": "STALE_REFERENCES",
+         "stale_reference": {"kind": "a_later_record", "name": "notes"}}
+
+
+@pytest.mark.parametrize(("args", "reply"), [
+    (["status", "get", "triage"], STALE),
+    (["status", "list"], {"items": [STALE]}),
+    (["fleet", "status"], {"items": [{**STALE, "oid": OID}], "asked": 1, "not_allowed": [], "not_allowed_count": 0}),
+])
+@pytest.mark.parametrize("form", ["json", "table", "yaml", "jsonl"])
+def test_later_kind_of_a_stale_reference(cli_sdk, send, args, reply, form):
+    """Deep in an item of a list, and in every form of the output"""
+    send.return_value = 200, canonical(reply)
+    result = CliRunner().invoke(cli, ["--output", form, "--wide", "workflow", *args])
+    assert result.exit_code == 0, result.output
+    assert "triage" in result.stdout and "blocked" in result.stdout
+    if form == "json":
+        assert json.loads(result.stdout) == reply
+    if form != "table" or args[1] == "get":
+        assert "a_later_record" in result.stdout
+
+
+HEALTH_EVENT = {"routing": {"oid": OID, "event_type": "workflow_a_later_event", "event_time": 1}}
+EXPECT = {"state": "completed", "assertions": [{"kind": "a_later_kind", "equals": 1}]}
+
+
+@pytest.mark.parametrize(("model", "value"), [("HealthEvent", HEALTH_EVENT), ("Expect", EXPECT)])
+def test_later_value_in_what_the_service_writes(model, value):
+    """Read, it stays as it is. In a file that a person writes, it is a mistake"""
+    if model == "HealthEvent":
+        value = {**value, "event": _least({"$ref": "#/$defs/HealthEventBody"})}
+    assert project(model, value) == (value, [])
+    with pytest.raises(ValueError):
+        validate(model, value)
 
 
 def test_later_error_code_keeps_what_the_service_says(cli_sdk, sdk, send):

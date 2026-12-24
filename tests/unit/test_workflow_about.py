@@ -53,6 +53,32 @@ def test_find_goes_out_with_the_other_filters(cli_sdk, send):  # noqa: F811
     assert asked(send) == [wanted, {**wanted, "cursor": "c1"}, {**wanted, "cursor": "c2"}]
 
 
+@pytest.mark.parametrize("more", [(), ("--all",)])
+def test_a_search_that_did_not_look_at_changes_says_so(cli_sdk, send, more):  # noqa: F811
+    said = "This search did not look at what the runs changed: that needs workflow.approve."
+    page = {"items": [], "changes_not_searched": True}
+    send.side_effect = pages({**page, "cursor": "c1"}, page) if more else pages(page)
+    result = invoke("run", "list", "--find", "ws-14", *more)
+    assert result.exit_code == 0 and result.stderr.count(said) == 1
+    assert json.loads(result.stdout) == page
+    # Without the field nobody knows whether changes were searched, so nothing is said.
+    send.side_effect = pages({"items": []})
+    assert "what the runs changed" not in invoke("run", "list", "--find", "ws-14", *more).stderr
+
+
+def test_an_alert_names_the_run_and_the_step_to_open(cli_sdk, send):  # noqa: F811
+    alert = {"workflow": "contain", "state": "open", "changed_ms": 1000}
+    page = {"items": [
+        {**alert, "reason": "approval", "message": "sent", "run_id": ID, "step_id": "isolate"}, {**alert, "reason": "silence"},
+    ]}
+    send.side_effect = pages(page, page)
+    assert json.loads(invoke("monitors", output="json").stdout) == page
+    shown = CliRunner().invoke(cli, ["-W", "--output", "table", "workflow", "monitors"]).stdout
+    lines = [re.split(r" {2,}", line.strip()) for line in shown.splitlines()]
+    assert ["contain", "open (approval)", "1970-01-01 00:00:01 UTC", "sent", "isolate", ID] in lines
+    assert ["contain", "open (silence)", "1970-01-01 00:00:01 UTC", "-", "-", "-"] in lines
+
+
 @pytest.mark.parametrize("option", [("--find", ""), ("--find", "a\nb"), ("--find", "x" * 257), ("--find-in", "host")])
 def test_a_text_that_no_run_can_have_is_not_sent(cli_sdk, send, option):  # noqa: F811
     result = invoke("run", "list", *option)
