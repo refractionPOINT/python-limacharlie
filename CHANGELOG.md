@@ -28,7 +28,8 @@
 These need a workflow service of generation 5.
 
 - **Lock and build your projects again** (`workflow lock`, `workflow build`) before you test or publish them with this
-  version: the compiler and the catalog of operations are new. Packages that run already keep running.
+  version: the compiler and the catalog of operations are new. A `workflow-tool` that you installed from files is
+  refused: run `workflow tool install` with the files of the new one first. Packages that run already keep running.
 - In a flow, `and` and `or` join any number of conditions and stop at the first one that decides, as in Python.
   `x is None`, `x is not None`, `x in ["a", "b"]`, `x not in [...]` and `rows[0]` work. A branch can assign a name from
   before the `if` again, and both sides of an `if` can return.
