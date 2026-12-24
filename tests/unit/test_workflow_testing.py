@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
@@ -297,6 +298,40 @@ def test_activity_exception_fails_the_run_with_its_traceback(scoring, capsys):
     assert "boom from the activity" in repr(run)
     assert "boom from the activity" in capsys.readouterr().err
     assert replayed(scoring, run)["passed"]
+
+
+@pytest.mark.parametrize("write", [
+    lambda path: path.write_text("x"),
+    lambda path: open(path, "a"),
+    lambda path: os.open(path, os.O_RDWR),
+    lambda path: tempfile.NamedTemporaryFile(dir=path.parent),
+], ids=["create", "append", "update", "library"])
+def test_an_activity_cannot_write_files(scoring, monkeypatch, tmp_path, write):
+    """As in the sandbox, only its own code: the fakes that answer it and the test still can"""
+    kept, answered = tmp_path / "kept.txt", tmp_path / "answered.txt"
+    kept.write_text("old")
+
+    def score(ctx, inputs):
+        ctx.read("owner", {"type": "hostname", "value": inputs["hostname"]}, key="owner")
+        assert kept.read_text() == "old"
+        write(kept)
+
+    def owner(args):
+        answered.write_text("new")
+        return {**OWNER, "input": args}
+
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", score)
+    fakes = scoring_fakes()
+    fakes.reads["owner"] = owner
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert run.state == "failed" and run.step("score").reason == "user_error"
+    why = run.failures[0][1]
+    assert "PermissionError: [Errno 1] Operation not permitted" in why
+    assert "An activity cannot write files, also not in /tmp" in why and str(tmp_path) in why
+    assert kept.read_text() == "old" and answered.read_text() == "new"
+    assert sorted(p.name for p in tmp_path.glob("*.txt")) == ["answered.txt", "kept.txt"]
+    kept.write_text("the test writes")
 
 
 def test_an_activity_cannot_catch_a_failed_read(scoring):

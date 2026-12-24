@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import base64
 import copy
+import errno
+import functools
 import importlib
 import json
 import os
@@ -18,9 +20,10 @@ import random
 import re
 import stat
 import sys
+import threading
 import traceback
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -154,6 +157,42 @@ def _log_mismatch(level: Any, message: Any, fields: Any) -> str | None:
     return None
 
 
+class _Writes(threading.local):
+    """Of this thread, the files that the activity it runs could not open to write; None outside an activity"""
+
+    refused: list[str] | None = None
+
+
+_WRITES = _Writes()
+
+
+@functools.cache
+def _watch_opens() -> None:
+    """Refuse what the sandbox refuses: an activity that opens a file to write. Python cannot remove such a hook."""
+    writes, to_write = _WRITES, os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+
+    def hook(event: str, args: tuple[Any, ...]) -> None:
+        if event != "open" or writes.refused is None:
+            return
+        path, _, flags = args
+        # Python keeps the modules that it compiles, and goes on when it cannot.
+        if flags & to_write and "__pycache__" not in str(path):
+            writes.refused.append(str(path))
+            raise PermissionError(errno.EPERM, "Operation not permitted", path)
+
+    sys.addaudithook(hook)
+
+
+@contextmanager
+def _writes(refused: list[str] | None) -> Iterator[None]:
+    """Refuse to open files to write on this thread and note them in refused, or allow it again with None"""
+    before, _WRITES.refused = _WRITES.refused, refused
+    try:
+        yield
+    finally:
+        _WRITES.refused = before
+
+
 class ActivityContext:
     """The broker context passed to an activity running in-process"""
 
@@ -171,7 +210,9 @@ class ActivityContext:
         """Make a call to the platform, which may end the attempt: then every later one ends in the same way"""
         try:
             if self._stop is None:
-                return call(*args)
+                # The fakes that answer are the test's own code.
+                with _writes(None):
+                    return call(*args)
         except _Stop as stop:
             self._stop = stop
         raise self._stop
@@ -1028,6 +1069,8 @@ class _Session:
         # As the sandbox: whatever the code raises fails the attempt, even SystemExit.
         code = "import_error"
         ctx = ActivityContext(self, message)
+        refused: list[str] = []
+        _watch_opens()
 
         def settled(offset_ms=0):
             # The step settles once its last read has arrived.
@@ -1035,7 +1078,7 @@ class _Session:
             return max([self._offset(message), offset_ms, *(r["offset_ms"] for r in reads)])
 
         try:
-            with project.importable():
+            with project.importable(), _writes(refused):
                 fn = getattr(importlib.import_module(module_name), function)
                 code = "user_error"
                 output = fn(ctx, copy.deepcopy(message["input"]))
@@ -1050,7 +1093,13 @@ class _Session:
             if ctx._stop is None:
                 if isinstance(exc, MemoryError):
                     code = "oom"
-                self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8)))
+                why = traceback.format_exc(limit=-8)
+                if refused:
+                    why += (
+                        f"An activity cannot write files, also not in /tmp, and this one opened {refused[0]!r} to write. "
+                        "Keep the data in memory and return it.\n"
+                    )
+                self.failures.append((message["at"]["step_id"], why))
                 return {"fault": {"status": "failed", "code": code}, "offset_ms": settled()}
         if ctx._stop is not None:
             # Also when the code caught it, and then returned or raised something else.

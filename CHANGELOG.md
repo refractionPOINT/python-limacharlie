@@ -112,6 +112,8 @@ These need a workflow service of generation 5.
   another connection name is an `operation_conflict`. An action that a person denied stays denied through another
   connection name of a LimaCharlie service and in another version of the operation. Two connection names of an outside
   service stay two in a test.
+- A test refuses what the sandbox refuses: an activity that opens a file to write fails with `PermissionError`, also in
+  `/tmp`. Fakes, fixtures and tests can still write files.
 
 ### Workflows: easier to read
 

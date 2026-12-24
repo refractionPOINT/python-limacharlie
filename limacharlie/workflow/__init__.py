@@ -176,7 +176,11 @@ class Failed(Exception):
 
 
 class ActivityContext(Protocol):
-    """Describe the broker context passed to an isolated activity"""
+    """Describe the broker context passed to an isolated activity.
+
+    The activity's code can read the files of its package. It cannot open a file
+    to write, also not in ``/tmp``: that raises ``PermissionError``.
+    """
 
     def read(self, alias: str, args: dict[str, Any], *, key: str) -> Any:
         """Read a declared projection under a stable logical key"""
@@ -768,7 +772,7 @@ class Flow(FlowControl, Protocol):
         retry: Retry | None = None,
         **fields: Any,
     ) -> Any:
-        """Run an isolated activity.
+        """Run an isolated activity. Its code cannot write files, also not in ``/tmp``.
 
         ``retry={"max_attempts": N, "backoff_s": B, "on": ["lost", "exception"]}``
         also re-runs the activity with the same input when its code raises.
