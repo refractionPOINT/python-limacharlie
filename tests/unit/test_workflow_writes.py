@@ -1,13 +1,15 @@
 """Committed Hive versions are required for Workflows ownership; no cloud calls."""
 
+import json
 from copy import deepcopy
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from click.testing import CliRunner
 
 from limacharlie.cli import cli
-from limacharlie.commands import workflow
+from limacharlie.commands import hive, workflow
 from limacharlie.sdk.workflows import WorkflowsError
 from limacharlie.workflow.contract import canonical
 from tests.unit.test_sdk_workflows import OID, _receipt, sdk, send
@@ -140,3 +142,49 @@ def test_cli_create_requires_explicit_empty_version(sdk, send, monkeypatch, tmp_
     assert parse_qs(send.call_args.args[2].decode(), keep_blank_values=True)[
         "expected_version"
     ] == [""]
+
+
+_WARNING = {
+    "code": "channel_not_found", "field": "monitor.channel",
+    "message": "monitor.channel: Feedback has no channel with the name ops in this organization",
+}
+
+
+def _warned(warnings):
+    receipt = deepcopy(_receipt())
+    receipt["record_id"]["hive"]["name"] = "workflow_policy"
+    return {**receipt, "warnings": warnings}
+
+
+def test_a_written_policy_says_what_it_cannot_do(sdk, send, monkeypatch, tmp_path):
+    policy = tmp_path / "policy.json"
+    policy.write_text("{}")
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    for check in ("validate", "_policy", "_settings"):
+        monkeypatch.setattr(f"limacharlie.sdk.workflows.{check}", lambda *args: None)
+    args = ["--output", "json", "workflow", "policy", "set", "demo", "--file", str(policy), "--etag", "0", "--expected-version", ""]
+    later = {"code": "later", "message": "queue: a\x1b[31m\nb", "more": 1}
+    # A list that cannot be read never makes a write that was done a failure.
+    for sent, kept in (
+        ([_WARNING, later], [_WARNING, {"code": "later", "message": "queue: a [31m b"}]),
+        ([], None), ("text", None), ([1, {"code": "x"}, {"message": 5}], None), (None, None),
+    ):
+        _write_answers(send, 200, _warned(sent))
+        result = CliRunner(mix_stderr=False).invoke(cli, args)
+        assert result.exit_code == 0, result.stderr
+        assert json.loads(result.stdout).get("warnings") == kept
+        assert result.stderr == "".join(f"Warning: {w['message']}\n" for w in kept or ())
+
+
+@pytest.mark.parametrize("command, answer", [
+    (["set"], {"guid": "g", "warnings": [_WARNING]}), (["validate"], {"warnings": [_WARNING]}),
+])
+def test_the_hive_commands_say_it_too(monkeypatch, command, answer):
+    monkeypatch.setattr(hive, "_get_org", lambda ctx: None)
+    monkeypatch.setattr(hive, "Hive", lambda org, name: Mock(set=lambda record: dict(answer), validate=lambda record: dict(answer)))
+    for name, said in (("workflow_policy", 1), ("lookup", 0)):
+        args = ["--output", "json", "hive", *command, "--hive-name", name, "--key", "demo"]
+        result = CliRunner(mix_stderr=False).invoke(cli, args, input='{"data": {"version": 3}}')
+        assert result.exit_code == 0, result.stderr
+        assert result.stderr.count(f"Warning: {_WARNING['message']}") == said
+        assert '"channel_not_found"' in result.stdout

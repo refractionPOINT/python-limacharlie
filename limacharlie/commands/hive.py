@@ -24,6 +24,7 @@ from ._hive_shortcut import (
     PAGING_HELP, input_metadata_block, list_hive_records, merge_current_metadata_or_warn,
     output_listing, paging_options,
 )
+from ._output_helpers import note_warnings
 from ._time_validation import validate_epoch_seconds
 
 
@@ -35,6 +36,12 @@ def _output(ctx: click.Context, data: Any) -> None:
     fmt = ctx.obj.output_format or detect_output_format()
     if not ctx.obj.quiet:
         click.echo(format_output(data, fmt))
+
+
+def _warn(ctx: click.Context, hive_name: str, result: Any) -> None:
+    """Say what a workflow policy that was accepted cannot do"""
+    if hive_name == "workflow_policy":
+        note_warnings(ctx, result)
 
 
 def _get_org(ctx: click.Context) -> Organization:
@@ -443,6 +450,7 @@ def set_record(ctx, hive_name, key, input_file, enabled, tag_add, tag_rm, commen
             # with nothing anywhere explaining it.
             click.echo(f"Expiry set to {expiry} (epoch milliseconds, as the hive stores it).")
     _output(ctx, result)
+    _warn(ctx, hive_name, result)
 
 
 # ---------------------------------------------------------------------------
@@ -517,6 +525,7 @@ def _set_enabled(ctx: click.Context, hive_name: str, key: str, enabled: bool) ->
     if not ctx.obj.quiet:
         click.echo(f"Record '{key}' {state} in hive '{hive_name}'.")
     _output(ctx, result)
+    _warn(ctx, hive_name, result)
 
 
 @group.command()
@@ -582,6 +591,7 @@ def validate(ctx, hive_name, key, input_file) -> None:
     if not result:
         result = {"valid": True}
     _output(ctx, result)
+    _warn(ctx, hive_name, result)
 
 
 # ---------------------------------------------------------------------------
@@ -911,6 +921,7 @@ def import_records(ctx, name, input_file, partition_key, dry_run) -> None:
                 imported += 1
                 if not ctx.obj.quiet:
                     click.echo(f"Set record '{record_name}' in hive '{name}'.")
+                _warn(ctx, name, result)
             except Exception as e:
                 errors.append(f"  {record_name}: {e}")
                 if not ctx.obj.quiet:

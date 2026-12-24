@@ -34,7 +34,7 @@ from ..workflow.flowcheck import check_requests, check_settings
 from ..workflow.project import TEMPLATES, built_in
 from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
-from ._output_helpers import command_output, note
+from ._output_helpers import command_output, note, note_warnings
 
 
 def _get_workflows(ctx, *, login=True):
@@ -531,6 +531,9 @@ def _output(ctx, result, *, discovery=False, model=None):
             ])
     else:
         command_output(ctx, result)
+    if isinstance(result, dict) and model is None:
+        note_warnings(ctx, result)
+        note_warnings(ctx, result.get("write"))
     # Below the list: a long one would scroll these away.
     if page.more:
         note(ctx, page.more)

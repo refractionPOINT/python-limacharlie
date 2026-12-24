@@ -40,7 +40,7 @@ from ._workflow_wire import (
     _verify,
     _webhook_key,
 )
-from ..errors import AuthenticationError
+from ..errors import AuthenticationError, policy_warnings
 from .hive import _split_listing
 from .organization import Organization
 
@@ -869,10 +869,13 @@ class Workflows(Fleet, Packages):
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         if versioned:
+            warnings = policy_warnings(receipt)
             try:
                 receipt = _write_receipt(receipt, hive, self.oid, name, expected_version)
             except ValueError:
                 raise WorkflowsError("outcome_unknown") from None
+            if warnings:
+                receipt["warnings"] = warnings
         return receipt
 
     def save_workflow(
@@ -923,7 +926,10 @@ class Workflows(Fleet, Packages):
             expected_version: Matching write version or an empty string for creation.
 
         Returns:
-            dict: Committed record identity, etag and write_version.
+            dict: Committed record identity, etag and write_version. Also
+                ``warnings`` when the policy is written and something in it
+                has no effect, such as a channel that does not exist: a list
+                of ``{"code", "field", "message"}``. Codes may be added.
 
         Raises:
             ValueError: Invalid policy or precondition, or a field that this

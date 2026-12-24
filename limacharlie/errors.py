@@ -380,6 +380,22 @@ def one_sentence(text: Any) -> str | None:
     return text or None
 
 
+def policy_warnings(answer: Any) -> list[dict[str, str]]:
+    """What the service says about a workflow policy that it accepted all the same
+
+    Each has ``message``, a sentence that starts with the field, and ``code``
+    and ``field`` when the service names them. The policy is written, so a
+    warning that cannot be read is left out and never an error.
+    """
+    out = []
+    found = answer.get("warnings") if isinstance(answer, dict) else None
+    for warning in found if isinstance(found, list) else []:
+        if isinstance(warning, dict) and (message := one_sentence(warning.get("message"))):
+            named = {key: text for key in ("code", "field") if (text := one_sentence(warning.get(key)))}
+            out.append({**named, "message": message})
+    return out
+
+
 # The record store wraps this code in the code INVALID, without a sentence.
 _PAST_EXPIRY = re.compile(r"lc_error_code:(?:INVALID - lc_error_code:)?INVALID_EXPIRY_TIME\b")
 

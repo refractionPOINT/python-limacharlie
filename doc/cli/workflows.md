@@ -573,6 +573,10 @@ data object. These create-only examples preserve Hive metadata on edits
 when you supply the observed `sys_mtd.etag` and `sys_mtd.write_version`
 from `get decision` or `policy get decision` in place of the creation values.
 
+A policy can be accepted although something in it has no effect, for example when `monitor.channel` names a channel
+that Feedback does not have. Then the answer has `warnings`, stderr says each one, and the exit status is still 0.
+`hive set` and `hive validate` for `workflow_policy` say them too.
+
 To change one setting of a live policy, use `policy update`. It reads the policy, changes only what
 you name, and writes it conditionally. The release stays the same and needs no new review:
 
