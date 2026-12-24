@@ -7,6 +7,7 @@ import functools
 import json
 import re
 import shlex
+import sys
 import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
@@ -269,6 +270,43 @@ def _change_lines(result):
     return lines
 
 
+# What went wrong in a run is in a job of the same state.
+_WENT_WRONG = ("failed", "timed_out", "blocked", "needs_resolution")
+_CAUSES = 3
+
+
+def _cause_lines(service, run):
+    """Why a run went wrong or stands still, step by step, and the command to go on with"""
+    state, run_id = run["state"], run["run_id"]
+    if state not in _WENT_WRONG:
+        return []
+    look = f"limacharlie workflow run jobs --run-id {run_id}"
+    try:
+        jobs = service.list_jobs(run_id=run_id, state=state, limit=_CAUSES)
+    except WorkflowsError:
+        # The run itself was read.
+        return [f"To see why: {look} --state {state}"]
+    lines = []
+    for job in jobs["items"][:_CAUSES]:
+        failure = job.get("failure", {})
+        source = failure.get("step") or {}
+        where = f" ({source['path']}:{source['line']})" if {"path", "line"} <= source.keys() else ""
+        said = [job.get("reason"), failure.get("summary"), job.get("detail")]
+        lines.append(output.format_line_for_reading(
+            f"Step {_step(job['at'])}{where} {job['state']}: {'. '.join(s.rstrip('.') for s in said if s) or 'no reason given'}"
+        ))
+    if not lines:
+        return [f"The cause is in another state or in a child run. To see all steps: {look} --all"]
+    if jobs.get("cursor"):
+        lines.append(f"There can be more: {look} --state {state} --all")
+    if state == "needs_resolution" and any("effect_id" in job for job in jobs["items"]):
+        lines.append(
+            "Nobody knows whether this action happened. Look at its destination, then say what you found: limacharlie "
+            f"workflow run reconcile --run-id {run_id} --outcome applied (or not_applied) --evidence-ref TICKET"
+        )
+    return lines
+
+
 # A run that ended this way did not get to a step that would reconnect a host.
 _CUT_SHORT = ("cancelled", "failed", "timed_out", "blocked", "denied", "partial", "needs_resolution")
 
@@ -370,6 +408,20 @@ def _approval_lines(result):
     return lines
 
 
+def _decide_lines(result, run_id):
+    """The next command for an approval that waits: look at it, and then decide it"""
+    if "approval_id" in result:
+        return [
+            "To decide it, as somebody who did not start the run: limacharlie workflow run decide "
+            f"--run-id {run_id} --approval-id {result['approval_id']} --decision approve (or deny)"
+        ]
+    return [
+        f"To see what waits for approval: limacharlie workflow run approval --run-id {a.get('run_id', run_id)} "
+        f"--approval-id {a['approval_id']}"
+        for a in result.get("pending_approvals") or []
+    ]
+
+
 def _stop_lines(items):
     """One line for each stop that holds in a list of activations, with how to lift it"""
     stops = {}
@@ -387,7 +439,7 @@ def _stop_lines(items):
         lines.append(
             f"{what} is stopped{where} since {_utc(stop['at_ms'])} by {by}: "
             f"{output.format_line_for_reading(stop['reason'])}\n"
-            f"  Lift it with workflow fleet lift --stop-id {stop_id}"
+            f"  Lift it with limacharlie workflow fleet lift --stop-id {stop_id} --reason WHY, and --oid or --group"
         )
     return lines
 
@@ -443,7 +495,12 @@ def _output(ctx, result, *, discovery=False, model=None):
     elif model in {"ApprovalDetail", "Sample"} and table and not output._fields and "fields" in result:
         _output_shown(ctx, result)
     elif model in _ROWS and table and not output._fields and "items" in result:
-        command_output(ctx, _ROWS[model](result["items"]))
+        rows = _ROWS[model](result["items"])
+        command_output(ctx, rows)
+        if model in {"RunPage", "Monitors"} and output.cuts_column(rows, "run_id"):
+            # Every other command about a run takes the whole ID.
+            ids = [(next(iter(row.values())), row["run_id"]) for row in rows if row["run_id"] != "-"]
+            _below(ctx, "run_id", "Run IDs", ids)
         if model == "EventPage":
             _below(ctx, "state", "Questions to an AI", [
                 (_step(item["at"]), _question(item["ask"])) for item in result["items"] if "ask" in item
@@ -460,6 +517,40 @@ def _output(ctx, result, *, discovery=False, model=None):
         failed = isinstance(result, dict) and _failed(result, model)
     if failed and not discovery:
         ctx.exit(page.exit_code)
+
+
+_NO_PROJECT = (
+    "there is no workflow.toml in this folder. Go to the folder of your project, or name it with --project. To begin a "
+    "project: limacharlie workflow init"
+)
+
+
+def _at_a_terminal():
+    return sys.stderr.isatty()
+
+
+def _say_error(ctx, document, message, details=None):
+    """Print why a command failed on stderr: text for a person at a terminal, and one JSON line for a program"""
+    if not _at_a_terminal() or ctx.obj.output_format not in (None, "table"):
+        click.echo(json.dumps(document), err=True)
+        return
+    details = details or {}
+    lines = [f"Error: {message}"]
+    code = "/".join(dict.fromkeys(details[k] for k in ("error_code", "reason_code") if details.get(k)))
+    if code and code != message:
+        lines.append(f"  Code: {code}")
+    if field := details.get("field"):
+        lines.append(f"  Field: {field}")
+    if unknown := details.get("unknown_fields"):
+        lines.append(f"  Unknown fields: {', '.join(unknown)}")
+    if details.get("retryable"):
+        after = details.get("retry_after_ms")
+        lines.append("  You can try again" + (f" in {-(-after // 1000)} seconds." if after else "."))
+    if hint := details.get("hint"):
+        lines.append(f"  {hint}")
+    for line in lines:
+        # A message can quote what a person or the service sent.
+        click.echo(output.format_line_for_reading(line), err=True)
 
 
 def _command(fn, *, discovery=False, model=None):
@@ -496,7 +587,7 @@ def _command(fn, *, discovery=False, model=None):
                         release_sha256=exc.release_sha256,
                         hint=f"To try again use --to {exc.release_sha256}, not --back.",
                     )
-            click.echo(json.dumps(info), err=True)
+            _say_error(ctx, info, info.get("message") or info["error"], info)
             ctx.exit(exc.exit_code)
         except BrokenPipeError:
             raise  # Whoever read the output has enough, as in `| head`. click ends the command without a word.
@@ -505,18 +596,11 @@ def _command(fn, *, discovery=False, model=None):
             message = str(exc) if type(exc) is ValueError else "invalid or unreadable workflow file"
             if isinstance(exc, OSError) and exc.filename and exc.strerror:
                 message = f"cannot use the file {exc.filename}: {exc.strerror}"
-            click.echo(
-                json.dumps(
-                    {
-                        "version": 1,
-                        "ok": False,
-                        "diagnostics": [
-                            {"code": "invalid", "severity": "error", "message": message}
-                        ],
-                    }
-                ),
-                err=True,
-            )
+            if isinstance(exc, FileNotFoundError) and exc.filename == "workflow.toml":
+                message = _NO_PROJECT
+            _say_error(ctx, {
+                "version": 1, "ok": False, "diagnostics": [{"code": "invalid", "severity": "error", "message": message}],
+            }, message)
             ctx.exit(4)
 
     return command
@@ -701,7 +785,9 @@ def init(ctx, directory, template, template_sha256):
             )
         starters = _get_workflows(ctx).get_authoring_catalog()["starters"]
     WorkflowProject(directory).init(template=template, template_sha256=template_sha256, starters=starters)
-    return {"project": str(directory)}
+    page = _Page({"project": str(directory)})
+    page.more = f"Next: cd {shlex.quote(str(directory))}, then limacharlie workflow lock and limacharlie workflow test"
+    return page
 
 
 _STRICT_HELP = "A warning fails the command, for a job in CI: a setting without effect, a grant that is missing."
@@ -893,7 +979,7 @@ def _run_pytest(project, case, junit, no_suite, extra, children=(), wheels_dir=N
 
     root = Path(project).resolve()
     if not (root / "workflow.toml").is_file():
-        raise ValueError("no workflow.toml in the project directory")
+        raise ValueError(_NO_PROJECT)
     if not no_suite:
         # Install it here if needed: pytest would hide the line that says so.
         Toolchain()
@@ -1214,7 +1300,7 @@ def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
         wheels_dir=wheels_dir,
         targets=list(target) or None,
         wait=wait,
-    ), wait)
+    ), wait, project)
 
 
 @_parent("package").command("download")
@@ -1458,6 +1544,19 @@ _RECONCILE_HELP = {
     "outcome": "Required. applied: it happened, and the run goes on. not_applied: it did not, and the step fails. "
     "lookup: take the answer that came late. release_reservation: only free what the job holds.",
 }
+_DECIDE_HELP = {
+    "run_id": "Required. The run whose step waits. An approval of a child run names that run.",
+    "approval_id": "Required. The approval that you looked at with run approval. run get lists those that wait.",
+    "decision": "Required. approve: the action goes out. deny: it does not, and the step ends as denied.",
+    "idempotency_key": _NEW_KEY,
+    **{
+        k: f"{what} Read from the run by default."
+        for k, what in (
+            ("job_id", "The job that waits."), ("at", "The step of the job."), ("intent_sha256", "What the action would do."),
+            ("expected_revision", "Decimal revision of the job."),
+        )
+    },
+}
 _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
     "release": "Release ownership of the key after this step.",
@@ -1500,27 +1599,41 @@ def _new_key(data):
 
 
 def _complete(ctx, op, data, step):
-    """Read from the run what a signal to one waiting step, or the outcome of an action, needs about its job"""
+    """Read from the run what a signal to one waiting step, a decision, or the outcome of an action needs about its job"""
     import uuid
 
-    signal = op == "signal_run"
-    derived = {"job_id", "at", "expected_revision"} | (set() if signal else {"effect_id"})
+    signal, decides = op == "signal_run", op == "decide"
+    of_job = {"signal_run": (), "decide": ("intent_sha256",), "reconcile_run": ("effect_id",)}[op]
+    derived = {"job_id", "at", "expected_revision", *of_job}
     if "run_id" not in data:
         raise ValueError("--run-id is required")
+    if decides:
+        # Never found by itself: a person decides what they looked at, not whatever waits now.
+        if "approval_id" not in data:
+            raise ValueError(
+                "--approval-id is required: run get lists the approvals that wait, and run approval shows what one of "
+                "them would do"
+            )
+        if "decision" not in data:
+            raise ValueError("--decision is required: approve or deny")
     if signal and step is None and not derived & data.keys():
         _new_key(data)
         return
     if missing := derived - data.keys():
-        if derived - {"job_id"} & data.keys():
-            also = "" if signal else ", --effect-id"
+        # A decision names its approval, so there is no job to choose.
+        if (derived if decides else derived - {"job_id"}) & data.keys():
+            also = "".join(f", --{k.replace('_', '-')}" for k in of_job)
             raise ValueError(f"give --job-id, --at-file{also} and --expected-revision together, or let them be read from the run")
         service = _get_workflows(ctx)
-        find = service.waiting_signal if signal else service.unsettled_action
         try:
-            found = find(data["run_id"], step_id=step, job_id=data.get("job_id"))
+            if decides:
+                found = service.waiting_approval(data["run_id"], data["approval_id"])
+            else:
+                find = service.waiting_signal if signal else service.unsettled_action
+                found = find(data["run_id"], step_id=step, job_id=data.get("job_id"))
         except ValueError as exc:
             if "idempotency_key" in data:
-                what = "signal" if signal else "outcome"
+                what = "signal" if signal else "decision" if decides else "outcome"
                 raise ValueError(f"{exc}. If you sent this {what} before, it may have arrived: see run events") from None
             raise
         data.update({k: found[k] for k in missing})
@@ -1531,9 +1644,10 @@ def _complete(ctx, op, data, step):
         # Shown before anything is sent. Only this exact request gets the first receipt again:
         # a new look at the run could find another wait.
         again = {k: data[k] for k in (*derived, "idempotency_key")}
+        instead = "--idempotency-key" if decides else "--step, --job-id and --idempotency-key"
         click.echo(
             f"Sending to the step {data['at']['step_id']}. To send it again, give this with --file "
-            "in place of --step, --job-id and --idempotency-key:", err=True,
+            f"in place of {instead}:", err=True,
         )
         click.echo(canonical(again).decode(), err=True)
 
@@ -1642,8 +1756,9 @@ def _refused_wait(ctx, exc):
     return _go_on(ctx, exc.build_id)
 
 
-def _waited(ctx, build, wait):
-    """A build, with how to go on when the wait ended before the build did"""
+def _waited(ctx, build, wait, root=None):
+    """A build, with what is wrong in it, and how to go on when the wait ended before the build did"""
+    _explain_diagnostics(ctx, build, root)
     page = _Page(build)
     state = build.get("state")
     ended = bool(wait) and state not in ("completed", "failed", "cancelled")
@@ -1724,6 +1839,8 @@ def _remote(op, path):
             hint = _ANSWER_HELP.get(key, hint)
         elif op == "reconcile_run":
             hint = _RECONCILE_HELP.get(key, hint)
+        elif op == "decide":
+            hint = _DECIDE_HELP.get(key, hint)
         elif op == "list_runs":
             hint = _RUNS_HELP.get(key, hint)
         elif op == "list_run_changes":
@@ -1823,7 +1940,7 @@ def _remote(op, path):
         if op == "list_runs" and data.get("state") in RUN_FILTERS:
             # They list top-level runs only, and the service wants the request to say so.
             data.setdefault("top_level", True)
-        if op in {"signal_run", "reconcile_run"}:
+        if op in {"signal_run", "reconcile_run", "decide"}:
             _complete(ctx, op, data, step)
         elif op == "answer":
             _new_key(data)
@@ -1858,7 +1975,9 @@ def _remote(op, path):
             if op in {"get_approval", "get_run", "list_runs"}:
                 lines = _run_lines(result, data.get("wait_counts"))
                 if op == "get_run":
-                    lines += _isolated_lines(service, result)
+                    lines += _cause_lines(service, result) + _isolated_lines(service, result)
+                if op in {"get_run", "get_approval"}:
+                    lines += _decide_lines(result, data["run_id"])
                 if lines:
                     result = _Page(result)
                     result.more = "\n".join(lines)
@@ -1891,6 +2010,8 @@ def _remote(op, path):
                     result.more = "\n".join(filter(None, (result.more, said)))
         if wait:
             result = _waited(ctx, _wait(service, result, wait, data.get("artifact_sha256")), wait)
+        elif op == "get_build":
+            _explain_diagnostics(ctx, result, None)
         if out:
             _write(out, canonical(dict(result)))
             if private_slots:

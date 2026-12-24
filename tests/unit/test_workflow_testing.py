@@ -1440,7 +1440,7 @@ if NATIVE:
             here = project(root)
             assert here.run(inputs=TARGET, fakes=respond_fakes()).state == "completed"
             assert here.run(inputs=TARGET, fakes=respond_fakes()).to_case("loop/again")
-            with pytest.raises((WorkflowTestError, ValueError), match="does not compile|invalid Workflows JSON|suites must hold"):
+            with pytest.raises((WorkflowTestError, ValueError), match="does not compile|invalid Workflows JSON|has no case yet"):
                 here.build()
         with pytest.raises(WorkflowTestError, match="the run does not fit the workflow:\n.*the inputs do not fit") as refused:
             project(root).run(inputs={}, fakes=respond_fakes())

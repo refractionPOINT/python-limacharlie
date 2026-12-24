@@ -491,6 +491,22 @@ def _fit_columns(
     return selected, rows
 
 
+def cuts_column(rows: list[dict[str, Any]], column: str) -> bool:
+    """Whether a table of these rows leaves out a column, or cuts one of its values, at this terminal width.
+
+    For a command that prints the whole values below the table then, such as
+    IDs that the next command needs.
+    """
+    keys = list(dict.fromkeys(k for row in rows for k in row))
+    if column not in keys:
+        return False
+    selected, cells = _fit_columns(keys, rows)
+    if column not in selected:
+        return True
+    at = selected.index(column)
+    return any(shown[at] != escape_control_chars(str(row.get(column, ""))) for shown, row in zip(cells, rows))
+
+
 _CONTROL_CHARS = {
     c: "\\x{:02x}".format(c)
     for c in range(0x20)

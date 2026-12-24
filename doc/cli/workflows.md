@@ -216,7 +216,8 @@ def test_low_priority_waits_then_scores():
   fake is refused, because the build runs the real code.
 - `project(".").run(...)` does not read the JSON suite, so it works while the suite
   is still behind the flow. Everything else does: `workflow test`, `build` and
-  `publish` refuse a suite that does not fit the flow.
+  `publish` refuse a suite that does not fit the flow, or that has no case yet.
+  `workflow validate` checks the flow without a case too, and says that one is missing.
 - `fakes.ok("cases.create@1", case_number=7)` answers an effect as the platform
   does when it worked. Each write has such an answer, and `help(Fakes.ok)` lists the
   fields that a test can choose. An effect with a callback has none: set
@@ -514,7 +515,8 @@ the rendered file before pushing. Publishing requires `workflow.get` and
 `workflow.set`. Omit `--target` to publish to your organization alone.
 Otherwise repeat `--target OID` for **every** recipient, including your
 organization if it needs the package. Select up to 2,048 distinct targets
-in one region. Each needs `workflow.set`. Upload once per region, including
+in one region. Each needs `workflow.set`, so use a user API key or a login: an
+API key of an organization works in that organization only. Upload once per region, including
 all bytes even when the regional build can be reused. For child calls,
 include `workflow.test-children.json` in the project's source with a fixture
 config per child alias. Publish the locked children first to the submitting
@@ -755,7 +757,15 @@ stderr says so: narrow the list with `--workflow`, `--from-ms` or `--until-ms`. 
 
 `run jobs --run-id ID --state approval` shows until when the step waits for an approval and, to a
 caller with `workflow.approve`, whether they voted already (`voted`). `run approval` shows what to
-approve, and `run decide` decides it. When the approval no longer waits, the refusal (`denied`) has the
+approve, and `run decide` decides it:
+
+```bash
+limacharlie workflow run approval --run-id "$RUN_ID" --approval-id "$APPROVAL_ID"
+limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --decision approve
+```
+
+`run decide` reads the job, its revision and what the action would do from the run, which needs `workflow.run.get`. In
+the SDK, `waiting_approval` returns these for `decide`. When the approval no longer waits, the refusal (`denied`) has the
 `reason_code` `APPROVAL_DECIDED`, `APPROVAL_EXPIRED`, `RUN_CANCELLED` or `RUN_ENDED`. Without a `reason_code`
 the service does not say which it is: the approval no longer waits, or you may not see it. In a terminal,
 the values of the action (`fields`) are below the table, and nothing of them is cut. `reason` is why the workflow asks:
@@ -826,6 +836,9 @@ limacharlie workflow run changes --run-id "$RUN_ID" --hosts-isolated
 `workflow test` ends with the steps whose host stays isolated.
 
 ### Find the step that failed
+
+`run get` names the step of a run that failed, was blocked, ran out of time or has an unclear outcome: its place in
+your code, the reason, and the command to go on with. For more than that, look at the steps yourself.
 
 The step that failed is not always the last one: it can be in a map item or in
 a child run. Ask for each state that means something went wrong: `failed`,
@@ -1056,7 +1069,9 @@ An org where you lack `workflow_policy.get` is left out: stderr says how many th
 
 To check a rollout, add `--expect PACKAGE_SHA256` to `--workflow W`. Each row on another package gets `behind: true`, and
 `behind_count` says how many there are. stderr names them, and the exit status is 4. An organization without the
-workflow has no row: stderr says how many of those that were asked these are, when the list is complete. Without
+workflow has no row. When you name the organizations with `--oid` or `--oids`, without `--group`, those without it are
+in `missing` and on stderr, and the exit status is 4 too. Otherwise stderr says how many of those that were asked these
+are. Both need the complete list. Without
 `--expect`, stderr says when the workflow runs from several packages. During a rollout in stages that is as it should be.
 
 With `--health`, each row also has `last_run_ms`, `last_state` and `open_alerts`. That needs `workflow.run.get` in the

@@ -132,6 +132,16 @@ GRANTS = "deployment/grants.json"
 IDENTITY_PLACEHOLDER = "hive://secret/change-me"
 CHANNEL_PLACEHOLDER = "change-me"
 
+# What `validate` gives the compiler for a project that has no case yet.
+_STAND_IN_SUITE = {
+    "format": "limacharlie.workflow-tests",
+    "version": 3,
+    "suites": [{"id": "none", "name": "none", "cases": [{
+        "id": "none", "name": "none", "inputs": {}, "config": {}, "clock_ms": 0, "seed": 0, "observations": [],
+        "expect": {"state": "completed", "assertions": []},
+    }]}],
+}
+
 
 def _grants(files):
     """The first grants of a project: who hears about a failed run or a waiting approval is in sight from the start"""
@@ -494,8 +504,24 @@ class WorkflowProject:
         return result
 
     def validate(self) -> dict:
-        """Check a locked project and preserve source diagnostics"""
-        return self._compile("validate")
+        """Check a locked project and preserve source diagnostics
+
+        With a suite that has no case yet, the flow is checked all the same.
+        What is left to say then is that a build needs a case.
+        """
+        doc, files = collect(self.root, locked=True, check_suite=False)
+        if not has_no_case(loads(files[doc["suite"]])):
+            return self._compile("validate")
+        # The compiler takes no suite without a case. Of this one only the flow and the files count.
+        checked = self._compile("build", _STAND_IN_SUITE)
+        found = [d for d in checked["diagnostics"] if d["code"] != "invalid_suite"]
+        if not any(d["severity"] == "error" for d in found):
+            found.append({
+                "code": "no_case", "severity": "error",
+                "message": f"The flow compiles, but {doc['suite']} has no case yet, and a build needs one.",
+                "hint": "Run the flow in a pytest test, and save that run there with write_case.",
+            })
+        return {"ok": False, "diagnostics": found}
 
     def build(self, out: Path | None = None, *, suite: dict | None = None) -> dict:
         """Compile and optionally write a canonical Bundle document
@@ -603,5 +629,7 @@ class WorkflowProject:
         """Generate editor hints from project schemas and declared catalog aliases"""
         from .stubs import generate
 
-        doc, files, _ = self._files(locked)
+        doc, files, _ = self._files(locked, check_suite=False)
+        if not has_no_case(suite := loads(files[doc["suite"]])):
+            validate("Suite", suite)
         write_file(out, generate(doc, files).encode())

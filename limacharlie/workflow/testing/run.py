@@ -1066,6 +1066,9 @@ class _Session:
         return {"result": output, "offset_ms": settled()}
 
 
+# pytest leaves the frames of this module out of a failure, which is in the test or the project (--full-trace has them).
+__tracebackhide__ = True
+
 # 30 days, the longest offset the simulator takes: past any step's deadline.
 _LAST_OFFSET_MS = 2592000000
 # Steps that concern other runs. Without an answer the engine's own rules decide.

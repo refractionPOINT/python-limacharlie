@@ -461,6 +461,8 @@ def test_cli_names_the_sensor_of_an_approval(cli_sdk, send):  # noqa: F811
         assert result.exit_code == 0, result.stderr
         if flags[0] == "--output":
             assert loads(result.stdout) == answer
+            # The next command is tested in test_workflow_next_step.
+            return "".join(x for x in result.stderr.splitlines(True) if not x.startswith("To "))
         return result.stderr
 
     detail = {

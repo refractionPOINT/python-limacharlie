@@ -1221,6 +1221,28 @@ def test_an_organization_on_another_release_is_behind(gateway, monkeypatch):
     assert "contain is not in 3 of the 5 organizations that were asked" in result.stderr
 
 
+def test_a_named_organization_without_the_workflow_is_behind_too(gateway, monkeypatch):
+    rows = [{"oid": org(1), "name": "Tenant 1", "workflow": "contain", "package_sha256": ID, "state": "ready"}]
+    answer = {"items": rows, **reach(3, (4,))}
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, answer))
+    asked = ("status", "--workflow", "contain", "--expect", ID, *(a for n in (1, 2, 3, 4) for a in ("--oid", org(n))))
+    result = run(*asked)
+    shown = json.loads(result.stdout)
+    # The one that nobody asked, for lack of the permission, is said to be that and not to lack the workflow.
+    assert result.exit_code == 4 and shown["behind_count"] == 0 and shown["missing"] == [org(2), org(3)]
+    assert f"2 organizations without contain: {org(2)}, {org(3)}" in result.stderr
+    # Not when the service names only some of those that it left out, and not before the last page.
+    for more in ({"not_allowed_count": 2}, {"cursor": "next"}):
+        monkeypatch.setattr(gateway, "answer", lambda path, form, more=more: (200, {**answer, **more}))
+        result = run(*asked)
+        assert "missing" not in json.loads(result.stdout) and "without contain" not in result.stderr
+    # In a group nobody knows whether each one should have it.
+    answer.update(reach(5))
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, answer))
+    result = run("status", "--workflow", "contain", "--expect", ID, "--group", GROUP, "--oid", org(2))
+    assert result.exit_code == 0 and "contain is not in 4 of the 5 organizations" in result.stderr
+
+
 @pytest.mark.parametrize("args, said", [
     (("--expect", ID), "--expect goes with --workflow"),
     (("--expect", ID, "--workflow", "contain", "--package", ID), "without --package"),

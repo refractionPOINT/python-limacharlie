@@ -13,6 +13,23 @@
 - What is not in a file that you push is still removed: `sync push`, Git Sync and `workflow policy set` make the policy
   what the file says. When somebody set `approvers` in the console, add it to the file.
 
+### Workflows: the CLI says what is wrong and what to do next
+
+- **`workflow publish --target` works with a user API key or a login.** It sent a token of one organization, and the
+  service refused it with a bare 401. It now sends one with your permissions in every organization that you can access.
+- `workflow run decide` needs only `--run-id`, `--approval-id` and `--decision`. It reads the rest from the run, which
+  needs `workflow.run.get`. In the SDK: `waiting_approval`.
+- `workflow run get` of a run that failed, was blocked, ran out of time or has an unclear outcome names the step, its
+  place in your code, the reason and the next command. `run get` and `run approval` print the command for an approval.
+- `workflow publish` and `workflow builds get` show in a terminal why a build failed. Before, they showed only the
+  number of messages.
+- `workflow fleet status --expect` with the organizations named by `--oid` or `--oids` names those that do not have the
+  workflow (`missing`), and exits 4. Before, it said only how many there are and exited 0.
+- `workflow validate` and `workflow stubs` work in a project whose suite has no case yet.
+- `workflow run list` in a narrow terminal shows the whole run IDs below the table.
+- An error of a `workflow` command is text in a terminal. In a pipe or a script it is the JSON line that it was.
+- `secret set` says when the secret is disabled, and how to enable it.
+
 ### New permissions: Workflows in many organizations, and AI questions
 
 - `workflow fleet attention`, `fleet stop-changes` and `fleet status --health` need `workflow.run.get` in each

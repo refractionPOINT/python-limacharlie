@@ -458,10 +458,11 @@ def _status_row(row):
     }
 
 
-def _releases(page, workflow, expect, whole):
+def _releases(page, workflow, expect, whole, named=None):
     """What the packages of a list say: which organizations are not on the expected one, or that there are several
 
-    An organization that only one release reaches looks healthy everywhere else.
+    An organization that only one release reaches looks healthy everywhere else. named are the organizations
+    that the caller listed, when the list is of these only.
     """
     rows = [row for row in page["items"] if row.get("package_sha256")]
     if expect is None:
@@ -473,10 +474,20 @@ def _releases(page, workflow, expect, whole):
     for row in behind:
         row["behind"] = True
     page["behind_count"] = len(behind)
+    late = []
     if behind:
+        late.append(f"{_orgs(len(behind))} on another package than {expect[:12]}: {_names(behind)}")
+    # Organizations without the workflow are not in the list. Only the caller can say who should have it, and
+    # the service names at most some of those that it left out.
+    left_out = page.get("not_allowed", [])
+    if whole and named and isinstance(page.get("asked"), int) and page.get("not_allowed_count", 0) == len(left_out):
+        missing = sorted({*named} - {row["oid"] for row in page["items"]} - {*left_out})
+        page["missing"] = missing
+        if missing:
+            late.append(f"{_orgs(len(missing))} without {workflow}: {_names([{'oid': oid} for oid in missing])}")
+    if late:
         page.failed = True
-        return [], [f"{_orgs(len(behind))} on another package than {expect[:12]}: {_names(behind)}"]
-    # Organizations without the workflow are not in the list, and nobody can tell them from its absence.
+        return [], late
     has = len({row["oid"] for row in page["items"]})
     if whole and isinstance(page.get("asked"), int) and page["asked"] > has:
         return [f"{workflow} is not in {page['asked'] - has} of the {_orgs(page['asked'])} that were asked"], []
@@ -512,7 +523,9 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
     After a rollout, use --workflow NAME --expect PACKAGE_SHA256: the rows on
     another package get behind: true, behind_count says how many, and the exit
     status is 4 when there is one. An organization without the workflow is not
-    in the list. stderr says how many there are when the list is whole.
+    in the list. When you name the organizations with --oid or a file, and no
+    group, those without it are in missing and on stderr, and the exit status
+    is 4. Otherwise stderr says how many there are when the list is whole.
 
     A result with a cursor is not complete: pass it back with --cursor, or
     use --all. For a blocked release lift says what brings it back: approve,
@@ -524,7 +537,10 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
     command lists only the orgs named.
     """
     if expect is not None:
-        validate("hash", expect)
+        try:
+            validate("hash", expect)
+        except ValueError as exc:
+            raise ValueError(f"--expect: {exc}") from None
         if not workflow or package_sha256:
             raise ValueError("--expect goes with --workflow, and without --package, which leaves the others out")
     named = _selected(oids, oids_file)
@@ -541,7 +557,7 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
         page = cli._Page(service.fleet_activations(**query))
         page.failed = False
     whole = "cursor" not in page and cursor is None
-    said, late = _releases(page, workflow, expect, whole)
+    said, late = _releases(page, workflow, expect, whole, named if group_id is None else None)
     page.rows = [_status_row({**row, "health": True} if health else row) for row in page["items"]]
     lines = cli._stop_lines(page["items"])
     if not all_pages and "cursor" in page:
@@ -1114,7 +1130,7 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
         done[oid] = {k: v for k, v in seen.get(oid, {"oid": oid}).items() if k in ("oid", "name")} | missed
     page = _stop_page([_with_name(done[oid], everyone) for oid in sorted(done)], action, stop_id, False, again, failure)
     if action == "stop" and page["counts"].get("stopped"):
-        page.more = f"To lift it: workflow fleet lift --stop-id {stop_id}"
+        page.more = f"To lift it: limacharlie workflow fleet lift --stop-id {stop_id} --reason WHY, and the same organizations"
     if action == "stop" and any(
         row["result"] == "stopped" or _unsure(row) or (row.get("stop") or {}).get("stop_id") == stop_id
         for row in done.values()

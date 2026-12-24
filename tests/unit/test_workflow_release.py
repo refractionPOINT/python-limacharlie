@@ -473,7 +473,8 @@ def test_command_installs_on_first_need(published, host, install, tmp_path):  # 
     assert done.exit_code == 4 and "--binary, --manifest, --sha256 and --python together" in done.stderr
     done = run(cli, ["--output", "json", "workflow", "init", str(tmp_path / "demo")])
     assert done.exit_code == 0 and json.loads(done.stdout) == {"project": str(tmp_path / "demo")}
-    assert done.stderr.startswith("limacharlie: downloaded") and done.stderr.count("\n") == 1
+    loaded, after = done.stderr.splitlines()
+    assert loaded.startswith("limacharlie: downloaded") and after.startswith("Next: ")
     done = run(cli, ["workflow", "lock", "--project", str(tmp_path / "demo")])
     assert done.exit_code == 0 and done.stderr == ""
     other = fake_python(tmp_path / "py" / "chosen")

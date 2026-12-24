@@ -71,7 +71,10 @@ def _read(fd, name, limit):
     with _open_at(fd, name) as stream:
         info = os.fstat(stream)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
-            raise ValueError("expected a bounded regular file without links")
+            raise ValueError(
+                f"{name} is not a file that a project can have: a regular file without hard links, of at most "
+                f"{limit} bytes"
+            )
         with os.fdopen(stream, "rb", closefd=False) as f:
             data = f.read(info.st_size + 1)
         if len(data) != info.st_size:
@@ -186,7 +189,13 @@ def collect(root: Path, *, locked: bool, check_suite: bool = True) -> tuple[dict
         raise ValueError("too many source files")
     _check_named(doc, files, root)
     if check_suite:
-        validate("Suite", loads(files[suite]))
+        saved = loads(files[suite])
+        if has_no_case(saved):
+            raise ValueError(
+                f"{suite} has no case yet: run the flow in a pytest test, save that run there with write_case, and run "
+                "this again"
+            )
+        validate("Suite", saved)
     return doc, dict(sorted(files.items()))
 
 

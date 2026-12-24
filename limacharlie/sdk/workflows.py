@@ -77,6 +77,16 @@ class _FleetAuth:
         self._jwt = self._client.mint_jwt(oid="-", timeout=timeout)
 
 
+class _EveryOrgAuth(_FleetAuth):
+    """The client's user credentials with a token that holds the permissions in every org of the user.
+
+    For a call that the gateway checks in several orgs from the token itself.
+    """
+
+    def refresh_jwt(self, timeout=None):
+        self._jwt = self._client.mint_jwt(timeout=timeout)
+
+
 class _GivenAuth(_FleetAuth):
     """The JWT the caller gave the client, and never another one.
 
@@ -667,6 +677,7 @@ class Workflows(Fleet, Packages):
         # Without one only the calls about many organizations work.
         self._oid = _oid(org.oid) if org.oid else None
         self._fleet_auth: _FleetAuth | None = None
+        self._targets_auth: _FleetAuth | None = None
 
     @property
     def oid(self) -> str:
@@ -685,6 +696,9 @@ class Workflows(Fleet, Packages):
             request = {"limit": USAGE_SOURCES, **request}
         path, body, headers = _prepare(operation, self.oid, request)
         client = None if operation in _SIGNED else self._org.client
+        if operation == "compile_project" or operation == "create_upload" and "targets" in request:
+            # The permission is checked in every target: a token of this organization alone is refused.
+            client = self._targets_client()
         out = _request(
             client,
             operation,
@@ -1138,6 +1152,40 @@ class Workflows(Fleet, Packages):
         )
         return {**_job_ref(found[0]), "effect_id": found[0]["effect_id"]}
 
+    def waiting_approval(self, run_id: str, approval_id: str) -> dict[str, Any]:
+        """Find the step of a run that waits for one approval now, with workflow.run.get.
+
+        The result completes a call of decide, after you looked at the approval
+        with get_approval::
+
+            service.decide(
+                run_id=run_id, decision="approve", idempotency_key=key,
+                **service.waiting_approval(run_id, approval_id),
+            )
+
+        Keep the result, and send the same request again after an uncertain
+        outcome. An approval of a child run is decided with the ID of that run.
+
+        Args:
+            run_id: The run whose step waits.
+            approval_id: The approval that you looked at.
+
+        Returns:
+            dict: ``job_id``, ``at``, ``expected_revision``, ``approval_id`` and
+                ``intent_sha256``.
+
+        Raises:
+            ValueError: No step of this run waits for that approval.
+            WorkflowsError: Access refused, or an incomplete listing.
+        """
+        found = [job for job in self._jobs_in(run_id, "approval", None, None) if job.get("approval_id") == approval_id]
+        _require(
+            len(found) == 1 and "intent_sha256" in found[0],
+            "no step of this run waits for that approval now: it was decided, it expired, the run ended, or it is of a "
+            "child run. See run get, and run jobs --state approval",
+        )
+        return {**_job_ref(found[0]), "approval_id": approval_id, "intent_sha256": found[0]["intent_sha256"]}
+
     def update_controls(self, workflow: str, controls: dict[str, Any]) -> dict[str, Any]:
         """Change live controls of a policy, with workflow_policy.get and workflow_policy.set.
 
@@ -1404,6 +1452,15 @@ class Workflows(Fleet, Packages):
         except (TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None
         return page
+
+    def _targets_client(self):
+        client = self._org.client
+        if client._given_jwt is not None or client._oauth_creds is None and (client._uid is None or client._api_key is None):
+            # A token that the caller chose, or the key of one organization: there is no other to get.
+            return client
+        if self._targets_auth is None:
+            self._targets_auth = _EveryOrgAuth(client)
+        return self._targets_auth
 
     def _fleet_client(self):
         client = self._org.client

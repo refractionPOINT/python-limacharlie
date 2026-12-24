@@ -1381,6 +1381,30 @@ def test_fleet_token_spans_the_users_orgs(send, monkeypatch):
             assert minted == [] and fleet == "Bearer org-token"
 
 
+def test_a_build_for_other_orgs_has_a_token_of_every_org(send, monkeypatch):
+    """The gateway checks each target from the token itself, and refuses one of the project's org alone."""
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    send.return_value = 202, canonical({"build_id": "one", "state": "queued", "revision": "1"})
+    build = dict(
+        project_sha256=ID, lock_sha256=ID, source_tree_sha256=ID, suite_sha256=ID, runtime_id="python",
+        upload_id="up", idempotency_key="k",
+    )
+    for credentials, every in (({"uid": "user", "api_key": "key"}, True), ({"api_key": "key"}, False), ({"jwt": "given"}, False)):
+        client = Client(oid=OID, **credentials)
+        minted = []
+        monkeypatch.setattr(client, "mint_jwt", lambda **kw: minted.append(kw) or "every-org-token")
+        monkeypatch.setattr(client, "refresh_jwt", lambda *a, **kw: setattr(client, "_jwt", "org-token"))
+        service = Workflows(Organization(client))
+        for _ in range(2):
+            service.compile_project(**build)
+        used = send.call_args.args[3]["Authorization"]
+        if every:
+            # Without an org: "-" is a token that names the user only.
+            assert [kw.get("oid") for kw in minted] == [None] and used == "Bearer every-org-token"
+        else:
+            assert minted == [] and used == ("Bearer given" if "jwt" in credentials else "Bearer org-token")
+
+
 def test_fleet_keeps_a_given_token(send, monkeypatch):
     """A caller's JWT is the identity, whatever credentials the environment holds."""
     monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
