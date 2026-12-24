@@ -23,7 +23,9 @@
 
 ### Workflows: look at, stop and change many organizations
 
-These need a workflow service of generation 4. An organization in an older region is `unknown` with `NOT_SUPPORTED`.
+These need a workflow service of generation 4. An organization in an older region is `unknown` with `NOT_SUPPORTED`: it
+may have workflows, and nobody read or stopped them. The commands then exit 3 (a list) or 4 (a stop). With `NOT_OPEN`
+Workflows is not open in its region, which is no failure.
 
 - `workflow fleet attention` lists the runs that failed, wait for a person or have an unclear outcome, in every
   organization that you can read, each with its subject or host.
@@ -42,8 +44,8 @@ These need a workflow service of generation 4. An organization in an older regio
 - `workflow fleet set-secret` writes a new value of a Secret in many organizations, from a file or stdin.
 - `workflow fleet save-policies` saves the policy of a workflow and of those that start it again, to accept a changed
   record.
-- `workflow fleet status` lists an organization whose region does not have Workflows as `unknown` with `NOT_SUPPORTED`.
-  Before, it was missing.
+- `workflow fleet status` lists an organization where Workflows is not open as `unknown` with `NOT_OPEN`. Before, it was
+  missing.
 - `workflow fleet status --health` adds the last run and the open alerts. In a terminal the command now shows a table,
   and it says who stopped a workflow and why. `--oids FILE` reads the organizations from a file.
 - In the SDK: `fleet_attention`, `fleet_attention_pages`, `fleet_stop`, `fleet_lift`, `fleet_stop_changes`,

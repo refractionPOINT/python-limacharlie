@@ -136,9 +136,14 @@ class Fleet:
         approval or an answer), then ``unclear`` (a change whose outcome a
         person must settle), each with the newest first. Organizations without
         the permission are left out, and the first page says how many: with
-        ``asked`` 0 an empty list says nothing about any organization. Those
-        whose region did not answer are in ``unknown``: their rows and numbers
-        are missing, which does not mean that nothing is wrong there.
+        ``asked`` 0 an empty list says nothing about any organization.
+
+        The ``reason`` of an organization in ``unknown`` says what its missing
+        rows and numbers mean. SITE_UNAVAILABLE: its region did not answer, so
+        ask again. NOT_SUPPORTED: its region cannot answer this yet. It may
+        have runs that need a person, and nobody read them. ORG_NOT_IN_REGION:
+        its region does not have it. NOT_OPEN: Workflows is not open in its
+        region, so nothing is missing.
 
         Args:
             kinds: Only these of failed, waiting and unclear.
@@ -214,6 +219,7 @@ class Fleet:
             _require(all(type(out[k]) is int for k in ("since_ms", "as_of_ms")))
             if cursor is None:
                 _require(all(type(out["totals"][k]) is int for k in ATTENTION_KINDS))
+                _require(type(out["totals"]["at_least"]) is bool)
             following = _cursor(out, cursor)
         except (KeyError, TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None
@@ -268,7 +274,8 @@ class Fleet:
         ``unknown`` without a reason or with SITE_UNAVAILABLE means that nobody
         knows. Send the same call with the same stop_id again: nothing is done
         twice. With another reason nothing was done there, and the same call
-        does not help.
+        does not help. With NOT_SUPPORTED the region cannot do this yet, and
+        what runs there goes on. With NOT_OPEN Workflows is not open there.
 
         Args:
             stop_id: A UUID that you choose for a new stop.
@@ -395,8 +402,9 @@ class Fleet:
         stay isolated until someone reconnects them come first, over all
         organizations, then every other change.
 
-        Hosts can also be isolated in the organizations in ``unknown`` and
-        ``not_allowed``: only when both are empty is the list about all of them.
+        Hosts can also be isolated in the organizations in ``not_allowed``, and
+        in those in ``unknown`` with another ``reason`` than NOT_OPEN, which
+        means that Workflows is not open there.
 
         Args:
             stop_id: A stop that was made. Give this or a target.

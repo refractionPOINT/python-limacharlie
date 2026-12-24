@@ -349,7 +349,7 @@ def test_a_lift_says_where_another_stop_still_holds(gateway):
 
 
 @pytest.mark.parametrize("reason, said", [
-    ("NOT_SUPPORTED", "cannot do this yet"), ("KEY_REUSED", "use a new one"), ("LIMIT_REACHED", "lift some"),
+    ("NOT_SUPPORTED", "cannot do this yet, so what runs there goes on"), ("KEY_REUSED", "use a new one"), ("LIMIT_REACHED", "lift some"),
     ("SOMETHING_NEW", "SOMETHING_NEW"),
 ])
 def test_what_does_not_go_away_is_not_sent_again(gateway, reason, said):
@@ -357,6 +357,29 @@ def test_what_does_not_go_away_is_not_sent_again(gateway, reason, said):
     result = run(*STOP_IT, "--group", GROUP, "--yes")
     assert result.exit_code == 4 and said in result.stderr and "Send the same again" not in result.stderr
     assert not gateway.waits
+
+
+def test_a_lift_that_a_region_cannot_do_says_nothing_of_runs(gateway):
+    gateway.reasons = {org(5): "NOT_SUPPORTED"}
+    result = run("lift", "--stop-id", STOP, "--reason", "fixed", "--group", GROUP, "--yes")
+    assert result.exit_code == 4 and "because their region cannot do this yet: Tenant 5" in result.stderr
+
+
+def test_where_workflows_is_not_open_there_is_nothing_to_stop(gateway):
+    gateway.reasons = {org(5): "NOT_OPEN"}
+    said = f"Nothing to do in 1 organization, because Workflows is not open in their region: Tenant 5 ({org(5)})"
+    result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
+    assert result.exit_code == 0 and outcomes(result) == every("stopped", (org(5), "unknown"))
+    assert said in result.stderr and "Not done" not in result.stderr and "Send the same again" not in result.stderr
+    assert not gateway.waits
+    # What else went wrong still counts.
+    gateway.denied = {org(4)}
+    assert run(*STOP_IT, "--group", GROUP, "--dry-run").exit_code == 4
+    # Nothing is sent to organizations that are all closed.
+    gateway.calls.clear()
+    result = run(*STOP_IT, "--oid", org(5), "--yes")
+    assert result.exit_code == 0 and said in result.stderr and "Nothing was sent" in result.stderr
+    assert all(form["dry_run"] for form in gateway.sent("stops"))
 
 
 def test_a_file_of_organizations(gateway, tmp_path):
@@ -499,6 +522,22 @@ def test_where_nobody_looked_hosts_may_be_isolated(gateway, missing, code, said)
     assert result.exit_code == code and said in result.stderr and "Nothing stays behind" not in result.stderr
     gateway.left = [left(**missing)]
     assert said in run(*STOP_IT, "--group", GROUP, "--dry-run").stderr
+
+
+def test_where_workflows_is_not_open_nothing_stays_behind(gateway):
+    gateway.left = [left(unknown=[(2, "NOT_OPEN")])]
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP)
+    assert result.exit_code == 0 and "Nothing stays behind" in result.stderr and "may be isolated" not in result.stderr
+    assert f"Workflows is not open in the region of 1 organization: {org(2)}" in result.stderr
+    assert json.loads(result.stdout)["unknown"] == [{"oid": org(2), "reason": "NOT_OPEN"}]
+    # Next to a region that cannot tell, only that one is missing.
+    gateway.left = [left(unknown=[(2, "NOT_OPEN"), (3, "NOT_SUPPORTED")])]
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP)
+    assert result.exit_code == 3 and "Nothing stays behind" not in result.stderr
+    assert f"what stays behind in 1 organization, whose region did not answer or cannot tell. Hosts may be isolated there: {org(3)}" in result.stderr
+    # Next to one where you may not look, the exit status is about that one.
+    gateway.left = [left(unknown=[(2, "NOT_OPEN")], not_allowed=[4])]
+    assert run("stop-changes", "--stop-id", STOP, "--group", GROUP).exit_code == 4
 
 
 def test_what_stays_behind_where_too_many_organizations_refuse_to_name_them_all(gateway):
@@ -734,6 +773,23 @@ def test_what_nobody_knows_is_named_and_fails(gateway):
     assert result.exit_code == 3 and gateway.waits == [1, 2, 4]
     assert [row["oid"] for row in json.loads(result.stdout)["unknown"]] == [org(2), org(3)]
     assert f"Nothing is known of 2 organizations, whose region did not answer or cannot tell: {org(2)}, {org(3)}" in result.stderr
+
+
+def test_where_workflows_is_not_open_no_run_needs_a_person(gateway):
+    gateway.attention = [look(unknown=[(2, "NOT_OPEN")])]
+    result = run("attention", "--since-ms", "1000", "--group", GROUP)
+    assert result.exit_code == 0 and "Nothing is known" not in result.stderr and not gateway.waits
+    assert f"Workflows is not open in the region of 1 organization: {org(2)}" in result.stderr
+    gateway.attention = [look(unknown=[(2, "NOT_OPEN"), (3, "NOT_SUPPORTED")])]
+    result = run("attention", "--since-ms", "1000", "--group", GROUP)
+    assert result.exit_code == 3 and f"Nothing is known of 1 organization, whose region did not answer or cannot tell: {org(3)}" in result.stderr
+
+
+@pytest.mark.parametrize("bad", [{}, {"at_least": None}, {"at_least": 1}])
+def test_the_numbers_of_a_list_say_whether_counting_stopped(sdk, gateway, bad):  # noqa: F811
+    gateway.attention = [look(totals={"failed": 0, "waiting": 0, "unclear": 0, **bad})]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention()
 
 
 def test_going_on_with_a_list(gateway, monkeypatch):

@@ -1143,7 +1143,7 @@ def test_fleet_activations(sdk, send):
 UNKNOWN = {"oid": OID, "state": "unknown", "reason": "SITE_UNAVAILABLE"}
 
 
-@pytest.mark.parametrize("reason", ["NOT_SUPPORTED", "ORG_NOT_IN_REGION"])
+@pytest.mark.parametrize("reason", ["NOT_OPEN", "NOT_SUPPORTED", "ORG_NOT_IN_REGION"])
 def test_fleet_pages_do_not_ask_again_for_an_org_that_cannot_answer(sdk, monkeypatch, reason):
     row = {**UNKNOWN, "reason": reason}
     pages = [{"items": [], "cursor": "c1"}, {"items": [row], "cursor": "c2"}, {"items": []}]

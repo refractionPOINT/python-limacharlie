@@ -971,8 +971,10 @@ helpers are `release_history`, `rollback_policy` and
 `fleet status [--workflow W] [--package SHA] [--group G] [--oid OID ...]
 [--all]` (SDK `fleet_activations`) lists which release each org runs, across
 the orgs you can read with `workflow_policy.get`. Filtering is server side. An
-org whose site cannot answer is listed as `unknown` with
-`SITE_UNAVAILABLE`. A row also has the `profile`, its `profile_sha256`, and
+org whose site does not answer is listed as `unknown` with
+`SITE_UNAVAILABLE`. With `NOT_SUPPORTED` its region cannot answer this yet: the
+org may have workflows, and nobody read them. With `NOT_OPEN` Workflows is not
+open in its region. A row also has the `profile`, its `profile_sha256`, and
 `policy_sha256`, which is equal for two orgs whose policies grant the same; use
 it only to compare, not to decide that an org needs a write. When a child
 workflow is what keeps this one `blocked` or `revoked`, `blocking_child` names
@@ -1018,7 +1020,16 @@ wait for an approval or an answer, and `unclear` those with a change of which no
 are listed however old they are. `subject` says what the run is about: its subject, or else its host. `totals` has the
 number of each kind. `at_least` says that counting stopped, so there may be more, also when a number is 0. When the
 region of an organization does not answer, the command asks again for some seconds. Then it names the organization, lists
-it in `unknown` and exits 3, because its rows and numbers are missing. It needs `workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
+it in `unknown` and exits 3, because its rows and numbers are missing. The `reason` there says why:
+
+| `reason` | Meaning | Exit status |
+|---|---|---|
+| `SITE_UNAVAILABLE` | The region did not answer. Ask again later | 3 |
+| `NOT_SUPPORTED` | The region cannot answer this yet. The organization may have workflows, and nobody read them | 3 |
+| `ORG_NOT_IN_REGION` | The region does not have the organization, or is deleting it | 3 |
+| `NOT_OPEN` | Workflows is not open in the region, so nothing is missing | 0 |
+
+The command needs `workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
 
 An empty list is not an all-clear for the organizations that nobody asked. The first page says which those are, and
 `--all` keeps it:
@@ -1057,8 +1068,13 @@ limacharlie workflow fleet lift --stop-id "$STOP_ID" --group "$GROUP" --reason "
 | `not_stopped` | After `fleet lift`: there was no such stop |
 | `other_stop` | After `fleet lift`: this stop is lifted, and another one is still in force |
 | `not_allowed` | You lack `workflow.revoke` there |
-| `unknown` | Without a `reason`, or with `SITE_UNAVAILABLE`: nobody knows, so send the same again. With another `reason` nothing was done |
+| `unknown` | Without a `reason`, or with `SITE_UNAVAILABLE`: nobody knows, so send the same again. With another `reason` nothing was done, and sending it again does not help: see below |
 
+- With the reason `NOT_SUPPORTED` the region cannot do this yet, and what runs there goes on. With `KEY_REUSED` the stop
+  ID belongs to a stop of something else, and with `LIMIT_REACHED` too many stops are in force there. With `NOT_OPEN`
+  Workflows is not open in the region, so there is nothing to stop.
+- The exit status is 3 when nobody knows whether the request worked somewhere, and 4 when it was not done somewhere.
+  `NOT_OPEN` does not count as a failure.
 - A lift starts new runs at once, on the same release, without a new review. The runs that ended do not come back.
 
 To see what an earlier stop left behind, also after its lift, or what a stop would leave behind now:
@@ -1071,7 +1087,8 @@ limacharlie workflow fleet stop-changes --workflow contain-host --group "$GROUP"
 `items` has the hosts that stay isolated first, over all organizations, and then every other change. `top_run_id` is the
 run to open. `totals` and `orgs` count them. `at_least` says that counting stopped, so there may be more, also when a
 number is 0. With `ending: true` the stop is still ending runs, so ask again. Hosts may
-also be isolated in the organizations in `unknown`, whose region did not answer (exit 3), and in `not_allowed`, where
+also be isolated in the organizations in `unknown`, whose region did not answer or cannot tell yet (exit 3; `NOT_OPEN`
+is no failure, as above), and in `not_allowed`, where
 you lack `workflow.run.get` (exit 4). `not_allowed` ends at 1,000 organizations: `not_allowed_count` has the number
 of all of them, and with `asked: 0` nothing was asked. Without `workflow.approve` a change has `targets_withheld`.
 
