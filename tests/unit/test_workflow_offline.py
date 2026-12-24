@@ -504,8 +504,21 @@ def test_validate_compares_a_project_with_its_surroundings(local_project, tmp_pa
     found = answer(bad)
     assert bad.exit_code == 4 and not found["ok"]
     assert {d["code"] for d in found["diagnostics"]} >= {"config_invalid", "never_starts"}
+    # The same before the suite has a case, but not when the flow does not compile.
+    suite = root / "tests/workflow.json"
+    saved = suite.read_bytes()
+    suite.write_text(json.dumps({"format": "limacharlie.workflow-tests", "version": 3, "suites": []}))
+    for code, around_too in ("no_case", True), ("syntax_error", False):
+        wrong = {"code": code, "severity": "error", "message": "m"}
+        monkeypatch.setattr(WorkflowProject, "validate", lambda self, d=wrong: {"ok": False, "diagnostics": [d]})
+        unfinished = invoke("validate", *where, *around)
+        assert unfinished.exit_code == 4
+        codes = [d["code"] for d in answer(unfinished)["diagnostics"]]
+        assert codes[0] == code and ({"config_invalid", "never_starts"} <= set(codes)) is around_too
+    suite.write_bytes(saved)
+    monkeypatch.setattr(WorkflowProject, "validate", lambda self: {"ok": True, "diagnostics": []})
     # A setting that could never have an effect.
-    unheard = tmp_path / "unheard.json"
+    unheard =tmp_path / "unheard.json"
     unheard.write_text(json.dumps({"monitor": {"approvals": True, "approval_escalation": {
         "after_seconds": 60, "channel": "leads", "approvers": ["key:k-1"],
     }}}))

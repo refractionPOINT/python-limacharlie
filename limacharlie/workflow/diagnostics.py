@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
+from ..output import format_line_for_reading
 from .contract import sha256
 
 # Advice for the diagnostics that carry no hint of their own. The compiler
@@ -68,7 +69,8 @@ def render_one(diagnostic: Mapping[str, Any], files: Mapping[str, bytes] | None 
     out = [f"{where}{severity}[{code}]: {message}", *lines]
     if hint:
         out.append(f"  = hint: {hint}")
-    return "\n".join(out)
+    # A build of the service can say what somebody else wrote: no line of it moves the cursor or adds a line.
+    return "\n".join(format_line_for_reading(line) for line in out)
 
 
 def render(diagnostics: list[Mapping[str, Any]], root: str | Path | Mapping[str, bytes] | None = None) -> str:

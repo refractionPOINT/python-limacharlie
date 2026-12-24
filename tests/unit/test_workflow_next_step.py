@@ -75,6 +75,25 @@ def test_a_decision_on_an_approval_that_does_not_wait(cli_sdk, send):  # noqa: F
     assert send.call_count == 2  # Nothing but the two lists.
 
 
+def test_a_decision_says_which_action_it_is_about(cli_sdk, send):  # noqa: F811
+    detail = {
+        **WAITING, "approval_id": OLD, "intent_sha256": JOB["intent_sha256"], "binding": "lc", "target_ref": ID, "arguments_sha256": ID,
+        "fields": {}, "quorum": 1, "votes": 0,
+    }
+    send.side_effect = pages(detail)
+    shown = f"--approval-id {OLD} --intent-sha256 {JOB['intent_sha256']} --decision approve"
+    assert shown in invoke("run", "approval", "--run-id", ID, "--approval-id", OLD).stderr
+
+    receipt = [(202, canonical({"state": "accepted", "revision": "4"}))]
+    send.side_effect = pages({"items": [JOB]}) + receipt
+    assert decide("--approval-id", OLD, "--intent-sha256", JOB["intent_sha256"]).exit_code == 0
+    send.reset_mock(side_effect=True)
+    send.side_effect = pages({"items": [JOB]})
+    refused = decide("--approval-id", OLD, "--intent-sha256", "e" * 64)
+    assert refused.exit_code == 4 and "about another action than --intent-sha256" in refused.stderr
+    assert send.call_count == 1  # Nothing but the list.
+
+
 def test_a_waiting_run_names_the_next_command(cli_sdk, send):  # noqa: F811
     child = {**WAITING, "approval_id": OLD, "run_id": "f" * 64}
     send.side_effect = pages({**RUN, "pending_approvals": [WAITING, child]})

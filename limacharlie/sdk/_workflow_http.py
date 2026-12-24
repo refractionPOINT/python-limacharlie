@@ -284,6 +284,9 @@ def _refresh(client, deadline):
         if client._on_refresh_auth is not None:
             # The caller's own renewal, which bounds itself.
             client._on_refresh_auth(client)
+        elif client._given_jwt is not None and not client._given_credentials:
+            # Credentials from the environment or the config file can be those of somebody else.
+            raise AuthenticationError("The given JWT was refused.")
         else:
             client.refresh_jwt(timeout=timeout)
     except AuthenticationError as exc:

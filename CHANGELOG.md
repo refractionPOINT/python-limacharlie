@@ -22,7 +22,11 @@
 - `workflow publish` and the commands with `--wait` show in a terminal that the build still runs, and for how long. In the
   SDK: `on_poll` of `publish`.
 - `workflow run decide` needs only `--run-id`, `--approval-id` and `--decision`. It reads the rest from the run, which
-  needs `workflow.run.get`. In the SDK: `waiting_approval`.
+  needs `workflow.run.get`. In the SDK: `waiting_approval`. With `--intent-sha256` it refuses to decide about another
+  action than the one that you looked at.
+- SDK: a `Client` with a `jwt` and no `api_key` or `environment` uses that JWT for every Workflows call. When it expires,
+  the call fails with `unauthorized`. Before, an API key from the environment or the config file, which can be another
+  person's, replaced it. To renew it, give the client your `api_key` or an `on_refresh_auth`.
 - `workflow run get` of a run that failed, was blocked, ran out of time or has an unclear outcome names the step, its
   place in your code, the reason and the next command. `run get` and `run approval` print the command for an approval.
 - `workflow publish` and `workflow builds get` show in a terminal why a build failed. Before, they showed only the

@@ -767,7 +767,8 @@ limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" 
 ```
 
 `run decide` reads the job, its revision and what the action would do from the run, which needs `workflow.run.get`. In
-the SDK, `waiting_approval` returns these for `decide`. When the approval no longer waits, the refusal (`denied`) has the
+the SDK, `waiting_approval` returns these for `decide`. With `--intent-sha256`, as `run approval` prints the command, a
+decision about another action than the one that you looked at is refused. When the approval no longer waits, the refusal (`denied`) has the
 `reason_code` `APPROVAL_DECIDED`, `APPROVAL_EXPIRED`, `RUN_CANCELLED` or `RUN_ENDED`. Without a `reason_code`
 the service does not say which it is: the approval no longer waits, or you may not see it. In a terminal,
 the values of the action (`fields`) are below the table, and nothing of them is cut. `reason` is why the workflow asks:

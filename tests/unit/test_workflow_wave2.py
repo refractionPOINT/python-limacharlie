@@ -1427,6 +1427,8 @@ def test_only_a_package_for_other_orgs_has_the_token_of_a_fleet_call(send, monke
     assert minted == []
     # With targets the first upload already has the wide one.
     assert used(upload(targets=[OID, OTHER]), busy, fails="budget_exceeded") == [wide]
+    # Unless the package is for its own org alone.
+    assert used(upload(targets=[OID]), busy, fails="budget_exceeded") == [own]
     # A build does not say whom its upload is for: the service does, and nothing is built by then.
     targets = refusal(403, error_code="denied", reason_code="NOT_ALLOWED", field="targets")
     if wide == own:
@@ -1438,6 +1440,43 @@ def test_only_a_package_for_other_orgs_has_the_token_of_a_fleet_call(send, monke
     # Any other refusal stands.
     assert used(compiled, refusal(403, error_code="denied", reason_code="NOT_ALLOWED"), fails="denied") == [own]
     assert used(compiled, refusal(400, error_code="invalid", field="targets"), fails="invalid") == [own]
+    for status in 400, 409, 429:
+        later = refusal(status, error_code="a_later_code", reason_code="NOT_ALLOWED", field="targets")
+        assert used(compiled, later, fails=".") == [own]
+
+
+def test_a_build_keeps_a_given_token(send, monkeypatch):
+    """The JWT ends between the upload and the build: a key that nobody named may be of somebody else."""
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    monkeypatch.setenv("LC_API_KEY", "ambient")
+    monkeypatch.setenv("LC_UID", "ambient")
+    build = dict(
+        project_sha256=ID, lock_sha256=ID, source_tree_sha256=ID, suite_sha256=ID, runtime_id="python",
+        upload_id="up", idempotency_key="k",
+    )
+    queued = 202, canonical({"build_id": "one", "state": "queued", "revision": "1"})
+    targets = 403, canonical({"error_code": "denied", "reason_code": "NOT_ALLOWED", "field": "targets", "retryable": False})
+
+    def used(*replies, **given):
+        client = Client(oid=OID, jwt="given-token", **given)
+        monkeypatch.setattr(client, "mint_jwt", Mock(side_effect=AssertionError("minted a token")))
+        monkeypatch.setattr(client, "refresh_jwt", lambda timeout=None: setattr(client, "_jwt", "new-token"))
+        send.reset_mock()
+        send.side_effect = replies
+        try:
+            Workflows(Organization(client)).compile_project(**build)
+        except WorkflowsError as exc:
+            refused = exc.error_code
+        else:
+            refused = None
+        return refused, [c.args[3]["Authorization"].removeprefix("Bearer ") for c in send.call_args_list]
+
+    assert used((401, b"{}")) == ("unauthorized", ["given-token"])
+    assert used(targets) == ("denied", ["given-token"])
+    # The caller named the key too, or renews the JWT.
+    assert used((401, b"{}"), queued, api_key="own") == (None, ["given-token", "new-token"])
+    renew = {"on_refresh_auth": lambda c: setattr(c, "_jwt", "renewed-token")}
+    assert used((401, b"{}"), queued, **renew) == (None, ["given-token", "renewed-token"])
 
 
 def test_fleet_keeps_a_given_token(send, monkeypatch):

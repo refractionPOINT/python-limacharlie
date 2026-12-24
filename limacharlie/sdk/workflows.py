@@ -702,13 +702,14 @@ class Workflows(Fleet, Packages):
 
         # A package for other organizations needs a permission in each of them, and the client's
         # own token names one. The gateway looks up the others behind the token of a fleet call.
-        if operation == "create_upload" and "targets" in request:
+        if operation == "create_upload" and any(oid != self.oid for oid in request.get("targets") or ()):
             client = self._fleet_client()
         try:
             out = ask(client)
         except WorkflowsError as exc:
             # Only the service knows whom an upload is for. This refusal says that nothing was built.
-            if operation != "compile_project" or (exc.reason_code, exc.field) != ("NOT_ALLOWED", "targets"):
+            refusal = exc.status_code, exc.error_code, exc.reason_code, exc.field
+            if operation != "compile_project" or refusal != (403, "denied", "NOT_ALLOWED", "targets"):
                 raise
             wider = self._fleet_client()
             if wider is client or isinstance(wider, _GivenAuth):

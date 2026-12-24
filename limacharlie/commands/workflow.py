@@ -24,7 +24,7 @@ from ..errors import LimaCharlieError
 from ..sdk.organization import Organization
 from ..sdk._workflow_packages import _wait
 from ..sdk._workflow_wire import RUN_FILTERS
-from ..sdk.workflows import _SIGNED, LIVE_CONTROLS, Workflows, WorkflowsError, render, webhook_headers
+from ..sdk.workflows import _SIGNED, LIVE_CONTROLS, Workflows, WorkflowsError, _records, webhook_headers
 from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha256
 from ..workflow.check import check_policy, check_profile, check_rules, draft_policy, start_rules
 from ..workflow.contract import CATALOG, DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
@@ -415,7 +415,8 @@ def _decide_lines(result, run_id):
     if "approval_id" in result:
         return [
             "To decide it, as somebody who did not start the run: limacharlie workflow run decide "
-            f"--run-id {run_id} --approval-id {result['approval_id']} --decision approve (or deny)"
+            f"--run-id {run_id} --approval-id {result['approval_id']} --intent-sha256 {result['intent_sha256']} "
+            "--decision approve (or deny)"
         ]
     return [
         f"To see what waits for approval: limacharlie workflow run approval --run-id {a.get('run_id', run_id)} "
@@ -814,15 +815,16 @@ def _strictly(found, strict):
     return [{**f, "severity": "error"} for f in found] if strict else found
 
 
-def _check_around(root, wheels_dir, result, profile_file, policy_file, rules, strict=False):
+def _check_around(root, result, profile_file, policy_file, rules, strict=False):
     """Add what validate finds around the package to its result"""
-    if not result["ok"]:
+    # A suite without a case says nothing about the flow, which compiled, or about what is around it.
+    if not result["ok"] and [d["code"] for d in result["diagnostics"] if d["severity"] == "error"] != ["no_case"]:
         return
     profile = _doc(profile_file) if profile_file else None
     policy = _doc(policy_file) if policy_file else None
     if profile is not None or policy is not None:
-        # The rules of the records themselves, which render has too.
-        render(root, "check", profile or {}, policy=policy, wheels_dir=wheels_dir)
+        # The rules of the records themselves, which render has too. They are the same for every package.
+        _records(sha256(b""), "check", profile or {}, "default", policy)
     found = _strictly([*result.get("diagnostics", []), *_findings(root, profile, policy, rules)], strict)
     result["diagnostics"] = found
     result["ok"] = not any(f["severity"] == "error" for f in found)
@@ -854,7 +856,7 @@ def _project_command(name, description):
             result = p.validate() if name == "validate" else p.build(out)
             if name == "validate":
                 _note_starts(ctx, p)
-                _check_around(p.root, wheels_dir, result, profile_file, policy_file, rules, strict)
+                _check_around(p.root, result,profile_file, policy_file, rules, strict)
             _explain_diagnostics(ctx, result, p.root)
             return result
         if name == "vendor":
@@ -1558,10 +1560,11 @@ _DECIDE_HELP = {
     **{
         k: f"{what} Read from the run by default."
         for k, what in (
-            ("job_id", "The job that waits."), ("at", "The step of the job."), ("intent_sha256", "What the action would do."),
+            ("job_id", "The job that waits."), ("at", "The step of the job."),
             ("expected_revision", "Decimal revision of the job."),
         )
     },
+    "intent_sha256": "What the action would do, as run approval shows it. A decision about another action is refused.",
 }
 _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
@@ -1626,8 +1629,8 @@ def _complete(ctx, op, data, step):
         _new_key(data)
         return
     if missing := derived - data.keys():
-        # A decision names its approval, so there is no job to choose.
-        if (derived if decides else derived - {"job_id"}) & data.keys():
+        # A decision names its approval, so there is no job to choose. It may say which action it is about.
+        if (derived - {"intent_sha256" if decides else "job_id"}) & data.keys():
             also = "".join(f", --{k.replace('_', '-')}" for k in of_job)
             raise ValueError(f"give --job-id, --at-file{also} and --expected-revision together, or let them be read from the run")
         service = _get_workflows(ctx)
@@ -1642,6 +1645,8 @@ def _complete(ctx, op, data, step):
                 what = "signal" if signal else "decision" if decides else "outcome"
                 raise ValueError(f"{exc}. If you sent this {what} before, it may have arrived: see run events") from None
             raise
+        if decides and data.get("intent_sha256", found["intent_sha256"]) != found["intent_sha256"]:
+            raise ValueError("the approval is about another action than --intent-sha256: look at it again with run approval")
         data.update({k: found[k] for k in missing})
     elif step is not None:
         raise ValueError("--step is for finding the job: leave out what names it, such as --job-id and --at-file")
@@ -1775,7 +1780,8 @@ def _progress(ctx):
 
     def show(build):
         nonlocal width
-        line = f"The build is {build.get('state', 'started')}, {int(time.monotonic() - began)} s so far."
+        state = output.format_line_for_reading(build.get("state", "started"))
+        line = f"The build is {state}, {int(time.monotonic() - began)} s so far."
         click.echo("\r" + line.ljust(width), nl=False, err=True)
         width = max(width, len(line))
 

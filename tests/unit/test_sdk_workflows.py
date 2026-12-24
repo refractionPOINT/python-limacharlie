@@ -987,6 +987,7 @@ def test_hive_and_selected_sync_reject_redirects(sdk, gateway):
 def test_hive_get_page_and_refresh(sdk, gateway, monkeypatch):
     calls, replies, _ = gateway
     client = sdk._org.client
+    client._given_credentials = True  # as with Client(jwt=..., api_key=...)
     refresh = Mock(side_effect=lambda timeout: setattr(client, "_jwt", "new"))
     monkeypatch.setattr(client, "refresh_jwt", refresh)
     record = {"data": {"version": 3}, "usr_mtd": {"enabled": False}, "sys_mtd": {"etag": "p1"}}
