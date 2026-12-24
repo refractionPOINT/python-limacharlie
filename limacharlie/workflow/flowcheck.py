@@ -132,7 +132,10 @@ def check_settings(doc: Mapping[str, Any], files: Mapping[str, bytes], policy: M
 
     monitor = policy.get("monitor") or {}
     out += _questions(doc, files, monitor.get("questions") or [])
-    steps = list(_steps(files, _flow_file(doc)))
+    # A step may be in a file that the flow imports. In one that does not parse, nobody knows.
+    sources = [path for path in files if path.endswith(".py")]
+    readable = _flow_file(doc) in files and all(_tree(files, path) for path in sources)
+    steps = [step for path in sources for step in _steps(files, path)] if readable else []
     approvals = [step for step in steps if step.use == "approval"]
 
     # Messages without a place to go.

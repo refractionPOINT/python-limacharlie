@@ -73,6 +73,18 @@ def test_a_setting_without_effect_is_a_warning(policy, said):
     assert said is None or said in found[0]["message"]
 
 
+def test_an_approval_may_be_in_a_file_that_the_flow_imports():
+    policy = {"monitor": {"approval_reminders_seconds": [90], "approvals": True, "channel": "soc"}}
+    helper = b"async def ask(w, change):\n    return await w.approval('second', change, quorum=2, timeout_s=120)\n"
+    assert check_settings(DOC, FILES, policy)
+    assert check_settings(DOC, {**FILES, "helper.py": helper}, policy) == []
+    [found] = check_settings(DOC, {**FILES, "helper.py": helper}, {"approvers": ["a@example.com"]})
+    assert "the approval second needs" in found["message"]
+    # A time that is computed, or a file that does not parse, can be any.
+    for unknown in (helper.replace(b"120", b"LONG"), b"def"):
+        assert check_settings(DOC, {**FILES, "helper.py": unknown}, policy) == []
+
+
 def test_more_votes_than_approvers():
     files = {**FILES, "flow.py": FILES["flow.py"].replace(b"approval(\"ask\", change,", b"approval(\"ask\", change, quorum=2,")}
     assert check_settings(DOC, files, {}) == check_settings(DOC, files, {"approvers": ["a@example.com", "b@example.com"]}) == []

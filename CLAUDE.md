@@ -5,6 +5,8 @@ Python SDK and CLI for LimaCharlie. `NEW_CLI.md` is the CLI design document.
 `limacharlie/sdk/`.
 
 Run the tests the way CI does: `pytest tests/unit/ tests/microbenchmarks/`.
+A change to `limacharlie/workflow` also needs `tests/native`, with the real
+Workflows tool: see `tests/native/README.md`.
 
 ## Adding, renaming, or moving a CLI command
 
