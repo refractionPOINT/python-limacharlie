@@ -22,6 +22,7 @@ import pytest
 
 from limacharlie.workflow import Toolchain, WorkflowProject, skills, toolchain
 from limacharlie.workflow.contract import CATALOG, SCHEMA, canonical, loads, sha256, validate
+from limacharlie.workflow.diagnostics import render
 from limacharlie.workflow.testing import (
     Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
@@ -1655,6 +1656,138 @@ async def change(w, event):
         case = {"id": "c", "name": "c", "config": {}, "clock_ms": 1, "seed": 1, **case}
         report = CaseSession(wf, "s/c", case=case).run()
         assert report["passed"], report
+
+    CONDITIONS = """@workflow
+async def triage(w, event):
+    severity = "low"
+    if w.branch("has_user", event.get("user") is not None and event.user.vip or event["kind"] in ["server", "dc"]):
+        severity = "high"
+    if w.branch("counted", event["count"] == True):
+        severity = "never"
+    if w.branch("quiet", event["kind"] not in ["server", "dc", "laptop"] and not event["hosts"][0] == "ws1"):
+        return {"severity": "none", "first": ""}
+    else:
+        return {"severity": severity, "first": event["hosts"][0]}
+"""
+
+    def test_native_conditions_of_a_flow(tmp_path, monkeypatch):
+        """`and`, `or`, `in`, `is None`, a list index, a name assigned again in a branch, and two sides that return."""
+        native_install(tmp_path, monkeypatch)
+        takes = {**closed(kind=TEXT, count={"type": "integer"}, hosts={"type": "array", "items": TEXT},
+                          user=closed(vip={"type": "boolean"}))}
+        takes["required"] = ["count", "hosts", "kind"]
+        start = {"kind": "laptop", "count": 1, "hosts": ["ws1", "ws2"]}
+        wf = skill_project(tmp_path, CONDITIONS, "", takes, closed(first=TEXT, severity=TEXT), {},
+                           case={"inputs": start, "observations": [], "expect": {"state": "completed", "assertions": []}})
+        for change, severity in [({}, "low"), ({"user": {"vip": True}}, "high"), ({"user": {"vip": False}}, "low"),
+                                 ({"kind": "dc"}, "high"), ({"kind": "phone"}, "low")]:
+            run = wf.run(inputs={**start, **change})
+            assert run.output == {"severity": severity, "first": "ws1"}, (change, run)
+        assert wf.run(inputs={**start, "kind": "phone", "hosts": ["ws2"]}).output == {"severity": "none", "first": ""}
+        assert wf.run(inputs={**start, "hosts": []}).state == "failed"
+
+    @pytest.mark.parametrize("line,advice", [
+        ('event["kind"] or "none"', "takes only conditions"),
+        ('event["kind"] in event["hosts"]', "1 to 64 fixed texts"),
+        ('event["hosts"][-1] == "a"', "counts from the start only"),
+        ('event["kind"] is "a"', "only compares with None"),
+    ])
+    def test_native_a_condition_that_is_refused_says_what_to_write(tmp_path, monkeypatch, line, advice):
+        native_install(tmp_path, monkeypatch)
+        takes = closed(kind=TEXT, hosts={"type": "array", "items": TEXT})
+        flow = f"""@workflow
+async def triage(w, event):
+    x = w.value("x", {line})
+    return event
+"""
+        wf = skill_project(tmp_path, flow, "", takes, takes, {}, case={
+            "inputs": {"kind": "a", "hosts": []}, "observations": [], "expect": {"state": "completed", "assertions": []}})
+        shown = render(WorkflowProject(wf.root).validate()["diagnostics"], wf.root)
+        assert shown.startswith("flow.py:6:") and advice in shown
+
+    SECOND = {
+        "adapter.disable@2": ("a1", {"name": "a1"}, "adapter_not_found"),
+        "adapter.enable@2": ("a1", {"name": "a1"}, "adapter_changed"),
+        "cases.note@2": (7, {"case_number": 7, "content": "Isolated"}, "case_merged"),
+        "mail.quarantine@2": (
+            "0f1e2d3c-4b5a-4968-8776-655443322110",
+            {"msg_uuid": "0f1e2d3c-4b5a-4968-8776-655443322110", "provider": "m365", "mailbox_id": "m", "event_id": "e1",
+             "expected_updated_at": "2026-12-18T10:11:12Z", "reason": "Malicious", "placement": "organization_policy"},
+            "message_changed",
+        ),
+    }
+
+    @pytest.mark.parametrize("operation", sorted(SECOND))
+    def test_native_a_second_version_says_why_it_refused(tmp_path, monkeypatch, operation):
+        native_install(tmp_path, monkeypatch)
+        target, args, reason = SECOND[operation]
+        gated = CATALOG["operations"][operation].get("approval", False)
+        # A quarantine reads the message first, so its connection lists that too.
+        toml = LC.format('"mail.message@1", "mail.quarantine@2"' if gated else f'"{operation}"')
+        toml = toml.replace("lc@1", CATALOG["operations"][operation]["adapter"] + "@1")
+        ask, vote = ('    vote = await w.approval("ask", i, timeout_s=60)\n', ", approval=vote") if gated else ("", "")
+        flow = f"""from limacharlie.workflow import Failed
+
+
+@workflow
+async def act(w, event):
+    i = w.intent("plan", {operation!r}, connection="lc", target={target!r}, args={args!r}, operation_key="e1")
+{ask}    try:
+        await w.effect("send", i{vote}, timeout_s=10)
+    except Failed as failure:
+        return {{"why": failure["reason"], "left": failure.get("merged_into", 0)}}
+    return {{"why": "", "left": 0}}
+"""
+        wf = skill_project(
+            tmp_path, flow, "", closed(id=TEXT), closed(left={"type": "integer"}, why=TEXT), {}, toml=toml,
+            head=f'effects = ["{operation}"]\n' + ('approvals = ["ask"]\n' if gated else ""),
+            case={"inputs": {"id": "e1"}, "observations": [], "expect": {"state": "completed", "assertions": []}})
+        fakes = Fakes().ok(operation)
+        fakes.approvals["ask"] = True
+        run = wf.run(inputs={"id": "e1"}, fakes=fakes)
+        assert run.output == {"why": "", "left": 0} and [e["operation"] for e in run.effects] == [operation], run
+        merged = {"merged_into": 9} if reason == "case_merged" else {}
+
+        def refuse(intent):
+            raise Fault("failed", reason, **merged)
+
+        fakes.effects[operation] = refuse
+        assert wf.run(inputs={"id": "e1"}, fakes=fakes).output == {"why": reason, "left": merged.get("merged_into", 0)}
+
+    TWO_NAMES = """from limacharlie.workflow import Denied
+
+
+@workflow
+async def twice(w, event):
+    first = w.intent("first", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="k1")
+    second = w.intent("second", "adapter.disable@2", connection="also", target="a1", args={"name": "a1"},
+                      operation_key=event["key"])
+    try:
+        vote = await w.approval("ask", first, timeout_s=60)
+    except Denied:
+        await w.effect("again", second, timeout_s=10)
+        return event
+    await w.effect("send", first, approval=vote, timeout_s=10)
+    await w.effect("same", second, timeout_s=10)
+    return event
+"""
+
+    def test_native_two_names_of_a_limacharlie_connection_are_one(tmp_path, monkeypatch):
+        """A key belongs to the organization, and a denied action stays denied, whatever the name and the version."""
+        native_install(tmp_path, monkeypatch)
+        operations = '"adapter.disable@1", "adapter.disable@2"'
+        toml = LC.format('"adapter.disable@1"') + LC.format('"adapter.disable@2"').replace("connections.lc", "connections.also")
+        wf = skill_project(tmp_path, TWO_NAMES, "", closed(key=TEXT), closed(key=TEXT), {}, toml=toml,
+                           head=f'effects = [{operations}]\napprovals = ["ask"]\n',
+                           case={"inputs": {"key": "k1"}, "observations": [], "expect": {"state": "completed", "assertions": []}})
+        fakes = Fakes().ok("adapter.disable@1").ok("adapter.disable@2")
+        fakes.approvals["ask"] = True
+        assert wf.run(inputs={"key": "k2"}, fakes=fakes).state == "completed"
+        run = wf.run(inputs={"key": "k1"}, fakes=fakes)
+        assert run.state == "blocked" and run.step("same").reason == "operation_conflict", run
+        fakes.approvals["ask"] = False
+        run = wf.run(inputs={"key": "k2"}, fakes=fakes)
+        assert run.step("again").reason == "denied_by_person" and not run.effects, run
 
     IN_FLIGHT = """async def act(w, item):
     answer = await w.signal("answer", "go", timeout_s=600)

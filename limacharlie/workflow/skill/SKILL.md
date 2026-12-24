@@ -52,10 +52,13 @@ The compiler accepts only this, and refuses anything else with a located error:
   `except Denied:`, `except NoAnswer:` or `except Failed as failure:`, and `return <expression>` (not
   `return await`).
 - Expressions: literals, names, `a["key"]` / `a.key` with **literal** keys
-  (a list index is text too: `rows["0"]`),
+  or a fixed list index from the start (`rows[0]`),
   `a.get("key", <literal default>)`, dicts with literal string keys, lists,
-  one comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`), `not`, and `and` / `or`
-  of two operands. `a["key"]` and `a.key` fail the run when the key is
+  one comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`), `is None` / `is not None`,
+  `x in ["a", "b"]` / `not in` with 1 to 64 fixed texts, numbers, True, False or None, and
+  `not`, `and`, `or` of conditions. `and` and `or` stop at the first side that decides, as in
+  Python, and take only true and false: write `event.name != ""`, not `event.name`.
+  `True` is not equal to 1. `a["key"]` and `a.key` fail the run when the key is
   absent; `.get` gives the default (None without one). Use `.get` for every
   optional field, table flag and trigger field.
 - Every step ID is a literal string, unique in its scope. Aliases, operations
@@ -65,11 +68,11 @@ The compiler accepts only this, and refuses anything else with a located error:
   `trigger.get("source_oid", "")`, `trigger.get("rule", "")`, `trigger["late_ms"]`). Compare an
   optional one with `""`: `trigger.get("key", "") != ""` is true only in a
   keyed run.
-- No loops, no arithmetic, no function calls other than `w.<op>` and `.get`, no
-  rebinding a name inside a branch that was bound before it. A branch side or an
-  `except` handler may `return`. A name that both sides of a branch assign, or
-  the only side that goes on, exists after the `if`; any other name of a
-  branch does not. Iterate with `w.map`, wait for an answer with `w.poll`, compute in an activity.
+- No loops, no arithmetic, no function calls other than `w.<op>` and `.get`. A branch
+  side or an `except` handler may `return`, also both sides of a branch when nothing follows it.
+  A side may assign a name from before the `if` again. A new name that both sides of a branch
+  assign, or the only side that goes on, exists after the `if`; any other new name of a
+  branch does not. An `except` handler cannot assign a name from before its `try` again. Iterate with `w.map`, wait for an answer with `w.poll`, compute in an activity.
 - `w.run_id` and `w.org` are the IDs of this run and its organization, to name the run
   in what it writes. In tests `w.org` is all zeros and `run.run_id` has the other.
 - The body of a `w.map`, `w.spawn` or `w.group` sees only its own input,
@@ -198,7 +201,7 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),
 `dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
-`cases.create@1` (`ext-cases/create_case`), `cases.note@1` (`ext-cases/add_case_note`),
+`cases.create@1` (`ext-cases/create_case`), `cases.note@1` and `cases.note@2` (`ext-cases/add_case_note`),
 `notify.person@1` and `notify.person@2` (`ext-feedback/send_notification`): without it the policy is refused
 with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1` and `http.send@1`
 may call. `ai_agents` lists the `ai_agent` records that `w.ask` may use, and `limits.ai_tokens` says how

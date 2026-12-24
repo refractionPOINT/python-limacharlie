@@ -432,7 +432,7 @@ one sync YAML document with two enabled version 3 records under `hives`.
   Add `"require_review": true` to the grants to require a second identity.
   An operation that writes through an extension also needs a grant in `extensions`:
   `ext-cases/create_case` for `cases.create@1`, `ext-cases/add_case_note` for
-  `cases.note@1` and `ext-feedback/send_notification` for `notify.person@1` and `notify.person@2`. Without
+  `cases.note@1` and `cases.note@2`, and `ext-feedback/send_notification` for `notify.person@1` and `notify.person@2`. Without
   it the policy is refused with `GRANT_EXCEEDED`.
 
 #### Many organizations with values of their own
@@ -683,8 +683,9 @@ json` or `-W`: a table cuts it). For some refusals the `detail` is a fixed
 sentence with a `detail_code`: `message_not_found` (the organization has no
 email with this ID, or has it no longer), `mail_not_enabled` (email security is
 not enabled for the organization), `service_not_configured` (the notification
-service is not set up to send) and `adapter_unheld` (no host has taken the
-adapter yet). A job that failed has a `failure`: one
+service is not set up to send), `adapter_unheld` (no host has taken the
+adapter yet) and `identity_denied` (the key of the workflow lacks a permission
+that the step needs, or the organization is on hold). A job that failed has a `failure`: one
 sentence, the file and line of the step and of its activity, and for a map with
 too many items how many there were. When your code raised, it also has the
 `exception_type` and up to 8 of your own lines that led to it (`frames`). Run approvals and recovery are separate from

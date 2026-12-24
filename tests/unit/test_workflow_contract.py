@@ -163,7 +163,7 @@ def test_adapter_contract():
     for name in ["", ".", "..", "line\n", "\x7f", "é" * 512 + "a"]:
         with pytest.raises(ValueError):
             c.validate("AdapterInput", {"name": name})
-    for operation in ["adapter.disable@1", "adapter.enable@1"]:
+    for operation in ["adapter.disable@1", "adapter.disable@2", "adapter.enable@1", "adapter.enable@2"]:
         descriptor = c.CATALOG["operations"][operation]
         assert descriptor["adapter"] == "lc"
         assert descriptor["receipt"] == "none"
@@ -276,6 +276,7 @@ PROVIDER_OPERATIONS = {
     "mail.message@1": ("lc", "read", "MailInput", "MailMessage"),
     "mail.message@2": ("lc", "read", "MailInput", "MailRecord"),
     "mail.quarantine@1": ("lc", "effect", "MailQuarantineInput", "MailDispatch"),
+    "mail.quarantine@2": ("lc", "effect", "MailQuarantineInput", "MailDispatch"),
     "mail.action@1": ("lc", "read", "MailActionInput", "MailObservation"),
     "okta.user@1": ("okta", "read", "OktaUserInput", "OktaUser"),
     "okta.suspend@1": ("okta", "effect", "OktaSuspendInput", "OktaDispatch"),
