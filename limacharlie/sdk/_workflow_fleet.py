@@ -131,6 +131,7 @@ class Fleet:
         limit: int | None = None,
         order: str = "newest",
         by_workflow: bool = False,
+        count_kinds: list[str] | None = None,
     ) -> dict[str, Any]:
         """List the runs that need a person across organizations, with workflow.run.get in each.
 
@@ -177,13 +178,18 @@ class Fleet:
                 ``runs_at_least`` that there may be more. The ``totals`` of
                 the first page then have ``workflows``, the number of rows of
                 the whole list, and ``workflows_at_least``.
+            count_kinds: The kinds whose numbers the first page has, whatever
+                ``kinds`` is. By default all three, and none with an empty
+                list. Counting takes the regions time, so leave out what you
+                do not show. It needs a service that knows it.
 
         Returns:
             dict: ``items``, ``unknown``, ``since_ms``, ``as_of_ms`` and a
                 ``cursor`` when more may follow, even after an empty page. The
                 first page also has ``totals`` and ``orgs`` with the numbers of
-                each organization, for all kinds. ``at_least`` says that there
-                are more than were counted. And it has ``asked``, how many
+                each organization. A kind without a number was not counted:
+                that is not 0. ``at_least`` says that there are more than were
+                counted. And it has ``asked``, how many
                 organizations the list is about, also those in ``unknown``,
                 ``not_allowed``, those without the permission, at most 1000,
                 and ``not_allowed_count``, the number of all of them. An older
@@ -218,6 +224,12 @@ class Fleet:
         _require(not ends_first or body.get("kinds") == ["waiting"], 'order ends_first needs kinds ["waiting"]')
         _require(not by_workflow or body.get("kinds") == ["failed"], 'by_workflow needs kinds ["failed"]')
         # An older service refuses a field that it does not know, so a plain list has neither.
+        if count_kinds is not None:
+            _require(
+                len(count_kinds) == len(set(count_kinds)) and set(count_kinds) <= set(ATTENTION_KINDS),
+                "count_kinds are failed, waiting and unclear, each at most once",
+            )
+            body["count_kinds"] = list(count_kinds)
         if ends_first:
             body["order"] = order
         if by_workflow:
@@ -255,9 +267,11 @@ class Fleet:
             _reached(out, requested)
             _require(all(type(out[k]) is int for k in ("since_ms", "as_of_ms")))
             if cursor is None:
-                _require(all(type(out["totals"][k]) is int for k in ATTENTION_KINDS))
-                _require(type(out["totals"]["at_least"]) is bool)
-                _require(type(out["totals"].get("workflows", 0)) is int)
+                counted = ATTENTION_KINDS if count_kinds is None else count_kinds
+                totals = out["totals"] if counted else out.get("totals", {"at_least": False})
+                _require(all(type(totals[k]) is int for k in counted))
+                _require(all(type(totals.get(k, 0)) is int for k in (*ATTENTION_KINDS, "workflows")))
+                _require(type(totals["at_least"]) is bool)
             following = _cursor(out, cursor)
         except (KeyError, TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None

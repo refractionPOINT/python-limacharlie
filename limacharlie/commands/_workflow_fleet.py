@@ -276,10 +276,13 @@ def _attention_lines(page, missing):
     if (totals := page.get("totals")) and page.get("asked") != 0:
         # Where counting stopped, each number can be higher, a 0 as well.
         few = "at least " if totals["at_least"] or missing else ""
-        lines.append(
-            f"{few}{totals['failed']} failed since {cli._utc(page['since_ms'])}, {few}{totals['waiting']} waiting for a "
-            f"person, {few}{totals['unclear']} with an outcome that nobody knows." + _not_counted(missing)
-        )
+        # A number that is not there was not counted. It is not 0.
+        words = {
+            "failed": f"failed since {cli._utc(page['since_ms'])}", "waiting": "waiting for a person",
+            "unclear": "with an outcome that nobody knows",
+        }
+        if counted := [f"{few}{totals[kind]} {said}" for kind, said in words.items() if kind in totals]:
+            lines.append(", ".join(counted) + "." + _not_counted(missing))
         if "workflows" in totals:
             few = "at least " if totals.get("workflows_at_least") or missing else ""
             lines.append(f"The failed runs are of {few}{_many(totals['workflows'], 'workflow')}, counted in each organization.")
@@ -405,6 +408,11 @@ def attention(
         go_on = f"with --since-ms {since_ms} --cursor={shlex.quote(whole['cursor'])}"
         if failure is None:
             said.append(f"There is more: add --all, or repeat the command {go_on}")
+        elif cli.too_old(failure):
+            del result["cursor"]
+            result.update(ok=False, error_code=failure.error_code, reason_code=failure.reason_code)
+            result.failed = True
+            problems.append(f"The list is incomplete. {cli.TOO_OLD}.")
         else:
             result.update(ok=False, error_code=failure.error_code, reason_code=failure.reason_code)
             result.failed = True
@@ -727,14 +735,6 @@ def _stop_page(results, action, stop_id, dry_run, again=None, failure=None):
     return page
 
 
-_TOO_OLD = "The list is too old to go on from there. Start it again, without --cursor"
-
-
-def _too_old(failure):
-    """Whether the service refused the cursor: the list shows one moment, and is kept for less than an hour"""
-    return failure is not None and (failure.error_code, failure.field) == ("invalid", "cursor")
-
-
 def _parts(service, group_id, oids):
     """The selections to ask about one after the other: one, or several with some of the organizations each"""
     whole = {"group_id": group_id, "oids": oids}
@@ -789,7 +789,7 @@ class _Left:
         whole.pop("cursor", None)
         unknown = {row["oid"]: row for pages in read for page in pages for row in page["unknown"]}
         if len(read) == 1:
-            if "cursor" in read[0][-1] and not _too_old(self.failure):
+            if "cursor" in read[0][-1] and not cli.too_old(self.failure):
                 whole["cursor"] = read[0][-1]["cursor"]
         else:
             totals = [page["totals"] for page in first]
@@ -1295,8 +1295,6 @@ def stop_changes(
     reading.read(service, max_pages=1000 if everywhere else 1, **which, cursor=cursor, limit=limit)
     left, failure = reading.page(), reading.failure
     if not left:
-        if _too_old(failure):
-            failure.hint = _TOO_OLD
         raise failure
     if failure is not None and failure.error_code == "page_limit_reached" and not everywhere:
         failure = None
@@ -1311,8 +1309,8 @@ def stop_changes(
     if failure is not None:
         page.update(ok=False, error_code=failure.error_code, reason_code=failure.reason_code)
         problems.insert(0, f"The list is incomplete ({failure.reason_code or failure.error_code}).")
-        if _too_old(failure):
-            problems.insert(1, f"{_TOO_OLD}.")
+        if cli.too_old(failure):
+            problems.insert(1, f"{cli.TOO_OLD}.")
     if problems:
         page.failed = True
         page.exit_code = _NOT_SURE if _split(left["unknown"])[0] else _INCOMPLETE

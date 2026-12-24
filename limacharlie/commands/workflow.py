@@ -312,7 +312,23 @@ def _monitor_row(alert):
     }
 
 
-_ROWS = {"RunPage": _run_row, "RunChanges": _change_row, "EventPage": _event_row, "Monitors": _monitor_row}
+def _event_rows(events):
+    """The history of a run. An answer to a question is no decision, so it says whose answer it was"""
+    rows, waited = [], {}
+    for event in events:
+        row, job = _event_row(event), event["job_id"]
+        if "by" in row and event["state"] == "completed" and waited.get(job) == "signal":
+            row["by"] = f"answered by {row['by']}"
+        waited[job] = event["state"]
+        rows.append(row)
+    return rows
+
+
+def _each(row):
+    return lambda items: [row(item) for item in items]
+
+
+_ROWS = {"RunPage": _each(_run_row), "RunChanges": _each(_change_row), "EventPage": _event_rows, "Monitors": _each(_monitor_row)}
 
 
 def _output_shown(ctx, result):
@@ -422,7 +438,7 @@ def _output(ctx, result, *, discovery=False, model=None):
     elif model in {"ApprovalDetail", "Sample"} and table and not output._fields and "fields" in result:
         _output_shown(ctx, result)
     elif model in _ROWS and table and not output._fields and "items" in result:
-        command_output(ctx, [_ROWS[model](item) for item in result["items"]])
+        command_output(ctx, _ROWS[model](result["items"]))
         if model == "EventPage":
             _below(ctx, "state", "Questions to an AI", [
                 (_step(item["at"]), _question(item["ask"])) for item in result["items"] if "ask" in item
@@ -465,6 +481,8 @@ def _command(fn, *, discovery=False, model=None):
                     info["unknown_fields"] = exc.unknown_fields
                 if exc.hint is not None:
                     info["hint"] = exc.hint
+                elif too_old(exc):
+                    info["hint"] = f"{TOO_OLD}."
                 if exc.build_id is not None:
                     info.update(build_id=exc.build_id, hint=_refused_wait(ctx, exc))
                 if exc.release_sha256 is not None:
@@ -1513,6 +1531,14 @@ def _complete(ctx, op, data, step):
         click.echo(canonical(again).decode(), err=True)
 
 
+TOO_OLD = "The list was begun too long ago to go on from there. Read it again from the start, without --cursor"
+
+
+def too_old(failure):
+    """Whether the service refused the cursor: a list shows one moment, and is kept for less than an hour"""
+    return failure is not None and (failure.error_code, failure.field) == ("invalid", "cursor")
+
+
 def _all_pages(pages):
     """Join the items of all pages, with the other fields of the first one, such as its counts
 
@@ -1539,12 +1565,16 @@ def _all_pages(pages):
         if not cursor or exc.reason_code == "HISTORY_GONE":
             raise
         why = exc.reason_code or exc.error_code
+        stale = too_old(exc)
         page = _Page({
             **first, "ok": False, "error_code": exc.error_code, "reason_code": exc.reason_code,
-            "items": items, "cursor": cursor,
+            "items": items, **({} if stale else {"cursor": cursor}),
         })
         page.failed = True
-        page.problem = f"The list is incomplete ({why}): resume with --cursor={shlex.quote(cursor)}"
+        page.problem = (
+            f"The list is incomplete. {TOO_OLD}." if stale
+            else f"The list is incomplete ({why}): resume with --cursor={shlex.quote(cursor)}"
+        )
         return page
     return _Page({**(first or {}), "items": items, **({"cursor": cursor} if cursor else {})})
 
@@ -2054,7 +2084,7 @@ def _records_list(ctx, table, cursor, limit):
     return _get_workflows(ctx).search_records(table=table, cursor=cursor, limit=limit)
 
 
-_PERMS = "Needs workflow_policy.get and workflow_policy.set."
+_PERMS = "Needs workflow_policy.get, workflow_policy.set and workflow.evidence.get."
 _add(
     "records put", _records_put_merge("put"), _RECORD_OPTIONS + _VALUE_OPTIONS,
     "Replace one table record. Not a release: a flag flip is one write. " + _PERMS,
@@ -2082,7 +2112,7 @@ _add(
     "records get",
     _records_get,
     [click.Option(["--table"], required=True), click.Option(["--key"], required=True)],
-    "Read one live record with its etag. Needs workflow_policy.get.",
+    "Read one live record with its etag. Needs workflow_policy.get and workflow.evidence.get.",
     model="SharedRecord",
 )
 _add(
@@ -2093,7 +2123,7 @@ _add(
         click.Option(["--cursor"]),
         click.Option(["--limit"], type=int, default=100),
     ],
-    "Page the live records of one table. Needs workflow_policy.get.",
+    "Page the live records of one table. Needs workflow_policy.get and workflow.evidence.get.",
     model="RecordPage",
 )
 

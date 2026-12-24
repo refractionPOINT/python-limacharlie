@@ -904,6 +904,10 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `unexpected_file` | The file is not part of the package. Add it to `include` only if the flow or an activity uses it; otherwise leave it as it is. Never delete it for this. |
 | `invalid_package` | A declaration does not match its use (also a `timeout_s` over the activity's `timeout_seconds`), or a schema is not closed. The message names the file, the place and what is missing. |
 | `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |
+| `question_unknown` | `monitor.questions` has a name that no `w.signal` waits for: write the name in the flow. |
+| `no_effect` | A warning: the setting is valid and does nothing here, such as a reminder after the end of the approval. Correct or remove it. `--strict` makes it an error. |
+| `invalid_request` | Cases refuses this fixed value: `severity` is `critical`, `high`, `medium`, `low` or `info`, and `detection` has its `detect_id`. |
+| `other_package`, `not_rendered` | From `workflow render --check`: render again and commit the files. A policy that was copied for an organization becomes a file in the folder of `--org-values`. |
 | `grant_exceeded`, `config_invalid`, `reference_invalid`, `never_starts` | From `workflow validate --policy-file F --profile-file F` and `render`: the message names the grant or the field. |
 | `rule_inputs`, `rule_not_granted` | A D&R rule that starts the workflow: correct its `inputs`, or add it to `dr_rules`. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
@@ -917,7 +921,8 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 
 ```
 workflow init | lock | validate | build | stubs | test | graph | publish | render
-workflow validate [--profile-file F] [--policy-file F] [--rules PATH]   # offline: grants, config, rule inputs
+workflow validate [--profile-file F] [--policy-file F] [--rules PATH] [--strict]   # offline: grants, config, rule inputs, settings without effect
+workflow render NAME --profile-file F --policy-file F --out F [--org-values DIR --org-out 'orgs/{oid}/workflow-NAME.yaml'] [--check] [--strict]   # one file for all, and one for each organization with values of its own
 workflow policy draft [--profile-file F] [--rules PATH] [--out F]        # the smallest policy, offline
 workflow schema OPERATION       workflow catalog --offline
 workflow status get NAME | status list
@@ -935,11 +940,12 @@ workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...
 workflow history NAME           workflow rollback NAME --back N | --to SHA
 workflow fleet status [--workflow W] [--package P] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
+workflow fleet status --workflow W --expect PACKAGE_SHA256 --all   # which organizations run another package: exit 4
 workflow fleet attention [--kind failed|waiting|unclear] [--since 24h] [--all]   # runs that need a person, in all organizations
 workflow fleet attention --ends-first | --by-workflow [--since 7d]   # the wait that ends first at the top | one row for each workflow that failed
-workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G [--dry-run] [--yes]
-workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G [--all]   # what a stop leaves behind, isolated hosts first; `limacharlie --output csv` for a file
-workflow fleet lift --stop-id ID --reason R --group G [--dry-run] [--yes]
+workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G | --all-orgs [--dry-run] [--yes] [--reconnect-file F]
+workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G | --all-orgs [--all] [--reconnect-file F]   # what a stop leaves behind, isolated hosts first; `limacharlie --output csv` for a file
+workflow fleet lift --stop-id ID --reason R --group G | --all-orgs [--dry-run] [--yes]
 workflow fleet set-secret --name S --values KEYS.csv | --value-file F --group G [--results DONE.csv] [--yes]
 workflow fleet save-policies --workflow W --group G [--results DONE.csv] [--yes]   # accept a changed shared record
 workflow usage --period YYYY-MM [--workflow W] [--by source]    # --by source returns every source org

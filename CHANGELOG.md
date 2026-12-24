@@ -20,6 +20,8 @@
   `fleet stop` and `fleet lift` need `workflow.revoke`, `fleet set-secret` needs `secret.get.mtd` and `secret.set`, and
   `fleet save-policies` needs `workflow.get`, `workflow_policy.get` and `workflow_policy.set`.
 - A workflow that uses `w.ask` needs `ai_agent.exec` on the API key in the `identity` of its policy.
+- `workflow records put`, `merge`, `incr`, `delete`, `get` and `list` (SDK `change_records` and `search_records`) need
+  `workflow.evidence.get` as well: a record can hold what a run read.
 
 ### Workflows: look at, stop and change many organizations
 
@@ -65,6 +67,30 @@ Workflows is not open in its region, which is no failure.
   organization, which names none, `fleet attention` and `fleet status` exit 4 only when nothing was asked. The first
   page has `asked`, `not_allowed` (at most 1,000) and `not_allowed_count` (all of them), also in the SDK. An older
   service cannot tell, and the first two commands say so.
+
+### Workflows: one release for many organizations, and settings that do nothing
+
+- `workflow render --org-values DIR --org-out 'orgs/{oid}/workflow-NAME.yaml'` renders one shared policy and one file for
+  each organization with values of its own, all from the same package. The file of an organization has only what differs.
+  Before, a policy was copied for such an organization, and it stayed on the old release without an error.
+- `workflow render --check` writes nothing and fails when a file is not what the command would write, or when an
+  organization has a policy on another package. Use it in CI.
+- `workflow fleet status --workflow W --expect PACKAGE_SHA256` marks the organizations on another package (`behind`) and
+  exits 4 when there is one. `sync push` says when the draft and the policy of a workflow name different packages.
+- `workflow validate` and `render` refuse a name in `monitor.questions` that the workflow never waits for, and warn about
+  settings that do nothing: messages without a channel, a reminder or an escalation after the end of the approval, more
+  votes than there are approvers, and a run limit that is shorter than a wait. `--strict` makes warnings errors.
+- `workflow validate` and local runs refuse a `cases.create@1` request that Cases refuses: an unknown `severity`, and a
+  `detection` without its `detect_id`.
+- `workflow fleet stop`, `lift` and `stop-changes` take `--all-orgs`, for every organization that you can access. When the
+  list of them cannot be read to its end, nothing is changed.
+- `workflow fleet stop` prints the command that reconnects each host that stays isolated, and `--reconnect-file` writes
+  all of them to a file, also from `fleet stop-changes`. Nothing is reconnected for you.
+- A list that was begun more than 50 minutes ago cannot go on from its cursor. The commands say to read it again from the
+  start. `run events` says who answered a question ("answered by").
+- `workflow lock` accepts a project without a test case yet. `workflow schema TYPE` prints only what the type needs.
+- In the SDK: `accessible_orgs` of `Workflows`, `count_kinds` of `fleet_attention`, and
+  `limacharlie.sdk.configs.workflow_package_notes`.
 
 ### Workflows: ask an AI, say what a run is about and why an approval is asked
 

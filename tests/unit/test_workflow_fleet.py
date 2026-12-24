@@ -756,10 +756,10 @@ def test_a_list_of_what_stays_behind_that_is_too_old_starts_again(gateway):
     result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--all")
     shown = json.loads(result.stdout)
     assert result.exit_code == 4 and shown["ok"] is False and "cursor" not in shown and len(shown["items"]) == 1
-    assert "Start it again, without --cursor" in result.stderr and "--cursor=" not in result.stderr
+    assert "Read it again from the start, without --cursor" in result.stderr and "--cursor=" not in result.stderr
     gateway.left = [old]
     result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--cursor", "c1")
-    assert result.exit_code == 4 and "Start it again, without --cursor" in json.loads(result.stderr)["hint"]
+    assert result.exit_code == 4 and "Read it again from the start, without --cursor" in json.loads(result.stderr)["hint"]
 
 
 @pytest.mark.parametrize("args, said", [
@@ -918,6 +918,42 @@ def test_the_other_pages_are_asked_for_as_the_first_was(sdk, gateway):  # noqa: 
     gateway.attention = [look(needs("failed", 1500, 1), cursor="c1"), look(later=True)]
     assert len(list(sdk.fleet_attention_pages(workflow="contain"))) == 2
     assert gateway.sent("attention") == [{"workflow": "contain"}, {"workflow": "contain", "cursor": "c1"}]
+
+
+@pytest.mark.parametrize("counted, totals, said", [
+    (["waiting"], {"waiting": 3, "at_least": False}, "3 waiting for a person."),
+    (["failed", "unclear"], {"failed": 0, "unclear": 2, "at_least": True},
+     "at least 0 failed since 1970-01-01 00:00:01 UTC, at least 2 with an outcome that nobody knows."),
+])
+def test_a_kind_that_was_not_counted_has_no_number(gateway, sdk, counted, totals, said):  # noqa: F811
+    page = look(totals=totals, orgs=[{"oid": org(1), **totals}])
+    gateway.attention = [page, page]
+    assert sdk.fleet_attention(count_kinds=counted)["totals"] == totals
+    assert gateway.sent("attention") == [{"count_kinds": counted}]
+    # An answer without a number that was asked for is not one.
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention()
+    assert fleet._attention_lines(page[1], 0) == [said]
+
+
+def test_nothing_is_counted_on_request(gateway, sdk):  # noqa: F811
+    page = look(needs("failed", 1500, 1))[1]
+    plain = {k: v for k, v in page.items() if k not in ("totals", "orgs")}
+    gateway.attention = [(200, plain)]
+    assert sdk.fleet_attention(count_kinds=[]) == plain and gateway.sent("attention") == [{"count_kinds": []}]
+    assert fleet._attention_lines(plain, 0) == []
+    for wrong in (["other"], ["failed", "failed"]):
+        with pytest.raises(ValueError, match="count_kinds are failed, waiting and unclear"):
+            sdk.fleet_attention(count_kinds=wrong)
+
+
+def test_a_walk_that_took_too_long_starts_again(gateway):
+    stale = refused(400, "invalid", reason_code="REQUEST_INVALID", field="cursor")
+    gateway.attention = [look(needs("failed", 1500, 1), cursor="c1"), stale]
+    result = run("attention", "--since-ms", "1000", "--all")
+    shown = json.loads(result.stdout)
+    assert result.exit_code == 4 and len(shown["items"]) == 1 and "cursor" not in shown and shown["ok"] is False
+    assert "Read it again from the start, without --cursor." in result.stderr and "--cursor=" not in result.stderr
 
 
 def test_a_page_that_a_region_did_not_answer_for_is_asked_for_again(gateway):

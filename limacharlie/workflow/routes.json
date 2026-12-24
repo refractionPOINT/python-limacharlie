@@ -82,7 +82,8 @@
     "path": "/records/change",
     "permission": [
       "workflow_policy.get",
-      "workflow_policy.set"
+      "workflow_policy.set",
+      "workflow.evidence.get"
     ],
     "request": "ChangeRecordsRequest",
     "response": "RecordChanges",
@@ -835,7 +836,8 @@
     "mutation": false,
     "path": "/records/search",
     "permission": [
-      "workflow_policy.get"
+      "workflow_policy.get",
+      "workflow.evidence.get"
     ],
     "request": "SearchRecordsRequest",
     "response": "RecordPage",

@@ -901,10 +901,7 @@
         }
       },
       "required": [
-        "oid",
-        "failed",
-        "waiting",
-        "unclear"
+        "oid"
       ],
       "type": "object"
     },
@@ -4200,6 +4197,18 @@
         "by_workflow": {
           "$ref": "#/$defs/b"
         },
+        "count_kinds": {
+          "items": {
+            "enum": [
+              "failed",
+              "waiting",
+              "unclear"
+            ]
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "type": "array"
+        },
         "counts": {
           "$ref": "#/$defs/b"
         },
@@ -5096,6 +5105,9 @@
         "reason": {
           "$ref": "#/$defs/s"
         },
+        "rebuild_by_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "refused": {
           "$ref": "#/$defs/u"
         },
@@ -5152,6 +5164,13 @@
         },
         "workflow": {
           "$ref": "#/$defs/id"
+        },
+        "workflows": {
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "maxItems": 100,
+          "type": "array"
         }
       },
       "required": [
@@ -5204,7 +5223,8 @@
             "workflow_starts_late",
             "workflow_failure_handled",
             "workflow_run_unclear",
-            "workflow_run_unclear_cleared"
+            "workflow_run_unclear_cleared",
+            "workflow_rebuild_required"
           ]
         },
         "oid": {

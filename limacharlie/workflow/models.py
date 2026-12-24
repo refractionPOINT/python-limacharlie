@@ -246,10 +246,10 @@ Assertion = TypedDict("Assertion", {
 
 AttentionCounts = TypedDict("AttentionCounts", {
     'at_least': NotRequired['bool'],
-    'failed': 'int',
+    'failed': NotRequired['int'],
     'oid': 'str',
-    'unclear': 'int',
-    'waiting': 'int',
+    'unclear': NotRequired['int'],
+    'waiting': NotRequired['int'],
 })
 
 AttentionItem = TypedDict("AttentionItem", {
@@ -1132,6 +1132,7 @@ FleetActivationStatusRequest = TypedDict("FleetActivationStatusRequest", {
 FleetAttentionRequest = TypedDict("FleetAttentionRequest", {
     'after': NotRequired['AttentionPosition'],
     'by_workflow': NotRequired['bool'],
+    'count_kinds': NotRequired["list[Literal['failed', 'waiting', 'unclear']]"],
     'counts': NotRequired['bool'],
     'kind': "Literal['failed', 'waiting', 'unclear']",
     'limit': 'int',
@@ -1375,6 +1376,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'obligation_id': NotRequired['str'],
     'package_sha256': NotRequired['str'],
     'reason': NotRequired['str'],
+    'rebuild_by_ms': NotRequired['int'],
     'refused': NotRequired['int'],
     'release_sha256': NotRequired['str'],
     'rule': NotRequired['str'],
@@ -1390,6 +1392,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'value': NotRequired['float'],
     'window_s': NotRequired['int'],
     'workflow': 'str',
+    'workflows': NotRequired['list[str]'],
 })
 
 HealthPage = TypedDict("HealthPage", {
@@ -1399,7 +1402,7 @@ HealthPage = TypedDict("HealthPage", {
 
 HealthRouting = TypedDict("HealthRouting", {
     'event_time': 'int',
-    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled', 'workflow_run_unclear', 'workflow_run_unclear_cleared']",
+    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled', 'workflow_run_unclear', 'workflow_run_unclear_cleared', 'workflow_rebuild_required']",
     'oid': 'str',
 })
 

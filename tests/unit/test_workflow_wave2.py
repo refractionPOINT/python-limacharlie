@@ -428,6 +428,15 @@ def test_cli_run_jobs_pages(cli_sdk, send):
     assert result.exit_code == 4
     assert result.stderr == "The list is incomplete (budget_exceeded): resume with --cursor='c 1'\n"
     assert loads(result.stdout)["items"] == first["items"] and loads(result.stdout)["cursor"] == "c 1"
+    # A list that was begun too long ago does not go on from its cursor.
+    stale = 400, canonical({"error_code": "invalid", "reason_code": "REQUEST_INVALID", "field": "cursor", "retryable": False})
+    send.side_effect = [(200, canonical(first)), stale]
+    result = run(cli, [*jobs, "--all"])
+    assert result.exit_code == 4 and "cursor" not in loads(result.stdout)
+    assert "Read it again from the start" in result.stderr and "resume" not in result.stderr
+    send.side_effect = [stale]
+    result = run(cli, [*jobs, "--cursor", "c 1"])
+    assert result.exit_code == 4 and "Read it again from the start" in loads(result.stderr)["hint"]
     send.side_effect = None
     result = run(cli, [*jobs[:-1], "succeeded"])
     assert result.exit_code == 2 and "needs_resolution" in result.stderr

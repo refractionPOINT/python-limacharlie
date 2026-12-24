@@ -187,7 +187,8 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
    the API): `workflow/NAME` (package and profiles: `config`, `tables`,
    `connections`, `targets`, `children`) and `workflow_policy/NAME` (package,
    profile, grants and live controls). `limacharlie workflow render NAME ...`
-   writes both offline. `limacharlie workflow policy draft --project .` prints the smallest
+   writes both offline. Never copy a policy for one organization: put what differs into `values/OID.json` and render
+   with `--org-values values --org-out 'orgs/{oid}/workflow-NAME.yaml'`. `limacharlie workflow policy draft --project .` prints the smallest
    policy for the project, and `workflow validate --profile-file F --policy-file F --rules DIR`
    says what a policy, a profile or a rule's `inputs` lacks. **Writing an enabled policy activates the release.**
 4. Check: `limacharlie workflow status get NAME`. States: `ready`,
@@ -227,7 +228,7 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   the `release_sha256` in the error, not `--back`. A release older than `keep_releases` must be
   re-published from its commit.
 - Fleet: `limacharlie workflow fleet status --workflow NAME --all` shows which
-  release each org runs. Look for `unknown` items: an org whose site does not
+  release each org runs. With `--expect PACKAGE_SHA256` it exits 4 when an org runs another one. Look for `unknown` items: an org whose site does not
   answer is listed as `unknown` with `SITE_UNAVAILABLE` (`NOT_SUPPORTED`: its region cannot answer yet, so the
   org may have workflows that nobody read; `NOT_OPEN`: Workflows is not open there). The exit status is 3 when an org is `unknown`
   for another reason than `NOT_OPEN`: do not take the list as complete then. If a later page fails, it exits 4 (or 3)
@@ -237,7 +238,7 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
 - Emergency: `limacharlie workflow fleet stop --workflow NAME --group G --reason "..."` ends the running runs and
   refuses new ones until `fleet lift --stop-id ID`. Look first with `--dry-run`. A stop, a cancel, a revocation and
   the deadline of a run take nothing back: hosts that the workflow isolated stay isolated until someone reconnects
-  them. Tell the user which ones: `fleet stop-changes --stop-id ID`, or `run changes --run-id ID --hosts-isolated`. Never add `--yes` for a stop, a lift,
+  them. Tell the user which ones: `fleet stop-changes --stop-id ID` (`--reconnect-file F` writes the command for each host; never run them yourself), or `run changes --run-id ID --hosts-isolated`. Never add `--yes` for a stop, a lift,
   `fleet set-secret` or `fleet save-policies` that the user did not ask for. After a partial failure send the
   same command again with the stop ID, or with the same `--results` file. Never put the value of a Secret
   into a command: it goes into a file.
