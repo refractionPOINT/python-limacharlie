@@ -1084,15 +1084,12 @@ def test_a_list_that_may_miss_the_top_says_where(gateway, flag, kind, missing):
     assert f"2 organizations have more runs than one list reads, and {missing} may be missing" in result.stderr
     assert f"Tenant 1 ({org(1)}), {org(3)}" in result.stderr and f"--kind {kind} --all without {flag}" in result.stderr
 
-    # A region that has the runs and does not know the option, and one that has nothing to tell.
-    option = "order" if kind == "waiting" else "by_workflow"
-    unknown = [{"oid": org(1), "reason": "NOT_SUPPORTED", "option": option}, {"oid": org(2), "reason": "NOT_SUPPORTED"}]
+    # And a region that cannot tell.
+    unknown = [{"oid": org(2), "reason": "NOT_SUPPORTED"}]
     status, page = look(**late)
     gateway.attention = [(status, {**page, "unknown": unknown})]
     result = run("attention", "--since-ms", "1000", flag)
     assert result.exit_code == 3 and json.loads(result.stdout)["unknown"] == unknown
-    assert f"The region of 1 organization does not know {flag} yet" in result.stderr
-    assert f"{org(1)}. For its runs use --kind {kind} without {flag}." in result.stderr
     assert f"Nothing is known of 1 organization, whose region did not answer or cannot tell: {org(2)}" in result.stderr
 
 
@@ -1183,12 +1180,12 @@ def test_the_last_run_and_the_stop_of_every_organization(gateway, monkeypatch, s
     ready = {"workflow": "contain", "package_sha256": ID, "state": "ready"}
     items = [
         {**ready, "oid": org(1), "name": "Tenant 1", "last_run_ms": 1000, "last_state": "failed", "open_alerts": 2, "stop": stop},
-        {**ready, "oid": org(2), "health_withheld": True, "stop": stop}, {**ready, "oid": org(3), "health_unsupported": True},
+        {**ready, "oid": org(2), "health_withheld": True, "stop": stop}, {"oid": org(3), "workflow": "contain", "state": "unknown", "reason": "SITE_UNAVAILABLE"},
         {**ready, "oid": org(4), "open_alerts": 0},
     ]
     monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": items}))
     result = run("status", "--workflow", "contain", "--health", output="table")
-    assert result.exit_code == 0, result.stderr
+    assert result.exit_code == 3, result.stderr
     assert gateway.calls[0][2] == {"workflow": "contain", "health": True}
     rows = [re.split(r" {2,}", line) for line in result.stdout.splitlines()]
     assert ["Tenant 1", "contain", "ready", "1970-01-01 00:00:01 failed", "2"] == rows[2][:5]

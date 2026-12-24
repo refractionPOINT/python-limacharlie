@@ -1381,9 +1381,7 @@ class Workflows(Fleet, Packages):
             limit: Orgs per page, up to 2048.
             health: Add ``last_run_ms``, ``last_state`` and ``open_alerts`` to
                 each item. This also needs workflow.run.get in the org: without
-                it the item has ``health_withheld``. An item with
-                ``health_unsupported`` is in a region that cannot tell yet, so
-                a missing last run does not mean that it never ran.
+                it the item has ``health_withheld``.
 
         Returns:
             dict: ``{"items": [FleetActivation + optional name], "cursor"?}``.

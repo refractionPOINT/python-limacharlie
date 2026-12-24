@@ -1099,8 +1099,7 @@ are. Both need the complete list. Without
 `--expect`, stderr says when the workflow runs from several packages. During a rollout in stages that is as it should be.
 
 With `--health`, each row also has `last_run_ms`, `last_state` and `open_alerts`. That needs `workflow.run.get` in the
-organization: without it the row has `health_withheld`. `health_unsupported` means that the region cannot tell yet, so
-a missing last run does not say that the workflow never ran. A row with a `stop` is a workflow that an emergency stop
+organization: without it the row has `health_withheld`. A row with a `stop` is a workflow that an emergency stop
 holds. stderr says since when, by whom, why and how to lift it. `status get` and `status list` say so too.
 
 ### Work in many organizations
@@ -1151,10 +1150,8 @@ Two options put the most urgent rows first:
 
 A region reads a bounded number of runs for such a list. An organization that has more is in `incomplete`: its rows are
 right, but others may be missing, also one that belongs at the top. stderr names it, and the exit status is 4. The same
-list for this organization alone (`--oid`) reads more, and the list without the option has all of its runs. A region
-that does not know the option yet is in `unknown` with `NOT_SUPPORTED` and `option`, and the exit status is 3: ask for
-its organizations without the option. In the SDK the options are `order="ends_first"` with `kinds=["waiting"]`, and
-`by_workflow=True` with `kinds=["failed"]`.
+list for this organization alone (`--oid`) reads more, and the list without the option has all of its runs. In the SDK
+the options are `order="ends_first"` with `kinds=["waiting"]`, and `by_workflow=True` with `kinds=["failed"]`.
 
 In the SDK, `count_kinds` says whose numbers the first page has. A kind that was not counted has no number in `totals` and
 `orgs`: that is not 0.

@@ -289,19 +289,10 @@ def _attention_lines(page, missing):
     return lines
 
 
-# An older service refuses an option by its status alone. A later one that lacks it names it.
+# An older service refuses an option by its status alone, or names it.
 _OPTION_REFUSED = (("invalid", None), ("invalid", "order"), ("invalid", "by_workflow"))
 # What a list with one of the two options says where it cannot be complete: the flag and the kind of its runs.
 _FIRST = {"ends_first": ("--ends-first", "waiting"), "by_workflow": ("--by-workflow", "failed")}
-
-
-def _not_supported(rows, flag, kind):
-    """The organizations whose region has the runs, but does not know the option"""
-    return (
-        f"The region of {_orgs(len(rows))} does not know {flag} yet, so the list says nothing about "
-        f"{'it' if len(rows) == 1 else 'them'}: {_names(rows)}. For {'its' if len(rows) == 1 else 'their'} runs use "
-        f"--kind {kind} without {flag}."
-    )
 
 
 def _not_whole(rows, flag, kind):
@@ -400,8 +391,7 @@ def attention(
     if partly:
         result["incomplete"] = [partly[oid] for oid in sorted(partly)]
     result.rows = [_attention_row(row, ends_first) for row in whole["items"]]
-    # The first page has the numbers, also of a region that only does not know the option.
-    uncounted = [row for row in _split(whole["unknown"])[0] if option is None or "option" not in row]
+    uncounted = _split(whole["unknown"])[0]
     said, problems = _attention_lines(whole, len(uncounted)), list(filter(None, (_left_out(whole, "workflow.run.get", cursor),)))
     result.failed = _fails(whole, bool(group_id or named))
     if "cursor" in whole:
@@ -426,10 +416,6 @@ def attention(
     if unread:
         result.failed = True
         result.exit_code = _NOT_SURE
-    older = [row for row in unread if option is not None and "option" in row]
-    if older:
-        problems.append(_not_supported(older, flag, only))
-    if unread := [row for row in unread if row not in older]:
         problems.append(
             f"Nothing is known of {_orgs(len(unread))}, whose region did not answer or cannot tell: {_names(unread)}"
         )
@@ -448,7 +434,7 @@ def _status_row(row):
             {
                 "last run (UTC)": f"{cli._utc(since).removesuffix(' UTC')} {row.get('last_state', '')}".rstrip()
                 if since else "needs workflow.run.get" if row.get("health_withheld")
-                else "not known" if row.get("health_unsupported") or row["state"] == "unknown" else "-",
+                else "not known" if row["state"] == "unknown" else "-",
                 "alerts": row.get("open_alerts", "-"),
             }
             if "health" in row else {}
