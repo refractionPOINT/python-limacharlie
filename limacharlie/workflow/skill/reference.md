@@ -167,6 +167,12 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   breaks this fails the activity.
 - One attempt makes at most 65 `ctx.read` and `ctx.log` calls together: log a
   summary, not a line per item. At most 16 are reads, also of the same key.
+- An activity cannot write files, also not in `/tmp`. Opening a file to write,
+  create, truncate or append fails with `PermissionError`, and so does a library
+  that writes a cache or a temporary file. Keep data in memory and return it, and
+  keep state between runs in a table. Reading the files of the package works. A
+  test refuses it in the same way while the activity's own code runs: fakes,
+  fixtures and tests can write files.
 - `object_id` is reserved: no key of an activity's input or output has that name,
   at any depth.
 - `ctx.clock` is the time in epoch ms at which the step was scheduled, and
