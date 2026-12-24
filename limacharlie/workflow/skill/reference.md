@@ -937,7 +937,7 @@ workflow history NAME           workflow rollback NAME --back N | --to SHA
 workflow fleet status [--workflow W] [--package P] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
 workflow fleet attention [--kind failed|waiting|unclear] [--since 24h] [--all]   # runs that need a person, in all organizations
 workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G [--dry-run] [--yes]
-workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G [--all]   # what a stop leaves behind, isolated hosts first
+workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G [--all]   # what a stop leaves behind, isolated hosts first; `limacharlie --output csv` for a file
 workflow fleet lift --stop-id ID --reason R --group G [--dry-run] [--yes]
 workflow fleet set-secret --name S --values KEYS.csv | --value-file F --group G [--results DONE.csv] [--yes]
 workflow fleet save-policies --workflow W --group G [--results DONE.csv] [--yes]   # accept a changed shared record

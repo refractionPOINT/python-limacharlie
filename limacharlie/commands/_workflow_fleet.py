@@ -769,6 +769,43 @@ def _left_row(row):
     }
 
 
+_LEFT_COLUMNS = [
+    "oid", "organization", "host_isolated", "state", "reason", "operation", "target", "sensor_id", "hostname", "workflow",
+    "step", "sent", "undo", "change_id", "run_id", "top_run_id",
+]
+
+
+def _left_csv(left):
+    """What a stop leaves behind as CSV: one line per change, and one per organization that nobody looked at
+
+    A file outlives what stderr said. Without the lines of the second kind it would read as an all-clear for these
+    organizations, and hosts may be isolated there.
+    """
+    text = io.StringIO(newline="")
+    lines = csv.DictWriter(text, _LEFT_COLUMNS, restval="")
+    lines.writeheader()
+
+    def add(row, **cells):
+        cells = {"oid": row["oid"], "organization": row.get("name"), **cells}
+        lines.writerow({key: _cell(value) for key, value in cells.items()})
+
+    for row in left["items"]:
+        change = row["change"]
+        sensor = change.get("target_sensor", {})
+        add(
+            row, host_isolated="yes" if change.get("host_isolated") else "no", state=change["state"],
+            reason=change.get("reason"), operation=change["operation"], target=cli._target_shown(change).removeprefix("-"),
+            sensor_id=sensor.get("sid"), hostname=sensor.get("hostname"), workflow=change["workflow"],
+            step=change["at"]["step_id"], sent=cli._utc(change["sent_ms"]), undo=change.get("undo", {}).get("state"),
+            change_id=change["change_id"], run_id=change["run_id"], top_run_id=row["top_run_id"],
+        )
+    for row in _split(left["unknown"])[0]:
+        add(row, host_isolated="unknown", state="not_read", reason=row["reason"])
+    for oid in left.get("not_allowed", ()):
+        add({"oid": oid}, host_isolated="unknown", state="not_read", reason="NOT_ALLOWED")
+    return text.getvalue()
+
+
 @cli._parent("fleet").command("stop-changes")
 @click.option("--stop-id", help="A stop that was made, from fleet stop or fleet status. Also after its lift.")
 @click.option("--package-sha256", help="As if you stopped this version now.")
@@ -788,6 +825,9 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
     so --cursor works for less than an hour. Name a stop with --stop-id, or a
     target to see it before you stop. Needs workflow.run.get in each organization, and
     workflow.approve to see the targets.
+
+    With `limacharlie --output csv` it prints one line per change, and a line
+    with the state not_read for each organization that nobody looked at.
 
     The exit status is 3 when the region of an organization did not answer or
     cannot tell yet, and 4 when you may not look somewhere: hosts may be
@@ -814,7 +854,7 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
         failure = None
     page = cli._Page(left)
     page.failed = False
-    page.rows = [_left_row(row) for row in left["items"]]
+    page.rows, page.csv = [_left_row(row) for row in left["items"]], _left_csv(left)
     said = _left_totals(left, stop_id is not None)
     if "cursor" in left:
         said.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(left['cursor'])}")

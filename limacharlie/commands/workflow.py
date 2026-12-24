@@ -59,6 +59,7 @@ class _Page(dict):
     exit_code = 4  # of a command that failed
     steps = False  # jobs or graph steps: a table has a row for each
     rows = None  # what a table shows in place of the items
+    csv = None  # the text of --output csv, when the command has one of its own
     more = ""  # left out by --quiet
     problem = ""
 
@@ -392,8 +393,12 @@ def _output(ctx, result, *, discovery=False, model=None):
     if isinstance(result, dict):
         result = {k: v for k, v in result.items() if k != "package" or "diagnostics" not in result}
     # A --filter expects the names of the JSON document.
-    table = not output._filter_expr and (ctx.obj.output_format or output.detect_output_format()) == "table"
-    if page.steps and table:
+    shown_as = None if output._filter_expr else ctx.obj.output_format or output.detect_output_format()
+    table = shown_as == "table"
+    if page.csv is not None and shown_as == "csv" and not output._fields:
+        if not ctx.obj.quiet:
+            click.echo(page.csv, nl=False)
+    elif page.steps and table:
         _output_steps(ctx, result)
     elif page.rows is not None and table and not output._fields:
         command_output(ctx, page.rows)

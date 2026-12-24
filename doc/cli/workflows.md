@@ -1099,6 +1099,17 @@ is no failure, as above), and in `not_allowed`, where
 you lack `workflow.run.get` (exit 4). `not_allowed` ends at 1,000 organizations: `not_allowed_count` has the number
 of all of them, and with `asked: 0` nothing was asked. Without `workflow.approve` a change has `targets_withheld`.
 
+For a list to work through, write it as CSV:
+
+```bash
+limacharlie --output csv workflow fleet stop-changes --stop-id "$STOP_ID" --group "$GROUP" --all > left-behind.csv
+```
+
+Each line is one change, the isolated hosts first (`host_isolated` is `yes`), with the host in `hostname` and
+`sensor_id`. An organization that nobody looked at has a line too, with the state `not_read` and the reason, so that the
+file does not read as an all-clear for it: at most 1,000 of those where you lack the permission. Where Workflows is not
+open there is no line. A text that a spreadsheet would read as a formula starts with `'`.
+
 In the SDK these are `fleet_stop`, `fleet_lift`, `fleet_stop_changes` and `fleet_stop_changes_pages`.
 
 To change a key, or to accept a changed record, in many organizations:

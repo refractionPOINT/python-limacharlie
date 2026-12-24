@@ -575,6 +575,36 @@ def test_nothing_stays_behind_is_not_said_when_nobody_was_asked(gateway):
     assert "Nothing was asked" in dry.stderr and "Nothing stays behind" not in dry.stderr
 
 
+def test_what_stays_behind_as_csv(gateway):
+    pages = [
+        left(changed(1), cursor="c1", unknown=[(2, "NOT_SUPPORTED"), (3, "NOT_OPEN")], not_allowed=[4]),
+        left(
+            changed(5, target_sensor={"sid": org(95), "hostname": "=ws,\u202e5"}),
+            changed(1, "http.send@1", False, "unclear", connection="@vendor", reason="timeout"),
+            changed(1, "cases.note@1", False, targets_withheld=True), later=True,
+        ),
+    ]
+    gateway.left = list(pages)
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--all", output="csv")
+    assert result.exit_code == 3 and "What stays behind" in result.stderr
+    rows = list(csv.DictReader(result.stdout.splitlines()))
+    assert [(row["oid"], row["organization"], row["host_isolated"], row["state"], row["reason"]) for row in rows] == [
+        (org(1), "Tenant 1", "yes", "applied", ""), (org(5), "Tenant 5", "yes", "applied", ""),
+        (org(1), "Tenant 1", "no", "unclear", "timeout"), (org(1), "Tenant 1", "no", "applied", ""),
+        (org(2), "", "unknown", "not_read", "NOT_SUPPORTED"), (org(4), "", "unknown", "not_read", "NOT_ALLOWED"),
+    ]
+    first = rows[0]
+    assert (first["operation"], first["sensor_id"], first["hostname"]) == ("sensor.isolate@1", org(91), "ws-1")
+    assert (first["workflow"], first["step"], first["sent"], first["top_run_id"]) == ("contain", "act", "1970-01-01 00:00:01 UTC", ID)
+    # No spreadsheet runs what an event chose, and no terminal does.
+    assert rows[1]["hostname"] == "'=ws,\\U0000202E5" and rows[2]["target"] == "'@vendor"
+    assert rows[3]["target"] == "needs workflow.approve"
+
+    # Nothing left behind is a header without lines.
+    result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, output="csv")
+    assert result.exit_code == 0 and result.stdout.startswith("oid,organization,host_isolated,") and result.stdout.count("\n") == 1
+
+
 def test_a_silent_region_is_waited_for_once_and_not_on_every_page(gateway):
     down = [(2, "SITE_UNAVAILABLE")]
     gateway.left = [
