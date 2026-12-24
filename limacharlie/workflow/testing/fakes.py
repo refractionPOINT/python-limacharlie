@@ -427,7 +427,7 @@ class Fakes:
 
         - ``cases.create@1``: ``case_number`` (default: 1, 2, ...), ``case_id``,
           ``outcome="existing_detection"`` for a case that already had the detection
-        - ``cases.note@1``: ``event_id``; ``cases.link@1``: ``changed``
+        - ``cases.note@1``, ``@2``: ``event_id``; ``cases.link@1``: ``changed``
         - ``cases.update@1``, ``@2``, ``cases.merge@1``: ``last_updated_at``, ``changed``
         - ``cases.add_entity@1``: ``changed``, and ``verdict``, the one that an entity
           which was there already had
@@ -437,8 +437,8 @@ class Fakes:
         - ``http.send@1``: ``status`` (default 200), ``json``, ``text``
         - ``sensor.isolate@1``, ``sensor.rejoin@1``: ``isolated``, ``changed``
         - ``sensor.tag@1``: ``tags``, those the sensor had before
-        - ``adapter.enable@1``, ``adapter.disable@1``: ``changed``
-        - ``mail.quarantine@1``: ``action_id``, ``result`` (default ``pending``)
+        - ``adapter.enable@1``, ``adapter.disable@1`` and their ``@2``: ``changed``
+        - ``mail.quarantine@1``, ``@2``: ``action_id``, ``result`` (default ``pending``)
         - ``mail.quarantine_copies@1``: ``bulk_id``
         - ``notify.person@1``, ``@2``, ``notify.fleet@1``: ``notification_id``
         - ``adapter.restart@1``, ``jira.sync@1``, ``okta.suspend@1`` and

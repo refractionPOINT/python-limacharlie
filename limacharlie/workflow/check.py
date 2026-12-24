@@ -30,6 +30,7 @@ _EXTENSIONS = {
     "cases.receipt@1": "ext-cases/get_create_case_receipt",
     "cases.receipt@2": "ext-cases/get_create_case_receipt",
     "cases.note@1": "ext-cases/add_case_note",
+    "cases.note@2": "ext-cases/add_case_note",
     "cases.note_receipt@1": "ext-cases/get_case_note_receipt",
     "cases.note_receipt@2": "ext-cases/get_case_note_receipt",
     "jira.sync@1": "ext-cases/add_case_note",

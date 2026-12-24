@@ -248,7 +248,7 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["adapter.disable@1", "adapter.enable@1"],
+        operation: Literal["adapter.disable@1", "adapter.disable@2", "adapter.enable@1", "adapter.enable@2"],
         *,
         connection: str,
         target: str,
@@ -321,14 +321,14 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["cases.note@1"],
+        operation: Literal["cases.note@1", "cases.note@2"],
         *,
         connection: str,
         target: int,
         args: CaseNoteInput,
         operation_key: str,
     ) -> Intent:
-        """Target is args.case_number. A public note needs an approval"""
+        """Target is args.case_number. A public note needs an approval. Version 2 refuses a merged case"""
         ...
     @overload
     def intent(
@@ -477,7 +477,7 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["mail.quarantine@1"],
+        operation: Literal["mail.quarantine@1", "mail.quarantine@2"],
         *,
         connection: str,
         target: str,
