@@ -191,6 +191,20 @@ def _left_out(page, permission, cursor):
     return "Nothing was asked: there is no organization that you can access."
 
 
+# The reason of an organization that has no Workflows: its region was not asked, and nothing is missing.
+_NOT_OPEN = "NOT_OPEN"
+
+
+def _split(rows):
+    """The unknown organizations that nobody read, and those that have no Workflows"""
+    unread = [row for row in rows if row["reason"] != _NOT_OPEN]
+    return unread, [row for row in rows if row["reason"] == _NOT_OPEN]
+
+
+def _closed_lines(rows):
+    return [f"Workflows is not open in the region of {_orgs(len(rows))}: {_names(rows)}"] if rows else []
+
+
 def _fails(page, selected):
     """Whether the list is not about what was asked for: nothing at all, or not every organization that was named"""
     return page.get("asked") == 0 or selected and page.get("not_allowed_count", 0) > 0
@@ -243,8 +257,10 @@ def attention(ctx, kinds, workflow, since, since_ms, group_id, oids, oids_file, 
     nothing is left to ask. Members of a group that you cannot access at all
     are not mentioned.
 
-    When the region of an organization does not answer, stderr names it and the
-    exit status is 3: the list says nothing about it.
+    When the region of an organization does not answer or cannot tell yet
+    (NOT_SUPPORTED), stderr names it and the exit status is 3: the list says
+    nothing about it. Where Workflows is not open (NOT_OPEN) nothing is missing,
+    so that is no failure.
     """
     if since is not None and since_ms is not None:
         raise ValueError("give --since or --since-ms")
@@ -290,13 +306,14 @@ def attention(ctx, kinds, workflow, since, since_ms, group_id, oids, oids_file, 
             problems.append(
                 f"The list is incomplete ({failure.reason_code or failure.error_code}): repeat the command {go_on}"
             )
-    if unknown:
+    unread, closed = _split(result["unknown"])
+    if unread:
         result.failed = True
         result.exit_code = _NOT_SURE
         problems.append(
-            f"Nothing is known of {_orgs(len(unknown))}, whose region did not answer or cannot tell: "
-            f"{_names(list(result['unknown']))}"
+            f"Nothing is known of {_orgs(len(unread))}, whose region did not answer or cannot tell: {_names(unread)}"
         )
+    said += _closed_lines(closed)
     result.more, result.problem = "\n".join(said), "\n".join(problems)
     return result
 
@@ -333,9 +350,10 @@ def _status_row(row):
 def fleet_status(ctx, workflow, package_sha256, group_id, oids, oids_file, health, cursor, limit, all_pages):
     """Show which release each org runs, across every org you can read.
 
-    Filtering happens server side. An org whose site cannot answer is listed
-    as unknown with SITE_UNAVAILABLE, and one whose region does not have
-    Workflows with NOT_SUPPORTED. Needs workflow_policy.get in each org. stderr
+    Filtering happens server side. An org whose site does not answer is listed
+    as unknown with SITE_UNAVAILABLE. NOT_SUPPORTED means that its region
+    cannot answer this yet, so the org may have workflows, and NOT_OPEN that
+    Workflows is not open there. Needs workflow_policy.get in each org. stderr
     says how many orgs are left out because you lack it. The exit status is
     then 4 if you named orgs or a group, or if nothing is left to ask.
 
@@ -424,7 +442,7 @@ def _stop_row(row, stop_id):
 # The reason of an organization that no request reached.
 _NOT_SENT = "NOT_SENT"
 _WHY = {
-    "NOT_SUPPORTED": "their region cannot do this yet, and nothing was done",
+    "NOT_SUPPORTED": "their region cannot do this yet",
     "KEY_REUSED": "the stop ID belongs to a stop of something else, so use a new one",
     "LIMIT_REACHED": "too many stops are in force there, so lift some or stop everything",
 }
@@ -446,8 +464,10 @@ def _stop_problems(results, action, stop_id, again):
             lines.append(f"  To send it again: {again}")
     for reason, why in _WHY.items():
         if rows := [row for row in of.get("unknown", ()) if row.get("reason") == reason]:
+            if reason == "NOT_SUPPORTED" and action == "stop":
+                why += ", so what runs there goes on"
             lines.append(f"Not done in {_orgs(len(rows))}, because {why}: {_names(rows)}")
-    if rows := [row for row in of.get("unknown", ()) if row.get("reason") not in (*_WHY, _NOT_SENT)]:
+    if rows := [row for row in of.get("unknown", ()) if row.get("reason") not in (*_WHY, _NOT_SENT, _NOT_OPEN)]:
         lines.append(f"Not done in {_orgs(len(rows))} ({rows[0]['reason']}): {_names(rows)}")
     if rows := of.get("not_allowed"):
         lines.append(f"Not done in {_orgs(len(rows))}, where you lack workflow.revoke: {_names(rows)}")
@@ -464,6 +484,8 @@ def _stop_problems(results, action, stop_id, again):
             )
     elif rows := of.get("other_stop"):
         lines.append(f"Another stop still holds in {_orgs(len(rows))}: see workflow fleet status. {_names(rows)}")
+    if rows := [row for row in of.get("unknown", ()) if row.get("reason") == _NOT_OPEN]:
+        lines.append(f"Nothing to do in {_orgs(len(rows))}, because Workflows is not open in their region: {_names(rows)}")
     return lines
 
 
@@ -471,7 +493,7 @@ def _stop_exit(results, action):
     failed = {"not_allowed", "unknown", *(("lifted",) if action == "stop" else ())}
     if any(_unsure(row) for row in results):
         return _NOT_SURE
-    return _INCOMPLETE if any(row["result"] in failed for row in results) else 0
+    return _INCOMPLETE if any(row["result"] in failed and row.get("reason") != _NOT_OPEN for row in results) else 0
 
 
 def _stop_page(results, action, stop_id, dry_run, again=None, failure=None):
@@ -550,7 +572,7 @@ def _left_totals(left, made):
             f"Hosts that stay isolated: {few}{totals['hosts_isolated']}."
         )
     elif not (
-        left["unknown"] or left["not_allowed"] or left.get("asked") == 0 or totals["ending"] or left["items"]
+        _split(left["unknown"])[0] or left["not_allowed"] or left.get("asked") == 0 or totals["ending"] or left["items"]
     ):
         lines.append(f"Nothing stays behind: the runs that it {'ended' if made else 'would end'} changed nothing.")
     if totals["ending"]:
@@ -563,7 +585,7 @@ def _left_problems(left, failure):
     lines = []
     if failure is not None:
         lines.append(f"What stays behind could not be read ({failure.reason_code or failure.error_code}).")
-    if rows := left.get("unknown"):
+    if rows := _split(left.get("unknown", ()))[0]:
         lines.append(
             f"Nothing is known of what stays behind in {_orgs(len(rows))}, whose region did not answer or cannot tell. "
             f"Hosts may be isolated there: {_names(rows)}"
@@ -712,7 +734,9 @@ def stop(ctx, package_sha256, workflow, everything, reason, stop_id, group_id, o
 
     After a partial failure send it again with the same --stop-id: nothing is
     done twice. The exit status is 3 when nobody knows whether the stop holds
-    somewhere, and 4 when it was refused somewhere.
+    somewhere, and 4 when it was refused somewhere or a region cannot do it yet
+    (NOT_SUPPORTED: what runs there goes on). An organization where Workflows
+    is not open (NOT_OPEN) has nothing to stop, so that is no failure.
     """
     target = _aim(package_sha256, workflow, everything)
     if everything:
@@ -752,8 +776,10 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
     target to see it before you stop. Needs workflow.run.get in each organization, and
     workflow.approve to see the targets.
 
-    The exit status is 3 when the region of an organization did not answer, and
-    4 when you may not look somewhere: hosts may be isolated there too.
+    The exit status is 3 when the region of an organization did not answer or
+    cannot tell yet, and 4 when you may not look somewhere: hosts may be
+    isolated there too. Where Workflows is not open (NOT_OPEN) there is nothing
+    to list, so that is no failure.
     """
     if stop_id is None:
         which = _aim(package_sha256, workflow, everything)
@@ -779,6 +805,7 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
     said = _left_totals(left, stop_id is not None)
     if "cursor" in left:
         said.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(left['cursor'])}")
+    said += _closed_lines(_split(left["unknown"])[1])
     problems = _left_problems(left, None)
     if failure is not None:
         page.update(ok=False, error_code=failure.error_code, reason_code=failure.reason_code)
@@ -787,7 +814,7 @@ def stop_changes(ctx, stop_id, package_sha256, workflow, everything, group_id, o
             problems.insert(1, f"{_TOO_OLD}.")
     if problems:
         page.failed = True
-        page.exit_code = _NOT_SURE if left["unknown"] else _INCOMPLETE
+        page.exit_code = _NOT_SURE if _split(left["unknown"])[0] else _INCOMPLETE
     page.more, page.problem = "\n".join(said), "\n".join(problems)
     return page
 

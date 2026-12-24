@@ -228,8 +228,8 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   re-published from its commit.
 - Fleet: `limacharlie workflow fleet status --workflow NAME --all` shows which
   release each org runs. Look for `unknown` items: an org whose site does not
-  answer is listed as `unknown` with `SITE_UNAVAILABLE` (`NOT_SUPPORTED`: its region does not
-  have Workflows), and the exit status is still 0. If a later page fails, it exits 4 with the items it has and a
+  answer is listed as `unknown` with `SITE_UNAVAILABLE` (`NOT_SUPPORTED`: its region cannot answer yet, so the
+  org may have workflows that nobody read; `NOT_OPEN`: Workflows is not open there), and the exit status is still 0. If a later page fails, it exits 4 with the items it has and a
   `cursor` to resume from. `fleet attention --all` lists the runs that failed or wait for a person.
   Both leave out the organizations where you lack the permission. An empty list is good news only when `asked` is above
   0, and only for those: `not_allowed_count` says how many are left out. Without `asked` the service cannot tell.
