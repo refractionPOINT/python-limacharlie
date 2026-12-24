@@ -933,6 +933,10 @@ def test_a_kind_that_was_not_counted_has_no_number(gateway, sdk, counted, totals
     # An answer without a number that was asked for is not one.
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.fleet_attention()
+    # Nor is one where only an organization lacks it.
+    gateway.attention = [look(orgs=[{"oid": org(1), **totals}])]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention()
     assert fleet._attention_lines(page[1], 0) == [said]
 
 

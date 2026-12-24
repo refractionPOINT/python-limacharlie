@@ -258,8 +258,10 @@ class Fleet:
                 previous = position
             for row in out["unknown"]:
                 _require(isinstance(row, dict) and isinstance(row.get("reason"), str) and _oid(row.get("oid")))
+            counted = ATTENTION_KINDS if count_kinds is None else count_kinds
             for row in out.get("orgs", []):
                 _named(row, "AttentionCounts")
+                _require(all(kind in row for kind in counted))
             for row in out.get("incomplete", []):
                 _require(isinstance(row, dict) and isinstance(row.get("name", ""), str) and _oid(row.get("oid")))
             for row in (*out["items"], *out["unknown"], *out.get("orgs", []), *out.get("incomplete", [])):
@@ -267,7 +269,6 @@ class Fleet:
             _reached(out, requested)
             _require(all(type(out[k]) is int for k in ("since_ms", "as_of_ms")))
             if cursor is None:
-                counted = ATTENTION_KINDS if count_kinds is None else count_kinds
                 totals = out["totals"] if counted else out.get("totals", {"at_least": False})
                 _require(all(type(totals[k]) is int for k in counted))
                 _require(all(type(totals.get(k, 0)) is int for k in (*ATTENTION_KINDS, "workflows")))
