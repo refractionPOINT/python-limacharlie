@@ -9,6 +9,8 @@ import re
 import shlex
 import sys
 import textwrap
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -1294,13 +1296,17 @@ def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
 
     Requires workflow.get and workflow.set. Leaves Hive records unchanged.
     """
-    return _waited(ctx, _get_workflows(ctx).publish(
-        project,
-        idempotency_key=idempotency_key,
-        wheels_dir=wheels_dir,
-        targets=list(target) or None,
-        wait=wait,
-    ), wait, project)
+    service = _get_workflows(ctx)
+    with _progress(ctx) as on_poll:
+        build = service.publish(
+            project,
+            idempotency_key=idempotency_key,
+            wheels_dir=wheels_dir,
+            targets=list(target) or None,
+            wait=wait,
+            on_poll=on_poll,
+        )
+    return _waited(ctx, build, wait, project)
 
 
 @_parent("package").command("download")
@@ -1756,6 +1762,30 @@ def _refused_wait(ctx, exc):
     return _go_on(ctx, exc.build_id)
 
 
+@contextmanager
+def _progress(ctx):
+    """Show in a terminal, on one line that goes away, that a regional build still runs
+
+    Yields what to call at each poll, or None: a program that reads stderr gets nothing.
+    """
+    if ctx.obj.quiet or not _at_a_terminal():
+        yield None
+        return
+    began, width = time.monotonic(), 0
+
+    def show(build):
+        nonlocal width
+        line = f"The build is {build.get('state', 'started')}, {int(time.monotonic() - began)} s so far."
+        click.echo("\r" + line.ljust(width), nl=False, err=True)
+        width = max(width, len(line))
+
+    try:
+        yield show
+    finally:
+        if width:
+            click.echo("\r" + " " * width + "\r", nl=False, err=True)
+
+
 def _waited(ctx, build, wait, root=None):
     """A build, with what is wrong in it, and how to go on when the wait ended before the build did"""
     _explain_diagnostics(ctx, build, root)
@@ -2009,7 +2039,9 @@ def _remote(op, path):
                     said = f"{what}: {follow} with --cursor={shlex.quote(result['cursor'])}"
                     result.more = "\n".join(filter(None, (result.more, said)))
         if wait:
-            result = _waited(ctx, _wait(service, result, wait, data.get("artifact_sha256")), wait)
+            with _progress(ctx) as on_poll:
+                result = _wait(service, result, wait, data.get("artifact_sha256"), on_poll=on_poll)
+            result = _waited(ctx, result, wait)
         elif op == "get_build":
             _explain_diagnostics(ctx, result, None)
         if out:

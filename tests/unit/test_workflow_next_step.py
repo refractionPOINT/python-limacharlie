@@ -8,8 +8,9 @@ from click.testing import CliRunner
 from limacharlie import output
 from limacharlie.cli import cli
 from limacharlie.commands import workflow
-from limacharlie.workflow import WorkflowProject
+from limacharlie.workflow import WorkflowProject, files
 from limacharlie.workflow.contract import canonical
+from limacharlie.workflow.files import collect
 from limacharlie.workflow.toolchain import read_file
 from tests.unit.test_workflow_project import install  # noqa: F401
 from tests.unit.test_workflow_project import project as local_project  # noqa: F401
@@ -149,7 +150,52 @@ def test_a_person_gets_an_error_as_text(cli_sdk, send, monkeypatch):  # noqa: F8
     assert json.loads(CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", *ask]).stderr)["field"] == "approval_id"
 
 
+# ---- a build in the region ----
+
+
+@pytest.mark.parametrize("terminal, options, shown", [(True, [], True), (True, ["--quiet"], False), (False, [], False)])
+def test_a_terminal_shows_that_a_build_still_runs(cli_sdk, send, monkeypatch, terminal, options, shown):  # noqa: F811
+    monkeypatch.setattr(workflow, "_at_a_terminal", lambda: terminal)
+    monkeypatch.setattr("limacharlie.sdk._workflow_packages.time.sleep", lambda delay: None)
+    build = {"build_id": "one", "revision": "1", "package_sha256": ID}
+    send.side_effect = pages(
+        *({**build, "state": state} for state in ("queued", "building", "building")),
+        {**build, "state": "completed", "artifact_sha256": ID},
+    )
+    said = CliRunner(mix_stderr=False).invoke(
+        cli, [*options, "--output", "json", "workflow", "builds", "get", "--build-id", "one", "--wait", "60"]
+    )
+    assert said.exit_code == 0
+    # --quiet leaves out the result too.
+    assert said.stdout == "" if options else json.loads(said.stdout)["state"] == "completed"
+    if shown:
+        lines = said.stderr.split("\r")
+        assert [line.split(",")[0] for line in lines[1:4]] == [
+            "The build is queued", "The build is building", "The build is building"
+        ]
+        # The line goes away before the result.
+        assert lines[4].strip() == "" and len(lines[4]) >= len(lines[3]) and lines[5:] == [""]
+    else:
+        assert said.stderr == ""
+
+
 # ---- a project ----
+
+
+def test_a_file_that_is_too_large_is_named_with_its_folder(local_project, monkeypatch):  # noqa: F811
+    root = local_project.root
+    sources = sum(len(raw) for name, raw in collect(root, locked=True)[1].items() if name not in {
+        "tests/workflow.json", "pylock.toml", "workflow.lock"})
+    monkeypatch.setitem(files.LIMITS, "source_bytes", sources)
+    collect(root, locked=True)
+    # All sources share one limit, which the message gives whole and not what is left of it.
+    monkeypatch.setitem(files.LIMITS, "source_bytes", sources - 1)
+    with pytest.raises(ValueError, match=rf"has \d+ bytes: the sources of a project have at most {sources - 1} bytes in all"):
+        collect(root, locked=True)
+    monkeypatch.undo()
+    monkeypatch.setitem(files.LIMITS, "suite_bytes", 10)
+    with pytest.raises(ValueError, match=r"^tests/workflow.json has \d+ bytes, and may have at most 10$"):
+        collect(root, locked=True)
 
 
 @pytest.mark.parametrize("command", ["lock", "validate", "test"])
@@ -179,7 +225,11 @@ def test_a_flow_is_checked_before_it_has_a_case(local_project, monkeypatch, tmp_
     suite.write_bytes(canonical(EMPTY))
     broken = {"code": "unknown_operation", "severity": "error", "message": "`w.reed` is not a Flow operation."}
     unfit = {"code": "invalid_suite", "severity": "error", "message": "Case none/none: /flag is missing."}
-    for found, codes in (([unfit], ["no_case"]), ([], ["no_case"]), ([broken, unfit], ["unknown_operation"])):
+    # Whatever a compiler says about the made-up case, now or later, is not about something the user wrote.
+    failed = {"code": "test_failed", "severity": "error", "message": "Case none/none failed.", "pointer": "/suites/0/cases/0"}
+    for found, codes in (
+        ([unfit], ["no_case"]), ([], ["no_case"]), ([failed], ["no_case"]), ([broken, unfit, failed], ["unknown_operation"]),
+    ):
         monkeypatch.setattr(WorkflowProject, "_compile", lambda self, command, suite=None, f=found: {"diagnostics": f})
         checked = local_project.validate()
         assert not checked["ok"] and [d["code"] for d in checked["diagnostics"]] == codes

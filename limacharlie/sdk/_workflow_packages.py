@@ -73,12 +73,13 @@ def _passing(error: WorkflowsError) -> bool:
     return error.error_code == "unavailable" or status in (408, 429) or status >= 500
 
 
-def _wait(service, receipt, seconds, expected=None, *, package_id=None):
+def _wait(service, receipt, seconds, expected=None, *, package_id=None, on_poll=None):
     """Poll a build until it ends or the time is up
 
     A failed poll says nothing about the build, so it is repeated with backoff
     until the time is up. Only this read is: never the request that started the
     build. A receipt without a state, only a ``build_id``, is polled at once.
+    ``on_poll`` gets the last known receipt before each pause.
     """
     deadline = time.monotonic() + seconds
     reason, failures, pause = "wait_timeout", 0, 0.0
@@ -101,6 +102,8 @@ def _wait(service, receipt, seconds, expected=None, *, package_id=None):
             pause = pause or 1
         remaining = deadline - time.monotonic()
         if pause and remaining > 0:
+            if on_poll is not None:
+                on_poll(receipt)
             time.sleep(min(pause, remaining))
             remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -138,6 +141,7 @@ class Packages(WorkflowRoutes):
         targets: list[str] | None = None,
         wheels_dir: str | Path | None = None,
         wait: int = 600,
+        on_poll: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         """Upload a locked project once and wait for verification and grant delivery.
 
@@ -151,6 +155,8 @@ class Packages(WorkflowRoutes):
                 alone. An explicit list grants access only to the listed organizations.
             wheels_dir: Local directory with the locked wheels.
             wait: Seconds to poll for verification, or zero to return the receipt.
+            on_poll: Called with the last known build before each pause, to show
+                that the build still runs.
 
         Returns:
             dict: Build with build_id and package_sha256. ok=False when the build
@@ -172,7 +178,7 @@ class Packages(WorkflowRoutes):
         receipt = self.compile_project(
             **build, upload_id=upload["upload_id"], idempotency_key=_compile_key(idempotency_key)
         )
-        return _wait(self, receipt, wait, package_id=package_id)
+        return _wait(self, receipt, wait, package_id=package_id, on_poll=on_poll)
 
     def download_package(self, artifact_sha256: str) -> dict[str, Any]:
         """Read and verify the complete source bundle with workflow.get.

@@ -512,9 +512,13 @@ class WorkflowProject:
         doc, files = collect(self.root, locked=True, check_suite=False)
         if not has_no_case(loads(files[doc["suite"]])):
             return self._compile("validate")
-        # The compiler takes no suite without a case. Of this one only the flow and the files count.
+        # The compiler takes no suite without a case. Of this one only the flow and the files count:
+        # nobody wrote the case, so nothing that is wrong with it is for the user.
         checked = self._compile("build", _STAND_IN_SUITE)
-        found = [d for d in checked["diagnostics"] if d["code"] != "invalid_suite"]
+        found = [
+            d for d in checked["diagnostics"]
+            if d["code"] != "invalid_suite" and not (d.get("pointer") or "").startswith("/suites")
+        ]
         if not any(d["severity"] == "error" for d in found):
             found.append({
                 "code": "no_case", "severity": "error",

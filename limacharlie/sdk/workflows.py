@@ -77,16 +77,6 @@ class _FleetAuth:
         self._jwt = self._client.mint_jwt(oid="-", timeout=timeout)
 
 
-class _EveryOrgAuth(_FleetAuth):
-    """The client's user credentials with a token that holds the permissions in every org of the user.
-
-    For a call that the gateway checks in several orgs from the token itself.
-    """
-
-    def refresh_jwt(self, timeout=None):
-        self._jwt = self._client.mint_jwt(timeout=timeout)
-
-
 class _GivenAuth(_FleetAuth):
     """The JWT the caller gave the client, and never another one.
 
@@ -677,7 +667,6 @@ class Workflows(Fleet, Packages):
         # Without one only the calls about many organizations work.
         self._oid = _oid(org.oid) if org.oid else None
         self._fleet_auth: _FleetAuth | None = None
-        self._targets_auth: _FleetAuth | None = None
 
     @property
     def oid(self) -> str:
@@ -696,21 +685,35 @@ class Workflows(Fleet, Packages):
             request = {"limit": USAGE_SOURCES, **request}
         path, body, headers = _prepare(operation, self.oid, request)
         client = None if operation in _SIGNED else self._org.client
-        if operation == "compile_project" or operation == "create_upload" and "targets" in request:
-            # The permission is checked in every target: a token of this organization alone is refused.
-            client = self._targets_client()
-        out = _request(
-            client,
-            operation,
-            route["method"],
-            path,
-            body,
-            headers=headers,
-            timeout=timeout,
-            mutation=route["mutation"],
-            expected=route["success_status"],
-            limit=_response_limit(route["response"]),
-        )
+
+        def ask(client):
+            return _request(
+                client,
+                operation,
+                route["method"],
+                path,
+                body,
+                headers=headers,
+                timeout=timeout,
+                mutation=route["mutation"],
+                expected=route["success_status"],
+                limit=_response_limit(route["response"]),
+            )
+
+        # A package for other organizations needs a permission in each of them, and the client's
+        # own token names one. The gateway looks up the others behind the token of a fleet call.
+        if operation == "create_upload" and "targets" in request:
+            client = self._fleet_client()
+        try:
+            out = ask(client)
+        except WorkflowsError as exc:
+            # Only the service knows whom an upload is for. This refusal says that nothing was built.
+            if operation != "compile_project" or (exc.reason_code, exc.field) != ("NOT_ALLOWED", "targets"):
+                raise
+            wider = self._fleet_client()
+            if wider is client or isinstance(wider, _GivenAuth):
+                raise  # There is no other token to get.
+            out = ask(wider)
         try:
             # A later service may send fields that this version does not know.
             # They are not checked, and the caller still gets them.
@@ -1452,15 +1455,6 @@ class Workflows(Fleet, Packages):
         except (TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None
         return page
-
-    def _targets_client(self):
-        client = self._org.client
-        if client._given_jwt is not None or client._oauth_creds is None and (client._uid is None or client._api_key is None):
-            # A token that the caller chose, or the key of one organization: there is no other to get.
-            return client
-        if self._targets_auth is None:
-            self._targets_auth = _EveryOrgAuth(client)
-        return self._targets_auth
 
     def _fleet_client(self):
         client = self._org.client

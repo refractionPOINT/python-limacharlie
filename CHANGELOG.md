@@ -16,7 +16,11 @@
 ### Workflows: the CLI says what is wrong and what to do next
 
 - **`workflow publish --target` works with a user API key or a login.** It sent a token of one organization, and the
-  service refused it with a bare 401. It now sends one with your permissions in every organization that you can access.
+  service refused it with a bare 401. It now sends the token of a fleet command, behind which the service looks up the
+  permissions that you have now. So one publication can go to 2,048 organizations. A refusal names the organizations
+  where `workflow.set` is missing.
+- `workflow publish` and the commands with `--wait` show in a terminal that the build still runs, and for how long. In the
+  SDK: `on_poll` of `publish`.
 - `workflow run decide` needs only `--run-id`, `--approval-id` and `--decision`. It reads the rest from the run, which
   needs `workflow.run.get`. In the SDK: `waiting_approval`.
 - `workflow run get` of a run that failed, was blocked, ran out of time or has an unclear outcome names the step, its

@@ -516,7 +516,9 @@ the rendered file before pushing. Publishing requires `workflow.get` and
 Otherwise repeat `--target OID` for **every** recipient, including your
 organization if it needs the package. Select up to 2,048 distinct targets
 in one region. Each needs `workflow.set`, so use a user API key or a login: an
-API key of an organization works in that organization only. Upload once per region, including
+API key of an organization works in that organization only. When one target is
+refused, nothing is uploaded, and the refusal names the organizations without
+the permission. Upload once per region, including
 all bytes even when the regional build can be reused. For child calls,
 include `workflow.test-children.json` in the project's source with a fixture
 config per child alias. Publish the locked children first to the submitting

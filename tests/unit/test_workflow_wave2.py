@@ -1381,28 +1381,63 @@ def test_fleet_token_spans_the_users_orgs(send, monkeypatch):
             assert minted == [] and fleet == "Bearer org-token"
 
 
-def test_a_build_for_other_orgs_has_a_token_of_every_org(send, monkeypatch):
-    """The gateway checks each target from the token itself, and refuses one of the project's org alone."""
+@pytest.mark.parametrize("credentials, own, wide", [
+    ({"uid": "user", "api_key": "key"}, "org-token", "user-token"),
+    ({"api_key": "key"}, "org-token", "org-token"),
+    ({"jwt": "given"}, "given", "given"),
+])
+def test_only_a_package_for_other_orgs_has_the_token_of_a_fleet_call(send, monkeypatch, credentials, own, wide):
+    """The gateway needs a permission in each target. The token of the project's org has it in that org alone."""
     monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
-    send.return_value = 202, canonical({"build_id": "one", "state": "queued", "revision": "1"})
+    client = Client(oid=OID, **credentials)
+    minted = []
+    monkeypatch.setattr(client, "mint_jwt", lambda **kw: minted.append(kw.get("oid")) or "user-token")
+    monkeypatch.setattr(client, "refresh_jwt", lambda *a, **kw: setattr(client, "_jwt", "org-token"))
+    service = Workflows(Organization(client))
     build = dict(
         project_sha256=ID, lock_sha256=ID, source_tree_sha256=ID, suite_sha256=ID, runtime_id="python",
         upload_id="up", idempotency_key="k",
     )
-    for credentials, every in (({"uid": "user", "api_key": "key"}, True), ({"api_key": "key"}, False), ({"jwt": "given"}, False)):
-        client = Client(oid=OID, **credentials)
-        minted = []
-        monkeypatch.setattr(client, "mint_jwt", lambda **kw: minted.append(kw) or "every-org-token")
-        monkeypatch.setattr(client, "refresh_jwt", lambda *a, **kw: setattr(client, "_jwt", "org-token"))
-        service = Workflows(Organization(client))
-        for _ in range(2):
-            service.compile_project(**build)
-        used = send.call_args.args[3]["Authorization"]
-        if every:
-            # Without an org: "-" is a token that names the user only.
-            assert [kw.get("oid") for kw in minted] == [None] and used == "Bearer every-org-token"
+    queued = 202, canonical({"build_id": "one", "state": "queued", "revision": "1"})
+
+    def refusal(status, **error):
+        return status, canonical({"retryable": False, **error})
+
+    def used(call, *replies, fails=None):
+        send.reset_mock()
+        send.side_effect = replies
+        if fails is None:
+            call()
         else:
-            assert minted == [] and used == ("Bearer given" if "jwt" in credentials else "Bearer org-token")
+            with pytest.raises(WorkflowsError, match=fails):
+                call()
+        assert len({call.args[2] for call in send.call_args_list}) == 1
+        return [call.args[3]["Authorization"].removeprefix("Bearer ") for call in send.call_args_list]
+
+    def upload(**targets):
+        return lambda: service.create_upload(files=[{"kind": "source", "sha256": ID, "size": 3}], idempotency_key="k", **targets)
+
+    def compiled():
+        return service.compile_project(**build)
+
+    # Without other orgs the token of the org is enough, and no other one is asked for.
+    busy = refusal(429, error_code="budget_exceeded")
+    assert used(upload(), busy, fails="budget_exceeded") == [own]
+    assert used(compiled, queued) == [own]
+    assert minted == []
+    # With targets the first upload already has the wide one.
+    assert used(upload(targets=[OID, OTHER]), busy, fails="budget_exceeded") == [wide]
+    # A build does not say whom its upload is for: the service does, and nothing is built by then.
+    targets = refusal(403, error_code="denied", reason_code="NOT_ALLOWED", field="targets")
+    if wide == own:
+        assert used(compiled, targets, fails="denied") == [own]
+    else:
+        assert used(compiled, targets, queued) == [own, wide]
+        assert used(compiled, targets, targets, fails="denied") == [own, wide]
+        assert minted == ["-"]
+    # Any other refusal stands.
+    assert used(compiled, refusal(403, error_code="denied", reason_code="NOT_ALLOWED"), fails="denied") == [own]
+    assert used(compiled, refusal(400, error_code="invalid", field="targets"), fails="invalid") == [own]
 
 
 def test_fleet_keeps_a_given_token(send, monkeypatch):
