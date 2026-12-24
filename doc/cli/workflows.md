@@ -776,6 +776,8 @@ key, detection ID, case number, rule or person. Case does not matter, and a part
 brings up the run that started it. `--find-in` looks in one of them only: `subject`, `key`, `sensor`, `detection`,
 `case`, `rule`, `started_by` or `decided_by`. Both go with `--workflow`, `--release-sha256`, `--source-oid`, `--state`,
 `--from-ms` and `--until-ms`. A `find_from_ms` in the answer says that runs created before it may be missing.
+A search reads the runs in parts: a page with a `cursor` can be short or empty, and the rest may have no run that
+matches. With `--all` it goes to the end.
 
 A search for a host or a case also finds the runs that changed it, if you have `workflow.approve`. Without it the answer
 has `changes_not_searched`, and stderr says so: an empty list then means that no run is about this host or case, and

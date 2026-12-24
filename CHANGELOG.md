@@ -46,6 +46,14 @@ These need a workflow service of generation 5.
   connection name of a LimaCharlie service and in another version of the operation. Two connection names of an outside
   service stay two in a test.
 
+### Workflows: easier to read
+
+- `workflow get` and `get` of `workflow policy`, `connection`, `library` and `table` show the whole record in a
+  terminal, with every item of a list, such as the `approvers`. Before, a list was only a number of items. `--output
+  json` is as it was.
+- `workflow run list --find` says that the search has not read all runs yet when a page is not the last. Before, it said
+  "There is more", also when no other run matched.
+
 ### Workflows: look at, stop and change many organizations
 
 These need a workflow service of generation 4. An organization in an older region is `unknown` with `NOT_SUPPORTED`: it

@@ -64,6 +64,7 @@ class _Page(dict):
     failed = None  # whether the command failed. None: the document says so
     exit_code = 4  # of a command that failed
     steps = False  # jobs or graph steps: a table has a row for each
+    document = False  # one record to read: in place of a table, all of it with nothing cut
     rows = None  # what a table shows in place of the items
     csv = None  # the text of --output csv, when the command has one of its own
     more = ""  # left out by --quiet
@@ -434,6 +435,9 @@ def _output(ctx, result, *, discovery=False, model=None):
             click.echo(page.csv, nl=False)
     elif page.steps and table:
         _output_steps(ctx, result)
+    elif page.document and table and not output._fields:
+        if not ctx.obj.quiet:
+            click.echo(output.format_for_reading(result))
     elif page.rows is not None and table and not output._fields:
         command_output(ctx, page.rows)
     elif model in {"ApprovalDetail", "Sample"} and table and not output._fields and "fields" in result:
@@ -1240,7 +1244,9 @@ def _resource(prefix, hive):
         return _get_workflows(ctx).list_records(hive, cursor=cursor, limit=limit)
 
     def get(ctx, name):
-        return _get_workflows(ctx).get_record(hive, name)
+        record = _Page(_get_workflows(ctx).get_record(hive, name))
+        record.document = True
+        return record
 
     def set_data(ctx, name, file, etag):
         return _get_workflows(ctx).set_resource(hive, name, _doc(file), etag=etag)
@@ -1879,7 +1885,9 @@ def _remote(op, path):
                 if result.get("cursor"):
                     # What someone looks for may be on a later page.
                     follow = "add --all, or repeat the command" if op in _FOLLOWED else "repeat the command"
-                    said = f"There is more: {follow} with --cursor={shlex.quote(result['cursor'])}"
+                    # A search reads the runs in parts, and the rest may have none that it looks for.
+                    what = "The search has not read all runs yet" if data.get("find") else "There is more"
+                    said = f"{what}: {follow} with --cursor={shlex.quote(result['cursor'])}"
                     result.more = "\n".join(filter(None, (result.more, said)))
         if wait:
             result = _waited(ctx, _wait(service, result, wait, data.get("artifact_sha256")), wait)

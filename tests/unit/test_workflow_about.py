@@ -53,6 +53,27 @@ def test_find_goes_out_with_the_other_filters(cli_sdk, send):  # noqa: F811
     assert asked(send) == [wanted, {**wanted, "cursor": "c1"}, {**wanted, "cursor": "c2"}]
 
 
+def test_a_page_of_a_search_does_not_promise_more_hits(cli_sdk, send):  # noqa: F811
+    send.side_effect = pages({"items": [RUN], "cursor": "c1"}, {"items": [RUN], "cursor": "c1"})
+    said = invoke("run", "list", "--find", "ws-14").stderr
+    assert "The search has not read all runs yet: add --all, or repeat the command with --cursor=c1" in said
+    assert "There is more" not in said
+    assert "There is more: add --all" in invoke("run", "list").stderr
+
+
+def test_a_record_is_shown_whole_in_a_terminal(cli_sdk, send):  # noqa: F811
+    record = {
+        "data": {"version": 3, "approvers": ["ana@example.com", "bo\u202e@example.com"], "monitor": {"channel": "soc"}},
+        "usr_mtd": {"enabled": True, "tags": []}, "sys_mtd": {"etag": "e1", "write_version": "w1"},
+    }
+    send.side_effect = lambda *a, **k: (200, canonical(record))
+    shown = invoke("policy", "get", "demo", output="table").stdout
+    assert "  approvers:\n" in shown and "- ana@example.com\n" in shown and "    channel: soc\n" in shown
+    # A character that turns the text around it is not printed as it is.
+    assert "\\U0000202E" in shown and "\u202e" not in shown
+    assert json.loads(invoke("policy", "get", "demo").stdout) == record
+
+
 @pytest.mark.parametrize("more", [(), ("--all",)])
 def test_a_search_that_did_not_look_at_changes_says_so(cli_sdk, send, more):  # noqa: F811
     said = "This search did not look at what the runs changed: that needs workflow.approve."
