@@ -985,10 +985,13 @@ with the time in `expired_at_ms`. `status get` and `status list` have these fiel
 A page can be empty and still have a `cursor`: only a page
 without one is the last. `--all` follows them. If the site of an org that a
 page ended inside does not answer, `--all` asks again after 1, 2 and 4 seconds,
-then lists the org as `unknown` and goes on with the others; the exit status is
-still 0. If a later page fails, for example over the request quota, it prints
+then lists the org as `unknown` and goes on with the others.
+The exit status is 3 when an org is `unknown` for another reason than
+`NOT_OPEN`, and stderr names it: nobody read it, so the list is not complete.
+If a later page fails, for example over the request quota, it prints
 the items it has with `"ok": false`, the `error_code` and `reason_code` of the
-failure and the `cursor` to resume from, and exits 4. The SDK's `fleet_pages`
+failure and the `cursor` to resume from, and exits 4, or 3 if an org is
+`unknown`. The SDK's `fleet_pages`
 walks the same way and yields each page. If a request fails, it raises the error
 after the last page, so keep the items and the cursor of each page as it comes.
 With a user API key or a login, both cover every org of the user, not only the
