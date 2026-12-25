@@ -9,7 +9,7 @@ from typing import Any, TYPE_CHECKING
 
 import yaml
 
-from ..errors import ApiError, ValidationError
+from ..errors import ApiError, ValidationError, policy_warnings
 
 if TYPE_CHECKING:
     from .organization import Organization
@@ -120,6 +120,8 @@ _REFUSED_LINE = re.compile(
     r"(?P<hive>[^/\s]+)/(?P<key>.+?) (?P<operation>add|update|remove): (?P<code>[^\s:()]+)"
     r"(?: \((?P<field>.*?)\))?(?:: (?P<error>.*))?")
 _PUSH_REFUSED = "push refused "
+# A line about a record that the push did write: "warning: hive/key: message".
+_WARNING_LINE = "warning: "
 
 
 def _push_refusal(err: ApiError) -> str | None:
@@ -138,7 +140,8 @@ def _refused_records(text: str) -> list[str]:
 
     A line in the ``hive/key op: CODE (field): message`` form becomes a
     SyncError that keeps those fields; any other non-empty line is kept as
-    a plain string. Only ``\\n`` separates lines: a message may hold other
+    a plain string. A ``warning:`` line is about a record that was written,
+    so it is left out: the reason has it. Only ``\\n`` separates lines: a message may hold other
     line or paragraph separators.
     """
     out: list[str] = []
@@ -146,7 +149,7 @@ def _refused_records(text: str) -> list[str]:
         match = _REFUSED_LINE.fullmatch(line)
         if match:
             out.append(SyncError({k: v for k, v in match.groupdict().items() if v}))
-        elif line.strip():
+        elif line.strip() and not line.startswith(_WARNING_LINE):
             out.append(line)
     return out
 
@@ -514,7 +517,8 @@ class Configs:
              sync_outputs: bool = False, sync_integrity: bool = False, sync_artifact: bool = False,
              sync_exfil: bool = False, sync_resources: bool = False, sync_extensions: bool = False,
              sync_org_values: bool = False, sync_hives: dict[str, bool] | None = None,
-             sync_installation_keys: bool = False, sync_yara: bool = False) -> tuple[list[tuple[str, str, str]], list[str]]:
+             sync_installation_keys: bool = False, sync_yara: bool = False,
+             warnings: list[dict[str, str]] | None = None) -> tuple[list[tuple[str, str, str]], list[str]]:
         """Push configuration to the org in the cloud.
 
         Select opt-in hives individually. Record validation and activation
@@ -535,6 +539,11 @@ class Configs:
             sync_hives: Dict of hive names to sync.
             sync_installation_keys: Push installation keys.
             sync_yara: Push YARA rules and sources.
+            warnings: Optional list that gets what the server said about
+                records that it wrote all the same, such as a workflow policy
+                with a channel that does not exist: ``{"hive", "key",
+                "operation", "code", "field", "message"}`` for each. They are
+                not errors. Only the push that writes a record has them.
 
         Returns:
             tuple: (results, errors) where results is a list of
@@ -600,6 +609,8 @@ class Configs:
         # Every entry counts, so a record the server describes in a form
         # this SDK does not know still marks the push as not fully applied.
         errors.extend(_describe_skipped(r) for r in data.get("skipped") or [])
+        if warnings is not None:
+            warnings.extend(policy_warnings(data))
         return results, errors
 
     def fetch_to_file(self, file_path: str, skipped_hives: list[dict[str, Any]] | None = None,

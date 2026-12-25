@@ -196,6 +196,10 @@ backup does not have. An organization in a region that cannot tell yet is `unkno
   organization has a policy on another package. Use it in CI.
 - `workflow fleet status --workflow W --expect PACKAGE_SHA256` marks the organizations on another package (`behind`) and
   exits 4 when there is one. `sync push` says when the draft and the policy of a workflow name different packages.
+- When the service writes a policy and something in it has no effect, for example a channel that does not exist, it says
+  so. `workflow policy set`, `policy update`, `hive set`, `hive validate` and `sync push` print each warning to stderr,
+  and `fleet save-policies` has it in `detail`. The exit status stays 0. In the SDK the receipt of a policy has
+  `warnings`, and `Configs.push` fills the list that you give it as `warnings`.
 - `workflow validate` and `render` refuse a name in `monitor.questions` that the workflow never waits for, and warn about
   settings that do nothing: messages without a channel, a reminder or an escalation after the end of the approval, more
   votes than there are approvers, and a run limit that is shorter than a wait. `--strict` makes warnings errors.

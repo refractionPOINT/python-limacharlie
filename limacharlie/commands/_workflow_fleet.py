@@ -1714,9 +1714,10 @@ def save_policies(ctx, workflow, group_id, oids, oids_file, results, dry_run, ye
         return "ready", ", ".join(policy["name"] for policy in on), on
 
     def write(service, oid, seen):
+        saved = []
         for policy in seen:
             try:
-                _patient(
+                receipt = _patient(
                     service.save_policy_again, policy["name"],
                     etag=policy["etag"], expected_version=policy["write_version"],
                 )
@@ -1726,7 +1727,8 @@ def save_policies(ctx, workflow, group_id, oids, oids_file, results, dry_run, ye
                     child = (exc.field or "").removeprefix("children.")
                     detail = f"its child workflow {child} is not ready: approve its release, then send this again"
                 return result, reason, f"{policy['name']}: {detail or reason}"
-        return "done", "", ", ".join(policy["name"] for policy in seen)
+            saved.append(" ".join([policy["name"], *(f"(warning: {w['message']})" for w in receipt.get("warnings", ()))]))
+        return "done", "", ", ".join(saved)
 
     def says(ready):
         count = sum(map(len, ready.values()))

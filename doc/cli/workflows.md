@@ -575,7 +575,10 @@ from `get decision` or `policy get decision` in place of the creation values.
 
 A policy can be accepted although something in it has no effect, for example when `monitor.channel` names a channel
 that Feedback does not have. Then the answer has `warnings`, stderr says each one, and the exit status is still 0.
-`hive set` and `hive validate` for `workflow_policy` say them too.
+`hive set` and `hive validate` for `workflow_policy` say them too, and `sync push` says them with the name of the
+record: `Warning: workflow_policy/triage: monitor.channel: ...`. Only the push that writes the policy says them: the
+next one and `--dry-run` write nothing. No warning does not prove that the channel exists, because the service cannot
+always look.
 
 To change one setting of a live policy, use `policy update`. It reads the policy, changes only what
 you name, and writes it conditionally. The release stays the same and needs no new review:

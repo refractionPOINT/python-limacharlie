@@ -184,6 +184,7 @@ class Gateway:
         return 200, {
             "record_id": {"hive": {"name": hive, "partition": oid}, "name": name, "guid": "g"},
             "etag": "e2", "write_version": "v2",
+            **({"warnings": [{"code": "c", "field": "f", "message": warns}]} if (warns := records[name].get("warns")) else {}),
         }
 
     def sent(self, path):
@@ -1648,6 +1649,15 @@ def test_policies_are_saved_again_children_first(gateway):
     failed = json.loads(result.stdout)["results"][4]
     assert failed["reason"] == "CHILD_NOT_READY"
     assert failed["detail"] == "desk: its child workflow contain is not ready: approve its release, then send this again"
+
+
+def test_a_saved_policy_that_the_service_warned_about_is_done(gateway):
+    gateway.policies = {org(1): policies("contain", "desk")}
+    gateway.policies[org(1)]["workflow_policy"]["contain"]["warns"] = "monitor.channel: no channel ops"
+    result = run("save-policies", "--workflow", "contain", "--oid", org(1), "--yes")
+    assert result.exit_code == 0, result.stderr
+    [saved] = json.loads(result.stdout)["results"]
+    assert (saved["result"], saved["detail"]) == ("done", "contain (warning: monitor.channel: no channel ops), desk")
 
 
 def test_a_name_is_no_formula_in_a_spreadsheet(gateway, tmp_path):

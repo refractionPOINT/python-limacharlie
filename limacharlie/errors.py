@@ -384,14 +384,15 @@ def policy_warnings(answer: Any) -> list[dict[str, str]]:
     """What the service says about a workflow policy that it accepted all the same
 
     Each has ``message``, a sentence that starts with the field, and ``code``
-    and ``field`` when the service names them. The policy is written, so a
+    and ``field`` when the service names them. Those of a sync also have the
+    ``hive``, ``key`` and ``operation`` of the record. The policy is written, so a
     warning that cannot be read is left out and never an error.
     """
     out = []
     found = answer.get("warnings") if isinstance(answer, dict) else None
     for warning in found if isinstance(found, list) else []:
         if isinstance(warning, dict) and (message := one_sentence(warning.get("message"))):
-            named = {key: text for key in ("code", "field") if (text := one_sentence(warning.get(key)))}
+            named = {key: text for key in ("hive", "key", "operation", "code", "field") if (text := one_sentence(warning.get(key)))}
             out.append({**named, "message": message})
     return out
 
