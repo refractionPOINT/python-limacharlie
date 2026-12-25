@@ -80,6 +80,7 @@
 - `sync push` shows the records that were refused, and why, one per line. Before, it showed the raw answer of the API
   when that had a second error code. In the SDK: `SyncFailedError`.
 - A local test whose fake answer lacks several fields names all of them.
+- `workflow run get` of a run that waits for an approval prints the command that shows the approval's ID.
 - `workflow validate` and `workflow stubs` work in a project whose suite has no case yet.
 - `workflow run list` in a narrow terminal shows the whole run IDs below the table.
 - An error of a `workflow` command is text in a terminal. In a pipe or a script it is the JSON line that it was.

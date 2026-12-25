@@ -112,6 +112,18 @@ def test_a_waiting_run_names_the_next_command(cli_sdk, send):  # noqa: F811
     assert f"workflow run approval --run-id {'f' * 64} --approval-id {OLD}\n" in said
 
 
+@pytest.mark.parametrize("more, where", [
+    ({}, f"list --waits-for approval --workflow {RUN['workflow']}"),
+    ({"parent_run_id": "f" * 64}, f"jobs --run-id {ID} --state approval"),
+])
+def test_a_waiting_run_says_where_its_approval_is(cli_sdk, send, more, where):  # noqa: F811
+    """The service gives the approvals in the list of runs, not with one run"""
+    send.side_effect = pages({**RUN, "state": "waiting", "waits_for": ["approval", "signal"], **more})
+    assert f"limacharlie workflow run {where}\n" in invoke("run", "get", "--run-id", ID).stderr
+    send.side_effect = pages({**RUN, "state": "waiting", "waits_for": ["signal"], **more})
+    assert "waits for approval" not in invoke("run", "get", "--run-id", ID).stderr
+
+
 # ---- which run, and what it is about ----
 
 
