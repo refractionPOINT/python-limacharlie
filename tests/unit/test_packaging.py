@@ -189,44 +189,17 @@ class TestPyprojectToml:
         for name, url in urls.items():
             assert url.startswith("https://"), f"URL for {name} is not HTTPS: {url}"
 
-    def test_orjson_is_uncapped(self):
-        """orjson should be a single uncapped dependency.
+    def test_orjson_is_not_a_dependency(self):
+        """orjson has published memory-safety advisories and no fixed release.
 
-        orjson 3.11+ requires Python 3.10+. Now that our minimum is 3.10, the
-        old python_version<3.10 split (which capped orjson at <3.11 to keep 3.9
-        working) is gone, and every supported version can take the latest orjson.
+        Neither the package nor an extra may ask for it. See
+        limacharlie/json_compat.py.
         """
         with open(PROJECT_ROOT / "pyproject.toml", "rb") as f:
-            data = tomllib.load(f)
-        deps = data["project"].get("dependencies", [])
-        orjson_deps = [d for d in deps if d.startswith("orjson")]
-        assert len(orjson_deps) == 1, (
-            f"Expected a single orjson dep, got {len(orjson_deps)}: {orjson_deps}"
-        )
-        spec = orjson_deps[0]
-        assert ">=3.10.0" in spec, f"orjson should floor at >=3.10.0, got {spec!r}"
-        assert "<3.11" not in spec, f"orjson should not be capped below 3.11, got {spec!r}"
-        assert "python_version" not in spec, (
-            f"orjson no longer needs a python_version marker, got {spec!r}"
-        )
-
-    def test_orjson_available_on_current_python(self):
-        """orjson should be importable on any supported Python version."""
-        try:
-            import orjson
-            assert orjson is not None
-        except ImportError:
-            # Only acceptable if we're on a platform without wheels
-            import platform
-            pytest.skip(f"orjson not available on {platform.system()}/{platform.machine()}")
-
-    def test_json_compat_works_regardless_of_orjson(self):
-        """json_compat module should work whether orjson is available or not."""
-        from limacharlie.json_compat import dumps, loads, backend_name
-        data = {"key": "value", "nested": [1, 2, 3]}
-        roundtrip = loads(dumps(data))
-        assert roundtrip == data
-        assert backend_name() in ("orjson", "stdlib json")
+            project = tomllib.load(f)["project"]
+        groups = {"dependencies": project["dependencies"], **project["optional-dependencies"]}
+        wanted = {name: [d for d in deps if d.lower().startswith("orjson")] for name, deps in groups.items()}
+        assert not any(wanted.values()), wanted
 
     def test_project_description_not_empty(self):
         with open(PROJECT_ROOT / "pyproject.toml", "rb") as f:

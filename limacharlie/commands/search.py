@@ -24,10 +24,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import click
-from ..json_compat import (
-    loads as _fast_loads,
-    backend_name as _json_backend_name,
-)
+from ..json_compat import loads as _json_loads
 
 from ..search_checkpoint import (
     CheckpointReader,
@@ -143,8 +140,7 @@ def _output_checkpoint_results(
     - JSON: streaming JSON array (constant memory)
     - expand: streams per event block (constant memory)
     - table: two-pass over the file - pass 1 computes exact column widths,
-      pass 2 streams rows. O(columns) memory, not O(rows). Uses orjson
-      for faster parsing when available.
+      pass 2 streams rows. O(columns) memory, not O(rows).
     - CSV/YAML/raw: loads all results into memory (inherent to format)
 
     Args:
@@ -819,9 +815,6 @@ def _stream_table_from_file(checkpoint_path: str, wide: bool = False) -> None:
     Pass 2: Streams the file again, rendering each row immediately with
     the computed layout.
 
-    Uses orjson for fast JSON parsing on both passes (~3-6x faster than
-    stdlib json).
-
     This gives perfectly accurate column widths (unlike the sample-based
     approach for live searches) while keeping memory constant regardless
     of file size.
@@ -850,7 +843,7 @@ def _stream_table_from_file(checkpoint_path: str, wide: bool = False) -> None:
             if not stripped:
                 continue
             try:
-                result = _fast_loads(stripped)
+                result = _json_loads(stripped)
             except (json.JSONDecodeError, ValueError):
                 continue
 
@@ -911,7 +904,7 @@ def _stream_table_from_file(checkpoint_path: str, wide: bool = False) -> None:
             if not stripped:
                 continue
             try:
-                result = _fast_loads(stripped)
+                result = _json_loads(stripped)
             except (json.JSONDecodeError, ValueError):
                 continue
 
@@ -1460,8 +1453,7 @@ def _run_with_checkpoint(
     progress_fn = _make_progress_fn(ctx)
 
     if debug_fn:
-        json_backend = _json_backend_name()
-        debug_fn(f"Checkpoint: creating data file at {checkpoint_path} (force={force}), json backend: {json_backend}")
+        debug_fn(f"Checkpoint: creating data file at {checkpoint_path} (force={force})")
 
     try:
         writer = CheckpointWriter(
