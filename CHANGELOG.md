@@ -116,6 +116,9 @@ These need a workflow service of generation 5.
   service stay two in a test.
 - A test refuses what the sandbox refuses: an activity that opens a file to write fails with `PermissionError`, also in
   `/tmp`. Fakes, fixtures and tests can still write files.
+- `Fault("failed", "unknown", response={"status": 500})` in a fake of `http.get@1` is an error of the service. When the
+  last try ends with a 408, 429 or 5xx the step is `failed`, and `failure.status` is that status. Without an answer it is
+  `timed_out`, as before.
 
 ### Workflows: easier to read
 

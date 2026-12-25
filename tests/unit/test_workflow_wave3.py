@@ -26,6 +26,7 @@ from limacharlie.sdk.workflows import WorkflowsError, answer_headers, answer_sig
 from limacharlie import workflow
 from limacharlie.workflow import WorkflowProject, graph
 from limacharlie.workflow.contract import CATALOG, canonical, loads, validate
+from limacharlie.workflow.testing.answers import _CHECKS
 from limacharlie.workflow.files import collect
 from limacharlie.workflow.skills import skill_files
 from limacharlie.workflow.stubs import generate
@@ -183,10 +184,27 @@ def test_an_outside_service_refuses(handoff):
     (Fault("failed", "http_refused", response={"status": 409, "json": 1, "text": "x"}), "effect", "http.send@1", "one of json"),
     (Fault("failed", "http_refused", response={"status": 409, "text": "x" * 70_000}), "effect", "http.send@1", "over the limit"),
     (Fault("failed", "http_refused", response={"code": 409}), "effect", "http.send@1", "not an HttpResponse"),
+    (Fault("failed", "unknown", response={"status": 404}), "read", "http.get@1", "408, 429 or 500 to 599"),
+    (Fault("failed", "unknown", response={"status": 500, "text": "x"}), "poll", "http.get@1", "nothing else"),
+    (Fault("failed", "unknown", response={"status": True}), "read", "http.get@1", "408, 429 or 500 to 599"),
+    (Fault("failed", "unknown", response=500), "read", "http.get@1", "408, 429 or 500 to 599"),
+    (Fault("failed", "unknown", response={"status": 500}), "read", "sensor.get@1", "only an HTTP step"),
 ])
 def test_a_response_that_no_service_gives(fault, kind, operation, why):
     with pytest.raises(ValueError, match=why):
         fault.result(kind, operation)
+
+
+def test_a_question_to_a_service_can_end_with_its_error():
+    for kind, status in (("read", 500), ("read", 429), ("poll", 503)):
+        fault = Fault("failed", "unknown", response={"status": status})
+        assert fault.result(kind, "http.get@1") == {"status": "failed", "code": "unknown", "value": {"status": status}}
+    # An action that got the same answer may have been done.
+    with pytest.raises(ValueError, match="not a fault of an effect"):
+        Fault("failed", "unknown", response={"status": 500}).result("effect", "http.send@1")
+    said = dict(status=500, json={})
+    assert 'the code unknown and response={"status": 500}' in _CHECKS["http.get@1"](said, {}, {})
+    assert "response" not in _CHECKS["http.send@1"](said, {}, {})
 
 
 def test_a_404_refuses_a_send_and_not_a_get():

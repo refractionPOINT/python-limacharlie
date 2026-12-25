@@ -99,6 +99,10 @@ class Fault(Exception):
     - ``http.get@1`` and ``http.send@1``: ``Fault("failed", "http_refused",
       response={"status": 409, "json": {...}})`` is what the service answered.
       The failed item of a map has it
+    - ``http.get@1``: ``Fault("failed", "unknown", response={"status": 500})`` is
+      an error of the service, which is no answer to the question. Without the
+      response the service said nothing. When the last try ends so, the step is
+      ``failed`` after an error, and ``timed_out`` after a silence
     - approval: ``denied``, ``timed_out``
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,
@@ -163,9 +167,17 @@ class Fault(Exception):
         return {"status": self.status, "code": code, "value": {"merged_into": self.merged_into}}
 
     def _check_response(self, kind: str, code: str | None, operations: tuple[str, ...]) -> None:
-        """Refuse a response that the platform would not report as ``http_refused``"""
+        """Refuse a response that the platform would not report"""
+        if (self.status, code) == ("failed", "unknown") and "http.get@1" in operations:
+            status = self.response.get("status") if isinstance(self.response, dict) else None
+            if type(status) is not int or not (status in (408, 429) or 500 <= status < 600) or len(self.response) > 1:
+                raise ValueError(
+                    f"{self}: the error of a service is response={{\"status\": N}} with 408, 429 or 500 to 599, and nothing "
+                    f"else of its answer, not {self.response!r}"
+                )
+            return
         if kind not in ("read", "poll", "effect") or (self.status, code) != ("failed", "http_refused"):
-            raise ValueError(f"{self}: only an HTTP step that fails with http_refused has a response")
+            raise ValueError(f"{self}: only an HTTP step that fails with http_refused, or an http.get@1 with unknown, has a response")
         if self.merged_into is not None:
             raise ValueError(f"{self}: use response or merged_into, not both")
         try:

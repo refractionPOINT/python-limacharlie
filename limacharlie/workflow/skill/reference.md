@@ -423,6 +423,10 @@ sent = await w.effect("send_close", i)
   `http_refused`. In a test:
   `Fault("failed", "http_refused", response={"status": 409, "json": {...}})`.
   Of a refused read you get `status` and what its `projection` selects.
+- A 408, 429 or 5xx is no answer: `http.get@1` is tried again (`retry`), and then fails with `unknown`.
+  `except NoAnswer` takes that as it takes a silence. Without it the step is `failed`, and
+  `failure.status` is the status. After a silence at the end it is `timed_out`, with the status 0.
+  In a test: `Fault("failed", "unknown", response={"status": 500})`.
 - `await w.effect("send_close", i, projection=["/json/id", "/status"])` gives the flow only these
   members, 1 to 32 of `/status`, `/content_type`, `/text`, `/omitted`, `/json` and what is below
   `/json`. Read one that may be missing with `.get`. `capture_fields` can then name them
@@ -733,7 +737,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
 | `fakes.ok(operation, **fields)` | Answer an effect as the platform does when it worked, such as `fakes.ok("cases.create@1", case_number=7)`. Every effect has one; `help(Fakes.ok)` lists the fields. Returns the fakes |
 | `later.tables = fakes.tables` | Give a later run the records of this one |
-| `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case, and `Fault("failed", "http_refused", response={...})` what a service answered |
+| `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case, and `Fault("failed", "http_refused", response={...})` what a service answered. `Fault("failed", "unknown", response={"status": 500})` is an error of the service that `http.get@1` asked |
 | `fakes.effects[op] = Applied({"json": {"id": "7"}})` | Nobody knew the outcome until a person said that it was applied. The step's answer has only the fields that they entered, and the run refuses the fake when the flow reads another one |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
 | `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run |

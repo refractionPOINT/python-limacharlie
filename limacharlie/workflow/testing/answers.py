@@ -187,7 +187,8 @@ def _http(operation):
         if 200 <= status < 300 or operation == "http.get@1" and status == 404:
             return None
         fault = "http_refused" if 400 <= status < 500 and status not in (408, 429) else "unknown"
-        return f"status must be one of a success; give another answer as a failure with the code {fault}"
+        said = ' and response={"status": %d}' % status if fault == "unknown" and operation == "http.get@1" else ""
+        return f"status must be one of a success; give another answer as a failure with the code {fault}{said}"
 
     return check
 
