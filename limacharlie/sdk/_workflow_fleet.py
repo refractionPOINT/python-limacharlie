@@ -75,14 +75,28 @@ def _named(row, model):
     return row
 
 
-def _reached(page, requested):
-    """Check what a first page says of the organizations that were left out. An older service does not say it"""
+def _reached(page, oids, group_id, *rows):
+    """Check of which organizations a page is, and what the first one says of those that were left out
+
+    An older service does not say how many were asked. rows are the lists of the page that name an organization.
+    """
     refused = [_oid(oid) for oid in page.get("not_allowed", ())]
-    _require(len(set(refused)) == len(refused) and (requested is None or requested.issuperset(refused)))
+    answered = {row["oid"] for some in rows for row in some}
+    _require(len(set(refused)) == len(refused) and answered.isdisjoint(refused))
+    if oids is not None and group_id is None:
+        _require(answered.union(refused).issubset(oids))
     if "asked" in page or "not_allowed_count" in page:
         _require("not_allowed" in page and all(type(page.get(k)) is int for k in ("asked", "not_allowed_count")))
         # The list of them ends somewhere, but it is never empty when there are some.
         _require(page["asked"] >= 0 and page["not_allowed_count"] >= len(refused) >= min(page["not_allowed_count"], 1))
+        # An organization that was named is asked or refused, whether it exists or not.
+        count = page["asked"] + page["not_allowed_count"]
+        _require(oids is None or (count >= len(oids) if group_id is not None else count == len(oids)))
+
+
+def _stop_count(page):
+    """Of how many organizations a page about one stop is"""
+    return len(page["items"]) + len(page["unknown"]) + page["not_stopped"]
 
 
 def _silent(page, given_up=()):
@@ -249,7 +263,6 @@ class Fleet:
         try:
             _require(isinstance(out, dict) and isinstance(out.get("items"), list) and isinstance(out.get("unknown"), list))
             _require(len(out["items"]) <= (limit or 500))
-            requested = set(oids) if oids is not None and group_id is None else None
             wanted = [k for k in ATTENTION_KINDS if kinds is None or k in kinds]
             previous, groups = None, set()
             for row in out["items"]:
@@ -272,9 +285,7 @@ class Fleet:
                 _require(all(kind in row for kind in counted))
             for row in out.get("incomplete", []):
                 _require(isinstance(row, dict) and isinstance(row.get("name", ""), str) and _oid(row.get("oid")))
-            for row in (*out["items"], *out["unknown"], *out.get("orgs", []), *out.get("incomplete", [])):
-                _require(requested is None or row["oid"] in requested)
-            _reached(out, requested)
+            _reached(out, oids, group_id, out["items"], out["unknown"], out.get("orgs", ()), out.get("incomplete", ()))
             _require(all(type(out[k]) is int for k in ("since_ms", "as_of_ms")))
             if cursor is None:
                 totals = out["totals"] if counted else out.get("totals", {"at_least": False})
@@ -444,12 +455,14 @@ class Fleet:
             answered = [_named(row, model)["oid"] for row in out["results"]]
             _require(all(a < b for a, b in zip(answered, answered[1:])) and len(answered) <= (limit or 2048))
             following = _cursor(out, cursor)
-            if oids is not None and group_id is None:
-                # Every organization has a result, in this order. One that is missing would look as if it was done.
-                named = sorted(oids)
-                at = named.index(answered[0]) if answered else -1
-                _require(at >= 0 and named[at:at + len(answered)] == answered)
-                _require((at == 0) == (cursor is None) and (at + len(answered) == len(named)) == (following is None))
+            if oids is not None:
+                # Every organization that was named has a result. One that is missing would look as if it was done.
+                _require(bool(answered))
+                first, last = "" if cursor is None else answered[0], answered[-1] if following else "~"
+                _require({oid for oid in oids if first <= oid <= last}.issubset(answered))
+                if group_id is None:
+                    _require(set(answered).issubset(oids) and (cursor is None or min(oids) < answered[0]))
+                    _require(following is None or answered[-1] < max(oids))
         except (KeyError, TypeError, ValueError):
             raise WorkflowsError("invalid_response" if dry_run else "outcome_unknown") from None
         page = {k: v for k, v in out.items() if k != "cursor"}
@@ -529,7 +542,6 @@ class Fleet:
         try:
             _require(isinstance(out, dict) and isinstance(out.get("items"), list) and isinstance(out.get("unknown"), list))
             _require(len(out["items"]) <= (limit or 500))
-            requested = set(oids) if oids is not None and group_id is None else None
             previous = None
             for row in out["items"]:
                 _require(isinstance(row, dict) and isinstance(row.get("name", ""), str))
@@ -542,9 +554,7 @@ class Fleet:
                 _require(isinstance(row, dict) and _code(row.get("reason")) and _oid(row.get("oid")))
             for row in out.get("orgs", []):
                 _named(row, "StopChangeCounts")
-            for row in (*out["items"], *out["unknown"], *out.get("orgs", [])):
-                _require(requested is None or row["oid"] in requested)
-            _reached(out, requested)
+            _reached(out, oids, group_id, out["items"], out["unknown"], out.get("orgs", ()))
             if cursor is None:
                 _require("orgs" in out and "not_allowed" in out)
                 _require(all(type(out["totals"][k]) is int for k in ("runs", "hosts_isolated", "changes")))
@@ -640,7 +650,6 @@ class Fleet:
             _require(isinstance(out, dict) and isinstance(out.get("items"), list) and isinstance(out.get("unknown"), list))
             _require(len(out["items"]) <= (limit or 2048))
             _require(type(out.get("not_stopped")) is int and out["not_stopped"] >= 0)
-            requested = set(oids) if oids is not None and group_id is None else None
             previous = ""
             for row in out["items"]:
                 _named(row, "StopStatus")
@@ -649,11 +658,9 @@ class Fleet:
                 previous = row["oid"]
             for row in out["unknown"]:
                 _require(isinstance(row, dict) and _code(row.get("reason")) and _oid(row.get("oid")))
-            answered = [row["oid"] for row in (*out["items"], *out["unknown"])]
-            _require(len(set(answered)) == len(answered) and (requested is None or requested.issuperset(answered)))
-            count = len(answered) + out["not_stopped"]
-            _require(count <= (limit or 2048))
-            _reached(out, requested)
+            _reached(out, oids, group_id, out["items"], out["unknown"])
+            count = _stop_count(out)
+            _require(len({row["oid"] for row in (*out["items"], *out["unknown"])}) + out["not_stopped"] == count <= (limit or 2048))
             following = _cursor(out, cursor)
             if cursor is None:
                 _require("asked" in out and (count <= out["asked"] if following else count == out["asked"]))
@@ -667,7 +674,8 @@ class Fleet:
 
         A page is asked for again when the region of an organization does not
         answer, as in fleet_attention_pages. Add up ``not_stopped`` and
-        ``unknown`` over all pages.
+        ``unknown`` over all pages. The walk fails at its end when the pages
+        are not about as many organizations as the first one says.
 
         Args:
             max_pages: The most pages to yield.
@@ -679,9 +687,17 @@ class Fleet:
         Raises:
             ValueError: Invalid selection.
             WorkflowsError: ``page_limit_reached`` or a failed request. The
-                last page's cursor resumes the walk.
+                last page's cursor resumes the walk. ``selection_changed``
+                after the last page: organizations joined or left between two
+                pages, so one may be missing. Start again.
         """
-        yield from _followed(self.fleet_stop_status, query, max_pages)
+        asked, count = None, 0
+        for page in _followed(self.fleet_stop_status, query, max_pages):
+            asked, count = page.get("asked", asked), count + _stop_count(page)
+            yield page
+        # A walk that goes on from a cursor does not know how many were asked.
+        if asked is not None and count != asked:
+            raise WorkflowsError("selection_changed")
 
     def fleet_held_actions(
         self,
@@ -754,7 +770,6 @@ class Fleet:
         try:
             _require(isinstance(out, dict) and isinstance(out.get("items"), list) and isinstance(out.get("unknown"), list))
             _require(len(out["items"]) <= (limit or 500))
-            requested = set(oids) if oids is not None and group_id is None else None
             previous = None
             for row in out["items"]:
                 _named(row, "HeldAction")
@@ -769,9 +784,7 @@ class Fleet:
                 _named(row, "HeldActionCounts")
                 if "restored" in row:
                     project("Restored", row["restored"])
-            for row in (*out["items"], *out["unknown"], *out.get("orgs", [])):
-                _require(requested is None or row["oid"] in requested)
-            _reached(out, requested)
+            _reached(out, oids, group_id, out["items"], out["unknown"], out.get("orgs", ()))
             if cursor is None:
                 _require("orgs" in out and "not_allowed" in out)
                 totals, orgs = out["totals"], out["orgs"]

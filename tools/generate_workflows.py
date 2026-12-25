@@ -257,9 +257,10 @@ def methods():
         if op == "decide_held_action":
             out.extend([
                 "",
-                "        An action that a run from before a restore wants to send waits, because it",
-                "        may have been done already: the backup does not say so. held_action finds",
-                "        what this needs. For many at once see fleet_decide_held. An action whose",
+                "        Most writes of a run from before a restore wait, because they may have been",
+                "        done already: the backup does not say so. fleet_held_actions says which do",
+                "        not wait, and held_action finds what this needs. For many at once see",
+                "        fleet_decide_held. An action whose",
                 "        approval has expired asks for it again before it goes out: the outcome is then",
                 "        asks_approval, with the approval_id. DECIDER_NOT_ALLOWED",
                 "        refuses a person who could not decide that approval.",

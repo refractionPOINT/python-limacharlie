@@ -157,8 +157,8 @@ def _log_mismatch(level: Any, message: Any, fields: Any) -> str | None:
     return None
 
 
-# The file of a compiled module, and the one that Python writes first and then renames.
-_BYTECODE = re.compile(r"[/\\]__pycache__[/\\][^/\\]+\.pyc(\.\d+)?\Z")
+# The code of Python itself that imports a module from a file, and writes what it compiled.
+_IMPORTER = "<frozen importlib._bootstrap_external>"
 
 
 class _Writes(threading.local):
@@ -179,8 +179,8 @@ def _watch_opens() -> None:
         if event != "open" or writes.refused is None:
             return
         path, _, flags = args
-        # Python keeps the modules that it compiles, and goes on when it cannot.
-        if flags & to_write and not _BYTECODE.search(os.fsdecode(path) if isinstance(path, (str, bytes)) else ""):
+        # Python keeps the modules that it compiles, and goes on when it cannot. Frame 1 is the code that opens the file.
+        if flags & to_write and sys._getframe(1).f_code.co_filename != _IMPORTER:
             writes.refused.append(str(path))
             raise PermissionError(errno.EPERM, "Operation not permitted", path)
 

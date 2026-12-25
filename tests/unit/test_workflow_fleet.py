@@ -50,7 +50,11 @@ def changed(n, operation="sensor.isolate@1", isolated=True, state="applied", **m
     }
 
 
-def reach(asked=5, not_allowed=(), count=None):
+class Everyone(int):
+    """The number of organizations of a page that is about all that were asked for"""
+
+
+def reach(asked=Everyone(5), not_allowed=(), count=None):
     """What a first page says of the organizations that it is about"""
     return {
         "asked": asked, "not_allowed": [org(n) for n in not_allowed],
@@ -97,6 +101,9 @@ class Gateway:
                 raise failure
             return failure[0], canonical(failure[1])
         status, answer = self.answer(path, form)
+        if isinstance(answer.get("asked"), Everyone):
+            named = len(form["oids"]) - answer["not_allowed_count"] if "oids" in form and "group_id" not in form else answer["asked"]
+            answer = {**answer, "asked": int(named)}
         return status, canonical(answer)
 
     def answer(self, path, form):
@@ -424,7 +431,7 @@ def test_a_stop_and_its_report_go_in_parts(gateway, monkeypatch):
         (org(3), True), (org(5), True), (org(2), False), (org(4), False), (org(5), False),
     ]
     assert behind["totals"] == {"runs": 4, "hosts_isolated": 2, "changes": 4, "at_least": False, "ending": False}
-    assert behind["asked"] == 15 and "cursor" not in behind and "more" not in behind
+    assert behind["asked"] == 5 and "cursor" not in behind and "more" not in behind
     assert "What stays behind: 4 changes by 4 runs. Hosts that stay isolated: 2." in result.stderr
 
 
@@ -861,7 +868,25 @@ def test_pages_that_miss_an_organization_are_no_all_clear(statuses):
     statuses += [status(not_stopped=2, asked=5, cursor="c1"), status(not_stopped=2, later=True)]
     result = run("stop-status", "--stop-id", STOP, "--all")
     assert result.exit_code == 4 and "None of the" not in result.stderr
-    assert "5 organizations were to be asked, and the pages are about 4" in result.stderr
+    assert "the pages are not about all of the 5 that were to be asked" in result.stderr
+
+
+def test_a_walk_that_misses_an_organization_fails_at_its_end(statuses, sdk):  # noqa: F811
+    pages = [status(not_stopped=1, asked=2, cursor="c1"), status(later=True)]
+    statuses += [*pages, status(later=True), pages[0], status(not_stopped=1, later=True)]
+    walk = sdk.fleet_stop_status_pages(stop_id=STOP)
+    assert [page["not_stopped"] for page in (next(walk), next(walk))] == [1, 0]
+    with pytest.raises(WorkflowsError, match="selection_changed"):
+        next(walk)
+    # From a cursor nobody knows how many were to be asked.
+    assert len(list(sdk.fleet_stop_status_pages(stop_id=STOP, cursor="c1"))) == 1
+    assert len(list(sdk.fleet_stop_status_pages(stop_id=STOP))) == 2
+
+
+def test_an_organization_is_not_refused_and_answered(statuses, sdk):  # noqa: F811
+    statuses.append(status(has(1), asked=1, not_allowed=[1]))
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2)])
 
 
 def test_a_stop_whose_maker_is_not_known_any_more(statuses):
@@ -939,6 +964,43 @@ def test_a_stop_that_skips_an_organization_is_not_done(gateway, sdk, monkeypatch
                 sdk.fleet_stop(STOP, "why", everything=True, oids=[org(1), org(2), org(3)], dry_run=dry)
 
 
+def test_an_organization_that_was_named_beside_a_group_has_a_result(gateway, sdk, monkeypatch):  # noqa: F811
+    def ask(*rows, sent=None, cursor=None):
+        page = {"stop_id": STOP, "results": [{"oid": org(n), "result": "stopped"} for n in rows], **({"cursor": cursor} if cursor else {})}
+        monkeypatch.setattr(gateway, "answer", lambda path, form: (200, page))
+        return sdk.fleet_stop(STOP, "why", everything=True, group_id=GROUP, oids=[org(3)], cursor=sent)["results"]
+
+    assert len(ask(1, 3)) == len(ask(1, 2, cursor="c")) == len(ask(4, 5, sent="c")) == 2
+    for wrong in ({"rows": (1, 2)}, {"rows": (1, 4), "cursor": "c"}, {"rows": (2,), "sent": "c"}, {"rows": ()}):
+        with pytest.raises(WorkflowsError, match="outcome_unknown"):
+            ask(*wrong.pop("rows"), **wrong)
+
+
+LOST = (502, {"error": "x"})
+
+
+@pytest.mark.parametrize("first, then, code", [
+    # An answer to a later request says nothing about one that was lost before it, unless the stop is there.
+    ("SOMETHING_NEW", "denied", 3), ("SOMETHING_NEW", "NOT_OPEN", 3), (LOST, "NOT_OPEN", 3), (LOST, "denied", 3), (LOST, None, 0),
+    ("SOMETHING_NEW", None, 0), ("CAPACITY_BUSY", LOST, 3), ("CAPACITY_BUSY", "denied", 4), ("CAPACITY_BUSY", "NOT_OPEN", 0),
+    ("CAPACITY_BUSY", None, 0),
+])
+def test_a_later_answer_does_not_settle_an_earlier_request(gateway, first, then, code):
+    asked, answer = [], gateway.stop_one
+
+    def now(oid, form):
+        asked.append(oid)
+        state = first if len(asked) == 1 and first != LOST else then
+        gateway.denied, gateway.reasons = {oid} if state == "denied" else set(), {oid: state} if isinstance(state, str) and state != "denied" else {}
+        return answer(oid, form)
+
+    gateway.stop_one = now
+    gateway.failures = [LOST] if first == LOST else [None, *[LOST] * 99] if then == LOST else []
+    result = run(*STOP_IT, "--oid", org(1), "--stop-id", STOP, "--yes")
+    assert result.exit_code == code, result.output
+    assert ("Nobody knows whether it worked in 1 organization" in result.stderr) == (code == 3)
+
+
 # ---- what needs a person ----
 
 
@@ -993,7 +1055,8 @@ def test_a_list_says_which_organizations_nobody_asked(gateway, monkeypatch, comm
         return result, json.loads(result.stdout)
 
     # Later pages do not have the numbers: those of the first page stay.
-    for args, code in (((), 0), (("--group", GROUP), 4), (("--oid", org(4)), 4)):
+    named = [word for n in (1, 2, 3, 4) for word in ("--oid", org(n))]
+    for args, code in (((), 0), (("--group", GROUP), 4), (named, 4)):
         refused = reach(3, [4])
         result, page = shown(refused, "--all", *args)
         assert result.exit_code == code, result.stderr
@@ -1023,7 +1086,7 @@ def test_a_list_says_which_organizations_nobody_asked(gateway, monkeypatch, comm
 
 @pytest.mark.parametrize("bad", [
     {"asked": -1}, {"asked": True}, {"asked": None}, {"not_allowed": None}, {"not_allowed": ["x"]}, {"not_allowed": [org(3)]},
-    {"not_allowed": [org(2)] * 2}, {"not_allowed_count": 0}, {"not_allowed_count": "1"}, {"not_allowed": []},
+    {"not_allowed": [org(2)] * 2}, {"not_allowed_count": 0}, {"not_allowed_count": "1"}, {"not_allowed": []}, {"asked": 0}, {"asked": 2},
 ])
 def test_what_a_page_says_of_its_organizations_is_checked(gateway, sdk, monkeypatch, bad):  # noqa: F811
     named, good = [org(1), org(2)], reach(1, [2])
@@ -1377,7 +1440,7 @@ def test_a_named_organization_without_the_workflow_is_behind_too(gateway, monkey
     assert result.exit_code == 4 and shown["behind_count"] == 0 and shown["missing"] == [org(2), org(3)]
     assert f"2 organizations without contain: {org(2)}, {org(3)}" in result.stderr
     # Not when the service names only some of those that it left out, and not before the last page.
-    for more in ({"not_allowed_count": 2}, {"cursor": "next"}):
+    for more in ({"asked": 2, "not_allowed_count": 2}, {"cursor": "next"}):
         monkeypatch.setattr(gateway, "answer", lambda path, form, more=more: (200, {**answer, **more}))
         result = run(*asked)
         assert "missing" not in json.loads(result.stdout) and "without contain" not in result.stderr
@@ -1551,6 +1614,16 @@ def test_a_file_that_may_lack_hosts_says_so(gateway, tmp_path, missing, said):
     path = tmp_path / "reconnect.sh"
     run("stop-changes", "--stop-id", STOP, "--group", GROUP, "--reconnect-file", str(path))
     assert "# NOT COMPLETE: more hosts may be isolated." in path.read_text() and said in path.read_text()
+
+
+def test_a_reconnect_file_that_fails_later_loses_no_command(gateway, tmp_path, monkeypatch):
+    monkeypatch.setattr(fleet, "_LINES", 1)
+    monkeypatch.setattr(fleet, "write_file", lambda path, data: (_ for _ in ()).throw(OSError("full")))
+    gateway.left = [left(changed(1), changed(2))]
+    path = tmp_path / "reconnect.sh"
+    said = run(*STOP_IT, "--group", GROUP, "--yes", "--reconnect-file", str(path)).stderr
+    assert f"{path} could not be written. The stop is made all the same." in said and "has the commands of all" not in said
+    assert said.count("endpoint-policy rejoin --sid") == 2
 
 
 def test_a_reconnect_file_that_cannot_be_written_stops_nothing(gateway, tmp_path):

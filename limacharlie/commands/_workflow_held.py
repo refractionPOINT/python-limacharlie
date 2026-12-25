@@ -10,13 +10,14 @@ from __future__ import annotations
 import shlex
 import time
 import uuid
+from pathlib import Path
 
 import click
 
 from ..discovery import register_explain
 from ..sdk._workflow_fleet import NOTHING_DONE, NOTHING_DONE_YET
 from ..sdk.workflows import WorkflowsError
-from ..workflow.contract import validate
+from ..workflow.contract import canonical, sha256, validate
 from . import _workflow_fleet as fleet
 from . import workflow as cli
 from ._output_helpers import note
@@ -170,7 +171,8 @@ def held_list(ctx, workflow, group_id, oids, oids_file, all_orgs, cursor, limit,
     time was over at the restore ended with nothing in this list, although its
     last action may have gone out. And some writes do not wait: a new case or
     note, a write whose approval was given after the restore, and what a run
-    undoes of its own changes.
+    undoes of its own changes. An http.send whose outcome was being checked
+    goes out again as well, on a connection with an idempotency header.
 
     Without --group, --oid, --oids or --all-orgs this is about the organization
     that you use. Needs workflow.run.get in each organization, and
@@ -254,16 +256,21 @@ def _one(ctx, decision, run_id, step, job_id, effect_id, reason, dry_run, yes):
         page.failed, page.rows = False, [_row(row)]
         return page
     fleet._approved(yes, f"This action {_TWICE}. Send it?" if decision == "send" else "Drop it?")
-    request.update(decision=decision, idempotency_key=uuid.uuid4().hex, **({"note": reason} if reason else {}))
+    request.update(decision=decision, **({"note": reason} if reason else {}))
+    # The key says what is asked for, so the same command sends the same request, also when it is run again later. After
+    # another restore the action waits anew, and that is another question.
+    since = row["restore_hold"]["since_ms"]
+    request["idempotency_key"] = sha256(canonical({"run_id": run_id, "since_ms": since, **request}))
     maybe = False
     for wait in (*fleet._WAITS, None):
         try:
             result = service.decide_held_action(run_id=run_id, **request)
             break
         except WorkflowsError as exc:
-            passing = exc.error_code in fleet._MAYBE
+            busy = exc.reason_code in NOTHING_DONE_YET
+            passing = busy or exc.error_code in fleet._MAYBE
             # What a later try answers says nothing about the ones before it.
-            maybe = maybe or passing and exc.reason_code not in NOTHING_DONE_YET
+            maybe = maybe or passing and not busy
             if passing and wait is not None:
                 # The same request with the same key again: nothing is done twice.
                 time.sleep(wait)
@@ -329,6 +336,13 @@ def _result_row(row):
 def _result_problems(results, again, preview):
     """What a person must know of the results, the worst first. preview says that nothing was sent yet"""
     lines, no = fleet._open_problems(results, again, preview), fleet._not_done(preview)
+    if rows := [row for row in results if row.get("reason") == fleet._NOT_SEEN]:
+        lines.append(
+            f"Nobody could read what waits in {fleet._orgs(len(rows))}, so nothing {'would be' if preview else 'was'} sent "
+            f"there: {fleet._names(rows)}"
+        )
+        if again:
+            lines.append(f"  Send the same again in some minutes: {again}")
 
     def of(result, *reasons):
         return [
@@ -348,8 +362,9 @@ def _result_problems(results, again, preview):
     for reason, why in _WHY.items():
         if rows := of("unknown", reason):
             lines.append(f"{no} {fleet._orgs(len(rows))}, because {why}: {fleet._names(rows)}")
-    if rows := of("unknown", *(reason for reason in NOTHING_DONE if reason not in (*_WHY, fleet._NOT_OPEN))):
-        lines.append(f"{no} {fleet._orgs(len(rows))} ({rows[0]['reason']}): {fleet._names(rows)}")
+    for reason in NOTHING_DONE:
+        if reason not in (*_WHY, fleet._NOT_OPEN) and (rows := of("unknown", reason)):
+            lines.append(f"{no} {fleet._orgs(len(rows))} ({reason}): {fleet._names(rows)}")
     if rows := of("not_allowed"):
         lines.append(
             f"{no} {fleet._orgs(len(rows))}, where you lack workflow.run.get or workflow.approve: {fleet._names(rows)}"
@@ -362,7 +377,7 @@ def _result_problems(results, again, preview):
 
 
 def _result_exit(results):
-    if any(fleet._unsure(row) for row in results):
+    if any(fleet._unsure(row) or row.get("reason") == fleet._NOT_SEEN for row in results):
         return fleet._NOT_SURE
     failed = any(row["result"] in ("not_allowed", "unknown") and row.get("reason") != fleet._NOT_OPEN for row in results)
     return fleet._INCOMPLETE if failed else 0
@@ -387,17 +402,15 @@ def _plan(decision, planned, short):
     """What a decision is about, in numbers. short says that not every organization was looked at"""
     before = [row for row in planned if row["result"] == "already_decided"]
     made = f"This decision was made before in {fleet._orgs(len(before))}"
-    if before and not any(row["result"] == "decided" or fleet._unsure(row) or fleet._later(row) for row in planned):
-        return f"{made}. To send it again decides nothing new. It writes what may be missing in the audit logs.", 0
-    missing = len(fleet._split([row for row in planned if row["result"] == "unknown"])[0])
     rows = [row for row in planned if row["result"] == "decided"]
+    if before and not rows:
+        return f"{made}. To send it again decides nothing new. It writes what may be missing in the audit logs.", 0
     count, hosts, asks = (sum(row.get(key, 0) for row in rows) for key in ("actions", "hosts_isolated", "asks_approval"))
-    few = "at least " if short or missing or any(row.get("at_least") for row in rows) else ""
+    few = "at least " if short or any(row.get("at_least") for row in rows) else ""
     what = f"{few}{fleet._many(count, 'action')} in {fleet._orgs(len(rows))}"
     if decision == "send":
         lines = [
             f"This sends {what}. Each of them {_TWICE}: nobody knows whether it was done before the restore."
-            + fleet._not_counted(missing)
         ]
         if asks:
             lines.append(
@@ -407,7 +420,6 @@ def _plan(decision, planned, short):
     else:
         lines = [
             f"This drops {what}. Their steps end, and whether the actions were done before the restore stays unknown."
-            + fleet._not_counted(missing)
         ]
         lines.append(f"{_STAY}: {few}{hosts}.")
     lines.append("It also counts for what the same runs would do later.")
@@ -422,7 +434,14 @@ def _nothing_to_decide(planned):
         return "Nothing was sent, because there is no organization to ask."
     if all(row["result"] == "not_restored" or row.get("reason") == fleet._NOT_OPEN for row in planned):
         return "Nothing was sent, because no action waits there."
-    return "Nothing was sent, because the decision cannot be made in any of these organizations."
+    return "Nothing was sent, because the decision cannot be made in any of these organizations, or nobody could look there."
+
+
+def _looked(row, unread):
+    """A row of the preview. Where nobody could see what waits, nothing is sent, and the row says so"""
+    if fleet._passing(row) or row["result"] == "decided" and row["oid"] in unread:
+        return {**{k: v for k, v in row.items() if k in ("oid", "name")}, "result": "unknown", "reason": fleet._NOT_SEEN}
+    return row
 
 
 def _undecided(results):
@@ -459,6 +478,11 @@ def _many(
         fleet._uuid(decision_id, "--decision-id is the ID that this command printed, a lowercase UUID")
     if reconnect_file is not None:
         fleet._writable(reconnect_file)
+        if Path(reconnect_file).exists():
+            raise ValueError(
+                f"--reconnect-file: {reconnect_file} is there already. It may have hosts that nobody can list any more, so "
+                "name a new file"
+            )
     service = cli._get_workflows(ctx)
     words = fleet._selection_words(group_id, oids, oids_file, all_orgs)
     group_id, named, everyone = _which(ctx, service, group_id, oids, oids_file, all_orgs)
@@ -471,10 +495,11 @@ def _many(
         return service.fleet_decide_held(decision_id, decision, reason, **more)
 
     seen, failure, _ = fleet._walk_all(send, selections, **target, limit=fleet._PART, dry_run=True)
-    planned = [fleet._with_name(seen[oid], everyone) for oid in sorted(seen)]
     # Nothing here is so urgent that it goes out without a whole preview.
-    if failure is not None and not (planned and dry_run):
+    if failure is not None and not (seen and dry_run):
         raise failure
+    if failure is None:
+        fleet._ask_again(send, seen, set(), **target, dry_run=True)
     reading = _Held(fleet._parts(service, group_id, named))
     reading.read(
         service, max_pages=1000 if reconnect_file is not None else max(1, fleet._REPORT_PAGES // len(selections)),
@@ -483,17 +508,23 @@ def _many(
     found, wrong = reading.page(), reading.failure
     if wrong is not None and wrong.error_code == "page_limit_reached":
         wrong = None
+    unread = {row["oid"] for row in fleet._split(found.get("unknown", ()))[0]}
+    for oid in named or ():
+        seen.setdefault(oid, {"oid": oid, "result": "unknown"})
+    planned = [_looked(fleet._with_name(seen[oid], everyone), unread) for oid in sorted(seen)]
     plan, count = _plan(decision, planned, failure is not None)
-    new = any(row["result"] == "decided" or fleet._unsure(row) or fleet._later(row) for row in planned)
+    # Exactly what was shown is sent, and to no other organization.
+    new = {row["oid"] for row in planned if row["result"] == "decided"}
     # Sent again, a decision writes what is missing in an audit log. Only the request itself can tell whether it is.
     before = [row for row in planned if row["result"] == "already_decided"]
-    decides = new or bool(before)
+    decides = bool(new or before)
     if wrong is not None and decides and not dry_run:
         wrong.hint = "Nothing was sent, because what waits could not be read. To see it: " + cli_words(ctx, "held", "list", *words)
         raise wrong
     more = [plan] if decides else []
     if new:
-        more += [*_restored_lines(found.get("orgs", ())), *_shown_first(decision, found)]
+        shown = {"items": [row for row in found.get("items", ()) if row["oid"] in new]}
+        more += [*_restored_lines(found.get("orgs", ())), *_shown_first(decision, shown)]
     if new and (wrong is not None or len(found.get("items", ())) > fleet._LINES or "cursor" in found or "more" in found):
         scope = ["--workflow", workflow] if workflow is not None else []
         more.append(f"To see all of them: {cli_words(ctx, 'held', 'list', *scope, *words, '--all')}")
@@ -520,15 +551,39 @@ def _many(
     )
     if given is None:
         click.echo(f"The decision ID is {decision_id}. To send this again: {again}", err=True)
-    results, failure = fleet._send_all(ctx, service, send, selections, group_id, named, seen, everyone, **target)
+    chosen = {row["oid"]: row for row in planned if row["oid"] in new or row in before}
+    sent, failure = fleet._send_all(
+        ctx, service, send, fleet._requests(None, sorted(chosen)), None, None, chosen, everyone, **target
+    )
+    results = sorted([*sent, *(row for row in planned if row["oid"] not in chosen)], key=lambda row: row["oid"])
     page = _result_page(results, decision, decision_id, False, again, failure)
     page.more = "To see what still waits, such as an approval: " + cli_words(ctx, "fleet", "attention", *words)
     if decision == "drop":
-        # Only what this decision reached: the list was read before it.
-        done = {row["oid"] for row in results if row["result"] in ("decided", "already_decided")}
+        # Only what this command decided. The list was read before that, and what waits where the same decision was made
+        # earlier is something else.
+        done = new & {row["oid"] for row in results if row["result"] in ("decided", "already_decided")}
         left = {**found, **_as_left([row for row in found.get("items", ()) if row["oid"] in done])}
         hosts = sum(row["host_isolated"] for row in left["items"])
-        lines = [f"{_STAY}: {hosts}", *fleet._reconnect_lines(ctx, left, reconnect_file)] if hosts else []
+        written = reconnect_file
+        if reconnect_file is not None:
+            missing = [
+                *_undecided(results), *((row, "dropped here before, hosts of that time are not in this file") for row in before),
+            ]
+            try:
+                fleet._write_reconnect(
+                    ctx, reconnect_file, left, bool(missing) or not fleet._whole(left, None), None, by="waited for", again="",
+                    missing=missing,
+                )
+            except (OSError, ValueError):
+                # Nothing lists these hosts again, so all of them are printed.
+                written = None
+                page.failed = True
+                page.problem = "\n".join(filter(None, (
+                    page.problem, f"{reconnect_file} could not be written. The actions are dropped all the same.",
+                )))
+        lines = []
+        if hosts:
+            lines = [f"{_STAY}: {hosts}", *fleet._reconnect_lines(ctx, left, written, every=written != reconnect_file)]
         if before:
             # What was dropped then does not wait any more, so the list does not have it.
             lines.append(
@@ -537,14 +592,6 @@ def _many(
             )
         if lines:
             page.more = "\n".join(lines)
-        if reconnect_file is not None:
-            missing = [
-                *_undecided(results), *((row, "dropped here before, hosts of that time are not in this file") for row in before),
-            ]
-            fleet._write_reconnect(
-                ctx, reconnect_file, left, bool(missing) or not fleet._whole(left, None), None, by="waited for", again="",
-                missing=missing,
-            )
     return page
 
 
@@ -609,9 +656,11 @@ def held_send(ctx, **options):
     --all-orgs, and the decision also counts for what the same runs would send
     later. Needs workflow.run.get and workflow.approve in each organization.
 
-    After a partial failure send it again with the same --decision-id: nothing is
-    done twice. The exit status is 3 when nobody knows whether it worked
-    somewhere, and 4 when it was not done somewhere.
+    Nothing is sent to an organization whose region did not answer when the
+    command looked. After a partial failure send it again with the same
+    --decision-id: nothing is done twice. The exit status is 3 when nobody knows
+    whether it worked somewhere or could look there, and 4 when it was not done
+    somewhere.
     """
     return _run(ctx, "send", **options)
 
@@ -627,7 +676,8 @@ def held_drop(ctx, **options):
     the actions never happened: they may have been done before the restore. A
     host that such an action would have reconnected stays isolated until you
     reconnect it yourself. The command prints how, and --reconnect-file writes
-    the commands for all hosts to a file.
+    the commands for all hosts to a new file. Keep it: nothing lists these hosts
+    again.
 
     Name one action with --run-id, or many with --workflow or --everything. Many
     are those of the organization that you use, or of --group, --oid, --oids or

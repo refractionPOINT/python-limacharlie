@@ -1497,7 +1497,6 @@ class Workflows(Fleet, Packages):
         )
         try:
             _require(isinstance(out, dict) and isinstance(out.get("items"), list))
-            requested = set(oids) if oids is not None and group_id is None else None
             previous = ("", "")
             items = []
             for row in out["items"]:
@@ -1518,8 +1517,7 @@ class Workflows(Fleet, Packages):
                 previous = position
                 _require(workflow is None or row["workflow"] == workflow)
                 _require(package_sha256 is None or unknown or row.get("package_sha256") == package_sha256)
-                _require(requested is None or row["oid"] in requested)
-            _reached(out, requested)
+            _reached(out, oids, group_id, items)
             page = {**{k: v for k, v in out.items() if k != "cursor"}, "items": items}
             following = out.get("cursor") or None
             if following is not None:

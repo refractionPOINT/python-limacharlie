@@ -592,10 +592,11 @@ def _in_time(work):
     return True
 
 
-def _walk(send, results=None, **query):
+def _walk(send, results=None, doubts=None, **query):
     """The results of every page, the error that ended the walk early or None, and whether that page may have worked
 
-    Each request can be sent again: with one stop ID nothing is done twice. results is filled page by page.
+    Each request can be sent again: with one stop ID nothing is done twice. results is filled page by page. doubts
+    gets the organizations of a page that may have worked before it was answered.
     """
     results = {} if results is None else results
     tries, maybe = 0, False
@@ -604,12 +605,14 @@ def _walk(send, results=None, **query):
             page = send(**query)
         except WorkflowsError as exc:
             # Also an answer that this version cannot read is one of a request that was taken.
-            maybe = maybe or exc.error_code in (*_MAYBE, "invalid_response")
+            maybe = maybe or exc.error_code in (*_MAYBE, "invalid_response") and exc.reason_code not in NOTHING_DONE_YET
             if exc.error_code not in (*_MAYBE, "budget_exceeded") or tries == len(_WAITS):
                 return results, exc, maybe
             time.sleep(_WAITS[tries])
             tries += 1
             continue
+        if maybe and doubts is not None:
+            doubts.update(row["oid"] for row in page["results"])
         tries, maybe = 0, False
         results.update({row["oid"]: row for row in page["results"]})
         if "cursor" not in page:
@@ -639,12 +642,17 @@ def _requests(group_id, oids):
 
 def _unsure(row):
     """Whether nobody knows if the request worked in an organization. A reason that this version does not know is one"""
-    return row["result"] == "unknown" and row.get("reason") not in (*NOTHING_DONE, *NOTHING_DONE_YET, _NOT_SENT)
+    return row["result"] == "unknown" and row.get("reason") not in (*NOTHING_DONE, *NOTHING_DONE_YET, _NOT_SENT, _NOT_SEEN)
 
 
 def _later(row):
     """Whether nothing was done in an organization, and the same request works there later"""
     return row["result"] == "unknown" and row.get("reason") in NOTHING_DONE_YET
+
+
+def _passing(row):
+    """Whether an organization may answer otherwise when the same request is sent again"""
+    return _unsure(row) or _later(row)
 
 
 def _open_problems(results, again, preview):
@@ -691,8 +699,8 @@ def _stop_row(row, stop_id):
     }
 
 
-# The reason of an organization that no request reached.
-_NOT_SENT = "NOT_SENT"
+# The reason of an organization that no request reached, and of one that got none because nobody could look there first.
+_NOT_SENT, _NOT_SEEN = "NOT_SENT", "NOT_SEEN"
 _WHY = {
     "NOT_SUPPORTED": "their region cannot do this yet",
     "KEY_REUSED": "the stop ID belongs to a stop of something else, so use a new one",
@@ -704,7 +712,7 @@ def _stop_problems(results, action, stop_id, again, preview):
     """What a person must know of the results, the worst first. preview says that nothing was sent yet"""
     of, no = {}, _not_done(preview)
     for row in results:
-        of.setdefault("open" if _unsure(row) or _later(row) else row["result"], []).append(row)
+        of.setdefault("open" if _passing(row) else row["result"], []).append(row)
     lines = _open_problems(results, again, preview)
     if rows := [row for row in of.get("unknown", ()) if row.get("reason") == _NOT_SENT]:
         lines.append(f"Not done in {_orgs(len(rows))}, because the request was not taken: {_names(rows)}")
@@ -933,18 +941,18 @@ def _reconnect_command(ctx, oid, sid):
     return shlex.join(["limacharlie", *environment, "--oid", oid, "endpoint-policy", "rejoin", "--sid", sid])
 
 
-def _reconnect_lines(ctx, left, path):
-    """How to reconnect the hosts that stay isolated"""
+def _reconnect_lines(ctx, left, path, every=False):
+    """How to reconnect the hosts that stay isolated: every one, or the first and where the others are"""
     hosts, hidden = _isolated(left)
     lines = []
     if hosts:
         lines.append(
             "Check each host first, since somebody may have isolated it for another reason too. Then reconnect it with:"
         )
-        lines += [f"  {_reconnect_command(ctx, *host)}" for host in list(hosts)[:_LINES]]
+        lines += [f"  {_reconnect_command(ctx, *host)}" for host in list(hosts)[:None if every else _LINES]]
         if path is not None:
             lines.append(f"{path} has the commands of all {_many(len(hosts), 'host')}. Nothing was reconnected.")
-        elif len(hosts) > _LINES:
+        elif len(hosts) > _LINES and not every:
             lines.append(f"  and {len(hosts) - _LINES} more: --reconnect-file FILE writes all of them to a file")
     if hidden:
         lines.append(
@@ -995,12 +1003,33 @@ def _write_reconnect(
     write_file(Path(path), ("\n".join(lines) + "\n").encode())
 
 
+def _ask_again(send, done, doubts, **query):
+    """Send again where a later answer can be another one, and put it in done
+
+    doubts gets the organizations where one of the requests may have worked: a refusal afterwards says nothing of it.
+    """
+    doubts.update(oid for oid, row in done.items() if _unsure(row))
+    for wait in _WAITS:
+        if not (rest := {oid for oid, row in done.items() if _passing(row)}):
+            return
+        time.sleep(wait)
+        more, _, maybe = _walk_all(send, _requests(None, sorted(rest)), doubts=doubts, **query, limit=_PART)
+        if maybe:
+            doubts.update(rest - more.keys())
+        doubts.update(oid for oid, row in more.items() if _unsure(row))
+        for oid, row in more.items():
+            if done[oid].get("audit_missing") and row["result"] in ("unknown", "not_allowed"):
+                row = {**row, "audit_missing": True}
+            done[oid] = row
+
+
 def _send_all(ctx, service, send, selections, group_id, named, seen, everyone, *, whole=True, **target):
     """Send to every organization, and again where nobody knows. The result of each, and the error that ended it early
 
     seen has the organizations of the preview. whole says that these are all of them.
     """
-    done, failure, maybe = _walk_all(send, selections, **target, limit=_PART)
+    doubts: set[str] = set()
+    done, failure, maybe = _walk_all(send, selections, doubts=doubts, **target, limit=_PART)
     if failure is not None and not done and not maybe:
         raise failure
     if failure is not None and group_id is not None and not whole:
@@ -1010,12 +1039,10 @@ def _send_all(ctx, service, send, selections, group_id, named, seen, everyone, *
         except WorkflowsError:
             note(ctx, "The result does not name the organizations of the group that this did not reach.")
     if failure is None:
-        for wait in _WAITS:
-            if not (rest := [oid for oid, row in done.items() if _unsure(row) or _later(row)]):
-                break
-            time.sleep(wait)
-            more, *_ = _walk_all(send, _requests(None, sorted(rest)), **target, limit=_PART)
-            done.update(more)
+        _ask_again(send, done, doubts, **target)
+    for oid in doubts & done.keys():
+        if done[oid]["result"] in ("unknown", "not_allowed") and not _unsure(done[oid]):
+            done[oid] = {**{k: v for k, v in done[oid].items() if k in ("oid", "name", "audit_missing")}, "result": "unknown"}
     # What the walk did not reach is as unknown as what did not answer, unless the service refused the request.
     missed = {"result": "unknown", **({"reason": _NOT_SENT} if failure is not None and not maybe else {})}
     for oid in {*(named or ()), *seen} - done.keys():
@@ -1067,7 +1094,7 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
         raise failure
     counts = _tally(planned)
     change = counts.get("stopped" if action == "stop" else "lifted", 0)
-    unsure = sum(_unsure(row) or _later(row) for row in planned)
+    unsure = sum(map(_passing, planned))
     chosen = _selection_words(group_id, oids, oids_file, all_orgs)
     aim = []
     for key, value in target.items():
@@ -1105,12 +1132,14 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
         if problems or "cursor" in left or "more" in left or len(rows) > _LINES or left["totals"]["ending"]:
             said.append(f"To see all of it: {_command_line(ctx, 'fleet', 'stop-changes', *words, *chosen, '--all')}")
         if made:
-            said += _reconnect_lines(ctx, left, reconnect_file)
+            written = reconnect_file
             if reconnect_file is not None:
                 try:
                     _write_reconnect(ctx, reconnect_file, left, not _whole(left, wrong), stop_id)
                 except (OSError, ValueError):
+                    written = None
                     problems.append(f"{reconnect_file} could not be written. The stop is made all the same.")
+            said += _reconnect_lines(ctx, left, written, every=written != reconnect_file)
         page.more = "\n".join([*said, *filter(None, (page.more,))])
         page.problem = "\n".join(filter(None, (page.problem, *problems)))
         return page
@@ -1323,7 +1352,7 @@ def stop_status(ctx, stop_id, group_id, oids, oids_file, cursor, limit, all_page
         _needed(group_id, named)
     whole: dict[str, Any] = {}
     unknown: dict[str, dict[str, Any]] = {}
-    failure = None
+    failure, moved = None, False
     try:
         for page in cli._get_workflows(ctx).fleet_stop_status_pages(
             max_pages=1000 if all_pages else 1, stop_id=stop_id, group_id=group_id, oids=named, cursor=cursor, limit=limit,
@@ -1339,12 +1368,11 @@ def stop_status(ctx, stop_id, group_id, oids, oids_file, cursor, limit, all_page
     except WorkflowsError as exc:
         if not whole:
             raise
-        if all_pages or exc.error_code != "page_limit_reached":
+        # An organization that nobody asked would look like one without the stop.
+        moved = exc.error_code == "selection_changed"
+        if not moved and (all_pages or exc.error_code != "page_limit_reached"):
             failure = exc
     result = cli._Page({**whole, "unknown": [unknown[oid] for oid in sorted(unknown)]})
-    # Between two pages an organization can join or leave a group, and one that nobody asked would look like one without the stop.
-    count = len({row["oid"] for row in result["items"]} | unknown.keys()) + whole["not_stopped"]
-    moved = cursor is None and "cursor" not in whole and count != whole["asked"]
     result.rows = [_stop_status_row(row) for row in result["items"]]
     unread, closed = _split(result["unknown"])
     complete = cursor is None and "cursor" not in whole and not moved and not unread and not whole.get("not_allowed_count")
@@ -1353,8 +1381,8 @@ def stop_status(ctx, stop_id, group_id, oids, oids_file, cursor, limit, all_page
     result.failed = moved or _fails(whole, bool(group_id or named))
     if moved:
         problems.append(
-            f"The list may miss organizations: {_orgs(whole['asked'])} were to be asked, and the pages are about {count}. "
-            "They changed meanwhile, so run the command again."
+            f"The list may miss organizations: the pages are not about all of the {whole['asked']} that were to be asked, "
+            "because some joined or left meanwhile. Run the command again."
         )
     if "cursor" in whole:
         go_on = f"repeat the command with --cursor={shlex.quote(whole['cursor'])}"

@@ -32,6 +32,7 @@ _HINTS = {
     "not_found": "Check the name or ID and the organization.",
     "denied": "Check the policy of the workflow and the permissions of the caller.",
     "forbidden": "Check the policy of the workflow and the permissions of the caller.",
+    "selection_changed": "Organizations joined or left meanwhile. Start again without a cursor.",
     "budget_exceeded": "Wait, or raise the limit in the policy of the workflow.",
 }
 

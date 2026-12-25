@@ -7,6 +7,7 @@ set, every scenario also runs through the real tool.
 """
 
 import copy
+import importlib.util
 import json
 import os
 import re
@@ -339,23 +340,25 @@ def test_an_activity_cannot_write_files(scoring, monkeypatch, tmp_path, write):
     kept.write_text("the test writes")
 
 
-@pytest.mark.parametrize("name, allowed", [
-    ("__pycache__/helper.cpython-311.pyc.140211", True), ("__pycache__/notes.txt", False), ("my__pycache__/helper.pyc", False),
-    ("__pycache__/deeper/helper.pyc", False),
-])
-def test_only_what_python_compiles_can_be_kept(scoring, monkeypatch, tmp_path, name, allowed):
-    path = tmp_path / name
-    path.parent.mkdir(parents=True)
+def test_python_keeps_what_it_compiles_and_an_activity_nothing(scoring, monkeypatch, tmp_path):
+    (tmp_path / "late_helper.py").write_text("VALUE = 1\n")
+    compiled = Path(importlib.util.cache_from_source(str(tmp_path / "late_helper.py")))
 
     def score(ctx, inputs):
-        path.write_bytes(b"x")
-        raise ValueError("written")
+        assert importlib.import_module("late_helper").VALUE == 1
+        assert compiled.exists()
+        # The name of such a file is not enough.
+        compiled.with_name("other.pyc").write_bytes(b"x")
 
     scoring.run(inputs=START, fakes=scoring_fakes())
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    monkeypatch.setattr(sys, "pycache_prefix", None)
     monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", score)
     run = scoring.run(inputs=START, fakes=scoring_fakes())
-    assert path.exists() == allowed
-    assert ("An activity cannot write files" in run.failures[0][1]) != allowed
+    sys.modules.pop("late_helper")
+    assert "An activity cannot write files" in run.failures[0][1] and "other.pyc" in run.failures[0][1]
+    assert compiled.exists() and not compiled.with_name("other.pyc").exists()
 
 
 def test_an_activity_cannot_catch_a_failed_read(scoring):

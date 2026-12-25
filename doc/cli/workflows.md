@@ -1043,19 +1043,22 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
   decision. A host that a dropped action would have reconnected stays isolated until you reconnect it yourself. The
   command prints how, and `--reconnect-file FILE` writes the commands of all hosts to a file.
 - Both show first what they would do, the hosts at the top, and ask. `--dry-run` only shows it. With `--yes` they look
-  too, and send nothing when that fails or when the list of what waits cannot be read. `--workflow` is about the runs of a workflow and those that they started. It
+  too, and send nothing when that fails or when the list of what waits cannot be read. They send only to the organizations
+  whose actions they could show. One whose region did not answer is `unknown` with the reason `NOT_SEEN`: nothing was sent
+  there, so send the same again later. `--workflow` is about the runs of a workflow and those that they started. It
   also counts for what the same runs would send later. A later `held drop` for many also ends steps that `held send` let
   go and whose action did not go out yet. The numbers do not have these. `--reason` is in the audit log of each
   organization. With `audit_missing` in a result the entry may be missing there: send the same again with the
   `--decision-id`, and what is missing is written. `result` alone says whether the decision was made.
 - After a partial failure send the same command again with the `--decision-id` that it printed: nothing is done twice.
-  The exit status is 3 when nobody knows whether it worked somewhere, and 4 when it was not done somewhere. The results
-  are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
+  The exit status is 3 when nobody knows whether it worked somewhere or could look there, and 4 when it was not done
+  somewhere. The results are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
   and `unknown`, whose reasons are those of `fleet stop`. With `KEY_REUSED` the ID belongs to a decision about something
   else, or to one from before another restore: leave `--decision-id` out to get a new one.
 - When nobody knows whether the decision about one action worked, the exit status is 3 and the command prints itself with
   `--job-id` and `--effect-id`. Send that one again: it is about this action and never about the next one of the run.
-- The file of `--reconnect-file` names the organizations whose hosts it does not have, and says `NOT COMPLETE` then.
+- The file of `--reconnect-file` names the organizations whose hosts it does not have, and says `NOT COMPLETE` then. It
+  must be a new file: nothing lists the hosts of an earlier drop again, so an earlier file is not replaced.
 - When you looked at the destination and know what happened, use `run reconcile` instead, as above.
 
 `run get` and `run approval` say when a run is from before a restore. In the SDK these are `held_action`,
