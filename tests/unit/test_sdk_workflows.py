@@ -776,6 +776,11 @@ def test_a_limit_of_requests_does_not_end_a_wait(sdk, send, pauses, monkeypatch)
         f"not publish it again. Go on with: limacharlie workflow builds get --build-id {ID} --wait 600"
     ) in result.stderr
 
+    # The service may give no sentence of its own.
+    send.side_effect = None
+    send.return_value = 429, canonical({k: v for k, v in LIMITED.items() if k != "message"})
+    assert workflow._wait(sdk, QUEUED, 180)["message"] == "the limit for requests of this kind is reached"
+
 
 @pytest.mark.parametrize("answers,reason", [(["lost"], "unavailable"), (["lost", "queued"], "wait_timeout")])
 def test_wait_reports_the_build_when_the_time_is_up(sdk, send, pauses, answers, reason):

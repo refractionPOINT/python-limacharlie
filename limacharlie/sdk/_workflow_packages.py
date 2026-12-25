@@ -146,9 +146,8 @@ def _wait(service, receipt, seconds, expected=None, *, package_id=None, on_poll=
                 raise
             if exc.status_code == 429:
                 # This is an answer. It says which limit is reached, and nothing about the build.
-                ended = {"ok": False, "reason": "limit_reached"}
-                if exc.message is not None:
-                    ended["message"] = exc.message
+                message = exc.message or "the limit for requests of this kind is reached"
+                ended = {"ok": False, "reason": "limit_reached", "message": message}
             # A poll that the end of the wait cut short says nothing about the service.
             elif timeout == _POLL_SECONDS or exc.status_code is not None or time.monotonic() < deadline:
                 ended = {"ok": False, "reason": "unavailable"}
