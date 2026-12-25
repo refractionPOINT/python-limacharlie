@@ -203,6 +203,17 @@ def test_each_reason_says_what_to_do(gateway):
     assert "so use a new one: Tenant 2" in result.stderr and "cannot do this yet: Tenant 3" in result.stderr
 
 
+def test_a_decision_that_is_not_in_the_audit_log_can_be_sent_again(gateway):
+    decide = gateway.decide
+    gateway.decide = lambda oid, form: {
+        **decide(oid, form), **({"audit_missing": True} if oid == org(2) and not form.get("dry_run") else {}),
+    }
+    result = run("send", *ALL, "--group", GROUP, "--decision-id", DECISION, "--yes")
+    assert result.exit_code == 0 and outcomes(result) == every("decided")
+    assert "holds in 1 organization, but its audit log has no entry about it: Tenant 2" in result.stderr
+    assert f"nothing is decided twice: limacharlie workflow held send --decision-id {DECISION}" in result.stderr
+
+
 def test_nothing_is_sent_where_nothing_waits(gateway):
     gateway.reasons = {org(n): "not_restored" for n in range(1, 6)}
     result = run("drop", *ALL, "--group", GROUP, "--yes")

@@ -287,7 +287,8 @@ def cli_words(ctx, *words):
 
 _WHY = {
     "NOT_SUPPORTED": "their region cannot do this yet",
-    "KEY_REUSED": "the decision ID belongs to a decision about something else, so use a new one",
+    "KEY_REUSED": "the decision ID belongs to a decision about something else, or to one from before another restore, so use "
+    "a new one",
 }
 
 
@@ -321,6 +322,12 @@ def _result_problems(results, again):
         lines.append(f"Not done in {fleet._orgs(len(rows))}, because the request was not taken: {fleet._names(rows)}")
         if again:
             lines.append(f"  To send it again: {again}")
+    if rows := [row for row in results if row.get("audit_missing")]:
+        lines.append(
+            f"The decision holds in {fleet._orgs(len(rows))}, but its audit log has no entry about it: {fleet._names(rows)}"
+        )
+        if again:
+            lines.append(f"  To write it, send the same again, nothing is decided twice: {again}")
     for reason, why in _WHY.items():
         if rows := of("unknown", reason):
             lines.append(f"Not done in {fleet._orgs(len(rows))}, because {why}: {fleet._names(rows)}")
@@ -549,8 +556,9 @@ def held_drop(ctx, **options):
     Name one action with --run-id, or many with --workflow or --everything. Many
     are those of the organization that you use, or of --group, --oid, --oids or
     --all-orgs, and the decision also counts for what the same runs would send
-    later. Needs workflow.run.get and workflow.approve in each organization. The
-    exit status is as for held send.
+    later. It also ends actions that held send let go and that did not go out yet.
+    The numbers do not have these. Needs workflow.run.get and workflow.approve in
+    each organization. The exit status is as for held send.
     """
     return _run(ctx, "drop", **options)
 

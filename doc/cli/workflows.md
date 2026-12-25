@@ -1014,19 +1014,24 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
 - `held send` lets the actions go out. **Each of them may happen a second time.** An action whose approval has expired
   asks for it again first, and so does one of many whose approval you could not decide, or whose policy names
   `approvers`. That is why `asks_approval` is "at least". For one action whose approval you could not decide the answer
-  is `DECIDER_NOT_ALLOWED`.
+  is `DECIDER_NOT_ALLOWED`. When the evidence that a policy requires has expired, one action is refused with
+  `POLICY_CHANGED`, and the step of one among many ends `blocked`.
+- When the service refuses an action that was sent this way, its outcome stays unclear: it may have been done before the
+  restore. Look at its target. The step does not end as `not_applied`, and no `except Failed` takes over.
 - `held drop` ends the steps, and no `except Failed` takes over. The reason is then `restored_unclear`: the action was
   not sent again after the restore, and nobody knows whether it was done before. The same happens at `ends_ms` without a
   decision. A host that a dropped action would have reconnected stays isolated until you reconnect it yourself. The
   command prints how, and `--reconnect-file FILE` writes the commands of all hosts to a file.
 - Both show first what they would do, the hosts at the top, and ask. `--dry-run` only shows it. With `--yes` they look
   too, and send nothing when that fails. `--workflow` is about the runs of a workflow and those that they started. It
-  also counts for what the same runs would send later. `--reason` is in the audit log of each organization.
+  also counts for what the same runs would send later. A later `held drop` for many also ends steps that `held send` let
+  go and whose action did not go out yet. The numbers do not have these. `--reason` is in the audit log of each
+  organization. A result with `audit_missing` holds, but could not be written there: send the same again to write it.
 - After a partial failure send the same command again with the `--decision-id` that it printed: nothing is done twice.
   The exit status is 3 when nobody knows whether it worked somewhere, and 4 when it was not done somewhere. The results
   are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
-  and `unknown`. With the reason `NOT_SUPPORTED` the region cannot do this yet, and with `KEY_REUSED` the ID belongs to a
-  decision about something else.
+  and `unknown`. With the reason `NOT_SUPPORTED` the region cannot do this yet. With `KEY_REUSED` the ID belongs to a
+  decision about something else, or to one from before another restore: leave `--decision-id` out to get a new one.
 - When you looked at the destination and know what happened, use `run reconcile` instead, as above.
 
 `run get` and `run approval` say when a run is from before a restore. In the SDK these are `held_action`,

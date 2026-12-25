@@ -714,7 +714,14 @@ class Fleet:
         ``unknown`` without a reason or with SITE_UNAVAILABLE means that nobody
         knows. Send the same call with the same decision_id again: nothing is
         done twice. With another reason nothing was done there, and the same
-        call does not help.
+        call does not help. KEY_REUSED: the ID belongs to a decision about
+        something else, or to one from before another restore, so choose a new
+        one.
+
+        An action that was sent can still be refused by its service. Its outcome
+        is unclear then, because it may have been done before the restore. A
+        later ``drop`` also ends steps that an earlier ``send`` let go and whose
+        action did not go out yet. The numbers do not have these.
 
         Args:
             decision_id: A UUID that you choose for a new decision.
@@ -739,7 +746,9 @@ class Fleet:
                 reconnect a host. ``asks_approval`` is how many ask for their
                 approval again because it has expired: others can ask as well,
                 so it is a lower bound. ``at_least`` says that the numbers
-                can be higher.
+                can be higher. ``audit_missing`` says that the decision holds
+                but is not in the audit log of the organization: the same call
+                writes it.
 
         Raises:
             ValueError: Invalid or missing selection.
