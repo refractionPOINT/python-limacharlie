@@ -783,7 +783,8 @@ could not count this time, and the list is good all the same. The counts follow 
 `this region does not support waits_for yet` (or `wait_counts`): it never lists runs that you did not ask for.
 
 `--order wait_oldest` lists the run that waits longest first, and `--order wait_newest` the one that began to wait
-last. Both set `--state needs_person` too. `waiting_since_ms` of a run then says since when. The service sorts a
+last. Both set `--state needs_person` too. `waiting_since_ms` of a run then says since when. `run get` and the list in
+its default order have it as well, for the oldest wait that still goes on. It is missing when the service cannot tell. The service sorts a
 limited number of waits, those of the runs created last. When there are more, the answer has `incomplete: true` and
 stderr says so: narrow the list with `--workflow`, `--from-ms` or `--until-ms`. A cursor belongs to one order.
 
@@ -803,7 +804,8 @@ decision about another action than the one that you looked at is refused. When t
 the service does not say which it is: the approval no longer waits, or you may not see it. In a terminal,
 the values of the action (`fields`) are below the table, and nothing of them is cut. `reason` is why the workflow asks:
 its `text`, and in `parts` which pieces of it are values of the run. `deciders` says who may decide when the policy names
-its `approvers`, and `may_decide` whether you can now. For a signal see `run signal`, and for an action whose outcome
+its `approvers`, and `may_decide` whether you can now. `filled_headers` of an `http.send@1` names the headers whose value
+the run fills. For a signal see `run signal`, and for an action whose outcome
 nobody knows see [below](#say-what-happened-when-nobody-knows).
 
 ### Find a run by what it is about
@@ -1242,7 +1244,10 @@ limacharlie workflow fleet attention --by-workflow --since 7d --all
 
 `failed` are the runs that failed in the last 24 hours, or since `--since` (up to 90 days). `waiting` are the runs that
 wait for an approval or an answer, and `unclear` those with a change of which nobody knows whether it happened: both
-are listed however old they are. `subject` says what the run is about: its subject, or else its host. `totals` has the
+are listed however old they are. The table says since when a run waits, and `-` when the service cannot tell: that is
+`waiting_since_ms`, and `at_ms` can be hours earlier. Without an option below, the rows are in the order of `at_ms`. `waiting_for` in `orgs` counts
+what the runs wait for: an `approval`, an `answer` of a person, another `signal`, or `unknown`, which may need a person
+too. A run with two kinds of wait is in both. `subject` says what the run is about: its subject, or else its host. `totals` has the
 number of each kind. `at_least` says that counting stopped, so there may be more, also when a number is 0. When the
 region of an organization does not answer, the command asks again for some seconds. Then it names the organization, lists
 it in `unknown` and exits 3, because its rows and numbers are missing. The `reason` there says why:

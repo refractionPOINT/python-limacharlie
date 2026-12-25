@@ -756,6 +756,14 @@
         "fields_withheld": {
           "$ref": "#/$defs/b"
         },
+        "filled_headers": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array"
+        },
         "inputs_checked": {
           "$ref": "#/$defs/b"
         },
@@ -976,6 +984,9 @@
         },
         "waiting": {
           "$ref": "#/$defs/u"
+        },
+        "waiting_for": {
+          "$ref": "#/$defs/AttentionWaits"
         }
       },
       "required": [
@@ -1019,6 +1030,9 @@
         },
         "state": {
           "$ref": "#/$defs/s"
+        },
+        "waiting_since_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "workflow": {
           "$ref": "#/$defs/id"
@@ -1102,6 +1116,29 @@
         "at_ms",
         "oid",
         "run_id"
+      ],
+      "type": "object"
+    },
+    "AttentionWaits": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/u"
+        },
+        "approval": {
+          "$ref": "#/$defs/u"
+        },
+        "signal": {
+          "$ref": "#/$defs/u"
+        },
+        "unknown": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "approval",
+        "answer",
+        "signal"
       ],
       "type": "object"
     },

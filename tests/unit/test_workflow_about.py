@@ -323,6 +323,10 @@ def test_why_an_approval_is_asked_and_who_may_decide(cli_sdk, send, tmp_path):  
     shown = invoke(*ask, output="table").stdout
     assert '\nreason:\n  The AI says "malicious\\U0000202E"\n' in shown
     assert "who may decide:\n  entries:\n  - ana@provider.example\n  may_decide: false\n" in shown
+    assert "headers" not in shown
+    send.return_value = pages({**APPROVAL, "filled_headers": ["X-Case", "X-Team"]})[0]
+    assert "\nheaders whose value the run fills:\n  X-Case, X-Team\n" in invoke(*ask, output="table").stdout
+    send.return_value = pages(APPROVAL)[0]
     # Saved to a private file, the text is not repeated on the screen.
     saved = invoke(*ask, "--out", str(tmp_path / "approval.json"))
     assert saved.exit_code == 0 and json.loads(saved.stdout) == {"saved": True}

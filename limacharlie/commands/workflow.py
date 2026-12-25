@@ -472,12 +472,14 @@ _ROWS = {"RunPage": _each(_run_row), "RunChanges": _each(_change_row), "EventPag
 
 def _output_shown(ctx, result):
     """Print the values that a person asked to see below the table, whole: a cell would only count or cut them"""
-    command_output(ctx, {k: v for k, v in result.items() if k not in ("fields", "reason", "deciders")})
+    command_output(ctx, {k: v for k, v in result.items() if k not in ("fields", "reason", "deciders", "filled_headers")})
     if not ctx.obj.quiet:
         if reason := result.get("reason"):
             click.echo(f"\nreason:\n  {output.format_line_for_reading(reason['text'])}")
         if deciders := result.get("deciders"):
             click.echo(f"\nwho may decide:\n{textwrap.indent(output.format_for_reading(deciders), '  ')}")
+        if filled := result.get("filled_headers"):
+            click.echo(f"\nheaders whose value the run fills:\n  {output.format_line_for_reading(', '.join(filled))}")
         click.echo("\nfields:")
         click.echo(textwrap.indent(output.format_for_reading(result["fields"]), "  "))
 

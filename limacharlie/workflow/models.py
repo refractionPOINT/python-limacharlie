@@ -214,6 +214,7 @@ ApprovalDetail = TypedDict("ApprovalDetail", {
     'failed_inputs': NotRequired['list[FailedInput]'],
     'fields': 'dict[str, Any]',
     'fields_withheld': NotRequired['bool'],
+    'filled_headers': NotRequired['list[str]'],
     'inputs_checked': NotRequired['bool'],
     'intent_sha256': 'str',
     'operation': 'str',
@@ -272,6 +273,7 @@ AttentionCounts = TypedDict("AttentionCounts", {
     'oid': 'str',
     'unclear': NotRequired['int'],
     'waiting': NotRequired['int'],
+    'waiting_for': NotRequired['AttentionWaits'],
 })
 
 AttentionItem = TypedDict("AttentionItem", {
@@ -285,6 +287,7 @@ AttentionItem = TypedDict("AttentionItem", {
     'runs': NotRequired['int'],
     'runs_at_least': NotRequired['bool'],
     'state': 'str',
+    'waiting_since_ms': NotRequired['int'],
     'workflow': 'str',
 })
 
@@ -303,6 +306,13 @@ AttentionPosition = TypedDict("AttentionPosition", {
     'expires_at_ms': NotRequired['int'],
     'oid': 'str',
     'run_id': 'str',
+})
+
+AttentionWaits = TypedDict("AttentionWaits", {
+    'answer': 'int',
+    'approval': 'int',
+    'signal': 'int',
+    'unknown': NotRequired['int'],
 })
 
 AuthoringCatalog = TypedDict("AuthoringCatalog", {

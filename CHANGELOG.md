@@ -129,6 +129,10 @@ These need the next workflow service. With an older one the new numbers and sent
   `workflow monitors` says why nobody got a message, how the wait of an alert ended (`outcome`), when it was raised, and
   whether the list lacks an alert.
 - `workflow run get` says which failures the flow handled, with the status of the answer that caused the first.
+- `workflow fleet attention` says since when a run waits (`waiting_since_ms`), where it said when the run began, and
+  for what the runs wait (`waiting_for`): an approval, an answer of a person or another signal. `run get` and
+  `run list --state needs_person` have `waiting_since_ms` as well.
+- `workflow run approval` names the headers whose value the run fills (`filled_headers`).
 - `workflow evidence search` says why a run has no recording: the policy records nothing, or the recording is past its
   retention.
 

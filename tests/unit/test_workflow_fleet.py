@@ -1138,6 +1138,25 @@ def test_what_a_page_says_of_its_organizations_is_checked(gateway, sdk, monkeypa
             call(oids=named)
 
 
+def test_since_when_and_for_what_a_run_waits(gateway):
+    waits = {"approval": 1, "answer": 2, "signal": 0}
+    orgs = [{"oid": org(1), "failed": 1, "waiting": 3, "unclear": 0, "waiting_for": {**waits, "unknown": 1}}]
+    totals = {"failed": 1, "waiting": 3, "unclear": 0, "at_least": False}
+    rows = [needs("failed", 1_500_000, 1), needs("waiting", 1_200_000, 1, waiting_since_ms=3_600_000), needs("waiting", 1_100_000, 2)]
+    gateway.attention = [look(*rows, orgs=orgs, totals=totals)]
+    result = run("attention", "--since-ms", "1000", output="table")
+    assert result.exit_code == 0, result.stderr
+    failed, known, untold = [line for line in result.stdout.splitlines() if "contain" in line]
+    assert "00:25:00" in failed and "01:00:00" in known and "00:20:00" not in known and "00:18:20" not in untold
+    said = "1 for an approval, 2 for an answer, 1 for something that nobody can tell, which may need a person."
+    assert f"They wait: {said}" in result.stderr
+    # A region that does not say it yet has waits that are in none of the numbers.
+    orgs.append({"oid": org(2), "failed": 0, "waiting": 1, "unclear": 0})
+    gateway.attention = [look(orgs=orgs, totals={**totals, "waiting": 4}), look()]
+    assert f"They wait, at least: {said}" in run("attention", "--since-ms", "1000").stderr
+    assert "They wait" not in run("attention", "--since-ms", "1000").stderr
+
+
 def test_a_count_that_stopped_is_never_none(gateway):
     # Counting stopped in an organization before it found anything: there may be more of each kind.
     numbers = {"failed": 0, "waiting": 0, "unclear": 0, "at_least": True}

@@ -257,17 +257,37 @@ def _fails(page, selected):
 
 def _attention_row(row, ends_first=False):
     until = f" (until {cli._utc(row['expires_at_ms'])})" if "expires_at_ms" in row and not ends_first else ""
+    # at_ms of a run that waits is not when its wait began, which can be hours later.
+    since = row.get("waiting_since_ms") if row["kind"] == "waiting" else row["at_ms"]
     return {
         "kind": row["kind"],
         **({"ends (UTC)": cli._utc(row["expires_at_ms"]).removesuffix(" UTC")} if ends_first else {}),
         **({"failed runs": f"{row['runs']}{'+' if row.get('runs_at_least') else ''}"} if "runs" in row else {}),
-        "since (UTC)": cli._utc(row["at_ms"]).removesuffix(" UTC"),
+        "since (UTC)": "-" if since is None else cli._utc(since).removesuffix(" UTC"),
         "subject": cli._about_shown(row),
         "workflow": row["workflow"],
         "state": row["state"] + until,
         "organization": _shown(row),
         "run_id": row["run_id"],
     }
+
+
+def _waits_line(orgs, missing):
+    """What the runs that wait for a person wait for, or nothing where the service does not say it"""
+    waits = [org["waiting_for"] for org in orgs if "waiting_for" in org]
+    if not waits:
+        return None
+    # An organization whose region does not say it yet has runs that are in none of these numbers.
+    short = missing or any(org.get("at_least") or org.get("waiting") and "waiting_for" not in org for org in orgs)
+    words = {
+        "approval": "for an approval", "answer": "for an answer", "signal": "for a signal",
+        "unknown": "for something that nobody can tell, which may need a person",
+    }
+    sums = {kind: sum(row.get(kind, 0) for row in waits) for kind in words}
+    said = [f"{count} {words[kind]}" for kind, count in sums.items() if count]
+    if not said:
+        return None
+    return f"They wait{', at least' if short else ''}: {', '.join(said)}. A run can wait for more than one."
 
 
 def _attention_lines(page, missing):
@@ -284,6 +304,8 @@ def _attention_lines(page, missing):
         }
         if counted := [f"{few}{totals[kind]} {said}" for kind, said in words.items() if kind in totals]:
             lines.append(", ".join(counted) + "." + _not_counted(missing))
+        if waits := _waits_line(page.get("orgs", ()), missing):
+            lines.append(waits)
         if "workflows" in totals:
             few = "at least " if totals.get("workflows_at_least") or missing else ""
             lines.append(f"The failed runs are of {few}{_many(totals['workflows'], 'workflow')}, counted in each organization.")
