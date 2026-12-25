@@ -27,7 +27,7 @@ from .. import output
 from ..discovery import register_explain
 from ..sdk._workflow_fleet import ATTENTION_KINDS, FLEET_ORGS
 from ..sdk._workflow_wire import _oid
-from ..sdk._workflow_fleet import NOTHING_DONE, NOTHING_DONE_YET
+from ..sdk._workflow_fleet import NOTHING_DONE, NOTHING_DONE_YET, RESULTS
 from ..sdk.workflows import WorkflowsError
 from ..workflow.contract import canonical, sha256, validate
 from ..workflow.toolchain import read_file, write_file
@@ -42,6 +42,8 @@ _VALUE_BYTES = 1 << 20
 _VALUES_BYTES = 64 << 20
 # What a stop leaves behind: how many lines of it people get, and how many pages a stop reads for its report.
 _LINES, _REPORT_PAGES = 50, 20
+# The most pages of one change to many organizations. Each page has at least one of them, except in a group.
+_WALK_PAGES = 10_000
 # How many organizations one request is about, so that each region has the time to count.
 _PART = 1000
 # Seconds that a stop waits for each of the two parts of its preview, before it asks without it.
@@ -194,6 +196,14 @@ def _selection_words(group_id, oids, oids_file, all_orgs):
 
 def _terminal():
     return sys.stdin.isatty()
+
+
+def _before(ctx, yes, line):
+    """Say on stderr what a person must know before the question. --quiet hides it only when nobody is asked"""
+    if yes:
+        note(ctx, line)
+    else:
+        click.echo(line, err=True)
 
 
 def _approved(yes, question):
@@ -614,14 +624,30 @@ def _in_time(work):
     return True
 
 
+def _received(page, asked):
+    """A page of results of what was asked, by the name in RESULTS. Whatever is no known answer to it is unknown
+
+    That is a result of something else or of a later service, and a reason that only this command gives.
+    """
+    def known(row):
+        if row["result"] in RESULTS[asked]:
+            return row
+        if row["result"] != "unknown" or row.get("reason") in (_NOT_SENT, _NOT_SEEN):
+            return {**{k: v for k, v in row.items() if k in ("oid", "name", "audit_missing")}, "result": "unknown"}
+        return row
+
+    return {**page, "results": [known(row) for row in page["results"]]}
+
+
 def _walk(send, results=None, doubts=None, **query):
     """The results of every page, the error that ended the walk early or None, and whether that page may have worked
 
     Each request can be sent again: with one stop ID nothing is done twice. results is filled page by page. doubts
-    gets the organizations of a page that may have worked before it was answered.
+    gets the organizations of a page that may have worked before it was answered. Pages go on by organization ID. One
+    that goes back ends the walk, and what an earlier page said stays.
     """
     results = {} if results is None else results
-    tries, maybe = 0, False
+    tries, maybe, last, cursors = 0, False, "", set()
     while True:
         try:
             page = send(**query)
@@ -633,13 +659,20 @@ def _walk(send, results=None, doubts=None, **query):
             time.sleep(_WAITS[tries])
             tries += 1
             continue
+        answered, following = [row["oid"] for row in page["results"]], page.get("cursor")
+        if answered and answered[0] <= last or following in cursors:
+            return results, WorkflowsError("invalid_response"), True
+        cursors.add(following)
+        last = answered[-1] if answered else last
         if maybe and doubts is not None:
             doubts.update(row["oid"] for row in page["results"])
         tries, maybe = 0, False
         results.update({row["oid"]: row for row in page["results"]})
-        if "cursor" not in page:
+        if following is None:
             return results, None, False
-        query["cursor"] = page["cursor"]
+        if len(cursors) == _WALK_PAGES:
+            return results, WorkflowsError("page_limit_reached"), False
+        query["cursor"] = following
 
 
 def _walk_all(send, selections, results=None, **query):
@@ -839,7 +872,7 @@ class _Left:
             except WorkflowsError as exc:
                 if self.failure is None or self.failure.error_code == "page_limit_reached":
                     self.failure = exc
-                if exc.error_code not in (*_MAYBE, "page_limit_reached", "invalid_response"):
+                if exc.error_code not in (*_MAYBE, "page_limit_reached", "invalid_response", "selection_changed"):
                     return  # the service refuses the other parts as well
         return
 
@@ -978,8 +1011,8 @@ def _reconnect_lines(ctx, left, path, every=False):
             lines.append(f"  and {len(hosts) - _LINES} more: --reconnect-file FILE writes all of them to a file")
     if hidden:
         lines.append(
-            f"{_many(sum(hidden.values()), 'isolated host')} in {_orgs(len(hidden))} cannot be named, because you lack "
-            "workflow.approve there."
+            f"{_many(sum(hidden.values()), 'isolated host')} in {_orgs(len(hidden))} cannot be named: you lack "
+            "workflow.approve there, or the service does not know which host it is."
         )
     return lines
 
@@ -1019,7 +1052,7 @@ def _write_reconnect(
             _reconnect_command(ctx, oid, sid),
         ]
     lines += ["", *(
-        f"# {oid}: {_many(count, 'isolated host')} not named, because you lack workflow.approve" for oid, count in hidden.items()
+        f"# {oid}: {_many(count, 'isolated host')} not named (is workflow.approve missing?)" for oid, count in hidden.items()
     )] if hidden else []
     lines += [f"# {row['oid']}: not read ({output.format_line_for_reading(row['reason'])}), hosts may be isolated" for row in _split(left.get("unknown", ()))[0]]
     lines += [f"# {oid}: not read, because you lack workflow.run.get" for oid in left.get("not_allowed", ())]
@@ -1098,7 +1131,7 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     selections = _requests(group_id, named)
 
     def send(**more):
-        return call(stop_id, reason, **more)
+        return _received(call(stop_id, reason, **more), action)
 
     seen: dict[str, dict[str, Any]] = {}
     failure: WorkflowsError | None = None
@@ -1194,22 +1227,22 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
         note(ctx, cli.STAYS_DONE)
     elif late or failure is not None:
         why = f"not read in {_PREVIEW_SECONDS} seconds" if late else failure.reason_code or failure.error_code
-        note(ctx, f"The preview is not complete ({why}): more may change than it says.")
+        _before(ctx, yes, f"The preview is not complete ({why}): more may change than it says.")
     if at_once:
         pass
     elif action == "stop":
         if planned or not short:
-            note(ctx, plan)
+            _before(ctx, yes, plan)
         else:
-            note(ctx, "Nobody knows how many runs this ends. You can stop all the same.")
+            _before(ctx, yes, "Nobody knows how many runs this ends. You can stop all the same.")
         if change or unsure or short:
             seen_left = with_left(cli._Page(), aim, False, in_time=True, **target)
             for line in filter(None, (seen_left.more, seen_left.problem)):
-                note(ctx, line)
+                _before(ctx, yes, line)
     else:
-        note(ctx, f"This lifts the stop in {_orgs(change)}. New runs start at once. Ended runs do not come back.")
+        _before(ctx, yes, f"This lifts the stop in {_orgs(change)}. New runs start at once. Ended runs do not come back.")
     for line in _stop_problems(planned, action, stop_id, None, True):
-        note(ctx, line)
+        _before(ctx, yes, line)
     if not at_once and not short and not change and not unsure:
         page = _stop_page(planned, action, stop_id, True)
         page.more = "Nothing was sent, because it would change nothing."

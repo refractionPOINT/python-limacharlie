@@ -693,6 +693,13 @@ def test_a_fault_has_one_answer(code, response, kind, operation):
         Fault("failed", code, response=response, merged_into=9).result(kind, operation)
 
 
+@pytest.mark.parametrize("more", [{"response": {"status": 500}}, {"merged_into": 9}])
+def test_a_child_workflow_answers_with_no_value(more):
+    assert Fault("failed").result("child") == {"status": "failed"}
+    with pytest.raises(ValueError, match="no response and no merged_into"):
+        Fault("failed", **more).result("child")
+
+
 def test_a_refused_effect_names_the_case_it_was_merged_into():
     refused = Fault("failed", "case_merged", merged_into=9)
     result = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}
@@ -938,6 +945,13 @@ def test_a_fake_wins_over_the_real_child(family):
     fakes.children["host-owner"] = {"owner": "ops"}
     run = family.run(inputs=TARGET, fakes=fakes)
     assert run.output["owner"] == "team-ops" and not run.ran("go")
+
+
+def test_a_fake_that_lacks_fields_names_all_of_them(family):
+    fakes = family_fakes()
+    fakes.reads["entity"] = lambda args: {k: v for k, v in {**OWNER, "input": args}.items() if k not in ("entity_id", "confidence")}
+    with pytest.raises(WorkflowTestError, match=" is required and must be (?s:.*)it lacks (confidence, entity_id|entity_id, confidence)$"):
+        family.run(inputs=TARGET, fakes=fakes)
 
 
 def test_a_step_of_the_real_child_fails_as_its_own(family):

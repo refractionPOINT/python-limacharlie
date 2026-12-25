@@ -419,7 +419,7 @@ echo '{}' > profile.json
 $EDITOR demo/deployment/grants.json
 limacharlie workflow package-sha256 --project demo
 limacharlie workflow profile-sha256 --file profile.json
-limacharlie workflow render decision --project demo --profile default \
+limacharlie workflow render demo --project demo --profile default \
   --profile-file profile.json --policy-file demo/deployment/grants.json --out deploy.yaml
 ```
 
@@ -428,10 +428,10 @@ These commands need no credentials or installed compiler. Provide the same
 Keep deployment files outside the project's source includes. Rendering writes
 one sync YAML document with two enabled version 3 records under `hives`.
 
-- `workflow/decision` contains `package_sha256` and a map of named profiles.
+- `workflow/demo` contains `package_sha256` and a map of named profiles.
   Each profile can include `config`, `connections`, `tables`, `targets` and
   `children`. Use references and provision Secrets separately.
-- `workflow_policy/decision` selects the package, `profile` and
+- `workflow_policy/demo` selects the package, `profile` and
   `profile_sha256`. The profile digest ignores empty top-level maps and
   preserves nested values, including false and zero. The renderer supplies
   these fields and the version. Omit `--policy-file` to grant nothing.
@@ -452,9 +452,9 @@ what differs, in one file per organization, named by its ID:
 ```
 
 ```bash
-limacharlie workflow render decision --project demo --profile-file profile.json --policy-file grants.json \
-  --out shared/workflow-decision.yaml \
-  --org-values values/ --org-out 'orgs/{oid}/workflow-decision.yaml'
+limacharlie workflow render demo --project demo --profile-file profile.json --policy-file grants.json \
+  --out shared/workflow-demo.yaml \
+  --org-values values/ --org-out 'orgs/{oid}/workflow-demo.yaml'
 ```
 
 - An object is merged with that of the shared policy, a list or a value replaces it, and `null` removes it. `profile` is
@@ -467,7 +467,7 @@ limacharlie workflow render decision --project demo --profile-file profile.json 
 - In CI, run the same command with `--check`. It writes nothing, and fails when a file is not what the command would
   write (`not_rendered`) or such a policy is there.
 
-After the rollout, `fleet status --workflow decision --expect PACKAGE_SHA256` says which organizations run another
+After the rollout, `fleet status --workflow demo --expect PACKAGE_SHA256` says which organizations run another
 package. See [Work in many organizations](#work-in-many-organizations).
 
 In Python, `limacharlie.workflow` exports `package_sha256` and
@@ -477,17 +477,17 @@ In Python, `limacharlie.workflow` exports `package_sha256` and
 from limacharlie.sdk.workflows import Workflows, render
 from limacharlie.sdk.configs import Configs
 
-config = render("demo", "decision", {}, policy={"allow_manual": True})
+config = render("demo", "demo", {}, policy={"allow_manual": True})
 service = Workflows(org)
 build = service.publish("demo", idempotency_key=publication_key)
 if build.get("ok") is False:
     raise RuntimeError(build["build_id"])
-if build["package_sha256"] != config["hives"]["workflow"]["decision"]["data"]["package_sha256"]:
+if build["package_sha256"] != config["hives"]["workflow"]["demo"]["data"]["package_sha256"]:
     raise RuntimeError("project changed after rendering")
 changes, errors = Configs(org).push(config, sync_hives={"workflow": True, "workflow_policy": True})
 if errors:
     raise RuntimeError(errors)
-status = service.get_activation_status(workflow="decision")
+status = service.get_activation_status(workflow="demo")
 ```
 
 ### Publish once and apply
@@ -508,7 +508,7 @@ limacharlie --oid "$OID" --output json workflow publish --project demo \
   --idempotency-key "$KEY" --wait 600
 limacharlie --oid "$OID" sync push --config-file deploy.yaml \
   --hive-workflow --hive-workflow-policy
-limacharlie --oid "$OID" workflow status get --workflow decision
+limacharlie --oid "$OID" workflow status get --workflow demo
 limacharlie --oid "$OID" workflow status list --limit 50
 ```
 
@@ -565,13 +565,13 @@ with `workflow_policy.get`. States include `ready`, `awaiting_review`,
 on blocked records. On `PROFILE_MISMATCH`, render the matching profile
 again. Investigate a refused write before submitting another one.
 
-For conditional data writes, `save decision --package-sha256 HASH
+For conditional data writes, `save demo --package-sha256 HASH
 --bindings-file profiles.json --etag 0 --expected-version ''` takes a
-**map** of profiles such as `{"default":{}}`. Use `policy set decision
+**map** of profiles such as `{"default":{}}`. Use `policy set demo
 --file policy.json --etag 0 --expected-version ''` with the full policy
 data object. These create-only examples preserve Hive metadata on edits
 when you supply the observed `sys_mtd.etag` and `sys_mtd.write_version`
-from `get decision` or `policy get decision` in place of the creation values.
+from `get demo` or `policy get demo` in place of the creation values.
 
 A policy can be accepted although something in it has no effect, for example when `monitor.channel` names a channel
 that Feedback does not have. Then the answer has `warnings`, stderr says each one, and the exit status is still 0.
@@ -585,11 +585,14 @@ you name, and writes it conditionally. The release stays the same and needs no n
 
 ```bash
 # Messages about failed runs and waiting approvals, in the feedback channel soc.
-limacharlie workflow policy update decision --monitor-channel soc --monitor-failures --monitor-approvals
+limacharlie workflow policy update demo --monitor-channel soc --monitor-failures --monitor-approvals
 # How late a run may still begin after the service was away. 0 is for never late.
-limacharlie workflow policy update decision --max-start-delay 30m
-limacharlie workflow policy update decision --unset max-start-delay   # the default again
+limacharlie workflow policy update demo --max-start-delay 30m
+limacharlie workflow policy update demo --unset max-start-delay   # the default again
 ```
+
+A message to a feedback channel also needs the policy's `identity`, and `ext-feedback/send_notification` in its
+`extensions`. Without them nobody is told, and `render` and `validate --policy-file` warn about it.
 
 It covers all live controls: `paused`, the `max_*` limits, `queue`, `source_orgs` (with `--file`),
 `keep_releases`, `max_start_delay_seconds`, `owner`, `monitor` and `approvers`. `--approver EMAIL` (repeat it) says who may
@@ -707,7 +710,7 @@ use `package test` with the artifact digest, an idempotency key and optional
 non-secret `config` and child release IDs. Inspect the results with
 `builds report` and the frozen selection with `release details`.
 
-Start a ready workflow with `run start decision --input-file event.json
+Start a ready workflow with `run start demo --input-file event.json
 --idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
 `run jobs`, `run events`, `run graph` (per-step counts) and `run io`
 (step values, only inside the policy's inspect window). When a run failed
@@ -1055,14 +1058,17 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
   command prints how. `--reconnect-file FILE` writes the commands of all hosts to a file, and more than 50 hosts need
   one. With `--quiet` the commands are only in the file, or on stderr when you name none.
 - Both show first what they would do, the hosts at the top, and ask. `--dry-run` only shows it. With `--yes` they look
-  too, and send nothing when that fails or when the list of what waits cannot be read. They send only to the organizations
-  whose actions they could show. One whose region did not answer is `unknown` with the reason `NOT_SEEN`: nothing was sent
-  there, so send the same again later. `--workflow` is about the runs of a workflow and those that they started. It
+  too, and send nothing when that fails or when the list of what waits cannot be read to its end. They send only to the
+  organizations whose actions they could show. One whose region did not answer is `unknown` with the reason `NOT_SEEN`:
+  nothing was sent there, so send the same again later. `--workflow` is about the runs of a workflow and those that they started. It
   also counts for what the same runs would send later. A later `held drop` for many also ends steps that `held send` let
   go and whose action did not go out yet. The numbers do not have these. `--reason` is in the audit log of each
   organization. With `audit_missing` in a result the entry may be missing there: send the same again with the
   `--decision-id`, and what is missing is written. `result` alone says whether the decision was made.
+- `held drop` for many does not begin when it cannot name every host that would stay isolated: nothing lists them
+  afterwards. Look again, or decide about these actions one by one with `--run-id`.
 - After a partial failure send the same command again with the `--decision-id` that it printed: nothing is done twice.
+  The printed command has no `--yes`, because a group or a file can have other organizations by then: it shows them and asks.
   The exit status is 3 when nobody knows whether it worked somewhere or could look there, and 4 when it was not done
   somewhere. It is also 4 when the actions are dropped and the command cannot name every host that stays isolated, or
   cannot write the file again: `results` says what was done. The results are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
@@ -1131,7 +1137,8 @@ because the service was slow to send their request.
 ### Messages that nobody gets
 
 `health get` and `health list` print a warning for each channel of the policy's `monitor` that can deliver no message
-(`monitor_warnings`): the organization does not have it, or it is a web channel. That needs `workflow_policy.get`. `state` is
+(`monitor_warnings`): the organization does not have it, or it is a web channel. Without `workflow_policy.get` you see the
+rest of the health, and not these warnings. `state` is
 then `alerting`. `workflow monitors` lists the alerts, the newest first. `message` says what became of the message, and with
 `not_sent` or `unconfirmed` `detail` says why, where that is known. `outcome` says how the wait of an alert ended: `approved`,
 `denied`, `answered`, `expired`, `run_cancelled`, `run_stopped`, `run_ended`, or `mixed` for several waits. `raised_ms` is

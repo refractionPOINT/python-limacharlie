@@ -1238,10 +1238,23 @@ class Workflows(Fleet, Packages):
         """The request of decide_held_action for one action, and its row in fleet_held_actions"""
         job = self._held_job(run_id, step_id, job_id, effect_id)
         # Only that list says what the action is about and whether its host is isolated.
+        silent = None
         for page in self.fleet_held_actions_pages(oids=[self.oid], limit=500):
             for row in page["items"]:
                 if (row["run_id"], row["job_id"], row["effect_id"]) == (run_id, job["job_id"], job["effect_id"]):
-                    return {**_job_ref(job), "effect_id": job["effect_id"]}, row
+                    request = _job_ref(job)
+                    # What is shown and what is decided must be the same.
+                    _require(
+                        (project("Occurrence", row["at"])[0], row["job_revision"], row["restore_hold"]["since_ms"])
+                        == (request["at"], request["expected_revision"], job["restore_hold"]["since_ms"]),
+                        "the action changed while this looked at it: look again",
+                    )
+                    return {**request, "effect_id": job["effect_id"]}, row
+            if page.get("not_allowed"):
+                raise WorkflowsError("denied", 403)
+            silent = next((row["reason"] for row in page["unknown"]), silent)
+        if silent is not None:
+            raise WorkflowsError("unavailable", reason=silent)
         raise ValueError(f"the action of the step {job['at']['step_id']} is not in the list of what waits any more")
 
     def _held_job(self, run_id, step_id, job_id, effect_id):

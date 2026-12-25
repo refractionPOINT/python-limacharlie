@@ -75,6 +75,12 @@
   workflow (`missing`), and exits 4. Before, it said only how many there are and exited 0.
 - `workflow init noisy-host` writes `name = "noisy-host"` in `workflow.toml`. Before, every project had the name of its
   template, such as `decision`, and `workflow policy draft` did not find the rules that start the workflow.
+- `workflow render` and `workflow validate --policy-file` warn when `monitor` names a channel and the policy has no
+  `identity` or no grant for `ext-feedback/send_notification`: no message goes out then.
+- `sync push` shows the records that were refused, and why, one per line. Before, it showed the raw answer of the API
+  when that had a second error code. In the SDK: `SyncFailedError`.
+- A local test whose fake answer lacks several fields names all of them.
+- `workflow run get` of a run that waits for an approval prints the command that shows the approval's ID.
 - `workflow validate` and `workflow stubs` work in a project whose suite has no case yet.
 - `workflow run list` in a narrow terminal shows the whole run IDs below the table.
 - An error of a `workflow` command is text in a terminal. In a pipe or a script it is the JSON line that it was.
@@ -87,6 +93,8 @@
   `fleet stop` and `fleet lift` need `workflow.revoke`, `fleet set-secret` needs `secret.get.mtd` and `secret.set`, and
   `fleet save-policies` needs `workflow.get`, `workflow_policy.get` and `workflow_policy.set`.
 - `workflow fleet stop-status` (SDK `fleet_stop_status`) needs `workflow_policy.get` in each organization.
+- The warnings about channels in `workflow health get` and `health list` need `workflow_policy.get`. Without it the rest of
+  the health is there as before.
 - `workflow held list` needs `workflow.run.get` in each organization, and the targets in it `workflow.approve`.
   `workflow held send` and `held drop` need both.
 - A workflow that uses `w.ask` needs `ai_agent.exec` on the API key in the `identity` of its policy.
@@ -228,7 +236,8 @@ organization in a region that cannot tell yet is `unknown` with `NOT_SUPPORTED`.
 - `workflow held send` lets them go out and `workflow held drop` ends their steps, for one action with `--run-id` or for
   many with `--workflow` or `--everything`. They show first what they would do and ask. An action that is sent may happen
   a second time. After a drop the command names the hosts that stay isolated, with the command that reconnects each. For
-  more than 50 hosts it needs `--reconnect-file`, a new file that is written before anything is dropped.
+  more than 50 hosts it needs `--reconnect-file`, a new file that is written before anything is dropped. It drops nothing
+  when it cannot name every host that would stay isolated.
 - `run get`, `run approval`, `run jobs` and `run changes` say what a restore left open.
 - In the SDK: `held_action`, `decide_held_action`, `fleet_held_actions`, `fleet_held_actions_pages` and
   `fleet_decide_held`.
@@ -245,7 +254,8 @@ organization in a region that cannot tell yet is `unknown` with `NOT_SUPPORTED`.
 - When the service writes a policy and something in it has no effect, for example a channel that does not exist, it says
   so. `workflow policy set`, `policy update`, `hive set`, `hive validate` and `sync push` print each warning to stderr,
   and `fleet save-policies` has it in `detail`. The exit status stays 0. In the SDK the receipt of a policy has
-  `warnings`, and `Configs.push` fills the list that you give it as `warnings`.
+  `warnings`, and `Configs.push` fills the list that you give it as `warnings`, also when it fails after a write.
+  `SyncFailedError` has them in `warnings` too.
 - `workflow validate` and `render` refuse a name in `monitor.questions` that the workflow never waits for, and warn about
   settings that do nothing: messages without a channel, a reminder or an escalation after the end of the approval, more
   votes than there are approvers, and a run limit that is shorter than a wait. `--strict` makes warnings errors.

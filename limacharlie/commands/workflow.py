@@ -517,6 +517,13 @@ def _decide_lines(result, run_id):
             f"--run-id {run_id} --approval-id {result['approval_id']} --intent-sha256 {result['intent_sha256']} "
             "--decision approve (or deny)"
         ]
+    if "pending_approvals" not in result and "approval" in (result.get("waits_for") or []):
+        # Only the list has the approvals themselves, and it has top-level runs alone.
+        where = (
+            f"jobs --run-id {run_id} --state approval" if "parent_run_id" in result
+            else f"list --waits-for approval --workflow {result['workflow']}"
+        )
+        return [f"To see the ID of what waits for approval (approval_id): limacharlie workflow run {where}"]
     return [
         f"To see what waits for approval: limacharlie workflow run approval --run-id {a.get('run_id', run_id)} "
         f"--approval-id {a['approval_id']}"
@@ -666,7 +673,8 @@ def _say_error(ctx, document, message, details=None):
         after = details.get("retry_after_ms")
         lines.append("  You can try again" + (f" in {-(-after // 1000)} seconds." if after else "."))
     if hint := details.get("hint"):
-        lines.append(f"  {hint}")
+        # It can have a command on each line.
+        lines += [f"  {line}" for line in hint.split("\n")]
     for line in lines:
         # A message can quote what a person or the service sent.
         click.echo(output.format_line_for_reading(line), err=True)

@@ -954,6 +954,26 @@ def test_where_nobody_knows_of_a_stop(statuses, missing, code, said):
     assert ("None of the 4 organizations" in result.stderr) == (code == 0)
 
 
+@pytest.mark.parametrize("action, result", [("stop", "not_stopped"), ("lift", "stopped"), ("stop", "decided"), ("lift", "later")])
+def test_the_result_of_another_request_is_no_success(gateway, monkeypatch, action, result):
+    monkeypatch.setattr(gateway, "stop_one", lambda oid, form: {"oid": oid, "result": result})
+    words = ("--workflow", "contain") if action == "stop" else ("--stop-id", STOP)
+    said = run(action, *words, "--reason", "why", "--oid", org(1), "--yes")
+    assert said.exit_code != 0 and "lifted" not in said.stdout and "stopped" not in said.stdout
+
+
+def test_a_walk_sends_no_page_more_than_it_may(monkeypatch):
+    monkeypatch.setattr(fleet, "_WALK_PAGES", 1)
+    asked = []
+
+    def send(cursor=None):
+        asked.append(cursor)
+        return {"results": [{"oid": org(1), "result": "stopped"}], "cursor": "a"}
+
+    results, failure, maybe = fleet._walk(send)
+    assert (list(results), failure.error_code, maybe, asked) == ([org(1)], "page_limit_reached", False, [None])
+
+
 def test_a_later_page_of_a_stop_that_fails(statuses):
     statuses += [status(has(1), cursor="c1"), refused(403, "denied")]
     result = run("stop-status", "--stop-id", STOP, "--all")
@@ -968,6 +988,15 @@ def test_a_later_page_of_a_stop_that_fails(statuses):
     status(unknown=[(4, "NOT_OPEN")]), status(has(1), has(1)), (200, {"items": [], "unknown": []}),
 ])
 def test_a_page_about_one_stop_is_bound_to_its_request(statuses, sdk, page):  # noqa: F811
+    code, body = page
+    if not body.get("not_allowed"):
+        # Only the first page says who was asked, so a later one that does is refused for that alone.
+        body = {k: v for k, v in body.items() if k not in ("asked", "not_allowed", "not_allowed_count")}
+    statuses += [(code, body), status(has(1), asked=2), status(has(1), later=True)]
+    for _ in range(2):
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2)], cursor="c0")
+    assert sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2)], cursor="c0")["items"]
     statuses.append(page)
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2)], cursor="c0")
