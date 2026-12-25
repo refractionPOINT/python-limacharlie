@@ -1216,6 +1216,129 @@ def _left_row(row):
     }
 
 
+def _who(change):
+    """Who made or lifted a stop and why, as text, or nothing where the service does not keep it any more"""
+    by = change.get("by_label") or change.get("by")
+    said = f" by {output.format_line_for_reading(by)}" if by else ""
+    return said + (f": {output.format_line_for_reading(change['reason'])}" if "reason" in change else "")
+
+
+def _stop_status_row(row):
+    stop, lifted = row["stop"], row.get("lifted")
+    if stop["scope"] == "package" and "package_sha256" in stop:
+        what = f"version {stop['package_sha256'][:12]}"
+    else:
+        # A stop does not always say what it stops.
+        what = stop.get("workflow") or cli.STOPPED.get(stop["scope"], stop["scope"])
+    return {
+        "organization": _shown(row),
+        "state": row["state"] + (" (still ending runs)" if row.get("ending") else ""),
+        "what": what,
+        "made": cli._utc(stop["at_ms"]) + _who(stop),
+        "lifted": cli._utc(lifted["at_ms"]) + _who(lifted) if lifted else "-",
+        "stop_id": stop["stop_id"],
+        "oid": row["oid"],
+    }
+
+
+def _stop_status_lines(page, stop_id, whole):
+    """What the list says as a whole. whole says that it has every page and that nobody is missing"""
+    rows, few = page["items"], "" if whole else "at least "
+    held = sum(row["state"] == "stopped" for row in rows)
+    lines = []
+    if rows:
+        lines.append(
+            f"The stop holds in {few}{_orgs(held)} and was lifted in {few}{len(rows) - held}. "
+            f"{_orgs(page['not_stopped'])} that {'was' if page['not_stopped'] == 1 else 'were'} asked "
+            f"{'does' if page['not_stopped'] == 1 else 'do'} not have it."
+        )
+    elif whole and page["not_stopped"]:
+        lines.append(
+            f"None of the {_orgs(page['not_stopped'])} that were asked has this stop. A lift is known for at least 400 days."
+        )
+    if other := [row for row in rows if row["stop"]["stop_id"] != stop_id]:
+        ids = sorted({row["stop"]["stop_id"] for row in other})
+        lines.append(
+            f"In {_orgs(len(other))} an earlier stop of the same target held already, and only its own ID lifts it: "
+            f"{', '.join(ids[:_NAMES])}{' ...' if len(ids) > _NAMES else ''}"
+        )
+    if ending := [row for row in rows if row.get("ending")]:
+        lines.append(f"The stop is still ending runs in {_orgs(len(ending))}: look again.")
+    return lines
+
+
+@cli._parent("fleet").command("stop-status")
+@click.option("--stop-id", required=True, help="The stop, from fleet stop or fleet status. Also after its lift.")
+@_ORGS
+@click.option("--cursor", help="Go on where a list ended, with the same options.")
+@click.option("--limit", type=click.IntRange(1, 2048), help="Organizations per page.")
+@click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
+@cli._command
+def stop_status(ctx, stop_id, group_id, oids, oids_file, cursor, limit, all_pages):
+    """Show where a stop holds or was lifted, and who made and lifted it, when and why.
+
+    It covers every organization that you can read, or those that you name.
+    Only those that have the stop are listed. not_stopped counts the others that
+    were asked. Who and why are known until 90 days after the lift, and what was
+    stopped and when for at least 400 days. Needs workflow_policy.get in each
+    organization. stderr says how many are left out because you lack it. The
+    exit status is then 4 if you named organizations or a group, or if nothing is
+    left to ask.
+
+    When the region of an organization did not answer or cannot tell, stderr names
+    it and the exit status is 3: the stop may hold there. Where Workflows is not open
+    (NOT_OPEN) nothing can be stopped, so that is no failure.
+    """
+    _uuid(stop_id, "--stop-id is the ID that fleet stop printed, a lowercase UUID")
+    named = _selected(oids, oids_file)
+    if group_id is not None:
+        _needed(group_id, named)
+    whole: dict[str, Any] = {}
+    unknown: dict[str, dict[str, Any]] = {}
+    failure = None
+    try:
+        for page in cli._get_workflows(ctx).fleet_stop_status_pages(
+            max_pages=1000 if all_pages else 1, stop_id=stop_id, group_id=group_id, oids=named, cursor=cursor, limit=limit,
+        ):
+            unknown.update({row["oid"]: row for row in page["unknown"]})
+            whole = {
+                **page, **whole, "items": whole.get("items", []) + page["items"],
+                "not_stopped": whole.get("not_stopped", 0) + page["not_stopped"],
+            }
+            whole.pop("cursor", None)
+            if "cursor" in page:
+                whole["cursor"] = page["cursor"]
+    except WorkflowsError as exc:
+        if not whole:
+            raise
+        if all_pages or exc.error_code != "page_limit_reached":
+            failure = exc
+    result = cli._Page({**whole, "unknown": [unknown[oid] for oid in sorted(unknown)]})
+    result.rows = [_stop_status_row(row) for row in result["items"]]
+    unread, closed = _split(result["unknown"])
+    complete = cursor is None and "cursor" not in whole and not unread and not whole.get("not_allowed_count")
+    said = [*_stop_status_lines(result, stop_id, complete), *_closed_lines(closed)]
+    problems = list(filter(None, (_left_out(whole, "workflow_policy.get", cursor),)))
+    result.failed = _fails(whole, bool(group_id or named))
+    if "cursor" in whole:
+        go_on = f"repeat the command with --cursor={shlex.quote(whole['cursor'])}"
+        if failure is None:
+            said.append(f"There is more: add --all, or {go_on}")
+        else:
+            result.failed = True
+            result.update(ok=False, error_code=failure.error_code, reason_code=failure.reason_code)
+            problems.append(f"The list is incomplete ({failure.reason_code or failure.error_code}): {go_on}")
+    if unread:
+        result.failed = True
+        result.exit_code = _NOT_SURE
+        problems.append(
+            f"Nothing is known of {_orgs(len(unread))}, whose region did not answer or cannot tell. The stop may hold "
+            f"there: {_names(unread)}"
+        )
+    result.more, result.problem = "\n".join(said), "\n".join(problems)
+    return result
+
+
 _LEFT_COLUMNS = [
     "oid", "organization", "host_isolated", "state", "reason", "operation", "target", "sensor_id", "hostname", "workflow",
     "step", "sent", "undo", "change_id", "run_id", "top_run_id",

@@ -86,6 +86,7 @@
   organization, and so does the list of what stays behind in `fleet stop`. The targets in it need `workflow.approve`.
   `fleet stop` and `fleet lift` need `workflow.revoke`, `fleet set-secret` needs `secret.get.mtd` and `secret.set`, and
   `fleet save-policies` needs `workflow.get`, `workflow_policy.get` and `workflow_policy.set`.
+- `workflow fleet stop-status` (SDK `fleet_stop_status`) needs `workflow_policy.get` in each organization.
 - `workflow held list` needs `workflow.run.get` in each organization, and the targets in it `workflow.approve`.
   `workflow held send` and `held drop` need both.
 - A workflow that uses `w.ask` needs `ai_agent.exec` on the API key in the `identity` of its policy.
@@ -110,6 +111,25 @@ These need a workflow service of generation 6.
   `sensor.get@1` and `sensor.list@1`.
 - The review of a release (`http_calls`) names the headers that the run fills (`filled_headers`), and shows an
   international host name in its own letters as well (`host_readable`, `token_host_readable`).
+
+### Workflows: who stopped a workflow, and what waits or is lost
+
+These need the next workflow service. With an older one the new numbers and sentences are missing.
+
+- `workflow fleet stop-status --stop-id ID` says where a stop holds or was lifted, and who made and lifted it, when and
+  why. In the SDK: `fleet_stop_status` and `fleet_stop_status_pages`. Who and why are known until 90 days after the lift.
+  `status get`, `status list` and `fleet status` name the child workflow when the stop is about that (`via_child`).
+- A region starts only so many runs a minute. `workflow health get` and `health list` say how many starts waited for that
+  in the last hour and how many were dropped, and how many steps waited because the service was slow to send their request.
+  `run get` and `run list` say when a run that was accepted for later begins.
+- A start or another change that is refused with `CAPACITY_BUSY` did nothing. The hint says to send it again with the same
+  idempotency key.
+- `workflow health get` and `health list` print a warning for each channel of the `monitor` that can deliver no message.
+  `workflow monitors` says why nobody got a message, how the wait of an alert ended (`outcome`), when it was raised, and
+  whether the list lacks an alert.
+- `workflow run get` says which failures the flow handled, with the status of the answer that caused the first.
+- `workflow evidence search` says why a run has no recording: the policy records nothing, or the recording is past its
+  retention.
 
 ### Workflows: more Python in a flow, and refusals that say why
 

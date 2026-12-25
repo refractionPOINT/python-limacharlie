@@ -574,6 +574,102 @@ class Fleet:
         """
         yield from _followed(self.fleet_stop_changes, query, max_pages)
 
+    def fleet_stop_status(
+        self,
+        *,
+        stop_id: str,
+        group_id: str | None = None,
+        oids: list[str] | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Say where one stop holds or was lifted, what it stops, and who made and lifted it, with workflow_policy.get in each organization.
+
+        Without group_id and oids it is about every organization that the caller
+        can access. Only those that have the stop are listed. An organization in
+        ``unknown`` or ``not_allowed`` may have it too.
+
+        Args:
+            stop_id: The stop, as fleet_stop took it.
+            group_id: The members of this organization group.
+            oids: Explicit organization IDs, at most 10000.
+            cursor: Previous page's opaque cursor, sent with the same arguments.
+            limit: Organizations per page, up to 2048.
+
+        Returns:
+            dict: ``items`` by organization ID, with ``oid``, ``state``
+                (``stopped`` or ``lifted``), ``stop``, ``lifted`` when it was
+                lifted, and ``ending`` while it is still ending runs. The
+                ``stop_id`` of ``stop`` is another one than you asked for where
+                an earlier stop of the same target held already: only that ID
+                lifts it. ``by`` and ``reason`` are absent from 90 days after
+                the lift on. ``not_stopped`` is how many organizations of the page
+                were asked and do not have the stop: a lift is known for at least
+                400 days, and after that its organization can be counted here.
+                Then ``unknown``, and a ``cursor`` when more follow, even after an
+                empty page. The first page also has ``asked``, ``not_allowed``
+                and ``not_allowed_count`` as in fleet_attention.
+
+        Raises:
+            ValueError: Invalid selection.
+            WorkflowsError: Access refused or invalid response. A service from
+                before this call answers with the status 404.
+        """
+        validate("oid", stop_id)
+        body: dict[str, Any] = {"stop_id": stop_id, **_selection(group_id, oids)}
+        if cursor is not None:
+            _text(cursor, 4096)
+            body["cursor"] = cursor
+        if limit is not None:
+            _require(type(limit) is int and 1 <= limit <= 2048, "limit is 1-2048")
+            body["limit"] = limit
+        out = _request(
+            self._fleet_client(), "fleet_stop_status", "POST", "workflows-fleet/stops/status", canonical(body),
+            mutation=False, limit=8 << 20,
+        )
+        try:
+            _require(isinstance(out, dict) and isinstance(out.get("items"), list) and isinstance(out.get("unknown"), list))
+            _require(len(out["items"]) <= (limit or 2048))
+            _require(type(out.get("not_stopped")) is int and out["not_stopped"] >= 0)
+            requested = set(oids) if oids is not None and group_id is None else None
+            previous = ""
+            for row in out["items"]:
+                _named(row, "StopStatus")
+                _require(row["state"] in ("stopped", "lifted") and "stop" in row)
+                _require((row["state"] == "lifted") == ("lifted" in row) and previous < row["oid"])
+                previous = row["oid"]
+            for row in out["unknown"]:
+                _require(isinstance(row, dict) and _code(row.get("reason")) and _oid(row.get("oid")))
+            for row in (*out["items"], *out["unknown"]):
+                _require(requested is None or row["oid"] in requested)
+            _reached(out, requested)
+            following = _cursor(out, cursor)
+        except (KeyError, TypeError, ValueError):
+            raise WorkflowsError("invalid_response") from None
+        page = {k: v for k, v in out.items() if k != "cursor"}
+        return page if following is None else {**page, "cursor": following}
+
+    def fleet_stop_status_pages(self, *, max_pages: int = 1000, **query: Any) -> Iterator[dict[str, Any]]:
+        """Follow the cursor of fleet_stop_status to the last page, with workflow_policy.get in each organization.
+
+        A page is asked for again when the region of an organization does not
+        answer, as in fleet_attention_pages. Add up ``not_stopped`` and
+        ``unknown`` over all pages.
+
+        Args:
+            max_pages: The most pages to yield.
+            **query: The arguments of fleet_stop_status.
+
+        Yields:
+            dict: One page of fleet_stop_status.
+
+        Raises:
+            ValueError: Invalid selection.
+            WorkflowsError: ``page_limit_reached`` or a failed request. The
+                last page's cursor resumes the walk.
+        """
+        yield from _followed(self.fleet_stop_status, query, max_pages)
+
     def fleet_held_actions(
         self,
         *,

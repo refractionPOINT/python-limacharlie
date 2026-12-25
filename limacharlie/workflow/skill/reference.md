@@ -1002,6 +1002,7 @@ workflow fleet attention [--kind failed|waiting|unclear] [--since 24h] [--all]  
 workflow fleet attention --ends-first | --by-workflow [--since 7d]   # the wait that ends first at the top | one row for each workflow that failed
 workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G | --all-orgs [--dry-run] [--yes] [--reconnect-file F]
 workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G | --all-orgs [--all] [--reconnect-file F]   # what a stop leaves behind, isolated hosts first; `limacharlie --output csv` for a file
+workflow fleet stop-status --stop-id ID [--group G | --oid O ...] [--all]   # where a stop holds or was lifted, by whom and why
 workflow fleet lift --stop-id ID --reason R --group G | --all-orgs [--dry-run] [--yes]
 workflow fleet set-secret --name S --values KEYS.csv | --value-file F --group G [--results DONE.csv] [--yes]
 workflow fleet save-policies --workflow W --group G [--results DONE.csv] [--yes]   # accept a changed shared record

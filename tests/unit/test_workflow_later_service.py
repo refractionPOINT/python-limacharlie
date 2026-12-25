@@ -98,16 +98,19 @@ def test_io_of_another_step_of_the_job(cli_sdk, send):
 
 
 def test_health_says_until_when_an_old_release_runs(cli_sdk, send):
-    health = {
-        "workflow": "triage", "active": "0", "waiting": "0", "pending_keys": "0", "queued_events": "0", "lag_ms": 0,
-        "starts_last_hour": "0", "events_last_hour": "0", "failures_last_hour": "0", "refusals_last_hour": {},
-        "thresholds": {}, "state": "ok", "alerts": [], "rebuild_required": True, "rebuild_by_ms": FUTURE,
-    }
+    health = {**HEALTH, "rebuild_required": True, "rebuild_by_ms": FUTURE}
     send.return_value = 200, canonical(health)
     result = invoke("health", "get", "triage")
     assert result.exit_code == 0 and json.loads(result.stdout) == health
     send.return_value = 200, canonical({**health, "rebuild_by_ms": "soon"})
     assert invoke("health", "get", "triage").exit_code != 0
+
+
+HEALTH = {
+    "workflow": "triage", "active": "0", "waiting": "0", "pending_keys": "0", "queued_events": "0", "lag_ms": 0,
+    "starts_last_hour": "0", "events_last_hour": "0", "failures_last_hour": "0", "refusals_last_hour": {}, "thresholds": {},
+    "state": "ok", "alerts": [],
+}
 
 
 def test_unknown_field_shows_in_json_output(cli_sdk, send):

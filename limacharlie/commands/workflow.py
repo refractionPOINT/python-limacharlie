@@ -209,7 +209,58 @@ def _about_lines(run):
     lines = [output.format_line_for_reading(f"About: {', '.join(said)}")] if said else []
     if run["state"] == "active" and run.get("reason") == "unknown":
         lines.append("A step got no clear answer to its last request. The service goes on with that step by itself.")
+    if at := _begins_later(run):
+        lines.append(f"The run was accepted, and begins at {at}.")
+    if handled := run.get("handled_failures"):
+        why = [handled["reason"]]
+        if "status" in handled:
+            why.append(f"status {handled['status']}")
+        if "detail_code" in handled:
+            why.append(handled["detail_code"])
+        lines.append(output.format_line_for_reading(
+            f"Failures that the flow handled: {handled['count']}. The first: step {handled['step_id']} ({', '.join(why)})"
+        ))
     return lines
+
+
+def _begins_later(run):
+    """When a run that was accepted for later begins, or nothing once that time is over"""
+    at = run.get("not_before_ms", 0)
+    return _utc(at) if run["state"] in ("active", "waiting") and at > time.time() * 1000 else ""
+
+
+def _health_lines(result):
+    """What stderr says about the numbers of one workflow, or of a list of them"""
+    lines = []
+    for health in result.get("items", [result]):
+        of = f"{health['workflow']}: " if "items" in result else ""
+        # A number is not there when it is 0, or when the service does not know it yet.
+        held, dropped = (health.get(f"starts_{what}_last_hour", "0") for what in ("held", "dropped"))
+        if held != "0" or dropped != "0":
+            lines.append(
+                f"{of}The region starts only so many runs a minute. In the last hour {held} starts waited for that, and "
+                f"{dropped} were dropped because they would have waited longer than max_start_delay_seconds of the policy."
+            )
+        if (slow := health.get("slow_handoffs_last_hour", "0")) != "0":
+            lines.append(f"{of}Steps that waited in the last hour because the service was slow to send their request: {slow}")
+        lines += [f"{of}Warning: {warning['message']}" for warning in health.get("monitor_warnings", ())]
+    return [output.format_line_for_reading(line) for line in lines]
+
+
+def _monitor_lines(result):
+    """Why nobody got the message of an alert, each sentence once for a workflow, and whether the list is whole"""
+    said = [f"{alert['workflow']}: {alert['detail']}" for alert in result["items"] if "detail" in alert]
+    lines = [output.format_line_for_reading(line) for line in dict.fromkeys(said)]
+    if result.get("incomplete"):
+        lines.append("The list is not complete: the service could not read an alert that belongs here.")
+    return lines
+
+
+# Why a run has no recording.
+_NO_RECORDING = {
+    "not_recorded": "There is no recording: the policy that the run ran under records nothing (capture).",
+    "expired": "There is no recording any more: it is past its retention (capture.retention_seconds).",
+}
 
 
 def _run_row(run):
@@ -217,7 +268,8 @@ def _run_row(run):
     # A narrow table leaves out the last columns first, and those with an empty cell before them.
     return {
         "created (UTC)": _utc(run["created_ms"]).removesuffix(" UTC"),
-        "state": run["state"] + (f" ({run['reason']})" if run.get("reason") else ""),
+        "state": run["state"] + (f" ({run['reason']})" if run.get("reason") else "")
+        + (f", begins {at}" if (at := _begins_later(run)) else ""),
         "subject": _about_shown(run),
         "workflow": run["workflow"],
         "run_id": run["run_id"],
@@ -389,10 +441,12 @@ def _monitor_row(alert):
     """One alert, with the run to open and the step in it"""
     return {
         "workflow": alert["workflow"],
-        "state": alert["state"] + (f" ({alert['reason']})" if alert.get("reason") else ""),
+        "state": alert["state"] + (f" ({alert['reason']})" if alert.get("reason") else "")
+        + (f", {alert['outcome']}" if "outcome" in alert else ""),
         "since": _utc(alert["changed_ms"]),
-        "message": alert.get("message", "-"),
+        "message": alert.get("message", "-") + (f" ({alert['detail_code']})" if "detail_code" in alert else ""),
         "step": alert.get("step_id", "-"),
+        **({"raised": _utc(alert["raised_ms"])} if "raised_ms" in alert else {}),
         "run_id": alert.get("run_id", "-"),
     }
 
@@ -468,6 +522,9 @@ def _decide_lines(result, run_id):
     ]
 
 
+STOPPED = {"everything": "every workflow", "workflow": "a workflow", "package": "one version of a workflow"}
+
+
 def _stop_lines(items):
     """One line for each stop that holds in a list of activations, with how to lift it"""
     stops = {}
@@ -478,13 +535,19 @@ def _stop_lines(items):
     for stop_id, held in stops.items():
         stop = held[0]["stop"]
         name = held[0].get("workflow", "a workflow")
-        what = {"package": f"One version of {name}", "workflow": name}.get(stop["scope"], "Every workflow")
+        child = stop.get("via_child")
+        target = child or stop.get("workflow") or name
+        what = {"package": f"One version of {target}", "workflow": target}.get(stop["scope"], "Every workflow")
+        if child:
+            what += f", a child workflow of {name},"
         orgs = {item["oid"] for item in held if "oid" in item}
         where = f" in {len(orgs)} organizations" if len(orgs) > 1 else ""
-        by = output.format_line_for_reading(stop.get("by_label") or stop["by"])
+        # A stop does not always say who made it, and why.
+        by = stop.get("by_label") or stop.get("by")
+        by = f" by {output.format_line_for_reading(by)}" if by else ""
+        why = f": {output.format_line_for_reading(stop['reason'])}" if "reason" in stop else "."
         lines.append(
-            f"{what} is stopped{where} since {_utc(stop['at_ms'])} by {by}: "
-            f"{output.format_line_for_reading(stop['reason'])}\n"
+            f"{what} is stopped{where} since {_utc(stop['at_ms'])}{by}{why}\n"
             f"  Lift it with limacharlie workflow fleet lift --stop-id {stop_id} --reason WHY, and --oid or --group"
         )
     return lines
@@ -1934,6 +1997,8 @@ def _refused_help(op, exc):
         return help_text
     if op == "get_approval" and exc.reason_code is not None:
         return None  # The reason is the cause.
+    if exc.reason_code == "CAPACITY_BUSY" and "idempotency_key" in DEFS[ROUTES[op]["request"]]["properties"]:
+        return "Nothing happened. Send the same command again after that time, with the same --idempotency-key."
     return _REFUSED_HELP.get((op, exc.error_code))
 
 
@@ -2136,8 +2201,17 @@ def _remote(op, path):
             ):
                 result = _Page(result)
                 result.more = "\n".join(lines)
+            if op in {"get_health", "list_health"} and (lines := _health_lines(result)):
+                result = _Page(result)
+                result.more = "\n".join(lines)
+            if op == "list_monitors" and (lines := _monitor_lines(result)):
+                result = _Page(result)
+                result.more = "\n".join(lines)
+            if op == "search_evidence" and (why := _NO_RECORDING.get(result.get("reason"))):
+                result = _Page(result)
+                result.more = why
             if op in _FOLLOWED | {
-                "list_events", "get_run_graph", "preview_revocation", "list_revocations", "list_replays"
+                "list_events", "list_monitors", "get_run_graph", "preview_revocation", "list_revocations", "list_replays"
             }:
                 result = result if isinstance(result, _Page) else _Page(result)
                 if op == "get_run_graph" and result.get("incomplete"):

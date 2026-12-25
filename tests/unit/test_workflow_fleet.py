@@ -793,6 +793,101 @@ def test_a_page_of_what_stays_behind_is_bound_to_its_request(gateway, sdk, page)
     assert caught.value.error_code == "invalid_response"
 
 
+# ---- one stop by its ID ----
+
+
+def has(n, lifted=False, **more):
+    """An organization that has the stop"""
+    who = {"by": "u1", "by_label": "ana@provider.example"}
+    return {
+        "oid": org(n), "name": f"Tenant {n}", "state": "lifted" if lifted else "stopped",
+        "stop": {"stop_id": STOP, "scope": "workflow", "workflow": "contain", "at_ms": 1000, "reason": "wrong hosts", **who},
+        **({"lifted": {"at_ms": 2000, "reason": "fixed", **who}} if lifted else {}), **more,
+    }
+
+
+def status(*items, not_stopped=0, unknown=(), not_allowed=(), later=False, **more):
+    first = {} if later else reach(not_allowed=not_allowed)
+    return 200, {
+        **first, "items": list(items), "not_stopped": not_stopped,
+        "unknown": [{"oid": org(n), "reason": reason} for n, reason in unknown], **more,
+    }
+
+
+@pytest.fixture
+def statuses(gateway, monkeypatch):
+    waiting = []
+    monkeypatch.setattr(gateway, "answer", lambda path, form: waiting.pop(0))
+    return waiting
+
+
+def test_where_a_stop_holds_and_who_lifted_it(gateway, statuses):
+    statuses += [status(has(1), not_stopped=1, cursor="c1"), status(has(2, True), not_stopped=1, later=True)]
+    result = run("stop-status", "--stop-id", STOP, "--group", GROUP, "--all", output="table")
+    assert result.exit_code == 0, result.stderr
+    assert gateway.sent("stops/status") == [
+        {"stop_id": STOP, "group_id": GROUP}, {"stop_id": STOP, "group_id": GROUP, "cursor": "c1"},
+    ]
+    assert "The stop holds in 1 organization and was lifted in 1. 2 organizations that were asked do not have it." in result.stderr
+    assert "ana@provider.example: wrong hosts" in result.stdout and "ana@provider.example: fixed" in result.stdout
+    # Without a selection it is about everything that you can read.
+    statuses.append(status(has(1), cursor="c 1"))
+    one = run("stop-status", "--stop-id", STOP, "--limit", "1")
+    assert gateway.sent("stops/status")[-1] == {"stop_id": STOP, "limit": 1} and one.exit_code == 0
+    assert "holds in at least 1 organization" in one.stderr and "with --cursor='c 1'" in one.stderr
+    statuses.append(status(not_stopped=5))
+    assert "None of the 5 organizations that were asked has this stop." in run("stop-status", "--stop-id", STOP).stderr
+
+
+def test_a_stop_whose_maker_is_not_known_any_more(statuses):
+    old = {**has(1, True), "stop": {"stop_id": STOP, "scope": "package", "at_ms": 1000}, "lifted": {"at_ms": 2000}}
+    statuses += [status(old)] * 2
+    assert json.loads(run("stop-status", "--stop-id", STOP).stdout)["items"] == [old]
+    shown = run("stop-status", "--stop-id", STOP, output="table").stdout
+    assert "one version of a workflow" in shown and " by " not in shown
+
+
+def test_an_earlier_stop_of_the_same_target(statuses):
+    earlier = has(2, ending=True)
+    earlier["stop"]["stop_id"] = EARLIER
+    statuses.append(status(has(1), earlier))
+    said = run("stop-status", "--stop-id", STOP).stderr
+    assert f"In 1 organization an earlier stop of the same target held already, and only its own ID lifts it: {EARLIER}" in said
+    assert "still ending runs in 1 organization" in said
+
+
+@pytest.mark.parametrize("missing, code, said", [
+    ({"unknown": [(2, "ORG_NOT_IN_REGION")]}, 3, f"Nothing is known of 1 organization, whose region did not answer or cannot tell. "
+     f"The stop may hold there: {org(2)}"),
+    ({"unknown": [(2, "NOT_OPEN")]}, 0, f"Workflows is not open in the region of 1 organization: {org(2)}"),
+    ({"not_allowed": [4]}, 4, f"The list says nothing about 1 organization, where you lack workflow_policy.get: {org(4)}"),
+])
+def test_where_nobody_knows_of_a_stop(statuses, missing, code, said):
+    statuses.append(status(not_stopped=4, **missing))
+    result = run("stop-status", "--stop-id", STOP, "--group", GROUP)
+    assert result.exit_code == code and said in result.stderr
+    assert ("None of the 4 organizations" in result.stderr) == (code == 0)
+
+
+def test_a_later_page_of_a_stop_that_fails(statuses):
+    statuses += [status(has(1), cursor="c1"), refused(403, "denied")]
+    result = run("stop-status", "--stop-id", STOP, "--all")
+    page = json.loads(result.stdout)
+    assert result.exit_code == 4 and page["items"] == [has(1)] and page["ok"] is False and page["cursor"] == "c1"
+    assert "The list is incomplete (denied): repeat the command with --cursor=c1" in result.stderr
+
+
+@pytest.mark.parametrize("page", [
+    status(has(4)), status(has(2), has(1)), status(has(1), cursor="c0"), status(not_allowed=[4]), status(has(1, state="lifted")),
+    status(has(1, state="not_stopped")), status({**has(1), "lifted": {"at_ms": 1}}), status(not_stopped=-1), status(not_stopped=None),
+    status(unknown=[(4, "NOT_OPEN")]), status(has(1), has(1)), (200, {"items": [], "unknown": []}),
+])
+def test_a_page_about_one_stop_is_bound_to_its_request(statuses, sdk, page):  # noqa: F811
+    statuses.append(page)
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2)], cursor="c0")
+
+
 # ---- what needs a person ----
 
 
@@ -884,6 +979,7 @@ def test_what_a_page_says_of_its_organizations_is_checked(gateway, sdk, monkeypa
     calls = {
         sdk.fleet_attention: look()[1], sdk.fleet_activations: {"items": []},
         lambda oids: sdk.fleet_stop_changes(stop_id=STOP, oids=oids): left()[1],
+        lambda oids: sdk.fleet_stop_status(stop_id=STOP, oids=oids): status()[1],
     }
     for call, page in calls.items():
         monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {**page, **good}))

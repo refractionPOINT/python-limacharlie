@@ -640,6 +640,10 @@ an older engine than the one that built the package, for example after a rollbac
 Nothing has to be rebuilt: starts work again when the region is back on the newer
 engine. Until then, runs in progress wait, up to their own deadline.
 
+`CAPACITY_BUSY` (`unavailable` or `conflict`, retryable) means that the service had no room and did nothing. Send the same
+request again after `retry_after_ms`, with the same idempotency key. A start gets it when the run would have to wait longer
+than `max_start_delay_seconds` of the policy, see "Too many starts at once". `workflow publish` sends its request again by itself.
+
 `NEWER_ENGINE` (`unavailable`, retryable) means the same for a run: a newer engine wrote its
 state, so a signal, an answer, an approval or a cancel is refused, and nothing was done. The run can still be read. It
 goes on when the region is back on that engine.
@@ -1078,6 +1082,32 @@ The policy's `max_start_delay_seconds` says how late a run may still begin: 7200
 21600, and 0 for never late. An older start does not run, and the events `workflow_starts_late`
 (`too_old`) and `workflow_trigger_refused` say so.
 
+#### Too many starts at once
+
+A region starts only so many runs a minute, and shares that between the organizations and between the workflows of each. A
+workflow with at most 60 starts a minute does not wait. Above that, a start of a D&R rule waits like a late start. A start
+of a webhook, a person or an API key is accepted, and `not_before_ms` of its run says when it begins: `run get` and
+`run list` show it. Schedules and child runs do not wait. No start waits longer than `max_start_delay_seconds`: a rule's
+start is dropped then, and the others are refused with `CAPACITY_BUSY`.
+
+The event `workflow_starts_late` with the `reason` `start_pace` says it once for a burst: `count` runs began at least a
+minute late, `late_ms` is the longest of these waits, and `too_old` starts were dropped. `health get` has the numbers of the
+last hour, `starts_held_last_hour` and `starts_dropped_last_hour`, and `slow_handoffs_last_hour`: the steps that waited
+because the service was slow to send their request.
+
+### Messages that nobody gets
+
+`health get` and `health list` print a warning for each channel of the policy's `monitor` that can deliver no message
+(`monitor_warnings`): the organization does not have it, or it is a web channel. That needs `workflow_policy.get`. `state` is
+then `alerting`. `workflow monitors` lists the alerts, the newest first. `message` says what became of the message, and with
+`not_sent` or `unconfirmed` `detail` says why, where that is known. `outcome` says how the wait of an alert ended: `approved`,
+`denied`, `answered`, `expired`, `run_cancelled`, `run_stopped`, `run_ended`, or `mixed` for several waits. `raised_ms` is
+when the alert was raised, and `changed_ms` when `state` last changed. With `incomplete` the service could not read an alert
+that belongs in the list.
+
+A message that asks somebody to act and is lost for good is also the event `workflow_message_undelivered`, with `reason`,
+`state` and `detail_code`. A D&R rule on it can tell somebody another way.
+
 ### Tables, flags and records
 
 A flow reads and writes table records with `w.table_get`, `w.table_read`,
@@ -1301,7 +1331,21 @@ limacharlie workflow fleet stop-changes --stop-id "$STOP_ID" --group "$GROUP" --
 Nothing is reconnected for you. Check each host before you run its command, since somebody may have isolated it for
 another reason too. When hosts may be missing, the file says so in its first lines and names the organizations.
 
-In the SDK these are `fleet_stop`, `fleet_lift`, `fleet_stop_changes` and `fleet_stop_changes_pages`.
+To see where a stop holds, and who made and lifted it:
+
+```bash
+limacharlie workflow fleet stop-status --stop-id "$STOP_ID" --all
+```
+
+It covers every organization that you can read, or those of `--group`, `--oid` and `--oids`, and needs
+`workflow_policy.get`. `items` has only those that have the stop, with the `state` `stopped` or `lifted`, and `not_stopped`
+counts the others that were asked. `by` and `reason` of `stop` and `lifted` are there until 90 days after the lift, and the
+rest for at least 400 days. When `stop` has another `stop_id` than you asked for, an earlier stop of the same target held
+there already, and only that ID lifts it. An organization in `unknown` or `not_allowed` may have the stop too. The exit
+status is then 3 or 4, as above.
+
+In the SDK these are `fleet_stop`, `fleet_lift`, `fleet_stop_changes`, `fleet_stop_changes_pages`, `fleet_stop_status` and
+`fleet_stop_status_pages`.
 
 To change a key, or to accept a changed record, in many organizations:
 
@@ -1406,6 +1450,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   --export-id ID --out FILE` before expiry. The SDK verifies offsets,
   lengths and the whole-content hash. Replay, export and deletion require
   separate permissions. Use the same identity to create and read an export.
+- `evidence search` of a run without a recording has no `items`, and `reason` says why: `not_recorded` (the policy
+  records nothing) or `expired`.
 - Only a recorded run can be replayed: its `workflow_policy` had `capture` when
   the run started and still has it, and the recording has not expired
   (`capture.retention_seconds`). Without a recording `run replay` answers
