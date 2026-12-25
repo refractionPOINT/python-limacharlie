@@ -69,6 +69,7 @@ class _Page(dict):
     steps = False  # jobs or graph steps: a table has a row for each
     document = False  # one record to read: in place of a table, all of it with nothing cut
     rows = None  # what a table shows in place of the items
+    blocks = None  # titles with the rows below each, for several tables in place of one
     csv = None  # the text of --output csv, when the command has one of its own
     more = ""  # left out by --quiet
     problem = ""
@@ -86,6 +87,11 @@ def _address(job):
         return "too large to show here: add --all --limit 1"
     # The service hides what is secret in it.
     return output.format_line_for_reading("".join(part["text"] for part in job.get("address", ())))
+
+
+def restored_gap(restored):
+    """The time of which a backup says nothing"""
+    return f"between {_utc(restored['data_until_ms'])} and {_utc(restored['opened_ms'])}"
 
 
 def _step(at):
@@ -113,7 +119,7 @@ def _below(ctx, column, title, values):
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
     rows, children, errors, answers, waits, polls, approvals, addresses = [], [], [], [], [], [], [], []
-    questions = []
+    questions, held, unclear = [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         step = _step(at)
@@ -147,6 +153,11 @@ def _output_steps(ctx, page):
         ]
         if again := item.get("resend"):
             waits.append((step, f"{_utc(again['again_ms'])} (sent so far: {again['sends']})"))
+        if hold := item.get("restore_hold"):
+            asks = ", send asks for its approval again" if hold.get("asks_approval") else ""
+            held.append((step, f"{_utc(hold['ends_ms'])}{asks}"))
+        if item.get("reason") == "restored_unclear":
+            unclear.append((step, "look at its target"))
         if item.get("reason") == "not_ready" and "next_check_ms" in item:
             polls.append((step, f"{_utc(item['next_check_ms'])} (check {at['attempt']})"))
         if count := (item.get("branches") or {}).get("error"):
@@ -160,6 +171,8 @@ def _output_steps(ctx, page):
         ("reason", "To enter with run reconcile --outcome applied (--answer or --answer-file)", answers),
         ("reason", "Refused for now, nothing was done. The service sends it again at", waits),
         ("reason", "The answer was not ready. The step asks again at", polls),
+        ("reason", "May have been done before a restore. Waits for workflow held send or held drop until", held),
+        ("reason", "Unclear: not sent again after a restore, and maybe done before it", unclear),
         ("state", "Last question of the step to an AI (run events has all of them)", questions),
     ):
         _below(ctx, column, title, values)
@@ -290,6 +303,14 @@ def _change_lines(result):
         lines.append("Hosts may stay isolated that were not counted. To list only them: --hosts-isolated --all")
     if counts["unclear"]:
         lines.append("Nobody knows whether an unclear action happened: look at its target, then use run reconcile.")
+    reasons = {change.get("reason") for change in result["items"]}
+    if "restored" in reasons:
+        lines.append(
+            "With the reason restored an action waits, because it may have been done before the service was restored from a "
+            "backup. To decide: workflow held send or workflow held drop"
+        )
+    if "restored_unclear" in reasons:
+        lines.append("With the reason restored_unclear an action was not sent again after a restore. It may have been done before.")
     return lines
 
 
@@ -514,6 +535,11 @@ def _output(ctx, result, *, discovery=False, model=None):
     elif page.document and table and not output._fields:
         if not ctx.obj.quiet:
             click.echo(output.format_for_reading(result))
+    elif page.blocks is not None and table and not output._fields:
+        for at, (title, rows) in enumerate(page.blocks):
+            if not ctx.obj.quiet:
+                click.echo("\n" * bool(at) + f"{title}:")
+            command_output(ctx, rows)
     elif page.rows is not None and table and not output._fields:
         command_output(ctx, page.rows)
     elif model in {"ApprovalDetail", "Sample"} and table and not output._fields and "fields" in result:
@@ -2086,6 +2112,15 @@ def _remote(op, path):
                 result.more = f"Kept: no step waits for {data['name']} yet. The run's next wait for it takes the value."
             if op in {"get_approval", "get_run", "list_runs"}:
                 lines = _run_lines(result, data.get("wait_counts"))
+                if restored := result.get("restored"):
+                    what = "The action may have been done already" if op == "get_approval" else (
+                        "Its actions from then on wait for a decision, because they may have been done already: see "
+                        f"workflow run jobs --run-id {result['run_id']}"
+                    )
+                    lines.append(
+                        "The run is from before a restore, and the backup does not say what it did "
+                        f"{restored_gap(restored)}. {what}."
+                    )
                 if op == "get_run":
                     lines = _about_lines(result) + lines + _cause_lines(service, result) + _isolated_lines(service, result)
                 if op in {"get_run", "get_approval"}:

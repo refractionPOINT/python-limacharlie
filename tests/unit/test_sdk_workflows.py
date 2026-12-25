@@ -102,7 +102,8 @@ def _release():
 def test_surface():
     docs = (Path(__file__).parents[2] / "doc/cli/workflows.md").read_text()
     # A signed answer is for services outside LimaCharlie: the SDK signs and sends it, the CLI does not.
-    assert set(workflow._COMMANDS) == set(ROUTES) - {"answer_webhook"}
+    # A held action is decided with held send and held drop, which look first: tests/unit/test_workflow_held.py.
+    assert set(workflow._COMMANDS) == set(ROUTES) - {"answer_webhook", "decide_held_action"}
     assert len(set(workflow._COMMANDS.values())) == len(workflow._COMMANDS)
     for name, path in workflow._COMMANDS.items():
         route = ROUTES[name]

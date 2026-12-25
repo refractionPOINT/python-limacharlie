@@ -198,6 +198,7 @@ ApprovalDetail = TypedDict("ApprovalDetail", {
     'operation': 'str',
     'quorum': 'int',
     'reason': NotRequired['ApprovalReason'],
+    'restored': NotRequired['Restored'],
     'target_label': NotRequired['str'],
     'target_ref': 'str',
     'target_sensor': NotRequired['TargetSensor'],
@@ -836,6 +837,17 @@ CreateUploadRequest = TypedDict("CreateUploadRequest", {
     'targets': NotRequired['list[str]'],
 })
 
+DecideHeldActionRequest = TypedDict("DecideHeldActionRequest", {
+    'at': 'Occurrence',
+    'decision': "Literal['send', 'drop']",
+    'effect_id': 'str',
+    'expected_revision': 'str',
+    'idempotency_key': 'str',
+    'job_id': 'str',
+    'note': NotRequired['str'],
+    'run_id': 'str',
+})
+
 DecideRequest = TypedDict("DecideRequest", {
     'approval_id': 'str',
     'at': 'Occurrence',
@@ -1143,6 +1155,24 @@ FleetAttentionRequest = TypedDict("FleetAttentionRequest", {
     'workflow': NotRequired['str'],
 })
 
+FleetDecideHeldRequest = TypedDict("FleetDecideHeldRequest", {
+    'decision': "Literal['send', 'drop']",
+    'decision_id': 'str',
+    'dry_run': NotRequired['bool'],
+    'oids': 'list[str]',
+    'reason': 'str',
+    'scope': "Literal['workflow', 'everything']",
+    'workflow': NotRequired['str'],
+})
+
+FleetHeldActionsRequest = TypedDict("FleetHeldActionsRequest", {
+    'after': NotRequired['HeldActionPosition'],
+    'counts': NotRequired['bool'],
+    'limit': 'int',
+    'oids': 'list[str]',
+    'workflow': NotRequired['str'],
+})
+
 FleetStopChangesRequest = TypedDict("FleetStopChangesRequest", {
     'after': NotRequired['StopChangePosition'],
     'as_of_ms': NotRequired['int'],
@@ -1370,6 +1400,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'event_id': 'str',
     'failed_step': NotRequired['str'],
     'home_oid': NotRequired['str'],
+    'hosts_isolated': NotRequired['int'],
     'key': NotRequired['str'],
     'late_ms': NotRequired['int'],
     'limit': NotRequired["Literal['max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']"],
@@ -1379,6 +1410,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'rebuild_by_ms': NotRequired['int'],
     'refused': NotRequired['int'],
     'release_sha256': NotRequired['str'],
+    'restored': NotRequired['Restored'],
     'rule': NotRequired['str'],
     'run_id': NotRequired['str'],
     'source_oid': NotRequired['str'],
@@ -1402,7 +1434,7 @@ HealthPage = TypedDict("HealthPage", {
 
 HealthRouting = TypedDict("HealthRouting", {
     'event_time': 'int',
-    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled', 'workflow_run_unclear', 'workflow_run_unclear_cleared', 'workflow_rebuild_required']",
+    'event_type': "Literal['workflow_run_failed', 'workflow_failures_suppressed', 'workflow_limit_reached', 'workflow_limit_cleared', 'workflow_backlog', 'workflow_backlog_cleared', 'workflow_lag', 'workflow_lag_cleared', 'workflow_queue_full', 'workflow_events_dropped', 'workflow_activation_changed', 'workflow_monitor_alert', 'workflow_trigger_refused', 'workflow_starts_late', 'workflow_failure_handled', 'workflow_run_unclear', 'workflow_run_unclear_cleared', 'workflow_rebuild_required', 'workflow_restored']",
     'oid': 'str',
 })
 
@@ -1410,6 +1442,70 @@ HealthThresholds = TypedDict("HealthThresholds", {
     'backlog_runs': NotRequired['int'],
     'lag_seconds': NotRequired['int'],
     'queue_depth': NotRequired['int'],
+})
+
+HeldAction = TypedDict("HeldAction", {
+    'at': 'Occurrence',
+    'connection': NotRequired['str'],
+    'effect_id': 'str',
+    'host_isolated': 'bool',
+    'job_id': 'str',
+    'job_revision': 'str',
+    'oid': 'str',
+    'operation': 'str',
+    'place': 'str',
+    'restore_hold': 'RestoreHold',
+    'run_id': 'str',
+    'target_label': NotRequired['str'],
+    'target_sensor': NotRequired['TargetSensor'],
+    'targets_withheld': NotRequired['bool'],
+    'top_run_id': 'str',
+    'workflow': 'str',
+})
+
+HeldActionCounts = TypedDict("HeldActionCounts", {
+    'actions': 'int',
+    'asks_approval': 'int',
+    'at_least': NotRequired['bool'],
+    'hosts_isolated': 'int',
+    'oid': 'str',
+})
+
+HeldActionPage = TypedDict("HeldActionPage", {
+    'counts': NotRequired['list[HeldActionCounts]'],
+    'items': 'list[HeldAction]',
+    'missing_oids': NotRequired['list[str]'],
+    'restored': NotRequired['Restored'],
+    'through': NotRequired['HeldActionPosition'],
+})
+
+HeldActionPosition = TypedDict("HeldActionPosition", {
+    'host_isolated': 'bool',
+    'oid': 'str',
+    'place': 'str',
+})
+
+HeldDecision = TypedDict("HeldDecision", {
+    'approval_id': NotRequired['str'],
+    'job_id': 'str',
+    'outcome': "Literal['sends', 'asks_approval', 'dropped']",
+    'revision': 'str',
+    'run_id': 'str',
+    'state': 'str',
+})
+
+HeldDecisionResult = TypedDict("HeldDecisionResult", {
+    'actions': NotRequired['int'],
+    'asks_approval': NotRequired['int'],
+    'at_least': NotRequired['bool'],
+    'hosts_isolated': NotRequired['int'],
+    'oid': 'str',
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED']"],
+    'result': "Literal['decided', 'already_decided', 'not_restored', 'not_allowed', 'unknown']",
+})
+
+HeldDecisions = TypedDict("HeldDecisions", {
+    'results': 'list[HeldDecisionResult]',
 })
 
 HttpEndpoint = TypedDict("HttpEndpoint", {
@@ -1519,6 +1615,7 @@ Job = TypedDict("Job", {
     'reason': NotRequired['str'],
     'reference_kinds': NotRequired['list[str]'],
     'resend': NotRequired['Resend'],
+    'restore_hold': NotRequired['RestoreHold'],
     'revision': 'str',
     'state': 'str',
     'timing': NotRequired['JobTiming'],
@@ -2844,6 +2941,17 @@ Resend = TypedDict("Resend", {
     'sent_ms': 'int',
 })
 
+RestoreHold = TypedDict("RestoreHold", {
+    'asks_approval': NotRequired['bool'],
+    'ends_ms': 'int',
+    'since_ms': 'int',
+})
+
+Restored = TypedDict("Restored", {
+    'data_until_ms': 'int',
+    'opened_ms': 'int',
+})
+
 Result = TypedDict("Result", {
     'by_person': NotRequired['bool'],
     'code': NotRequired['str'],
@@ -2963,6 +3071,7 @@ Run = TypedDict("Run", {
     'pending_approvals': NotRequired['list[PendingApproval]'],
     'reason': NotRequired['str'],
     'release_sha256': 'str',
+    'restored': NotRequired['Restored'],
     'revision': 'str',
     'rule': NotRequired['str'],
     'run_id': 'str',

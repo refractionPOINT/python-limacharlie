@@ -1,4 +1,4 @@
-"""Workflows over many organizations: what needs a person, stop, what it leaves behind, secrets and policies."""
+"""Workflows over many organizations: what needs a person, stop, what it leaves behind, what waits after a restore, secrets and policies."""
 
 from __future__ import annotations
 
@@ -408,14 +408,21 @@ class Fleet:
         return self._stops({"action": "lift"}, stop_id, reason, group_id, oids, dry_run, cursor, limit)
 
     def _stops(self, body, stop_id, reason, group_id, oids, dry_run, cursor, limit):
-        validate("oid", stop_id)
+        return self._each_result(
+            "fleet_stop", "workflows-fleet/stops", "FleetStopResult", "stop_id", stop_id, body, reason, group_id, oids,
+            dry_run, cursor, limit,
+        )
+
+    def _each_result(self, operation, path, model, key, value, body, reason, group_id, oids, dry_run, cursor, limit):
+        """Send a change to many organizations, under an ID (key, value) that makes it safe to send again"""
+        validate("oid", value)
         try:
             validate("stop_reason", reason)
             _text(reason, 1000)
         except ValueError:
             raise ValueError("the reason is one line of 1 to 1000 bytes") from None
         _require(group_id is not None or oids is not None, "name the organizations: group_id, oids or both")
-        body = {**body, "stop_id": stop_id, "reason": reason, **_selection(group_id, oids)}
+        body = {**body, key: value, "reason": reason, **_selection(group_id, oids)}
         if dry_run:
             body["dry_run"] = True
         if cursor is not None:
@@ -425,15 +432,14 @@ class Fleet:
             _require(type(limit) is int and 1 <= limit <= 2048, "limit is 1-2048")
             body["limit"] = limit
         out = _request(
-            self._fleet_client(), "fleet_stop", "POST", "workflows-fleet/stops", canonical(body),
-            mutation=not dry_run, limit=8 << 20,
+            self._fleet_client(), operation, "POST", path, canonical(body), mutation=not dry_run, limit=8 << 20,
         )
         try:
-            _require(isinstance(out, dict) and out.get("stop_id") == stop_id and isinstance(out.get("results"), list))
+            _require(isinstance(out, dict) and out.get(key) == value and isinstance(out.get("results"), list))
             requested = set(oids) if oids is not None and group_id is None else None
             previous = ""
             for row in out["results"]:
-                _named(row, "FleetStopResult")
+                _named(row, model)
                 _require(previous < row["oid"] and (requested is None or row["oid"] in requested))
                 previous = row["oid"]
             following = _cursor(out, cursor)
@@ -567,6 +573,186 @@ class Fleet:
                 last page's cursor resumes the walk.
         """
         yield from _followed(self.fleet_stop_changes, query, max_pages)
+
+    def fleet_held_actions(
+        self,
+        *,
+        workflow: str | None = None,
+        group_id: str | None = None,
+        oids: list[str] | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """List the actions that wait since the service was restored from a backup, with workflow.run.get in each organization.
+
+        A run from before a restore sends nothing outside by itself, because it
+        may have done so already in the time that the backup does not have.
+        Each action waits until somebody sends or drops it, with
+        fleet_decide_held or decide_held_action, at most until its
+        ``restore_hold.ends_ms``. The actions that would reconnect an isolated host come
+        first, over all organizations: the host stays isolated meanwhile.
+
+        Every page shows what waits now: what was decided since the first page
+        is not on the next one.
+
+        Args:
+            workflow: Only the runs of this workflow and those below them.
+            group_id: The members of this organization group.
+            oids: Explicit organization IDs, at most 10000. Without group_id
+                and oids, every organization that the caller can read.
+            cursor: Previous page's opaque cursor, sent with the same arguments.
+            limit: Rows per page, up to 500.
+
+        Returns:
+            dict: ``items``, ``unknown`` and a ``cursor`` when more may follow,
+                even after an empty page. The ``workflow`` of an item is that of
+                ``top_run_id``, the run to open. ``job_revision`` is the
+                expected_revision of decide_held_action. The first page also
+                has ``totals``, ``orgs`` with the numbers of each organization
+                that has some and the ``restored`` times of its region, and
+                ``asked``, ``not_allowed`` and ``not_allowed_count`` as in
+                fleet_attention. ``at_least`` says that there are more than were
+                counted. Without workflow.approve in an organization its rows
+                have ``targets_withheld``. ``unknown`` is as in
+                fleet_stop_changes: hosts can be isolated there too.
+
+        Raises:
+            ValueError: Invalid filter.
+            WorkflowsError: Access refused or invalid response.
+        """
+        body = _selection(group_id, oids)
+        if workflow is not None:
+            validate("id", workflow)
+            body["workflow"] = workflow
+        if cursor is not None:
+            _text(cursor, 4096)
+            body["cursor"] = cursor
+        if limit is not None:
+            _require(type(limit) is int and 1 <= limit <= 500, "limit is 1-500")
+            body["limit"] = limit
+        out = _request(
+            self._fleet_client(), "fleet_held_actions", "POST", "workflows-fleet/held-actions", canonical(body),
+            mutation=False, limit=8 << 20,
+        )
+        try:
+            _require(isinstance(out, dict) and isinstance(out.get("items"), list) and isinstance(out.get("unknown"), list))
+            _require(len(out["items"]) <= (limit or 500))
+            requested = set(oids) if oids is not None and group_id is None else None
+            previous = None
+            for row in out["items"]:
+                _named(row, "HeldAction")
+                _require(workflow is None or row["workflow"] == workflow)
+                position = (not row["host_isolated"], row["oid"])
+                _require(previous is None or previous <= position)
+                previous = position
+            for row in out["unknown"]:
+                _require(isinstance(row, dict) and _code(row.get("reason")) and _oid(row.get("oid")))
+            for row in out.get("orgs", []):
+                _named(row, "HeldActionCounts")
+                if "restored" in row:
+                    project("Restored", row["restored"])
+            for row in (*out["items"], *out["unknown"], *out.get("orgs", [])):
+                _require(requested is None or row["oid"] in requested)
+            _reached(out, requested)
+            if cursor is None:
+                _require("orgs" in out and "not_allowed" in out)
+                _require(all(type(out["totals"][k]) is int for k in ("actions", "hosts_isolated", "asks_approval")))
+                _require(type(out["totals"]["at_least"]) is bool)
+            following = _cursor(out, cursor)
+        except (KeyError, TypeError, ValueError):
+            raise WorkflowsError("invalid_response") from None
+        page = {k: v for k, v in out.items() if k != "cursor"}
+        return page if following is None else {**page, "cursor": following}
+
+    def fleet_held_actions_pages(self, *, max_pages: int = 1000, **query: Any) -> Iterator[dict[str, Any]]:
+        """Follow the cursor of fleet_held_actions to the last page, with workflow.run.get in each organization.
+
+        A page is asked for again when the region of an organization does not
+        answer, as in fleet_attention_pages. Add up ``unknown`` over all pages
+        before you call the list complete.
+
+        Args:
+            max_pages: The most pages to yield.
+            **query: The arguments of fleet_held_actions.
+
+        Yields:
+            dict: One page of fleet_held_actions.
+
+        Raises:
+            ValueError: Invalid filter.
+            WorkflowsError: ``page_limit_reached`` or a failed request. The
+                last page's cursor resumes the walk.
+        """
+        yield from _followed(self.fleet_held_actions, query, max_pages)
+
+    def fleet_decide_held(
+        self,
+        decision_id: str,
+        decision: str,
+        reason: str,
+        *,
+        workflow: str | None = None,
+        everything: bool = False,
+        group_id: str | None = None,
+        oids: list[str] | None = None,
+        dry_run: bool = False,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Send or drop what waits since a restore in many organizations, with workflow.run.get and workflow.approve in each.
+
+        ``send`` lets the actions go out. Each of them may happen a second time:
+        it may have been done after the backup was made. Look at the list of
+        fleet_held_actions before. An action asks for its approval again when
+        that has expired, when you could not decide it, or when the policy lists
+        approvers. ``drop`` ends the steps without sending. Whether their
+        actions happened before the restore stays unknown, and a host that such
+        a step would have reconnected stays isolated until somebody reconnects
+        it. Both also count for what the same runs would do later.
+
+        Each organization is one step of its own: read every result.
+        ``unknown`` without a reason or with SITE_UNAVAILABLE means that nobody
+        knows. Send the same call with the same decision_id again: nothing is
+        done twice. With another reason nothing was done there, and the same
+        call does not help.
+
+        Args:
+            decision_id: A UUID that you choose for a new decision.
+            decision: ``send`` or ``drop``.
+            reason: Why. It is in the audit log of each organization.
+            workflow: The runs of this workflow and those below them.
+            everything: The runs of every workflow.
+            group_id: The members of this organization group.
+            oids: Explicit organization IDs, at most 10000.
+            dry_run: Change nothing. Each result is what it would be.
+            cursor: Previous page's opaque cursor, sent with the same arguments.
+                Nothing was done yet in the organizations that follow it.
+            limit: Organizations per call, up to 2048.
+
+        Returns:
+            dict: ``decision_id``, ``results`` with one entry for each
+                organization (``decided``, ``already_decided`` by an earlier
+                call with this ID, ``not_restored`` where nothing waits because
+                there was no restore, ``not_allowed`` or ``unknown``) and a
+                ``cursor`` when more organizations follow. ``actions`` is how
+                many waited, and ``hosts_isolated`` how many of those would
+                reconnect a host. ``asks_approval`` is how many ask for their
+                approval again because it has expired: others can ask as well,
+                so it is a lower bound. ``at_least`` says that the numbers
+                can be higher.
+
+        Raises:
+            ValueError: Invalid or missing selection.
+            WorkflowsError: Request refused. After ``outcome_unknown`` send the
+                same call again.
+        """
+        _require(decision in ("send", "drop"), "decision is send or drop")
+        _require((workflow is not None) != bool(everything), "say which actions: one of workflow or everything")
+        body = {"decision": decision, **_target(None, workflow, everything)}
+        return self._each_result(
+            "fleet_decide_held", "workflows-fleet/held-actions/decide", "HeldDecisionResult", "decision_id", decision_id,
+            body, reason, group_id, oids, dry_run, cursor, limit,
+        )
 
     def group_orgs(self, group_id: str) -> dict[str, str]:
         """Read the organizations of a group, as a member or owner of the group.

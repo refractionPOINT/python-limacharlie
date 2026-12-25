@@ -1,0 +1,370 @@
+"""What the `workflow held` commands do after a restore. Offline only, with a small stand-in for the gateway."""
+
+import json
+
+import pytest
+from click.testing import CliRunner
+
+from limacharlie.cli import cli
+from limacharlie.commands import _workflow_fleet as fleet
+from limacharlie.sdk import _workflow_http as http
+from limacharlie.sdk.workflows import WorkflowsError
+from limacharlie.workflow.contract import canonical
+from tests.unit.test_workflow_fleet import GROUP, Gateway, document, every, org, outcomes, reach, refused, terminal  # noqa: F401
+from tests.unit.test_workflow_wave2 import ID, OID, OLD, cli_sdk, sdk  # noqa: F401
+
+DECISION = "00000000-0000-4000-8000-0000000000dd"
+RESTORED = {"data_until_ms": 1_000_000, "opened_ms": 8_000_000}
+REJOIN, TICKET = "sensor.rejoin@1", "http.send@1"
+
+
+def held(n, operation=REJOIN, job=ID, **more):
+    """An action of organization n that waits"""
+    host = operation == REJOIN
+    about = {"target_sensor": {"sid": org(90 + n), "hostname": f"ws-{n}"}} if host else {"target_label": f"ticket-{n}"}
+    return {
+        "oid": org(n), "name": f"Tenant {n}", "workflow": "contain", "top_run_id": OLD, "run_id": ID, "job_id": job,
+        "at": {"step_id": "act", "path": [], "attempt": 1}, "effect_id": OLD, "job_revision": "4", "operation": operation,
+        "host_isolated": host, "restore_hold": {"since_ms": 8_000_000, "ends_ms": 612_800_000}, "place": "p", **about, **more,
+    }
+
+
+def waiting(*items, later=False, unknown=(), not_allowed=(), at_least=False, **more):
+    """A page of what waits"""
+    counts = {
+        "actions": len(items), "hosts_isolated": sum(row["host_isolated"] for row in items),
+        "asks_approval": sum(row["restore_hold"].get("asks_approval", False) for row in items),
+    }
+    first = {} if later else {
+        "totals": {**counts, "at_least": at_least},
+        "orgs": [{"oid": items[0]["oid"], "name": "Tenant", **counts, "restored": RESTORED}] if items else [],
+        **reach(not_allowed=not_allowed),
+    }
+    return 200, {
+        **first, "items": list(items), "unknown": [{"oid": org(n), "reason": reason} for n, reason in unknown], **more,
+    }
+
+
+class Restored(Gateway):
+    """Organizations 1 to 5 after a restore, with one rejoin and two tickets waiting in each"""
+
+    def __init__(self):
+        super().__init__()
+        self.waiting, self.decided, self.jobs = [], {}, []
+        self.outcome = {"outcome": "sends", "state": "running", "revision": "5"}
+
+    def answer(self, path, form):
+        if path == "workflows-fleet/held-actions":
+            return self.waiting.pop(0) if self.waiting else waiting()
+        if path == "workflows-fleet/held-actions/decide":
+            named = sorted({*form.get("oids", ()), *(self.orgs if "group_id" in form else ())})
+            after = form.get("cursor", "")
+            page = [oid for oid in named if oid > after][:self.page]
+            out = {"decision_id": form["decision_id"], "results": [self.decide(oid, form) for oid in page]}
+            return 200, {**out, "cursor": page[-1]} if page and page[-1] != named[-1] else out
+        if path.endswith("/jobs"):
+            return 200, {"items": self.jobs}
+        if path.endswith("/held-decision"):
+            return 200, {"run_id": ID, "job_id": ID, **self.outcome}
+        return super().answer(path, form)
+
+    def decide(self, oid, form):
+        row = {"oid": oid, "name": self.orgs[oid]}
+        if oid in self.denied:
+            return {"oid": oid, "result": "not_allowed"}
+        if reason := self.reasons.get(oid):
+            return {**row, "result": "not_restored"} if reason == "not_restored" else {**row, "result": "unknown", "reason": reason}
+        if self._quiet(oid):
+            return {**row, "result": "unknown", "reason": "SITE_UNAVAILABLE"}
+        numbers = {"actions": 3, "hosts_isolated": 1, "asks_approval": 1}
+        if self.decided.get(oid) == form["decision_id"]:
+            return {**row, "result": "already_decided", **numbers}
+        if not form.get("dry_run"):
+            self.decided[oid] = form["decision_id"]
+        return {**row, "result": "decided", **numbers}
+
+
+@pytest.fixture
+def gateway(monkeypatch, cli_sdk):  # noqa: F811
+    made = Restored()
+    monkeypatch.setattr(http, "_http", made)
+    made.waits = []
+    monkeypatch.setattr("time.sleep", made.waits.append)
+    return made
+
+
+def run(*args, output="json", input=None):
+    return CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", output, "workflow", "held", *args], input=input)
+
+
+ALL = ("--everything", "--reason", "checked with the customer")
+
+
+# ---- list ----
+
+
+def test_the_list_shows_isolated_hosts_first_and_in_a_table_of_their_own(gateway):
+    asks = {"since_ms": 8_000_000, "ends_ms": 612_800_000, "asks_approval": True}
+    gateway.waiting = [waiting(held(1), held(2), held(1, TICKET, restore_hold=asks))]
+    result = run("list", "--group", GROUP, output="table")
+    assert result.exit_code == 0, result.output
+    hosts, others = result.stdout.split("Other actions that wait:")
+    assert hosts.startswith("Hosts that are isolated until somebody decides:")
+    assert "ws-1" in hosts and "ws-2" in hosts and "ticket-1" not in hosts
+    assert "ticket-1" in others and "ws-" not in others
+    assert "3 actions waiting since a restore, of which at least 1 would ask for an approval again." in result.stderr
+    assert "Hosts that stay isolated meanwhile: 2." in result.stderr
+    assert "between 1970-01-01 00:16:40 UTC and 1970-01-01 02:13:20 UTC is not in the backup" in result.stderr
+    assert "not sent" not in result.stderr
+
+
+def test_the_list_is_about_your_own_organization_unless_you_name_others(gateway):
+    result = run("list", "--workflow", "contain")
+    assert result.exit_code == 0 and "No action waits since a restore." in result.stderr
+    assert gateway.sent("held-actions") == [{"oids": [OID], "workflow": "contain"}]
+
+
+def test_the_list_says_where_nobody_looked(gateway):
+    gateway.waiting = [waiting(unknown=[(2, "NOT_SUPPORTED"), (3, "NOT_OPEN")], not_allowed=[4])]
+    result = run("list", "--group", GROUP)
+    assert result.exit_code == 3
+    assert "At least 0 actions waiting since a restore. " in result.stderr and "at least 0. Not counted: 2" in result.stderr
+    assert "Nothing is known of 1 organization" in result.stderr and org(4) in result.stderr
+    gateway.waiting = [waiting(not_allowed=[4])]
+    assert run("list", "--group", GROUP).exit_code == 4
+
+
+def test_the_list_follows_short_and_empty_pages(gateway):
+    gateway.waiting = [waiting(held(1), cursor="a"), waiting(later=True, cursor="b"), waiting(held(2, TICKET), later=True)]
+    result = run("list", "--group", GROUP, "--all")
+    assert result.exit_code == 0 and [row["oid"] for row in document(result)["items"]] == [org(1), org(2)]
+    gateway.waiting = [waiting(held(1), cursor="a")]
+    result = run("list", "--group", GROUP)
+    assert document(result)["cursor"] == "a" and "--cursor=a" in result.stderr
+
+
+# ---- many ----
+
+
+def test_send_shows_the_hosts_first_says_that_it_may_happen_twice_and_asks(gateway, terminal):  # noqa: F811
+    gateway.waiting = [waiting(held(1), held(1, TICKET))]
+    result = run("send", *ALL, "--group", GROUP, input="y\n")
+    assert result.exit_code == 0, result.output
+    assert outcomes(result) == every("decided")
+    before, after = result.stderr.split("The decision ID is ")
+    assert "This sends 15 actions in 5 organizations. Each of them may happen a second time" in before
+    assert "At least 5 of them ask for an approval again first" in before
+    assert before.index("Hosts that this reconnects:") < before.index("ws-1") < before.index("Other actions:") < before.index("ticket-1")
+    sent = gateway.sent("held-actions/decide")
+    assert [form.get("dry_run", False) for form in sent] == [True] * 3 + [False] * 3
+    decision = document(result)["decision_id"]
+    assert after.startswith(decision) and {form["decision_id"] for form in sent} == {decision}
+    assert f"limacharlie workflow held send --decision-id {decision} --everything --reason 'checked with the customer'" in after
+    assert "may happen a second time. Send?" in before
+
+
+def test_nothing_is_decided_without_an_answer_or_in_a_dry_run(gateway, monkeypatch):
+    assert run("send", *ALL, "--group", GROUP).exit_code == 4
+    monkeypatch.setattr(fleet, "_terminal", lambda: True)
+    assert run("drop", *ALL, "--group", GROUP, input="n\n").exit_code == 4
+    result = run("send", *ALL, "--group", GROUP, "--dry-run")
+    assert result.exit_code == 0 and document(result)["dry_run"] is True and outcomes(result) == every("decided")
+    assert not gateway.decided
+
+
+def test_yes_still_looks_first(gateway):
+    assert run("send", *ALL, "--group", GROUP, "--yes").exit_code == 0
+    assert [form.get("dry_run", False) for form in gateway.sent("held-actions/decide")] == [True] * 3 + [False] * 3
+    # A look that fails is no reason to send what nobody saw.
+    gateway.decided.clear()
+    gateway.failures = [(502, {"error": "x"})] * 4
+    assert run("send", *ALL, "--group", GROUP, "--yes").exit_code != 0 and not gateway.decided
+
+
+def test_a_partial_failure_can_be_sent_again(gateway):
+    gateway.silent = {org(2): 99}
+    first = run("send", *ALL, "--group", GROUP, "--decision-id", DECISION, "--yes")
+    assert first.exit_code == 3 and outcomes(first) == every("decided", (org(2), "unknown"))
+    assert "Nobody knows whether it worked in 1 organization: Tenant 2" in first.stderr
+    gateway.silent = {}
+    again = run("send", *ALL, "--group", GROUP, "--decision-id", DECISION, "--yes")
+    assert again.exit_code == 0 and outcomes(again) == every("already_decided", (org(2), "decided"))
+
+
+def test_each_reason_says_what_to_do(gateway):
+    gateway.denied = {org(1)}
+    gateway.reasons = {org(2): "KEY_REUSED", org(3): "NOT_SUPPORTED", org(4): "not_restored"}
+    result = run("send", *ALL, "--group", GROUP, "--decision-id", DECISION, "--yes")
+    assert result.exit_code == 4
+    assert outcomes(result) == {
+        org(1): "not_allowed", org(2): "unknown", org(3): "unknown", org(4): "not_restored", org(5): "decided",
+    }
+    assert "where you lack workflow.run.get or workflow.approve" in result.stderr
+    assert "so use a new one: Tenant 2" in result.stderr and "cannot do this yet: Tenant 3" in result.stderr
+
+
+def test_nothing_is_sent_where_nothing_waits(gateway):
+    gateway.reasons = {org(n): "not_restored" for n in range(1, 6)}
+    result = run("drop", *ALL, "--group", GROUP, "--yes")
+    assert result.exit_code == 0 and "Nothing was sent, because no action waits there." in result.stderr
+    assert all(form["dry_run"] for form in gateway.sent("held-actions/decide"))
+
+
+def test_a_drop_names_the_hosts_that_stay_isolated(gateway, tmp_path):
+    gateway.waiting = [waiting(held(1), held(2), held(1, TICKET))]
+    gateway.silent = {org(2): 99}
+    path = tmp_path / "reconnect.sh"
+    result = run("drop", *ALL, "--group", GROUP, "--yes", "--reconnect-file", str(path))
+    assert result.exit_code == 3
+    assert "whether the actions were done before the restore stays unknown" in result.stderr
+    after = result.stderr.split("The decision ID is ")[1]
+    assert "Hosts that stay isolated until you reconnect them yourself: 1" in after
+    written = path.read_text()
+    assert f"--oid {org(1)} endpoint-policy rejoin --sid {org(91)}" in written
+    # Nobody knows whether the second one was dropped: its rejoin may still go out.
+    assert org(92) not in written and "ticket" not in written
+
+
+# ---- one ----
+
+
+def one(gateway, *rows, **hold):
+    gateway.waiting = [waiting(*rows)]
+    gateway.jobs = [
+        {
+            "job_id": row["job_id"], "at": row["at"], "state": "needs_resolution", "reason": "restored", "revision": "4",
+            "effect_id": OLD, "restore_hold": {**row["restore_hold"], **hold},
+        }
+        for row in rows
+    ]
+
+
+def test_one_action_is_sent_after_a_question(gateway, terminal):  # noqa: F811
+    one(gateway, held(1))
+    result = run("send", "--run-id", ID, "--reason", "the host is clean", input="y\n")
+    assert result.exit_code == 0, result.output
+    assert "This sends sensor.rejoin@1 on sensor" in result.stderr and "may happen a second time" in result.stderr
+    form = gateway.sent("held-decision")[0]
+    assert (form["decision"], form["expected_revision"], form["note"]) == ("send", "4", "the host is clean")
+    assert document(result)["outcome"] == "sends"
+
+
+def test_an_expired_approval_is_asked_for_again(gateway):
+    one(gateway, held(1, restore_hold={"since_ms": 1, "ends_ms": 2, "asks_approval": True}))
+    gateway.outcome = {"outcome": "asks_approval", "approval_id": OLD, "state": "approval", "revision": "5"}
+    result = run("send", "--run-id", ID, "--yes")
+    assert result.exit_code == 0 and "Its approval has expired" in result.stderr
+    assert f"The run waits for the approval {OLD}" in result.stderr
+
+
+def test_one_dropped_rejoin_leaves_its_host_isolated(gateway):
+    one(gateway, held(1))
+    gateway.outcome = {"outcome": "dropped", "state": "failed", "revision": "5"}
+    result = run("drop", "--run-id", ID, "--yes")
+    # The step has failed, as it was asked to.
+    assert result.exit_code == 0, result.output
+    assert f"endpoint-policy rejoin --sid {org(91)}" in result.stderr
+
+
+def test_an_answer_that_is_lost_is_asked_for_again_with_the_same_key(gateway):
+    one(gateway, held(1))
+    gateway.failures = [None, None, (502, {"error": "x"})]
+    result = run("send", "--run-id", ID, "--yes")
+    assert result.exit_code == 0, result.output
+    keys = [form["idempotency_key"] for form in gateway.sent("held-decision")]
+    assert len(keys) == 2 and len(set(keys)) == 1
+
+
+def test_who_may_not_decide_is_told_so(gateway):
+    one(gateway, held(1))
+    gateway.failures = [None, None, refused(403, "denied", reason_code="DECIDER_NOT_ALLOWED")]
+    result = run("send", "--run-id", ID, "--yes")
+    assert result.exit_code != 0 and "somebody else has to send or drop it" in result.stderr
+
+
+def test_several_actions_of_a_run_need_a_step(gateway):
+    other = held(1, TICKET, job=OLD, at={"step_id": "tell", "path": [], "attempt": 1})
+    one(gateway, held(1), other)
+    result = run("send", "--run-id", ID, "--yes")
+    assert result.exit_code != 0 and "2 actions wait (steps: act, tell). Choose a step" in result.stderr
+    one(gateway, held(1), other)
+    assert run("send", "--run-id", ID, "--step", "act", "--yes").exit_code == 0
+
+
+@pytest.mark.parametrize("args, said", [
+    (("send",), "say which actions"),
+    (("send", "--run-id", ID, "--everything"), "say which actions"),
+    (("send", "--workflow", "contain"), "say why with --reason"),
+    (("send", *ALL, "--step", "act"), "go with --run-id"),
+    (("drop", "--run-id", ID, "--group", GROUP), "leave out"),
+    (("drop", *ALL, "--decision-id", "x"), "--decision-id is"),
+])
+def test_a_request_that_makes_no_sense_reaches_nobody(gateway, args, said):
+    result = run(*args)
+    assert result.exit_code != 0 and said in result.stderr and not gateway.calls
+
+
+# ---- the answers of the service ----
+
+
+def test_the_sdk_refuses_an_answer_that_does_not_fit_the_request(gateway, sdk):  # noqa: F811
+    one(gateway, held(1))
+    request = {"run_id": ID, "decision": "drop", "idempotency_key": "k", **sdk.held_action(ID)}
+    for outcome in ("sends", "asks_approval"):
+        gateway.outcome = {"outcome": outcome, "state": "running", "revision": "5"}
+        with pytest.raises(WorkflowsError):
+            sdk.decide_held_action(**request)
+    for rows in ((held(1, TICKET), held(2)), (held(2), held(1)), (held(3),)):
+        gateway.waiting = [waiting(*rows)]
+        with pytest.raises(WorkflowsError):
+            sdk.fleet_held_actions(oids=[org(1), org(2)])
+
+
+def test_parts_are_put_together_with_the_hosts_first(gateway, monkeypatch):
+    monkeypatch.setattr(fleet, "_PART", 2)
+    gateway.waiting = [
+        waiting(held(1), held(1, TICKET)), waiting(held(3), at_least=True), (502, {"error": "x"}), (502, {"error": "x"}),
+        (502, {"error": "x"}), (502, {"error": "x"}),
+    ]
+    result = run("list", "--group", GROUP)
+    shown = document(result)
+    assert result.exit_code == 3
+    assert [row["host_isolated"] for row in shown["items"]] == [True, True, False]
+    assert shown["totals"] == {"actions": 3, "hosts_isolated": 2, "asks_approval": 0, "at_least": True}
+    assert shown["unknown"] == [{"oid": org(5), "reason": "NOT_READ"}]
+    assert json.loads(canonical(shown)) == shown
+
+
+# ---- what else says that a restore left something open ----
+
+
+def flow(*args, output="table"):
+    return CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", output, "workflow", "run", *args])
+
+
+def test_the_jobs_say_until_when_an_action_waits_and_what_was_not_sent_again(gateway):
+    asks = {"since_ms": 1, "ends_ms": 612_800_000, "asks_approval": True}
+    one(gateway, held(1, restore_hold=asks))
+    gateway.jobs.append({
+        "job_id": OLD, "at": {"step_id": "tell", "path": [], "attempt": 1}, "state": "needs_resolution",
+        "reason": "restored_unclear", "revision": "4",
+    })
+    shown = flow("jobs", "--run-id", ID).stdout
+    assert "Waits for workflow held send or held drop until" in shown
+    assert "act  1970-01-08 02:13:20 UTC, send asks for its approval again" in shown
+    assert "Unclear: not sent again after a restore, and maybe done before it" in shown
+
+
+def test_the_changes_say_what_to_do_about_a_restore(gateway, monkeypatch):
+    change = {
+        "run_id": ID, "workflow": "contain", "at": {"step_id": "act", "path": [], "attempt": 1}, "operation": TICKET,
+        "state": "unclear", "sent_ms": 1000,
+    }
+    counts = {"applied": 0, "not_applied": 0, "unclear": 2, "in_progress": 0, "already_done": 0, "hosts_isolated": 0}
+    gateway.failures = [(200, {
+        "items": [{**change, "change_id": "c1", "reason": "restored"}, {**change, "change_id": "c2", "reason": "restored_unclear"}],
+        "counts": counts, "complete": True,
+    })]
+    said = flow("changes", "--run-id", ID).stderr
+    assert "To decide: workflow held send or workflow held drop" in said
+    assert "was not sent again after a restore. It may have been done before." in said

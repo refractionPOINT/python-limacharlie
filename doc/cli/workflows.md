@@ -991,6 +991,47 @@ the reason `not_ready`, and `run jobs` shows the number and the time (`next_chec
 When the step's `timeout_s` passes, it ends as `timed_out`: `not_ready` when the service answered, and
 `unknown` when no check got an answer. `detail` names a field that the last answer did not have.
 
+### Decide what waits after a restore
+
+When the service was restored from a backup, nobody knows what the runs did between the backup and the restore. So a run
+from before the restore sends no action outside by itself: it may have been done already. The job is in
+`needs_resolution` with the reason `restored`, and waits until somebody sends or drops the action, at most until
+`restore_hold.ends_ms`. New runs, waits and reads go on as always.
+
+```bash
+limacharlie workflow held list                                   # your organization
+limacharlie workflow held list --group "$GROUP" --all            # or --oid, --oids FILE, --all-orgs
+limacharlie workflow held send --run-id "$RUN_ID"                # one action
+limacharlie workflow held drop --run-id "$RUN_ID" --step reconnect --reason "The host is still infected"
+limacharlie workflow held send --workflow contain-host --group "$GROUP" --reason "Checked with the customers" --dry-run
+limacharlie workflow held drop --everything --all-orgs --reason "All done by hand" --reconnect-file reconnect.sh
+```
+
+- `held list` shows the actions that would reconnect an isolated host first, in a table of their own: the host stays
+  isolated until somebody decides. `totals`, `orgs`, `unknown`, `not_allowed` and the exit status are as for
+  `fleet stop-changes`. `restored` of an organization has the two times. It needs `workflow.run.get`, and the targets
+  need `workflow.approve`.
+- `held send` lets the actions go out. **Each of them may happen a second time.** An action whose approval has expired
+  asks for it again first, and so does one of many whose approval you could not decide, or whose policy names
+  `approvers`. That is why `asks_approval` is "at least". For one action whose approval you could not decide the answer
+  is `DECIDER_NOT_ALLOWED`.
+- `held drop` ends the steps, and no `except Failed` takes over. The reason is then `restored_unclear`: the action was
+  not sent again after the restore, and nobody knows whether it was done before. The same happens at `ends_ms` without a
+  decision. A host that a dropped action would have reconnected stays isolated until you reconnect it yourself. The
+  command prints how, and `--reconnect-file FILE` writes the commands of all hosts to a file.
+- Both show first what they would do, the hosts at the top, and ask. `--dry-run` only shows it. With `--yes` they look
+  too, and send nothing when that fails. `--workflow` is about the runs of a workflow and those that they started. It
+  also counts for what the same runs would send later. `--reason` is in the audit log of each organization.
+- After a partial failure send the same command again with the `--decision-id` that it printed: nothing is done twice.
+  The exit status is 3 when nobody knows whether it worked somewhere, and 4 when it was not done somewhere. The results
+  are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
+  and `unknown`. With the reason `NOT_SUPPORTED` the region cannot do this yet, and with `KEY_REUSED` the ID belongs to a
+  decision about something else.
+- When you looked at the destination and know what happened, use `run reconcile` instead, as above.
+
+`run get` and `run approval` say when a run is from before a restore. In the SDK these are `held_action`,
+`decide_held_action`, `fleet_held_actions`, `fleet_held_actions_pages` and `fleet_decide_held`.
+
 ### Keyed starts
 
 `run start NAME --key HOST --delay 15m [--flush]` (SDK `start_run(key=,

@@ -86,6 +86,8 @@
   organization, and so does the list of what stays behind in `fleet stop`. The targets in it need `workflow.approve`.
   `fleet stop` and `fleet lift` need `workflow.revoke`, `fleet set-secret` needs `secret.get.mtd` and `secret.set`, and
   `fleet save-policies` needs `workflow.get`, `workflow_policy.get` and `workflow_policy.set`.
+- `workflow held list` needs `workflow.run.get` in each organization, and the targets in it `workflow.approve`.
+  `workflow held send` and `held drop` need both.
 - A workflow that uses `w.ask` needs `ai_agent.exec` on the API key in the `identity` of its policy.
 - `workflow records put`, `merge`, `incr`, `delete`, `get` and `list` (SDK `change_records` and `search_records`) need
   `workflow.evidence.get` as well: a record can hold what a run read.
@@ -167,6 +169,20 @@ Workflows is not open in its region, which is no failure.
   organization, which names none, `fleet attention` and `fleet status` exit 4 only when nothing was asked. The first
   page has `asked`, `not_allowed` (at most 1,000) and `not_allowed_count` (all of them), also in the SDK. An older
   service cannot tell, and the first two commands say so.
+
+### Workflows: decide what waits after the service was restored from a backup
+
+A run from before a restore sends no action outside by itself, because it may have been done already in the time that the
+backup does not have. An organization in a region that cannot tell yet is `unknown` with `NOT_SUPPORTED`.
+
+- `workflow held list` lists the actions that wait, in your organization or in many. The hosts that stay isolated
+  meanwhile come first, in a table of their own.
+- `workflow held send` lets them go out and `workflow held drop` ends their steps, for one action with `--run-id` or for
+  many with `--workflow` or `--everything`. They show first what they would do and ask. An action that is sent may happen
+  a second time. After a drop the command names the hosts that stay isolated, with the command that reconnects each.
+- `run get`, `run approval`, `run jobs` and `run changes` say what a restore left open.
+- In the SDK: `held_action`, `decide_held_action`, `fleet_held_actions`, `fleet_held_actions_pages` and
+  `fleet_decide_held`.
 
 ### Workflows: one release for many organizations, and settings that do nothing
 

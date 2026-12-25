@@ -132,6 +132,7 @@ PROFILES = {
             "workflow fleet attention", "workflow fleet lift", "workflow fleet save-policies", "workflow fleet set-secret",
             "workflow fleet stop", "workflow fleet stop-changes",
             "workflow fleet status", "workflow graph", "workflow health get", "workflow health list",
+            "workflow held drop", "workflow held list", "workflow held send",
             "workflow history", "workflow package plan", "workflow queue list", "workflow records delete",
             "workflow records get", "workflow records incr", "workflow records list", "workflow records merge",
             "workflow records put", "workflow rollback", "workflow run graph", "workflow run io",

@@ -696,6 +696,9 @@
         "reason": {
           "$ref": "#/$defs/ApprovalReason"
         },
+        "restored": {
+          "$ref": "#/$defs/Restored"
+        },
         "target_label": {
           "$ref": "#/$defs/s"
         },
@@ -3133,6 +3136,48 @@
       ],
       "type": "object"
     },
+    "DecideHeldActionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Occurrence"
+        },
+        "decision": {
+          "enum": [
+            "send",
+            "drop"
+          ]
+        },
+        "effect_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "expected_revision": {
+          "$ref": "#/$defs/dec"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/key"
+        },
+        "job_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "note": {
+          "$ref": "#/$defs/finding_note"
+        },
+        "run_id": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "run_id",
+        "job_id",
+        "at",
+        "expected_revision",
+        "effect_id",
+        "decision",
+        "idempotency_key"
+      ],
+      "type": "object"
+    },
     "DecideRequest": {
       "additionalProperties": false,
       "properties": {
@@ -4254,6 +4299,83 @@
       ],
       "type": "object"
     },
+    "FleetDecideHeldRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "enum": [
+            "send",
+            "drop"
+          ]
+        },
+        "decision_id": {
+          "$ref": "#/$defs/oid"
+        },
+        "dry_run": {
+          "$ref": "#/$defs/b"
+        },
+        "oids": {
+          "items": {
+            "$ref": "#/$defs/oid"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "reason": {
+          "$ref": "#/$defs/stop_reason"
+        },
+        "scope": {
+          "enum": [
+            "workflow",
+            "everything"
+          ]
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "decision",
+        "decision_id",
+        "oids",
+        "scope",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "FleetHeldActionsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/HeldActionPosition"
+        },
+        "counts": {
+          "$ref": "#/$defs/b"
+        },
+        "limit": {
+          "$ref": "#/$defs/page"
+        },
+        "oids": {
+          "items": {
+            "$ref": "#/$defs/oid"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "oids",
+        "limit"
+      ],
+      "type": "object"
+    },
     "FleetStopChangesRequest": {
       "additionalProperties": false,
       "properties": {
@@ -5080,6 +5202,9 @@
         "home_oid": {
           "$ref": "#/$defs/oid"
         },
+        "hosts_isolated": {
+          "$ref": "#/$defs/u"
+        },
         "key": {
           "$ref": "#/$defs/runkey"
         },
@@ -5113,6 +5238,9 @@
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "restored": {
+          "$ref": "#/$defs/Restored"
         },
         "rule": {
           "$ref": "#/$defs/s"
@@ -5224,7 +5352,8 @@
             "workflow_failure_handled",
             "workflow_run_unclear",
             "workflow_run_unclear_cleared",
-            "workflow_rebuild_required"
+            "workflow_rebuild_required",
+            "workflow_restored"
           ]
         },
         "oid": {
@@ -5252,6 +5381,247 @@
         }
       },
       "required": [],
+      "type": "object"
+    },
+    "HeldAction": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Occurrence"
+        },
+        "connection": {
+          "$ref": "#/$defs/s"
+        },
+        "effect_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "host_isolated": {
+          "$ref": "#/$defs/b"
+        },
+        "job_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "job_revision": {
+          "$ref": "#/$defs/dec"
+        },
+        "oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "operation": {
+          "$ref": "#/$defs/s"
+        },
+        "place": {
+          "$ref": "#/$defs/fleet_place"
+        },
+        "restore_hold": {
+          "$ref": "#/$defs/RestoreHold"
+        },
+        "run_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "target_label": {
+          "$ref": "#/$defs/s"
+        },
+        "target_sensor": {
+          "$ref": "#/$defs/TargetSensor"
+        },
+        "targets_withheld": {
+          "$ref": "#/$defs/b"
+        },
+        "top_run_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "oid",
+        "workflow",
+        "top_run_id",
+        "run_id",
+        "job_id",
+        "at",
+        "effect_id",
+        "job_revision",
+        "operation",
+        "host_isolated",
+        "restore_hold",
+        "place"
+      ],
+      "type": "object"
+    },
+    "HeldActionCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "$ref": "#/$defs/u"
+        },
+        "asks_approval": {
+          "$ref": "#/$defs/u"
+        },
+        "at_least": {
+          "$ref": "#/$defs/b"
+        },
+        "hosts_isolated": {
+          "$ref": "#/$defs/u"
+        },
+        "oid": {
+          "$ref": "#/$defs/oid"
+        }
+      },
+      "required": [
+        "oid",
+        "actions",
+        "hosts_isolated",
+        "asks_approval"
+      ],
+      "type": "object"
+    },
+    "HeldActionPage": {
+      "additionalProperties": false,
+      "properties": {
+        "counts": {
+          "items": {
+            "$ref": "#/$defs/HeldActionCounts"
+          },
+          "maxItems": 256,
+          "minItems": 0,
+          "type": "array"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/HeldAction"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "type": "array"
+        },
+        "missing_oids": {
+          "items": {
+            "$ref": "#/$defs/oid"
+          },
+          "type": "array"
+        },
+        "restored": {
+          "$ref": "#/$defs/Restored"
+        },
+        "through": {
+          "$ref": "#/$defs/HeldActionPosition"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "HeldActionPosition": {
+      "additionalProperties": false,
+      "properties": {
+        "host_isolated": {
+          "$ref": "#/$defs/b"
+        },
+        "oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "place": {
+          "$ref": "#/$defs/fleet_place"
+        }
+      },
+      "required": [
+        "host_isolated",
+        "oid",
+        "place"
+      ],
+      "type": "object"
+    },
+    "HeldDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "job_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "outcome": {
+          "enum": [
+            "sends",
+            "asks_approval",
+            "dropped"
+          ]
+        },
+        "revision": {
+          "$ref": "#/$defs/dec"
+        },
+        "run_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "state": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "run_id",
+        "job_id",
+        "outcome",
+        "state",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "HeldDecisionResult": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "$ref": "#/$defs/u"
+        },
+        "asks_approval": {
+          "$ref": "#/$defs/u"
+        },
+        "at_least": {
+          "$ref": "#/$defs/b"
+        },
+        "hosts_isolated": {
+          "$ref": "#/$defs/u"
+        },
+        "oid": {
+          "$ref": "#/$defs/oid"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "result": {
+          "enum": [
+            "decided",
+            "already_decided",
+            "not_restored",
+            "not_allowed",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "oid",
+        "result"
+      ],
+      "type": "object"
+    },
+    "HeldDecisions": {
+      "additionalProperties": false,
+      "properties": {
+        "results": {
+          "items": {
+            "$ref": "#/$defs/HeldDecisionResult"
+          },
+          "maxItems": 256,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      "required": [
+        "results"
+      ],
       "type": "object"
     },
     "HttpEndpoint": {
@@ -5693,6 +6063,9 @@
         },
         "resend": {
           "$ref": "#/$defs/Resend"
+        },
+        "restore_hold": {
+          "$ref": "#/$defs/RestoreHold"
         },
         "revision": {
           "$ref": "#/$defs/dec"
@@ -10494,6 +10867,41 @@
       ],
       "type": "object"
     },
+    "RestoreHold": {
+      "additionalProperties": false,
+      "properties": {
+        "asks_approval": {
+          "$ref": "#/$defs/b"
+        },
+        "ends_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "since_ms": {
+          "$ref": "#/$defs/epoch"
+        }
+      },
+      "required": [
+        "since_ms",
+        "ends_ms"
+      ],
+      "type": "object"
+    },
+    "Restored": {
+      "additionalProperties": false,
+      "properties": {
+        "data_until_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "opened_ms": {
+          "$ref": "#/$defs/epoch"
+        }
+      },
+      "required": [
+        "opened_ms",
+        "data_until_ms"
+      ],
+      "type": "object"
+    },
     "Result": {
       "additionalProperties": false,
       "properties": {
@@ -10965,6 +11373,9 @@
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "restored": {
+          "$ref": "#/$defs/Restored"
         },
         "revision": {
           "$ref": "#/$defs/dec"

@@ -1201,6 +1201,64 @@ class Workflows(Fleet, Packages):
         )
         return {**_job_ref(found[0]), "approval_id": approval_id, "intent_sha256": found[0]["intent_sha256"]}
 
+    def held_action(
+        self, run_id: str, *, step_id: str | None = None, job_id: str | None = None
+    ) -> dict[str, Any]:
+        """Find the action of a run that waits since a restore, with workflow.run.get.
+
+        The result completes a call of decide_held_action::
+
+            service.decide_held_action(
+                run_id=run_id, decision="drop", idempotency_key=key,
+                **service.held_action(run_id),
+            )
+
+        Keep the result, and send the same request again after an uncertain
+        outcome. An action of a child run is decided with the ID of that run.
+
+        Args:
+            run_id: The run that would send the action.
+            step_id: Only this step. Needed when several actions wait.
+            job_id: Only this job, for one item of a ``w.map``.
+
+        Returns:
+            dict: ``job_id``, ``at``, ``expected_revision`` and ``effect_id``.
+
+        Raises:
+            ValueError: No action waits, or more than one does.
+            WorkflowsError: Access refused, or an incomplete listing.
+        """
+        job = self._held_job(run_id, step_id, job_id)
+        return {**_job_ref(job), "effect_id": job["effect_id"]}
+
+    def _held_one(self, run_id, step_id, job_id):
+        """The request of decide_held_action for one action, and its row in fleet_held_actions"""
+        job = self._held_job(run_id, step_id, job_id)
+        # Only that list says what the action is about and whether its host is isolated.
+        for page in self.fleet_held_actions_pages(oids=[self.oid], limit=500):
+            for row in page["items"]:
+                if (row["run_id"], row["job_id"]) == (run_id, job["job_id"]):
+                    return {**_job_ref(job), "effect_id": job["effect_id"]}, row
+        raise ValueError(f"the action of the step {job['at']['step_id']} is not in the list of what waits any more")
+
+    def _held_job(self, run_id, step_id, job_id):
+        found = [
+            job for job in self._jobs_in(run_id, "needs_resolution", step_id, job_id)
+            if "restore_hold" in job and "effect_id" in job
+        ]
+        _require(
+            bool(found),
+            "no action of this run waits there since a restore: see run jobs --state needs_resolution, and run jobs "
+            "--state subflow for a child run that may have it",
+        )
+        steps = sorted({job["at"]["step_id"] for job in found})
+        _require(
+            len(found) == 1,
+            f"{len(found)} actions wait (steps: {', '.join(steps)}). "
+            + ("Choose a step" if len(steps) > 1 else "Choose a job ID from run jobs --state needs_resolution"),
+        )
+        return found[0]
+
     def update_controls(self, workflow: str, controls: dict[str, Any]) -> dict[str, Any]:
         """Change live controls of a policy, with workflow_policy.get and workflow_policy.set.
 
