@@ -241,6 +241,8 @@ organization in a region that cannot tell yet is `unknown` with `NOT_SUPPORTED`.
 - A drop is final for every held action that it covered: a later `held send --everything` does not bring it back. With the
   next workflow service, `held send` says how many stay dropped, in the preview and after the decision (`already_dropped`).
   With an older one it says nothing about them.
+- With the next workflow service, a second event `workflow_restored` says what the restore means for what you had
+  forbidden, and names what is forbidden once more (`still_forbidden`). See "After a restore" in `doc/cli/workflows.md`.
 - `run get`, `run approval`, `run jobs` and `run changes` say what a restore left open.
 - In the SDK: `held_action`, `decide_held_action`, `fleet_held_actions`, `fleet_held_actions_pages` and
   `fleet_decide_held`.

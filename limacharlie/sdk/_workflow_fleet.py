@@ -892,7 +892,8 @@ class Fleet:
         one of these reasons nothing was done there. With CAPACITY_BUSY and
         REGION_PAUSED the same call works later. With the others it does not
         help: NOT_SUPPORTED, NOT_OPEN, LIMIT_REACHED (too many decisions are in
-        force there, or nobody can read them), ORG_NOT_IN_REGION and KEY_REUSED
+        force there, or nobody can read them: then only a ``drop`` works, of
+        everything or of one action), ORG_NOT_IN_REGION and KEY_REUSED
         (the ID belongs to a decision about something else, or to one from
         before another restore, so choose a new one. Or nobody can read what it
         was for, and that decision may be in force: look at what is still held

@@ -1409,11 +1409,13 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'effect_id': NotRequired['str'],
     'event_id': 'str',
     'failed_step': NotRequired['str'],
+    'forbidden_known_until_ms': NotRequired['int'],
     'home_oid': NotRequired['str'],
     'hosts_isolated': NotRequired['int'],
     'key': NotRequired['str'],
     'late_ms': NotRequired['int'],
     'limit': NotRequired["Literal['max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']"],
+    'message': NotRequired['str'],
     'obligation_id': NotRequired['str'],
     'package_sha256': NotRequired['str'],
     'reason': NotRequired['str'],
@@ -1425,8 +1427,14 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'run_id': NotRequired['str'],
     'source_oid': NotRequired['str'],
     'state': NotRequired['str'],
+    'still_forbidden': NotRequired['list[StillForbidden]'],
+    'still_forbidden_more': NotRequired['int'],
     'subject': NotRequired['str'],
     'subject_from': NotRequired["Literal['workflow', 'parent', 'event_host', 'key']"],
+    'tables_behind': NotRequired['list[str]'],
+    'tables_behind_more': NotRequired['int'],
+    'tables_not_compared': NotRequired['list[str]'],
+    'tables_not_compared_more': NotRequired['int'],
     'threshold': NotRequired['float'],
     'too_old': NotRequired['int'],
     'top_run_id': NotRequired['str'],
@@ -3504,6 +3512,18 @@ StepSide = TypedDict("StepSide", {
     'output_omitted': NotRequired["Literal['too_large', 'not_selected']"],
     'reason': NotRequired['str'],
     'state': 'str',
+})
+
+StillForbidden = TypedDict("StillForbidden", {
+    'allow_again': 'str',
+    'allowed_ms': 'int',
+    'kind': "Literal['stop', 'revocation', 'release', 'budget']",
+    'package_sha256': NotRequired['str'],
+    'period': NotRequired['str'],
+    'release_sha256': NotRequired['str'],
+    'revocation_id': NotRequired['str'],
+    'stop_id': NotRequired['str'],
+    'workflow': NotRequired['str'],
 })
 
 Stop = TypedDict("Stop", {

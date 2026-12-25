@@ -484,7 +484,7 @@ def test_an_audit_entry_that_may_be_missing_is_not_forgotten(gateway, later):
 def test_each_refusal_is_said_of_its_own_organizations(gateway):
     gateway.reasons = {org(1): "LIMIT_REACHED", org(2): "ORG_NOT_IN_REGION"}
     said = run("send", *ALL, "--group", GROUP, "--yes").stderr
-    assert "decide about the actions one by one with --run-id: Tenant 1" in said and "(ORG_NOT_IN_REGION): Tenant 2" in said
+    assert "only a drop works, of everything or with --run-id: Tenant 1" in said and "(ORG_NOT_IN_REGION): Tenant 2" in said
 
 
 def test_an_answer_that_skips_an_organization_is_no_decision(gateway, sdk):  # noqa: F811

@@ -340,8 +340,8 @@ _WHY = {
     "NOT_SUPPORTED": "their region cannot do this yet",
     "KEY_REUSED": "the decision ID belongs to a decision about something else or to one from before another restore, or nobody "
     "can read what it was for. That decision may be in force, so look at what still waits before you use a new one",
-    "LIMIT_REACHED": "too many decisions are in force there, or nobody can read them, so decide about the actions one by one "
-    "with --run-id",
+    "LIMIT_REACHED": "too many decisions are in force there, so decide about the actions one by one with --run-id. Or nobody "
+    "can read these decisions, and then only a drop works, of everything or with --run-id",
 }
 
 

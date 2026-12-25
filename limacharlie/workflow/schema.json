@@ -5234,6 +5234,9 @@
         "failed_step": {
           "$ref": "#/$defs/id"
         },
+        "forbidden_known_until_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "home_oid": {
           "$ref": "#/$defs/oid"
         },
@@ -5255,6 +5258,9 @@
             "run_budget",
             "queue_full"
           ]
+        },
+        "message": {
+          "$ref": "#/$defs/s"
         },
         "obligation_id": {
           "$ref": "#/$defs/hash"
@@ -5289,6 +5295,17 @@
         "state": {
           "$ref": "#/$defs/s"
         },
+        "still_forbidden": {
+          "items": {
+            "$ref": "#/$defs/StillForbidden"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        },
+        "still_forbidden_more": {
+          "$ref": "#/$defs/u"
+        },
         "subject": {
           "$ref": "#/$defs/run_subject"
         },
@@ -5299,6 +5316,28 @@
             "event_host",
             "key"
           ]
+        },
+        "tables_behind": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        },
+        "tables_behind_more": {
+          "$ref": "#/$defs/u"
+        },
+        "tables_not_compared": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        },
+        "tables_not_compared_more": {
+          "$ref": "#/$defs/u"
         },
         "threshold": {
           "$ref": "#/$defs/number"
@@ -12946,6 +12985,49 @@
       },
       "required": [
         "state"
+      ],
+      "type": "object"
+    },
+    "StillForbidden": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_again": {
+          "$ref": "#/$defs/s"
+        },
+        "allowed_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "kind": {
+          "enum": [
+            "stop",
+            "revocation",
+            "release",
+            "budget"
+          ]
+        },
+        "package_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "period": {
+          "$ref": "#/$defs/s"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "revocation_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "stop_id": {
+          "$ref": "#/$defs/oid"
+        },
+        "workflow": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "kind",
+        "allowed_ms",
+        "allow_again"
       ],
       "type": "object"
     },

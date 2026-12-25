@@ -1067,11 +1067,12 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
 - **A drop is final** for every held action that it covered. A later `held send --everything` sends nothing of it: it is
   only about what is held after the drop. When the service tells, the command says how many stay dropped, in the preview
   and after the decision (`already_dropped` in `results`, at most 1,000 for each organization). When it says nothing about
-  them, nobody counted them. The list of what waits still has a dropped action until its step has ended.
+  them, nobody counted them. With an older service the list of what waits still has a dropped action until its step has
+  ended.
   - After a drop of one workflow, a send of everything means everything but that workflow, also what it would send later.
     Only `held send --workflow NAME` changes that, for what is held from then on.
   - A drop after a send stops what did not go out yet, also what somebody approved after the restore. The numbers do not
-    have these. A request that is on its way is not taken back. When its answer is lost, it does not go out again, and
+    have these. A request that is on its way, or leaves within 2 seconds of the drop, is not taken back. When its answer is lost, it does not go out again, and
     the step waits until somebody says what happened (`needs_resolution`).
   - An approval that is given more than a minute after the drop lets that one action go out. `held send --run-id` for a
     dropped action is refused with `STATE_CHANGED`. When you want it after all, start a new run.
@@ -1086,8 +1087,8 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
   and `unknown`, whose reasons are those of `fleet stop`. With `KEY_REUSED` the ID belongs to a decision about something
   else, or to one from before another restore: leave `--decision-id` out to get a new one. Or nobody can read what it was
   for, and that decision may be in force: look at `held list` first. With `LIMIT_REACHED` too many decisions are in force
-  there, or nobody can read them. Decide about the actions one by one with `--run-id`, or drop everything: that is always
-  taken.
+  there: decide about the actions one by one with `--run-id`. Or nobody can read these decisions. Then nothing that waits
+  can be sent, and only `held drop` works, with `--everything` or `--run-id`. A drop of everything is always taken.
 - When nobody knows whether the decision about one action worked, the exit status is 3 and the command prints itself with
   `--job-id` and `--effect-id`. Send that one again: it is about this action and never about the next one of the run.
 - The file of `--reconnect-file` is written before anything is dropped, so it has the hosts whatever happens afterwards.
@@ -1125,6 +1126,16 @@ than that is left, and `added` when more workflows came to need one, at most onc
 them. `count` is how many there are, and 1000 means that many or more. They stop at `rebuild_by_ms`. A policy with a
 `monitor.channel` that can send messages gets the same as a message, and `workflow monitors` then has an entry with the
 reason `rebuild`.
+
+### After a restore
+
+When the service was restored from a backup, each organization with a workflow gets one event `workflow_restored` without
+a `count` in its `deployment` stream. It says what the restore means for what you had forbidden. A stop, a revocation, a
+denied release or a lower run budget stays in force, also when it was made after the backup. `forbidden_known_until_ms`
+is until when that is known: one that was made later may be missing. What you had **allowed again** after the backup is
+forbidden once more: `still_forbidden` names each one, at most 20, and `allow_again` says how to allow it again.
+`tables_behind` names the tables whose records are not those from before the failure, and `tables_not_compared` those of
+which nobody can say it. An event `workflow_restored` with a `count` is about the actions that wait for a decision.
 
 ### Late starts
 
