@@ -540,10 +540,11 @@ with backoff until the wait is over. Then the command exits 4 with the
 got no answer. The build goes on: resume polling with
 `builds get --build-id ID --wait 120`.
 
-When the service has no room for another build, `publish` sends the same request
-again by itself, until `--wait` is over: for at least 2 and at most 12 minutes, and
-for 12 minutes with `--wait 0`. A terminal says so once. When there was no room
-all the time, the command exits 1 and says how to go on. An upload and its key
+When the service has no room for another build, or refuses with a 429 that says when
+to come back, `publish` sends the same request again by itself, until `--wait` is over:
+for at least 2 and at most 12 minutes, and for 12 minutes with `--wait 0`. The time to
+send the files does not count. A terminal says so once. When there was no room all the
+time, the command exits 1, or 5 after a 429, and says how to go on. An upload and its key
 are good for 15 minutes. After that, use a new `--idempotency-key`. To publish many
 projects, run at most 8 of these commands at the same time. A request to upload
 or to build that got no clear answer, or any other refusal, is never repeated for
@@ -852,8 +853,12 @@ limacharlie workflow run changes --run-id "$RUN_ID" --hosts-isolated
 
 ### Find the step that failed
 
-`run get` names the step of a run that failed, was blocked, ran out of time or has an unclear outcome: its place in
+`run get` says what a run is about: its subject, and the sensor, case, detection and event as far as they are known. It
+names the step of a run that failed, was blocked, ran out of time or has an unclear outcome: its place in
 your code, the reason, and the command to go on with. For more than that, look at the steps yourself.
+
+Every command about one run also takes its ID without the option: `run get "$RUN_ID"` is the same as
+`run get --run-id "$RUN_ID"`.
 
 The step that failed is not always the last one: it can be in a map item or in
 a child run. Ask for each state that means something went wrong: `failed`,

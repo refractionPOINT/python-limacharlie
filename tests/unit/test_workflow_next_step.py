@@ -112,6 +112,46 @@ def test_a_waiting_run_names_the_next_command(cli_sdk, send):  # noqa: F811
     assert f"workflow run approval --run-id {'f' * 64} --approval-id {OLD}\n" in said
 
 
+# ---- which run, and what it is about ----
+
+
+def test_a_run_id_needs_no_option(cli_sdk, send):  # noqa: F811
+    send.side_effect = lambda *args: (200, canonical(RUN))
+    for given in ([ID], ["--run-id", ID], [ID, "--run-id", ID]):
+        assert invoke("run", "get", *given).exit_code == 0
+        assert send.call_args.args[0].endswith(f"/runs/{ID}")
+    send.reset_mock()
+    twice = invoke("run", "get", ID, "--run-id", OLD)
+    assert twice.exit_code == 4 and "run_id given twice" in twice.stderr
+    assert send.call_count == 0
+
+
+def test_a_signal_takes_its_run_and_its_name(cli_sdk, send, tmp_path):  # noqa: F811
+    (tmp_path / "value.json").write_text("true")
+    send.side_effect = [(202, canonical({"state": "accepted", "revision": "4"}))]
+    sent = invoke("run", "signal", ID, "--name", "answer", "--value-file", str(tmp_path / "value.json"))
+    assert sent.exit_code == 0, sent.stderr
+    assert f"/runs/{ID}/" in send.call_args.args[0]
+    assert {k: asked(send)[0][k] for k in ("name", "value")} == {"name": "answer", "value": True}
+
+
+def test_a_run_says_what_it_is_about(cli_sdk, send):  # noqa: F811
+    sid, detection = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+    about = {
+        "subject": "Login from ‮a new place", "subject_from": "workflow",
+        "sensor": {"sid": sid, "hostname": "web-1", "from": "event"},
+        "case": {"number": 12, "from": "workflow"},
+        "detection": {"id": detection, "from": "rule"},
+    }
+    send.side_effect = pages({**RUN, "state": "active", "reason": "unknown", "about": about})
+    said = invoke("run", "get", ID).stderr
+    assert "‮" not in said and "a new place, " in said
+    assert f"sensor {sid} (web-1), case 12, detection {detection}\n" in said
+    assert "The service goes on with that step by itself." in said
+    send.side_effect = pages({**RUN, "state": "active"})
+    assert invoke("run", "get", ID).stderr == ""
+
+
 # ---- a run that went wrong ----
 
 

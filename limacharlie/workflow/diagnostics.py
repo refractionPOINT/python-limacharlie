@@ -34,6 +34,8 @@ def _location(data: bytes, start: int, end: int) -> tuple[int, int, str, int]:
     line_end = data.find(b"\n", start)
     if line_end < 0:
         line_end = len(data)
+    if data[line_start:line_end].endswith(b"\r"):
+        line_end -= 1  # The end of a line in a file from Windows.
     line_no = data.count(b"\n", 0, start) + 1
     text = data[line_start:line_end].decode("utf-8", "replace")
     column = len(data[line_start:start].decode("utf-8", "replace")) + 1

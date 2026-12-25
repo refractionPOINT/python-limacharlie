@@ -228,15 +228,15 @@ def test_later_value_in_what_the_service_writes(model, value):
 
 
 def test_later_error_code_keeps_what_the_service_says(cli_sdk, sdk, send):
-    """The status gives the code: callers decide by it. The sentence and the reason stay"""
+    """The status gives the code: callers decide by it. All else stays, also whether and when to ask again"""
     error = {"error_code": "a_later_code", "retryable": True, "reason_code": "A_LATER_REASON", "field": "limit",
-             "message": "The limit is 5."}
+             "message": "The limit is 5.", "retry_after_ms": 2000}
     send.return_value = 409, canonical(error)
     with pytest.raises(WorkflowsError) as failure:
         sdk.list_revocations()
     e = failure.value
-    assert (e.error_code, e.reason_code, e.field, e.message, e.retryable) == (
-        "conflict", "A_LATER_REASON", "limit", "The limit is 5.", False)
+    assert (e.error_code, e.reason_code, e.field, e.message, e.retryable, e.retry_after_ms) == (
+        "conflict", "A_LATER_REASON", "limit", "The limit is 5.", True, 2000)
     assert "The limit is 5." in invoke("policy", "revocations").output
 
 

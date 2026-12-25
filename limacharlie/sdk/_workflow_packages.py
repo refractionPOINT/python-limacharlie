@@ -136,7 +136,7 @@ _MAX_ROOM_PAUSE_SECONDS = 10
 def _no_room(error: WorkflowsError) -> bool:
     """Whether the service took nothing, and may take the same request a little later"""
     busy = error.error_code == "unavailable" and error.reason_code == "CAPACITY_BUSY" and error.retryable
-    return busy or (error.status_code == 429 and error.retry_after_ms is not None)
+    return busy or (error.status_code == 429 and bool(error.retry_after_ms))
 
 
 class _Room:
@@ -164,7 +164,7 @@ class _Room:
                 pause = max(least, (exc.retry_after_ms or 0) / 1000) * random.uniform(1, 1.5)
                 left = None if expires_at_ms is None else expires_at_ms / 1000 - time.time()
                 if time.monotonic() + pause > self.until:
-                    exc.hint = _publish_later(left)
+                    exc.hint = _publish_later(left, pause)
                     raise
                 if left is not None and left <= pause:
                     raise _upload_expired() from None
@@ -175,12 +175,15 @@ class _Room:
             self.paused += pause
 
 
-def _publish_later(left: float | None) -> str:
-    """What to do when there was no room all the time. ``left`` is how long the upload is still good"""
+def _publish_later(left: float | None, pause: float) -> str:
+    """What to do when there was no room all the time
+
+    ``left`` is how long the upload is still good, and ``pause`` how long the service wants to be left alone.
+    """
     if left is None:
         return "Nothing was uploaded. Publish again later."
     minutes = int(left // 60)
-    if minutes < 1:
+    if minutes < 1 or left <= pause:
         return "Publish again later, with a new idempotency key."
     return (
         f"Publish again with the same idempotency key in the next {minutes} minute{'s' if minutes > 1 else ''}, "
@@ -212,10 +215,11 @@ class Packages(WorkflowRoutes):
         Requires workflow.get and workflow.set here and workflow.set in each target.
         Publication leaves Hive records untouched.
 
-        While the service has no room for another build, the same request is sent
-        again until ``wait`` is over, for at least 2 and at most 12 minutes, and for
-        12 minutes when ``wait`` is zero. To publish many projects, publish at most
-        8 at the same time.
+        While the service has no room for another build, or says when to come back
+        after too many requests, the same request is sent again until ``wait`` is
+        over, for at least 2 and at most 12 minutes, and for 12 minutes when ``wait``
+        is zero. The time to send the files does not count. To publish many projects,
+        publish at most 8 at the same time.
 
         Args:
             directory: Locked project root.
@@ -228,8 +232,8 @@ class Packages(WorkflowRoutes):
                 receipt.
             on_poll: Called with the last known build before each pause, to show
                 that the build still runs.
-            on_busy: Called once when the service has no room yet and the request
-                is going to be sent again.
+            on_busy: Called once when the service cannot take the request yet and
+                it is going to be sent again.
 
         Returns:
             dict: Build with build_id and package_sha256. ok=False when the build
@@ -247,8 +251,11 @@ class Packages(WorkflowRoutes):
         room = _Room(wait, on_busy)
         upload = room.ask(lambda: self.create_upload(files=files, targets=targets, idempotency_key=idempotency_key))
         expires = upload["expires_at_ms"]
+        began = time.monotonic()
         for slot in upload["slots"]:
             _put(slot["url"], data[slot["sha256"]], expires)
+        # Sending the files is no wait for room.
+        room.until += time.monotonic() - began
         if expires <= time.time() * 1000:
             raise _upload_expired()
         key = _compile_key(idempotency_key)

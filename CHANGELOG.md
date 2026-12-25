@@ -21,9 +21,14 @@
   where `workflow.set` is missing. This needs the next version of the service: until then it is refused with a 403 that
   says so.
 - **`workflow publish` waits when the service has no room for another build.** It sends the same request again until
-  `--wait` is over, for 2 to 12 minutes, and says so once in a terminal. Before, it ended with an error. When there was no
-  room all the time, it says which idempotency key to use for the next try. In the SDK: `on_busy` of `publish`, and `hint`
-  of the error. A refusal because of the hourly limit of requests says that.
+  `--wait` is over, for 2 to 12 minutes, and says so once in a terminal. The time to send the files does not count. Before,
+  it ended with an error. The same goes for a refusal because of too many requests (429) that says when to come back. When
+  the service took nothing all the time, it says which idempotency key to use for the next try. In the SDK: `on_busy` of
+  `publish`, and `hint` of the error. A refusal because of the limit of requests says that.
+- The commands about one run take its ID without the option: `workflow run get RUN_ID`. `--run-id` works as before.
+- `workflow run get` says what the run is about: the subject, the sensor, the case, the detection and the event.
+- An error with a code that this version does not know keeps what the service says about asking again (`retryable` and
+  `retry_after_ms`). Before, it said that asking again does not help.
 - When the service refuses a `workflow.lock` as made for another version, `workflow publish` says whether to lock again or to
   update limacharlie first. `workflow lock` says when it wrote the same lock as before.
 - A wrong command line names the option or argument that is missing or wrong: `Missing option '--idempotency-key'`, not

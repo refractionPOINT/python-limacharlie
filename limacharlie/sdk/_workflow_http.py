@@ -196,7 +196,13 @@ def _error(op, status, data, mutation):
             return failure
         if code not in DEFS["Error"]["properties"]["error_code"]["enum"]:
             # A code of a later service: the status says what it means here.
-            later = {"reason": reason, "field": data.get("field"), "message": message or sentence}
+            later = {
+                "reason": reason,
+                "field": data.get("field"),
+                "message": message or sentence,
+                "retryable": data["retryable"],
+                "retry_after_ms": data.get("retry_after_ms"),
+            }
     except ValueError:
         pass
     if status in (408, 500, 502, 503, 504) and mutation:
@@ -210,7 +216,7 @@ def _error(op, status, data, mutation):
         )
     if status == 429 and op != "hive" and not later:
         # An earlier gateway has only its own text.
-        later = {"message": "the hourly limit for requests of this kind is reached. Try again later"}
+        later = {"message": "the limit for requests of this kind is reached. Try again later"}
     return WorkflowsError(
         {
             400: "invalid",

@@ -177,6 +177,27 @@ def _about_shown(run):
     return output.format_line_for_reading(about.get("subject") or sensor.get("hostname") or sensor.get("sid") or "-")
 
 
+def _about_lines(run):
+    """What a run is about, and what an active run without a clear answer does next"""
+    about = run.get("about", {})
+    said = [about["subject"]] if "subject" in about else []
+    if "sensor" in about:
+        said.append(f"sensor {_sensor(about['sensor'])}")
+    if "case" in about:
+        said.append(f"case {about['case']['number']}")
+    if "detection" in about:
+        said.append(f"detection {about['detection']['id']}")
+    if "event" in about:
+        event = about["event"]
+        at = f" of {_utc(event['time_ms'])}" if "time_ms" in event else ""
+        said.append(f"event {event['id']}{at}")
+    # The subject can come from outside: it is shown as text.
+    lines = [output.format_line_for_reading(f"About: {', '.join(said)}")] if said else []
+    if run["state"] == "active" and run.get("reason") == "unknown":
+        lines.append("A step got no clear answer to its last request. The service goes on with that step by itself.")
+    return lines
+
+
 def _run_row(run):
     """What a person looks for in a list of runs"""
     # A narrow table leaves out the last columns first, and those with an empty cell before them.
@@ -1327,7 +1348,7 @@ def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
 
 
 def _say_busy():
-    click.echo("The service has no room for this build yet. The command goes on by itself when there is some.", err=True)
+    click.echo("The service cannot take this build yet. The command goes on by itself when it can.", err=True)
 
 
 def _other_toolchain(service, project, wheels_dir):
@@ -1894,9 +1915,11 @@ def _remote(op, path):
     private_slots = op == "create_upload"
     waitable = op in {"test_package", "compile_project", "get_build"}
     decision = path.split()[-1] if op == "add_review" else None
-    positional = op in _POSITIONAL_WORKFLOW
+    # The field that can also come without its option: the workflow, or else the run.
+    positional = "workflow" if op in _POSITIONAL_WORKFLOW else "run_id" if "run_id" in schema["required"] else None
     if positional:
-        params.append(click.Argument(["name"], required=False))
+        # signal_run has an option --name of its own.
+        params.append(click.Argument(["positional"], required=False, metavar="[NAME]" if positional == "workflow" else "[RUN_ID]"))
     for key, field in schema["properties"].items():
         if decision and key == "decision":
             continue
@@ -1985,11 +2008,11 @@ def _remote(op, path):
         data = _doc(file) if file else {}
         if not isinstance(data, dict):
             raise ValueError("expected a request object")
-        name = values.pop("name", None) if positional else None
-        if name is not None:
-            if values.get("workflow") not in (None, name):
-                raise ValueError("workflow given twice")
-            values["workflow"] = name
+        given = values.pop("positional", None)
+        if given is not None:
+            if values.get(positional) not in (None, given):
+                raise ValueError(f"{positional} given twice")
+            values[positional] = given
         if values.get("delay_seconds") is not None:
             values["delay_seconds"] = parse_duration(values["delay_seconds"])
         if decision:
@@ -2053,7 +2076,7 @@ def _remote(op, path):
             if op in {"get_approval", "get_run", "list_runs"}:
                 lines = _run_lines(result, data.get("wait_counts"))
                 if op == "get_run":
-                    lines += _cause_lines(service, result) + _isolated_lines(service, result)
+                    lines = _about_lines(result) + lines + _cause_lines(service, result) + _isolated_lines(service, result)
                 if op in {"get_run", "get_approval"}:
                     lines += _decide_lines(result, data["run_id"])
                 if lines:

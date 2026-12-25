@@ -105,6 +105,20 @@ def test_a_service_without_room_ends_the_publication(directory, sdk, service, pa
     assert not service.asked["compile"]
 
 
+def test_a_limit_with_a_code_of_a_later_service_is_repeated(directory, sdk, service, pauses):  # noqa: F811
+    service.uploads.append((429, canonical({"error_code": "a_later_code", "retryable": True, "retry_after_ms": 20000})))
+    assert sdk.publish(directory, idempotency_key="k", wait=0)["build_id"] == "build-1"
+    assert len(service.asked["uploads"]) == 2 and pauses[0] >= 20
+
+
+def test_sending_the_files_is_no_wait_for_room(directory, sdk, service, pauses, monkeypatch):  # noqa: F811
+    """A slow line must not use up the time in which the build may find room"""
+    monkeypatch.setattr(packages, "_put", lambda *args: pauses.append(60))
+    service.builds[:] = [BUSY] * 3
+    assert sdk.publish(directory, idempotency_key="k", wait=30)["build_id"] == "build-1"
+    assert pauses.count(60) > 2 and len(service.asked["compile"]) == 4
+
+
 @pytest.mark.parametrize("wait, minutes, hint", [
     (120, 15.5, "same idempotency key in the next 13 minutes, or later with a new one"),
     (0, 12.5, "later, with a new idempotency key"),
@@ -116,6 +130,14 @@ def test_a_build_without_room_says_which_key_is_good(directory, sdk, service, pa
     with pytest.raises(WorkflowsError, match="unavailable") as refused:
         sdk.publish(directory, idempotency_key="k", wait=wait)
     assert hint in refused.value.hint
+
+
+def test_a_wait_longer_than_the_upload_lives_needs_a_new_key(directory, sdk, service, pauses):  # noqa: F811
+    service.minutes = 10
+    service.builds.append((429, canonical({**loads(LIMITED[1]), "retry_after_ms": 20 * 60 * 1000})))
+    with pytest.raises(WorkflowsError) as refused:
+        sdk.publish(directory, idempotency_key="k", wait=0)
+    assert refused.value.hint == "Publish again later, with a new idempotency key." and not pauses
 
 
 def test_an_upload_that_expires_while_the_build_waits_is_not_sent_again(directory, sdk, service, pauses):  # noqa: F811
@@ -135,6 +157,9 @@ def test_an_upload_that_expires_while_the_build_waits_is_not_sent_again(director
     (503, {}, "outcome_unknown"),
     (504, {}, "outcome_unknown"),
     (429, {"error": "api quota for this route exceeded"}, "budget_exceeded"),
+    # A wait of zero says nothing about when.
+    (429, {"error_code": "budget_exceeded", "reason_code": "LIMIT_REACHED", "retryable": True, "retry_after_ms": 0,
+           "message": "the limit for requests of this kind is reached"}, "budget_exceeded"),
 ])
 def test_any_other_refusal_ends_it(directory, sdk, service, pauses, status, answer, code):  # noqa: F811
     for kind, replies in (("uploads", service.uploads), ("compile", service.builds)):
@@ -147,7 +172,7 @@ def test_any_other_refusal_ends_it(directory, sdk, service, pauses, status, answ
         if "message" in answer:
             assert answer["message"] in str(refused.value)
         if status == 429:
-            assert "hourly limit" in str(refused.value) and "exceeded:" in str(refused.value)
+            assert "the limit for requests of this kind" in str(refused.value) and "exceeded:" in str(refused.value)
 
 
 def test_the_text_of_the_gateway_is_no_unknown_field(directory, sdk, service, pauses):  # noqa: F811

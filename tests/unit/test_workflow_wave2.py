@@ -1417,8 +1417,8 @@ def test_only_a_package_for_other_orgs_has_the_token_of_a_fleet_call(send, monke
     def upload(**targets):
         return lambda: service.create_upload(files=[{"kind": "source", "sha256": ID, "size": 3}], idempotency_key="k", **targets)
 
-    def compiled():
-        return service.compile_project(**build)
+    def compiled(upload_id="up"):
+        return service.compile_project(**{**build, "upload_id": upload_id})
 
     # Without other orgs the token of the org is enough, and no other one is asked for.
     busy = refusal(429, error_code="budget_exceeded")
@@ -1434,8 +1434,10 @@ def test_only_a_package_for_other_orgs_has_the_token_of_a_fleet_call(send, monke
     if wide == own:
         assert used(compiled, targets, fails="denied") == [own]
     else:
-        assert used(compiled, targets, queued) == [own, wide]
-        assert used(compiled, targets, targets, fails="denied") == [own, wide]
+        assert used(lambda: compiled("other"), targets, targets, fails="denied") == [own, wide]
+        # A repeat of the same build begins with the token that it needs.
+        assert used(lambda: compiled("busy"), targets, busy, fails="budget_exceeded") == [own, wide]
+        assert used(lambda: compiled("busy"), queued) == [wide]
         assert minted == ["-"]
     # Any other refusal stands.
     assert used(compiled, refusal(403, error_code="denied", reason_code="NOT_ALLOWED"), fails="denied") == [own]
@@ -1618,6 +1620,10 @@ def test_diagnostics_render_caret_and_hint():
     assert render([{"code": "suite_version", "message": "v2", "step_id": "suite"}], {}).startswith(
         "step suite: error[suite_version]: v2"
     )
+    # A file from Windows shows its line without the end of it.
+    windows = source.replace(b"\n", b"\r\n")
+    span = {"path": "flow.py", "file_sha256": sha256(windows), "start_byte": start + 1, "end_byte": start + 8}
+    assert render_one({**diag, "span": span}, {"flow.py": windows}) == text
     # A diagnostic without a hint gets this SDK's advice for its code.
     assert render_one({"code": "suite_version", "message": "v2"}).endswith(f"  = hint: {HINTS['suite_version']}")
 

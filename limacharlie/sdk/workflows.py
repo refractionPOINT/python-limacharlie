@@ -667,6 +667,8 @@ class Workflows(Fleet, Packages):
         # Without one only the calls about many organizations work.
         self._oid = _oid(org.oid) if org.oid else None
         self._fleet_auth: _FleetAuth | None = None
+        # The last upload whose build needed the token of a fleet call.
+        self._wider_upload: str | None = None
 
     @property
     def oid(self) -> str:
@@ -704,6 +706,8 @@ class Workflows(Fleet, Packages):
         # own token names one. The gateway looks up the others behind the token of a fleet call.
         if operation == "create_upload" and any(oid != self.oid for oid in request.get("targets") or ()):
             client = self._fleet_client()
+        if operation == "compile_project" and request["upload_id"] == self._wider_upload:
+            client = self._fleet_client()  # A repeat while the service has no room.
         try:
             out = ask(client)
         except WorkflowsError as exc:
@@ -714,6 +718,7 @@ class Workflows(Fleet, Packages):
             wider = self._fleet_client()
             if wider is client or isinstance(wider, _GivenAuth):
                 raise  # There is no other token to get.
+            self._wider_upload = request["upload_id"]
             out = ask(wider)
         try:
             # A later service may send fields that this version does not know.
