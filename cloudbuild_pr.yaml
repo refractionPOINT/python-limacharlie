@@ -71,11 +71,11 @@ steps:
       print(f'Version consistency: OK ({meta_ver})')
       "
 
-      echo "--- Verifying orjson ---"
+      echo "--- Verifying that orjson is not installed ---"
       python -c "
-      from limacharlie.json_compat import backend_name, HAS_ORJSON
-      assert HAS_ORJSON, 'orjson should be available on Python 3.10+'
-      print(f'JSON backend: {backend_name()} (OK)')
+      from importlib.util import find_spec
+      assert find_spec('orjson') is None, 'limacharlie must not bring in orjson, see limacharlie/json_compat.py'
+      print('No orjson (OK)')
       "
 
       echo "--- Dist check passed ---"
@@ -116,11 +116,11 @@ steps:
       print(f'Version consistency: OK ({meta_ver})')
       "
 
-      echo "--- Verifying orjson ---"
+      echo "--- Verifying that orjson is not installed ---"
       python -c "
-      from limacharlie.json_compat import backend_name, HAS_ORJSON
-      assert HAS_ORJSON, 'orjson should be available on Python 3.11+'
-      print(f'JSON backend: {backend_name()} (OK)')
+      from importlib.util import find_spec
+      assert find_spec('orjson') is None, 'limacharlie must not bring in orjson, see limacharlie/json_compat.py'
+      print('No orjson (OK)')
       "
 
       echo "--- Dist check passed ---"
@@ -161,11 +161,11 @@ steps:
       print(f'Version consistency: OK ({meta_ver})')
       "
 
-      echo "--- Verifying orjson ---"
+      echo "--- Verifying that orjson is not installed ---"
       python -c "
-      from limacharlie.json_compat import backend_name, HAS_ORJSON
-      assert HAS_ORJSON, 'orjson should be available on Python 3.12+'
-      print(f'JSON backend: {backend_name()} (OK)')
+      from importlib.util import find_spec
+      assert find_spec('orjson') is None, 'limacharlie must not bring in orjson, see limacharlie/json_compat.py'
+      print('No orjson (OK)')
       "
 
       echo "--- Dist check passed ---"
@@ -206,11 +206,11 @@ steps:
       print(f'Version consistency: OK ({meta_ver})')
       "
 
-      echo "--- Verifying orjson ---"
+      echo "--- Verifying that orjson is not installed ---"
       python -c "
-      from limacharlie.json_compat import backend_name, HAS_ORJSON
-      assert HAS_ORJSON, 'orjson should be available on Python 3.13+'
-      print(f'JSON backend: {backend_name()} (OK)')
+      from importlib.util import find_spec
+      assert find_spec('orjson') is None, 'limacharlie must not bring in orjson, see limacharlie/json_compat.py'
+      print('No orjson (OK)')
       "
 
       echo "--- Dist check passed ---"
@@ -251,11 +251,11 @@ steps:
       print(f'Version consistency: OK ({meta_ver})')
       "
 
-      echo "--- Verifying orjson ---"
+      echo "--- Verifying that orjson is not installed ---"
       python -c "
-      from limacharlie.json_compat import backend_name, HAS_ORJSON
-      assert HAS_ORJSON, 'orjson should be available on Python 3.14+'
-      print(f'JSON backend: {backend_name()} (OK)')
+      from importlib.util import find_spec
+      assert find_spec('orjson') is None, 'limacharlie must not bring in orjson, see limacharlie/json_compat.py'
+      print('No orjson (OK)')
       "
 
       echo "--- Dist check passed ---"

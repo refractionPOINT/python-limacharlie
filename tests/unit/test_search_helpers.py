@@ -671,6 +671,18 @@ class TestStreamTableFromFile:
         assert "Stats:" in stderr
         assert "scanned: 999" in stderr
 
+    def test_a_value_that_a_sender_chose_does_not_hide_its_page(self, tmp_path):
+        r"""orjson refused "\ud800" and 1e400, and all the events of that page were left out."""
+        path = str(tmp_path / "test.jsonl")
+        with open(path, "w") as f:
+            f.write(r'{"type": "events", "rows": ['
+                    r'{"mtd": {}, "data": {"event": {"user": "first", "x": "a\ud800", "n": 1e400}}},'
+                    r'{"mtd": {}, "data": {"event": {"user": "second"}}}]}' + "\n")
+        stdout, stderr = self._capture_file_table(path)
+        assert "2 events" in stderr
+        assert "first" in stdout and "second" in stdout
+        stdout.encode("utf-8")
+
     def test_mixed_result_types(self, tmp_path):
         """Non-event results should be skipped."""
         results = [

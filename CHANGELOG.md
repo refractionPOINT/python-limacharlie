@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Security: orjson is not used any more
+
+- **limacharlie does not install or use `orjson` any more.** Four advisories were published for it: GHSA-x24x-6cph-g679
+  (critical: writes past its buffer when it encodes nested lists), GHSA-gxwc-9pfr-x84p (high: the same when it encodes
+  text and numbers), GHSA-8w9h-qcf8-jg86 (high: can give a value to the wrong key when it parses) and
+  GHSA-xx49-6mph-j9xm (medium: reads released memory). No release fixes them: 3.13.0, the newest, is affected. The CLI
+  wrote its JSON output and the JSON in table and CSV cells with it, and events hold text that an attacker can choose.
+  JSON now goes through Python's own `json`.
+- An `orjson` that is installed already is ignored. Upgrading limacharlie does not remove it: run `pip uninstall orjson`
+  when nothing else in that environment needs it.
+- JSON output is the same, with these exceptions. Very small numbers are written `1e-07` and not `1e-7`. An integer
+  beyond 64 bits and half of a surrogate pair (`"\ud800"`) are now written, where the command failed before.
+- `search checkpoint-show` as a table does not leave out a page of results any more because one value in it is such a half
+  pair or a number like `1e400`. Table and CSV output show the half pair as `\ud800`.
+- Writing JSON takes 2 to 4 times as long: about 0.15 seconds for 20,000 events (27 MB) in one line. Indented JSON takes
+  about 1 second for the same events on Python 3.10 to 3.12, and 0.2 seconds on 3.13 and later.
+- `limacharlie.json_compat` has no `HAS_ORJSON` and no `backend_name` any more.
+
 ### Update before you use `approvers`
 
 - **`approvers` in a policy needs this version or a later one.** 5.24.0 and earlier cannot write such a policy. A build
