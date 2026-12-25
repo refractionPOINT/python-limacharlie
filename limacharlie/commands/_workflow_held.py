@@ -301,7 +301,8 @@ def _one(ctx, decision, run_id, step, job_id, effect_id, reason, dry_run, yes):
     }
     page.more = more[result["outcome"]] + cli_words(ctx, "run", "jobs", "--run-id", run_id)
     if decision == "drop" and row["host_isolated"]:
-        page.more = "\n".join([page.more, f"{_STAY}: 1", *_reconnects(ctx, [row])])
+        # Not in more: nothing lists this host again, so --quiet must not hide it.
+        page.problem = "\n".join([f"{_STAY}: 1", *_reconnects(ctx, [row])])
     return page
 
 
@@ -437,6 +438,15 @@ def _nothing_to_decide(planned):
     return "Nothing was sent, because the decision cannot be made in any of these organizations, or nobody could look there."
 
 
+def _unread(found, oids):
+    """Of these organizations, those whose actions a list about exactly them does not have"""
+    refused = found.get("not_allowed", ())
+    if found.get("not_allowed_count", 0) > len(refused):
+        # Not all of them are named, so only a row says that somebody looked.
+        return set(oids) - {row["oid"] for row in found["orgs"]}
+    return {row["oid"] for row in found.get("unknown", ())}.union(refused)
+
+
 def _looked(row, unread):
     """A row of the preview. Where nobody could see what waits, nothing is sent, and the row says so"""
     if fleet._passing(row) or row["result"] == "decided" and row["oid"] in unread:
@@ -445,9 +455,9 @@ def _looked(row, unread):
 
 
 def _undecided(results):
-    """The organizations whose hosts are not in a file about a drop, each with the reason as text"""
+    """The organizations where a drop did not work or may not have, each with the text for the file"""
     return [
-        (row, f"nobody knows whether it was dropped here ({row.get('reason') or 'no answer'}), hosts may be isolated")
+        (row, f"nobody knows whether it was dropped here ({row.get('reason') or 'no answer'}), its hosts are in this file")
         if fleet._unsure(row) else
         (row, f"not dropped here ({row.get('reason') or row['result']}), hosts may be isolated")
         for row in results
@@ -470,6 +480,9 @@ def _shown_first(decision, found):
     return lines
 
 
+_THERE = "--reconnect-file: {} is there already. It may have hosts that nobody can list any more, so name a new file"
+
+
 def _many(
     ctx, decision, workflow, everything, reason, decision_id, group_id, oids, oids_file, all_orgs, dry_run, yes, reconnect_file
 ):
@@ -479,10 +492,7 @@ def _many(
     if reconnect_file is not None:
         fleet._writable(reconnect_file)
         if Path(reconnect_file).exists():
-            raise ValueError(
-                f"--reconnect-file: {reconnect_file} is there already. It may have hosts that nobody can list any more, so "
-                "name a new file"
-            )
+            raise ValueError(_THERE.format(reconnect_file))
     service = cli._get_workflows(ctx)
     words = fleet._selection_words(group_id, oids, oids_file, all_orgs)
     group_id, named, everyone = _which(ctx, service, group_id, oids, oids_file, all_orgs)
@@ -500,15 +510,21 @@ def _many(
         raise failure
     if failure is None:
         fleet._ask_again(send, seen, set(), **target, dry_run=True)
-    reading = _Held(fleet._parts(service, group_id, named))
-    reading.read(
-        service, max_pages=1000 if reconnect_file is not None else max(1, fleet._REPORT_PAGES // len(selections)),
-        hosts_only=True, limit=500, workflow=workflow,
-    )
-    found, wrong = reading.page(), reading.failure
-    if wrong is not None and wrong.error_code == "page_limit_reached":
-        wrong = None
-    unread = {row["oid"] for row in fleet._split(found.get("unknown", ()))[0]}
+    # The list is about exactly the organizations that would be decided, so it accounts for each: a group can change.
+    about = sorted(oid for oid, row in seen.items() if row["result"] == "decided")
+    found, wrong = {}, None
+    if about:
+        parts = fleet._parts(service, None, about)
+        reading = _Held(parts)
+        reading.read(
+            service, max_pages=1000 if decision == "drop" else max(1, fleet._REPORT_PAGES // len(parts)),
+            hosts_only=True, limit=500, workflow=workflow,
+        )
+        found, wrong = reading.page(), reading.failure
+        # Nothing lists the hosts of a drop again, so it needs all of them.
+        if wrong is not None and wrong.error_code == "page_limit_reached" and decision == "send":
+            wrong = None
+    unread = _unread(found, about)
     for oid in named or ():
         seen.setdefault(oid, {"oid": oid, "result": "unknown"})
     planned = [_looked(fleet._with_name(seen[oid], everyone), unread) for oid in sorted(seen)]
@@ -528,7 +544,18 @@ def _many(
     if new and (wrong is not None or len(found.get("items", ())) > fleet._LINES or "cursor" in found or "more" in found):
         scope = ["--workflow", workflow] if workflow is not None else []
         more.append(f"To see all of them: {cli_words(ctx, 'held', 'list', *scope, *words, '--all')}")
-    unseen = _problems(found, wrong)
+    unseen = _problems(found, wrong) if about else []
+
+    def left_in(oids):
+        """What the list had of these organizations, in the form that the stop uses"""
+        return {**found, **_as_left([row for row in found.get("items", ()) if row["oid"] in oids])}
+
+    stay = len(fleet._isolated(left_in(new))[0]) if decision == "drop" else 0
+    if stay > fleet._LINES and reconnect_file is None:
+        needed = f"{stay} hosts would stay isolated, and nothing lists them after the drop: add --reconnect-file FILE"
+        if not dry_run:
+            raise ValueError(f"{needed}. Nothing was dropped")
+        more.append(f"{needed}.")
     if dry_run or not decides:
         page = _result_page(planned, decision, decision_id, True, failure=failure)
         if wrong is not None:
@@ -552,45 +579,77 @@ def _many(
     if given is None:
         click.echo(f"The decision ID is {decision_id}. To send this again: {again}", err=True)
     chosen = {row["oid"]: row for row in planned if row["oid"] in new or row in before}
-    sent, failure = fleet._send_all(
-        ctx, service, send, fleet._requests(None, sorted(chosen)), None, None, chosen, everyone, **target
-    )
+
+    def write(hosts, missing, **options):
+        fleet._write_reconnect(
+            ctx, reconnect_file, hosts, bool(missing) or not fleet._whole(hosts, None), None, by="waited for", again="",
+            missing=missing, **options,
+        )
+
+    if reconnect_file is not None:
+        # Before the drop: whatever happens after it, the hosts are in the file.
+        try:
+            write(left_in(new), [], note="Written before the drop. Where it did not work, the host waits for a decision.", new=True)
+        except FileExistsError:
+            raise ValueError(f"{_THERE.format(reconnect_file)}. Nothing was dropped") from None
+        except OSError as exc:
+            raise ValueError(
+                f"--reconnect-file: {reconnect_file} cannot be written ({exc.strerror}). Nothing was dropped"
+            ) from None
+    try:
+        sent, failure = fleet._send_all(
+            ctx, service, send, fleet._requests(None, sorted(chosen)), None, None, chosen, everyone, **target
+        )
+    except WorkflowsError:
+        # The service refused all of it.
+        if reconnect_file is not None:
+            Path(reconnect_file).unlink(missing_ok=True)
+        raise
     results = sorted([*sent, *(row for row in planned if row["oid"] not in chosen)], key=lambda row: row["oid"])
     page = _result_page(results, decision, decision_id, False, again, failure)
     page.more = "To see what still waits, such as an approval: " + cli_words(ctx, "fleet", "attention", *words)
     if decision == "drop":
-        # Only what this command decided. The list was read before that, and what waits where the same decision was made
-        # earlier is something else.
-        done = new & {row["oid"] for row in results if row["result"] in ("decided", "already_decided")}
-        left = {**found, **_as_left([row for row in found.get("items", ()) if row["oid"] in done])}
-        hosts = sum(row["host_isolated"] for row in left["items"])
-        written = reconnect_file
+        # Where this command dropped something or may have. What waits where the same decision was made earlier is
+        # something else.
+        done = {row["oid"]: row for row in results if row["oid"] in new and (
+            row["result"] in ("decided", "already_decided") or fleet._unsure(row)
+        )}
+        left = left_in(done)
+        # While somebody read the question, a run can have come to another host.
+        grown = [row for oid, row in done.items() if row.get("hosts_isolated", 0) > seen[oid].get("hosts_isolated", 0)]
+        problems = [page.problem] if page.problem else []
+        if grown:
+            page.failed = True
+            problems.append(
+                f"More hosts stay isolated than the list had, in {fleet._orgs(len(grown))}: {fleet._names(grown)}. To find "
+                "them: workflow run changes --run-id ID --hosts-isolated, for the runs of these organizations"
+            )
         if reconnect_file is not None:
-            missing = [
-                *_undecided(results), *((row, "dropped here before, hosts of that time are not in this file") for row in before),
-            ]
             try:
-                fleet._write_reconnect(
-                    ctx, reconnect_file, left, bool(missing) or not fleet._whole(left, None), None, by="waited for", again="",
-                    missing=missing,
-                )
+                write(left, [
+                    *_undecided(results), *((row, "more hosts stay isolated here than the list had") for row in grown),
+                    *((row, "dropped here before, hosts of that time are not in this file") for row in before),
+                ])
             except (OSError, ValueError):
-                # Nothing lists these hosts again, so all of them are printed.
-                written = None
                 page.failed = True
-                page.problem = "\n".join(filter(None, (
-                    page.problem, f"{reconnect_file} could not be written. The actions are dropped all the same.",
-                )))
+                problems.append(
+                    f"{reconnect_file} could not be written again after the drop. It has every host from before it, also "
+                    "where it was not dropped."
+                )
         lines = []
-        if hosts:
-            lines = [f"{_STAY}: {hosts}", *fleet._reconnect_lines(ctx, left, written, every=written != reconnect_file)]
+        if hosts := sum(row["host_isolated"] for row in left["items"]):
+            lines = [f"{_STAY}: {hosts}", *fleet._reconnect_lines(ctx, left, reconnect_file)]
+        if hosts and reconnect_file is None:
+            # Nothing lists these hosts again, so --quiet must not hide them.
+            problems, lines = [*problems, *lines], []
         if before:
             # What was dropped then does not wait any more, so the list does not have it.
             lines.append(
                 f"Not in this list: hosts that the same decision left isolated before, in {fleet._orgs(len(before))}: "
                 f"{fleet._names(before)}"
             )
-        if lines:
+        page.problem = "\n".join(problems)
+        if hosts or lines:
             page.more = "\n".join(lines)
     return page
 
@@ -676,8 +735,8 @@ def held_drop(ctx, **options):
     the actions never happened: they may have been done before the restore. A
     host that such an action would have reconnected stays isolated until you
     reconnect it yourself. The command prints how, and --reconnect-file writes
-    the commands for all hosts to a new file. Keep it: nothing lists these hosts
-    again.
+    the commands for all hosts to a new file, before anything is dropped. Keep
+    it: nothing lists these hosts again. More than 50 hosts need such a file.
 
     Name one action with --run-id, or many with --workflow or --everything. Many
     are those of the organization that you use, or of --group, --oid, --oids or

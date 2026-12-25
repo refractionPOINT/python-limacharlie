@@ -247,10 +247,11 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   `fleet set-secret` or `fleet save-policies` that the user did not ask for. After a partial failure send the
   same command again with the stop ID, or with the same `--results` file. Never put the value of a Secret
   into a command: it goes into a file.
-- After a restore from a backup, actions of older runs wait with the reason `restored`, because they may have been done
-  already. `workflow held list` shows them, isolated hosts first. Whether to send or drop them is the user's decision:
+- After a restore from a backup, most actions of older runs wait with the reason `restored`, because they may have been
+  done already. `workflow held list` shows them, isolated hosts first. Its help names the writes that do not wait, so an
+  empty list does not say that nothing happened twice. Whether to send or drop them is the user's decision:
   show the `--dry-run` of `held send` or `held drop`, say that a sent action may happen a second time and that a host
-  stays isolated after a drop, and never add `--yes` yourself.
+  stays isolated after a drop (`--reconnect-file F` keeps the command for each), and never add `--yes` yourself.
 - Reviews: `limacharlie workflow review list` lists releases awaiting review.
   A person or an org API key can review or decide, but nobody approves their
   own work: not a release they wrote, nor a run they started or gave input to.

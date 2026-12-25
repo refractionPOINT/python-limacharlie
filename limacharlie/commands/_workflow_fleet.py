@@ -971,11 +971,12 @@ def _whole(left, failure):
 
 
 def _write_reconnect(
-    ctx, path, left, partial, stop_id, *, by="isolated by", again=", or run fleet stop-changes again", missing=()
+    ctx, path, left, partial, stop_id, *, by="isolated by", again=", or run fleet stop-changes again", missing=(), note="",
+    new=False,
 ):
     """Write a command for each host that stays isolated, and what the file does not know as comments
 
-    missing has the rows of organizations whose hosts are not in the file, each with the reason as text.
+    missing has the rows of organizations that need a remark, each with the text. new fails when the file is there.
     """
     hosts, hidden = _isolated(left)
     at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -983,6 +984,7 @@ def _write_reconnect(
     lines = [
         f"# {_many(len(hosts), 'host')} that {of}, as of {at}. Each command below reconnects one.",
         "# Check each host before you run its command: somebody may have isolated it for another reason too.",
+        *([f"# {note}"] if note else ()),
     ]
     if partial:
         lines.append(f"# NOT COMPLETE: more hosts may be isolated. See what the command said{again}.")
@@ -1000,13 +1002,17 @@ def _write_reconnect(
     lines += [f"# {row['oid']}: not read ({output.format_line_for_reading(row['reason'])}), hosts may be isolated" for row in _split(left.get("unknown", ()))[0]]
     lines += [f"# {oid}: not read, because you lack workflow.run.get" for oid in left.get("not_allowed", ())]
     lines += [f"# {row['oid']}: {output.format_line_for_reading(why)}" for row, why in missing]
-    write_file(Path(path), ("\n".join(lines) + "\n").encode())
+    write_file(Path(path), ("\n".join(lines) + "\n").encode(), new=new)
+
+
+# Results of a request that was not carried out. After one that may have worked they say nothing of that one.
+_NOT_THIS_TIME = ("unknown", "not_allowed", "not_restored")
 
 
 def _ask_again(send, done, doubts, **query):
     """Send again where a later answer can be another one, and put it in done
 
-    doubts gets the organizations where one of the requests may have worked: a refusal afterwards says nothing of it.
+    doubts gets the organizations where one of the requests may have worked.
     """
     doubts.update(oid for oid, row in done.items() if _unsure(row))
     for wait in _WAITS:
@@ -1018,7 +1024,7 @@ def _ask_again(send, done, doubts, **query):
             doubts.update(rest - more.keys())
         doubts.update(oid for oid, row in more.items() if _unsure(row))
         for oid, row in more.items():
-            if done[oid].get("audit_missing") and row["result"] in ("unknown", "not_allowed"):
+            if done[oid].get("audit_missing") and row["result"] in _NOT_THIS_TIME:
                 row = {**row, "audit_missing": True}
             done[oid] = row
 
@@ -1041,7 +1047,7 @@ def _send_all(ctx, service, send, selections, group_id, named, seen, everyone, *
     if failure is None:
         _ask_again(send, done, doubts, **target)
     for oid in doubts & done.keys():
-        if done[oid]["result"] in ("unknown", "not_allowed") and not _unsure(done[oid]):
+        if done[oid]["result"] in _NOT_THIS_TIME and not _unsure(done[oid]):
             done[oid] = {**{k: v for k, v in done[oid].items() if k in ("oid", "name", "audit_missing")}, "result": "unknown"}
     # What the walk did not reach is as unknown as what did not answer, unless the service refused the request.
     missed = {"result": "unknown", **({"reason": _NOT_SENT} if failure is not None and not maybe else {})}
@@ -1139,6 +1145,8 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
                 except (OSError, ValueError):
                     written = None
                     problems.append(f"{reconnect_file} could not be written. The stop is made all the same.")
+                    if not page.failed:
+                        page.failed, page.exit_code = True, _INCOMPLETE
             said += _reconnect_lines(ctx, left, written, every=written != reconnect_file)
         page.more = "\n".join([*said, *filter(None, (page.more,))])
         page.problem = "\n".join(filter(None, (page.problem, *problems)))

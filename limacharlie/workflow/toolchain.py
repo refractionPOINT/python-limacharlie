@@ -99,8 +99,17 @@ def read_file(path: Path, limit: int) -> bytes:
         return data
 
 
-def write_file(path: Path, data: bytes, mode: int = 0o600) -> None:
-    """Atomically replace an output with private permissions"""
+def write_file(path: Path, data: bytes, mode: int = 0o600, *, new: bool = False) -> None:
+    """Atomically replace an output with private permissions. new fails when the file is there, also a moment ago"""
+    if new:
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode), "wb") as stream:
+            try:
+                stream.write(data)
+                stream.flush()
+            except OSError:
+                path.unlink(missing_ok=True)
+                raise
+        return
     fd, temp = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:

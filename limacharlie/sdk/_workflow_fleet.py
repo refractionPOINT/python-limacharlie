@@ -89,9 +89,10 @@ def _reached(page, oids, group_id, *rows):
         _require("not_allowed" in page and all(type(page.get(k)) is int for k in ("asked", "not_allowed_count")))
         # The list of them ends somewhere, but it is never empty when there are some.
         _require(page["asked"] >= 0 and page["not_allowed_count"] >= len(refused) >= min(page["not_allowed_count"], 1))
-        # An organization that was named is asked or refused, whether it exists or not.
+        # An organization that was named is asked or refused, whether it exists or not, and so is each that has a row.
         count = page["asked"] + page["not_allowed_count"]
-        _require(oids is None or (count >= len(oids) if group_id is not None else count == len(oids)))
+        _require(count >= len(answered.union(refused, oids or ())))
+        _require(oids is None or group_id is not None or count == len(oids))
 
 
 def _stop_count(page):
@@ -675,7 +676,8 @@ class Fleet:
         A page is asked for again when the region of an organization does not
         answer, as in fleet_attention_pages. Add up ``not_stopped`` and
         ``unknown`` over all pages. The walk fails at its end when the pages
-        are not about as many organizations as the first one says.
+        are not about as many organizations as the first one says, or have
+        one twice.
 
         Args:
             max_pages: The most pages to yield.
@@ -691,12 +693,17 @@ class Fleet:
                 after the last page: organizations joined or left between two
                 pages, so one may be missing. Start again.
         """
-        asked, count = None, 0
+        whole = query.get("cursor") is None
+        asked, count, seen, twice = 0, 0, set(), False
         for page in _followed(self.fleet_stop_status, query, max_pages):
             asked, count = page.get("asked", asked), count + _stop_count(page)
+            # One that comes a second time, or was refused before, takes the place of one that is missing.
+            named = {row["oid"] for row in (*page["items"], *page["unknown"])}
+            twice = twice or not seen.isdisjoint(named)
+            seen |= named.union(page.get("not_allowed", ()))
             yield page
         # A walk that goes on from a cursor does not know how many were asked.
-        if asked is not None and count != asked:
+        if twice or whole and count != asked:
             raise WorkflowsError("selection_changed")
 
     def fleet_held_actions(

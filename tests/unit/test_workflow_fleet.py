@@ -883,6 +883,23 @@ def test_a_walk_that_misses_an_organization_fails_at_its_end(statuses, sdk):  # 
     assert len(list(sdk.fleet_stop_status_pages(stop_id=STOP))) == 2
 
 
+@pytest.mark.parametrize("first, later", [
+    ({"asked": 2}, 1),  # the same one again
+    ({"asked": 2, "not_allowed": [3]}, 3),  # one that was refused
+])
+def test_a_walk_counts_no_organization_for_another(statuses, sdk, first, later):  # noqa: F811
+    statuses += [status(has(1), cursor="c1", **first), status(has(later), later=True)]
+    with pytest.raises(WorkflowsError, match="selection_changed"):
+        list(sdk.fleet_stop_status_pages(stop_id=STOP))
+
+
+def test_a_named_organization_counts_beside_a_group(statuses, sdk):  # noqa: F811
+    statuses += [status(has(2), asked=1), status(has(2), asked=2, not_stopped=1)]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_stop_status(stop_id=STOP, group_id=GROUP, oids=[org(1)])
+    assert sdk.fleet_stop_status(stop_id=STOP, group_id=GROUP, oids=[org(1)])["asked"] == 2
+
+
 def test_an_organization_is_not_refused_and_answered(statuses, sdk):  # noqa: F811
     statuses.append(status(has(1), asked=1, not_allowed=[1]))
     with pytest.raises(WorkflowsError, match="invalid_response"):
@@ -1618,10 +1635,12 @@ def test_a_file_that_may_lack_hosts_says_so(gateway, tmp_path, missing, said):
 
 def test_a_reconnect_file_that_fails_later_loses_no_command(gateway, tmp_path, monkeypatch):
     monkeypatch.setattr(fleet, "_LINES", 1)
-    monkeypatch.setattr(fleet, "write_file", lambda path, data: (_ for _ in ()).throw(OSError("full")))
+    monkeypatch.setattr(fleet, "write_file", lambda path, data, **_: (_ for _ in ()).throw(OSError("full")))
     gateway.left = [left(changed(1), changed(2))]
     path = tmp_path / "reconnect.sh"
-    said = run(*STOP_IT, "--group", GROUP, "--yes", "--reconnect-file", str(path)).stderr
+    result = run(*STOP_IT, "--group", GROUP, "--yes", "--reconnect-file", str(path))
+    said = result.stderr
+    assert result.exit_code == 4 and set(outcomes(result).values()) == {"stopped"}
     assert f"{path} could not be written. The stop is made all the same." in said and "has the commands of all" not in said
     assert said.count("endpoint-policy rejoin --sid") == 2
 

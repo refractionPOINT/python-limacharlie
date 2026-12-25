@@ -1041,7 +1041,8 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
 - `held drop` ends the steps, and no `except Failed` takes over. The reason is then `restored_unclear`: nobody
   knows whether the action was done. It can also mean that it was sent again and that this had no effect. The same happens at `ends_ms` without a
   decision. A host that a dropped action would have reconnected stays isolated until you reconnect it yourself. The
-  command prints how, and `--reconnect-file FILE` writes the commands of all hosts to a file.
+  command prints how, also with `--quiet`, and `--reconnect-file FILE` writes the commands of all hosts to a file. More
+  than 50 hosts need such a file.
 - Both show first what they would do, the hosts at the top, and ask. `--dry-run` only shows it. With `--yes` they look
   too, and send nothing when that fails or when the list of what waits cannot be read. They send only to the organizations
   whose actions they could show. One whose region did not answer is `unknown` with the reason `NOT_SEEN`: nothing was sent
@@ -1057,8 +1058,10 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
   else, or to one from before another restore: leave `--decision-id` out to get a new one.
 - When nobody knows whether the decision about one action worked, the exit status is 3 and the command prints itself with
   `--job-id` and `--effect-id`. Send that one again: it is about this action and never about the next one of the run.
-- The file of `--reconnect-file` names the organizations whose hosts it does not have, and says `NOT COMPLETE` then. It
-  must be a new file: nothing lists the hosts of an earlier drop again, so an earlier file is not replaced.
+- The file of `--reconnect-file` is written before anything is dropped, so it has the hosts whatever happens afterwards.
+  After the drop it is written again, without the hosts of organizations where it did not work. It names these
+  organizations and says `NOT COMPLETE` then. It must be a new file: nothing lists the hosts of an earlier drop again, so
+  an earlier file is not replaced.
 - When you looked at the destination and know what happened, use `run reconcile` instead, as above.
 
 `run get` and `run approval` say when a run is from before a restore. In the SDK these are `held_action`,

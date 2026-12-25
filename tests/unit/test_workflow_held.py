@@ -249,6 +249,29 @@ def test_nothing_is_sent_where_the_list_could_not_be_read(gateway):
     assert alone.exit_code == 3 and "Nothing was sent" in alone.stderr and "no action waits" not in alone.stderr
 
 
+@pytest.mark.parametrize("refused_ones", [{"not_allowed": [2]}, {"unknown": [(2, "NOT_OPEN")]}, {"not_allowed": [3], "count": 2}])
+def test_nothing_is_sent_where_the_list_says_that_nobody_looked(gateway, refused_ones):
+    count = refused_ones.pop("count", None)
+    status, page = waiting(held(1), **refused_ones)
+    if count:
+        # The list of them ends somewhere, so it can be any but the one that has a row.
+        page["not_allowed_count"] = count
+    gateway.waiting = [(status, page)]
+    selected = [word for n in (1, 2, 3) for word in ("--oid", org(n))]
+    result = run("drop", *ALL, *selected, "--yes")
+    kept = {org(1)} if count else {org(1), org(3)}
+    assert result.exit_code == 3 and set(gateway.decided) == kept
+    assert "Nobody could read what waits in" in result.stderr
+
+
+def test_the_list_is_about_the_organizations_of_the_preview(gateway):
+    # The members of the group can change between the two.
+    gateway.denied = {org(4)}
+    assert run("send", *ALL, "--group", GROUP, "--yes").exit_code == 4
+    looked = [form for form in gateway.sent("held-actions") if "decision_id" not in form]
+    assert [form["oids"] for form in looked] == [[org(n) for n in (1, 2, 3, 5)]]
+
+
 def test_only_what_the_preview_showed_is_sent(gateway):
     assert run("send", *ALL, "--oid", org(1), "--decision-id", DECISION, "--yes").exit_code == 0
     decide = gateway.decide
@@ -296,11 +319,13 @@ def test_a_reason_says_whether_anything_was_done(gateway, reason, code, said):
     assert len(gateway.sent("held-actions/decide")) == 3 + 3 + len(fleet._WAITS)
 
 
-def test_an_audit_entry_that_may_be_missing_is_not_forgotten(gateway):
-    answers = [{"result": "unknown", "audit_missing": True}, {"result": "not_allowed"}]
+@pytest.mark.parametrize("later", ["not_allowed", "not_restored"])
+def test_an_audit_entry_that_may_be_missing_is_not_forgotten(gateway, later):
+    answers = [{"result": "unknown", "audit_missing": True}, {"result": later}]
     decide = gateway.decide
     gateway.decide = lambda oid, form: decide(oid, form) if form.get("dry_run") else {"oid": oid, **answers.pop(0)}
     result = run("send", *ALL, "--oid", org(1), "--yes")
+    assert outcomes(result) == {org(1): "unknown"}
     assert result.exit_code == 3 and "may not have the entry about this decision" in result.stderr
 
 
@@ -346,15 +371,15 @@ def test_a_drop_names_the_hosts_that_stay_isolated(gateway, tmp_path):
     assert result.exit_code == 3
     assert "whether the actions were done before the restore stays unknown" in result.stderr
     after = result.stderr.split("The decision ID is ")[1]
-    assert "Hosts that stay isolated until you reconnect them yourself: 1" in after
+    assert "Hosts that stay isolated until you reconnect them yourself: 2" in after
     written = path.read_text()
     assert f"--oid {org(1)} endpoint-policy rejoin --sid {org(91)}" in written
-    # Nobody knows whether the second one was dropped: its rejoin may still go out.
-    assert org(92) not in written and "ticket" not in written
+    # Nobody knows whether the second one was dropped. If it was, nothing lists its host again.
+    assert f"--sid {org(92)}" in written and "ticket" not in written
     assert "# NOT COMPLETE: more hosts may be isolated." in written
-    assert f"# {org(2)}: nobody knows whether it was dropped here (SITE_UNAVAILABLE), hosts may be isolated" in written
-    # Sent again, the first one does not wait any more. What waits there now is something else.
-    gateway.waiting, gateway.decide, gateway.denied = [waiting(held(1), held(2))], decide, {org(3)}
+    assert f"# {org(2)}: nobody knows whether it was dropped here (SITE_UNAVAILABLE), its hosts are in this file" in written
+    # Sent again, the first one does not wait any more, and nobody asks what waits there now: it is something else.
+    gateway.waiting, gateway.decide, gateway.denied = [waiting(held(2))], decide, {org(3)}
     again = ("drop", *ALL, "--group", GROUP, "--yes", "--decision-id", document(result)["decision_id"], "--reconnect-file")
     gateway.calls = []
     result = run(*again, str(path))
@@ -368,16 +393,83 @@ def test_a_drop_names_the_hosts_that_stay_isolated(gateway, tmp_path):
     assert f"# {org(3)}: not dropped here (not_allowed), hosts may be isolated" in written
 
 
-def test_a_file_that_cannot_be_written_hides_no_result(gateway, tmp_path, monkeypatch):
-    monkeypatch.setattr(fleet, "_LINES", 1)
-    monkeypatch.setattr(fleet, "write_file", lambda path, data: (_ for _ in ()).throw(OSError("full")))
-    gateway.waiting = [waiting(held(1), held(2))]
-    result = run("drop", *ALL, "--group", GROUP, "--yes", "--reconnect-file", str(tmp_path / "reconnect.sh"))
+def test_the_hosts_are_in_the_file_before_anything_is_dropped(gateway, tmp_path, monkeypatch):
+    path, whole, wrote = tmp_path / "reconnect.sh", fleet.write_file, []
+    drop = ("drop", *ALL, "--group", GROUP, "--yes", "--reconnect-file", str(path))
+
+    def write(path, data, *, new=False):
+        wrote.append(new)
+        if new is not works:
+            raise OSError(28, "No space left on device")
+        whole(path, data, new=new)
+
+    monkeypatch.setattr(fleet, "write_file", write)
+    gateway.waiting, works = [waiting(held(1), held(2))], False
+    result = run(*drop)
+    assert result.exit_code == 4 and "(No space left on device). Nothing was dropped" in result.stderr
+    assert not gateway.decided and wrote == [True] and not path.exists()
+    # The second time only what is written after the drop fails.
+    gateway.waiting, works = [waiting(held(1), held(2))], True
+    result = run(*drop)
     assert result.exit_code == 4 and outcomes(result) == every("decided")
-    after = result.stderr.split("The decision ID is ")[1]
-    assert "could not be written. The actions are dropped all the same." in after
-    # Nothing lists them again, so all are printed.
-    assert after.count("endpoint-policy rejoin --sid") == 2 and "has the commands of all" not in after
+    assert "could not be written again after the drop. It has every host from before it" in result.stderr
+    assert path.read_text().count("endpoint-policy rejoin --sid") == 2 and "# Written before the drop." in path.read_text()
+
+
+def test_a_file_that_another_drop_writes_meanwhile_is_kept(gateway, tmp_path):
+    path, decide = tmp_path / "reconnect.sh", gateway.decide
+
+    def other(oid, form):
+        path.write_text("hosts of another drop")
+        return decide(oid, form)
+
+    gateway.decide = other
+    gateway.waiting = [waiting(held(1))]
+    result = run("drop", *ALL, "--group", GROUP, "--yes", "--reconnect-file", str(path))
+    assert result.exit_code == 4 and "is there already" in result.stderr and "Nothing was dropped" in result.stderr
+    assert path.read_text() == "hosts of another drop" and not gateway.decided
+
+
+def test_a_drop_that_the_service_refuses_leaves_no_file(gateway, tmp_path):
+    path, answer = tmp_path / "reconnect.sh", gateway.answer
+    gateway.answer = lambda path, form: (
+        refused(403, "denied") if path.endswith("/decide") and not form.get("dry_run") else answer(path, form)
+    )
+    gateway.waiting = [waiting(held(1))]
+    result = run("drop", *ALL, "--group", GROUP, "--yes", "--reconnect-file", str(path))
+    assert result.exit_code == 2 and not path.exists()
+
+
+def test_many_hosts_need_a_file(gateway, tmp_path, monkeypatch):
+    monkeypatch.setattr(fleet, "_LINES", 1)
+    drop = ("drop", *ALL, "--group", GROUP)
+    gateway.waiting = [waiting(held(1), held(2))] * 3
+    result = run(*drop, "--yes")
+    assert result.exit_code == 4 and "2 hosts would stay isolated" in result.stderr and not gateway.decided
+    looked = run(*drop, "--dry-run")
+    assert looked.exit_code == 0 and "add --reconnect-file FILE" in looked.stderr
+    path = tmp_path / "reconnect.sh"
+    assert run(*drop, "--yes", "--reconnect-file", str(path)).exit_code == 0
+    assert path.read_text().count("endpoint-policy rejoin") == 2
+
+
+@pytest.mark.parametrize("words", [("drop", *ALL, "--group", GROUP), ("drop", "--run-id", ID)])
+def test_quiet_does_not_hide_a_host_that_stays_isolated(gateway, words):
+    one(gateway, held(1))
+    gateway.outcome = {"outcome": "dropped", "state": "failed", "revision": "5"}
+    result = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--quiet", "workflow", "held", *words, "--yes"])
+    assert result.exit_code == 0 and f"endpoint-policy rejoin --sid {org(91)}" in result.stderr
+
+
+def test_hosts_that_came_after_the_list_are_not_forgotten(gateway, tmp_path):
+    decide, path = gateway.decide, tmp_path / "reconnect.sh"
+    gateway.decide = lambda oid, form: {
+        **decide(oid, form), **({"hosts_isolated": 2} if oid == org(3) and not form.get("dry_run") else {}),
+    }
+    gateway.waiting = [waiting(held(1))]
+    result = run("drop", *ALL, "--group", GROUP, "--yes", "--reconnect-file", str(path))
+    assert result.exit_code == 4 and "More hosts stay isolated than the list had, in 1 organization: Tenant 3" in result.stderr
+    assert "NOT COMPLETE" in path.read_text() and f"# {org(3)}: more hosts stay isolated" in path.read_text()
 
 
 def test_the_file_of_a_whole_drop_is_complete(gateway, tmp_path):

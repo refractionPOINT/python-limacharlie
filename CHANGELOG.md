@@ -223,7 +223,8 @@ organization in a region that cannot tell yet is `unknown` with `NOT_SUPPORTED`.
   meanwhile come first, in a table of their own.
 - `workflow held send` lets them go out and `workflow held drop` ends their steps, for one action with `--run-id` or for
   many with `--workflow` or `--everything`. They show first what they would do and ask. An action that is sent may happen
-  a second time. After a drop the command names the hosts that stay isolated, with the command that reconnects each.
+  a second time. After a drop the command names the hosts that stay isolated, with the command that reconnects each. For
+  more than 50 hosts it needs `--reconnect-file`, a new file that is written before anything is dropped.
 - `run get`, `run approval`, `run jobs` and `run changes` say what a restore left open.
 - In the SDK: `held_action`, `decide_held_action`, `fleet_held_actions`, `fleet_held_actions_pages` and
   `fleet_decide_held`.
