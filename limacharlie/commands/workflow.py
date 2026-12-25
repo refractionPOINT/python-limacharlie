@@ -1783,8 +1783,6 @@ def _all_pages(pages):
                     first["not_kept"] = first.get("not_kept", 0) + page["not_kept"]
                 if page.get("incomplete"):
                     first["incomplete"] = True
-                if "find_from_ms" in page:
-                    first["find_from_ms"] = max(first.get("find_from_ms", 0), page["find_from_ms"])
             items.extend(page["items"])
             cursor = page.get("cursor")
     except WorkflowsError as exc:
@@ -1829,8 +1827,6 @@ def _run_lines(result, counted=False):
         lines.append("The service could not count the runs that wait this time. That changes nothing in the list.")
     if gone := result.get("not_kept"):
         lines.append(f"Child runs that are not in the list, because their record is no longer kept: {gone}")
-    if since := result.get("find_from_ms"):
-        lines.append(f"Runs created before {_utc(since)} may be missing: the service could not search them yet.")
     if result.get("changes_not_searched"):
         lines.append(
             "This search did not look at what the runs changed: that needs workflow.approve. A run that only changed this "

@@ -41,14 +41,13 @@ def changes(*items, complete=True, **more):
 
 def test_find_goes_out_with_the_other_filters(cli_sdk, send):  # noqa: F811
     send.side_effect = pages(
-        {"items": [], "cursor": "c1"}, {"items": [], "cursor": "c2", "find_from_ms": 5},
-        {"items": [{**RUN, "about": ABOUT}], "find_from_ms": 4},
+        {"items": [], "cursor": "c1"}, {"items": [], "cursor": "c2"},
+        {"items": [{**RUN, "about": ABOUT}]},
     )
     result = invoke("run", "list", "--find", "WS-14", "--find-in", "sensor", "--workflow", "contain", "--all")
     assert result.exit_code == 0, result.output
     shown = json.loads(result.stdout)
-    assert shown["items"][0]["about"] == ABOUT and shown["find_from_ms"] == 5
-    assert "Runs created before 1970-01-01 00:00:00 UTC may be missing" in result.stderr
+    assert shown["items"][0]["about"] == ABOUT
     wanted = {"find": "WS-14", "find_in": "sensor", "workflow": "contain", "limit": 100}
     assert asked(send) == [wanted, {**wanted, "cursor": "c1"}, {**wanted, "cursor": "c2"}]
 
@@ -145,9 +144,9 @@ def test_the_changes_of_a_run_and_of_the_runs_below_it(cli_sdk, send):  # noqa: 
     assert re.search(r"cases\.update@2 +applied +case 7 ", table.stdout)
     assert "owed at 1970-01-01 00:00:03 UTC" in table.stdout and "applied, says a person" in table.stdout
     assert "maybe not made" not in table.stdout
-    send.side_effect = pages(changes(change(operation="cases.merge@1", target_label="7", maker_unknown=True)))
+    send.side_effect = pages(changes(change(operation="cases.merge@2", target_label="7", maker_unknown=True)))
     table = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", *CHANGES])
-    assert re.search(r"cases\.merge@1 +applied, maybe not made by this run +case 7 ", table.stdout), table.stdout
+    assert re.search(r"cases\.merge@2 +applied, maybe not made by this run +case 7 ", table.stdout), table.stdout
 
 
 def test_a_list_that_may_miss_changes_says_so(cli_sdk, send):  # noqa: F811

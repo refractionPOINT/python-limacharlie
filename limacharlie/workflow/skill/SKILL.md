@@ -143,7 +143,7 @@ def test_low_priority_waits_then_scores():
   (`fakes.ok("cases.create@1", case_number=7)`, for every effect), approvals by
   step ID. Do not write a receipt by hand. A read or `fakes.effects[operation]`
   fake returns the operation's **full** result and must match its request
-  (`limacharlie workflow schema sensor.get@1` prints it, offline); the error names
+  (`limacharlie workflow schema sensor.get@2` prints it, offline); the error names
   the wrong field. The flow sees only the declared `projection`.
 - A child workflow (`w.subflow`) runs when its project is given:
   `project(".", children=["../enrich"])`, or `workflow test --child ../enrich`
@@ -202,7 +202,7 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),
 `dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
-`cases.create@1` (`ext-cases/create_case`), `cases.note@1` and `cases.note@2` (`ext-cases/add_case_note`),
+`cases.create@1` (`ext-cases/create_case`), `cases.note@2` (`ext-cases/add_case_note`),
 `notify.person@1` and `notify.person@2` (`ext-feedback/send_notification`): without it the policy is refused
 with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1` and `http.send@1`
 may call. `ai_agents` lists the `ai_agent` records that `w.ask` may use, and `limits.ai_tokens` says how

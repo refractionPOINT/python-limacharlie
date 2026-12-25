@@ -37,7 +37,7 @@ def judge(tool):  # noqa: F811
 
 
 def fakes_with(answer):
-    fakes = Fakes().ok("adapter.disable@1")
+    fakes = Fakes().ok("adapter.disable@3")
     fakes.asks["verdict"] = answer
     fakes.approvals["ask"] = True
     return fakes
@@ -58,7 +58,7 @@ def test_what_people_read_of_a_run(judge):
         'Stop "web-1": the AI calls its command malicious. "It hides a download."'
     )
     assert run.step("apply").approval_reason is None
-    assert [(c["operation"], c["state"]) for c in run.changes] == [("adapter.disable@1", "applied")]
+    assert [(c["operation"], c["state"]) for c in run.changes] == [("adapter.disable@3", "applied")]
 
 
 def test_the_event_that_started_a_run(judge):
@@ -193,7 +193,7 @@ def test_a_policy_grants_a_question():
     assert gaps(ai_agents=["other"]) == ["policy: ai_agents must include soc-ai, which the package asks as analyst"]
     assert gaps(identity=None) == [
         "policy: identity must name the secret with the workflow's API key, for lc@1 and the questions to an AI"]
-    assert gaps(operations=["adapter.disable@1"]) == ["policy: operations must include ai.ask@1, which the package uses"]
+    assert gaps(operations=["adapter.disable@3"]) == ["policy: operations must include ai.ask@1, which the package uses"]
     assert "ai_agents" in " ".join(draft_policy(DOC, files=FILES)[1])
 
 

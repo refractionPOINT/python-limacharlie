@@ -82,16 +82,8 @@ def _case_create(value, request, args):
     return _receipt(value, created=True)
 
 
-def _case_receipt(value, request, args):
-    return _receipt(value, created=False) if "receipt" in value else "receipt is missing"
-
-
 def _case_note(value, request, args):
     return _same(value, "receipt.case_number", args["case_number"])
-
-
-def _case_note_receipt(value, request, args):
-    return None if "receipt" in value else "receipt is missing"
 
 
 def _look(inner):
@@ -116,13 +108,17 @@ def entity_value(kind: str, value: str) -> str:
 _STORED = "the one of the request, as a case keeps it"
 
 
+def _merged_cases(args) -> list[int]:
+    return [case["case_number"] for case in args["sources"]]
+
+
 def _case_merge(value, request, args):
-    missing = [n for n in args["source_case_numbers"] if n not in value["merged"]]
+    sources = _merged_cases(args)
+    missing = [n for n in sources if n not in value["merged"]]
     return _first(
         _same_case(value, request, args),
-        f"merged must be all the source_case_numbers of the request: {missing} is not there" if missing else None,
-        "merged must have only the source_case_numbers of the request"
-        if len(value["merged"]) != len(args["source_case_numbers"]) else None,
+        f"merged must be all the sources of the request: {missing} is not there" if missing else None,
+        "merged must have only the sources of the request" if len(value["merged"]) != len(sources) else None,
     )
 
 
@@ -261,18 +257,18 @@ def _same_adapter(value, request, args):
     return _same(value, "name", args["name"])
 
 
-def _event_around(value, request, args):
+def _adapter_get(value, request, args):
+    if wrong := _same_adapter(value, request, args):
+        return wrong
+    has = {k: k in value for k in ("enabled", "version")}
     if value["found"]:
-        if not value.get("sid"):
-            return "sid must be there when found is true"
-        return "reason must be left out when found is true" if value.get("reason") else None
-    if not value.get("reason"):
-        return "reason must be there when found is false"
-    given = [k for k in ("sid", "rows") if value.get(k)]
-    return f"{' and '.join(given)} must be empty when found is false" if given else None
+        missing = [k for k in has if not has[k]]
+        return f"{' and '.join(missing)} must be there when found is true" if missing else None
+    given = [k for k in has if has[k]]
+    return f"{' and '.join(given)} must be left out when found is false" if given else None
 
 
-def _event_around2(value, request, args):
+def _event_around(value, request, args):
     if not value["found"]:
         if not value.get("reason"):
             return "reason must be there when found is false"
@@ -489,10 +485,9 @@ def _ticket_sync(value, request, args):
 
 
 _CHECKS: dict[str, Callable[..., str | None]] = {
-    "adapter.disable@1": _adapter(False),
-    "adapter.disable@2": _adapter(False),
-    "adapter.enable@1": _adapter(True),
-    "adapter.enable@2": _adapter(True),
+    "adapter.disable@3": _adapter(False),
+    "adapter.enable@3": _adapter(True),
+    "adapter.get@1": _adapter_get,
     "adapter.restart@1": _same_adapter,
     "cases.add_entity@1": _case_add_entity,
     "cases.create@1": _case_create,
@@ -500,18 +495,13 @@ _CHECKS: dict[str, Callable[..., str | None]] = {
     "cases.get@1": _case_get,
     "cases.link@1": _same_case,
     "cases.list@1": _case_list,
-    "cases.merge@1": _case_merge,
-    "cases.note@1": _case_note,
+    "cases.merge@2": _case_merge,
     "cases.note@2": _case_note,
-    "cases.note_receipt@1": _case_note_receipt,
     "cases.note_receipt@2": _look(None),
-    "cases.receipt@1": _case_receipt,
     "cases.receipt@2": _look(lambda value: _receipt(value, created=False)),
-    "cases.update@1": _same_case,
     "cases.update@2": _same_case,
     "entity.resolve@1": _entity,
-    "event.around@1": _event_around,
-    "event.around@2": _event_around2,
+    "event.around@2": _event_around,
     "http.get@1": _http("http.get@1"),
     "http.send@1": _http("http.send@1"),
     "jira.inspect@1": _ticket_plan,
@@ -519,12 +509,10 @@ _CHECKS: dict[str, Callable[..., str | None]] = {
     "mail.action@1": _mail_action,
     "mail.copies@1": _mail_copies,
     "mail.copies_action@1": _mail_copies_action,
-    "mail.message@1": _mail_message,
     "mail.message@2": _mail_message,
     "mail.message@3": _mail_message,
-    "mail.quarantine@1": _same_mail,
     "mail.quarantine@2": _same_mail,
-    "mail.quarantine_copies@1": _mail_copies_quarantine,
+    "mail.quarantine_copies@2": _mail_copies_quarantine,
     "okta.suspend@1": _okta_suspend,
     "okta.user@1": _okta_user,
     "quota.sensor_plan@1": _quota_plan,
@@ -638,7 +626,7 @@ def _ok_case_merge(intent, now_ms, state, *, last_updated_at=None, changed=True)
     args = intent["args"]
     return {
         "case_number": args["case_number"],
-        "merged": list(args["source_case_numbers"]),
+        "merged": _merged_cases(args),
         **_made(changed),
         "last_updated_at": last_updated_at or _rfc3339(now_ms),
     }
@@ -741,24 +729,19 @@ def _ok_jira_sync(intent, now_ms, state):
 
 
 READY: dict[str, Callable[..., dict[str, Any]]] = {
-    "adapter.disable@1": _ok_adapter(False),
-    "adapter.disable@2": _ok_adapter(False),
-    "adapter.enable@1": _ok_adapter(True),
-    "adapter.enable@2": _ok_adapter(True),
+    "adapter.disable@3": _ok_adapter(False),
+    "adapter.enable@3": _ok_adapter(True),
     "adapter.restart@1": _ok_adapter_restart,
     "cases.add_entity@1": _ok_case_add_entity,
     "cases.create@1": _ok_case_create,
     "cases.link@1": _ok_case_link,
-    "cases.merge@1": _ok_case_merge,
-    "cases.note@1": _ok_case_note,
+    "cases.merge@2": _ok_case_merge,
     "cases.note@2": _ok_case_note,
-    "cases.update@1": _ok_case_update,
     "cases.update@2": _ok_case_update,
     "http.send@1": _ok_http_send,
     "jira.sync@1": _ok_jira_sync,
-    "mail.quarantine@1": _ok_mail_quarantine,
     "mail.quarantine@2": _ok_mail_quarantine,
-    "mail.quarantine_copies@1": _ok_mail_quarantine_copies,
+    "mail.quarantine_copies@2": _ok_mail_quarantine_copies,
     "notify.fleet@1": _ok_notify,
     "notify.person@1": _ok_notify,
     "notify.person@2": _ok_notify,

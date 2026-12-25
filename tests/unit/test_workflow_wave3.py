@@ -188,7 +188,7 @@ def test_an_outside_service_refuses(handoff):
     (Fault("failed", "unknown", response={"status": 500, "text": "x"}), "poll", "http.get@1", "nothing else"),
     (Fault("failed", "unknown", response={"status": True}), "read", "http.get@1", "408, 429 or 500 to 599"),
     (Fault("failed", "unknown", response=500), "read", "http.get@1", "408, 429 or 500 to 599"),
-    (Fault("failed", "unknown", response={"status": 500}), "read", "sensor.get@1", "only an HTTP step"),
+    (Fault("failed", "unknown", response={"status": 500}), "read", "sensor.get@2", "only an HTTP step"),
 ])
 def test_a_response_that_no_service_gives(fault, kind, operation, why):
     with pytest.raises(ValueError, match=why):

@@ -64,7 +64,7 @@ def test_every_effect_has_a_ready_answer():
     assert sorted(seen) == EFFECTS
 
 
-@pytest.mark.parametrize("operation", ["cases.merge@1", "cases.add_entity@1"])
+@pytest.mark.parametrize("operation", ["cases.merge@2", "cases.add_entity@1"])
 def test_an_answer_may_not_know_who_made_the_change(operation):
     request = next(a[3] for a in ANSWERS if a[0] == operation and a[1])
     _, value = Fakes().ok(operation, changed=None).answer("effect", operation, request)
@@ -113,11 +113,11 @@ def test_a_wrong_fake_names_its_field_and_the_ready_one(respond):  # noqa: F811
     with pytest.raises(WorkflowTestError) as refused:
         respond.run(inputs=TARGET, fakes=respond_fakes(receipt={"changed": True, "enabled": True, "name": "a1"}))
     text = str(refused.value)
-    assert "enabled must be what this operation does: False, not True" in text and "fakes.ok('adapter.disable@1')" in text and "step '" in text
+    assert "enabled must be what this operation does: False, not True" in text and "fakes.ok('adapter.disable@3')" in text and "step '" in text
 
 
 def test_a_ready_answer_runs(respond):  # noqa: F811
-    run = respond.run(inputs=TARGET, fakes=respond_fakes(receipt={}).ok("adapter.disable@1"))
+    run = respond.run(inputs=TARGET, fakes=respond_fakes(receipt={}).ok("adapter.disable@3"))
     assert run.state == "completed" and run.output == {"changed": True, "note": "isolate"}
     assert run.to_case("respond/ready")
 

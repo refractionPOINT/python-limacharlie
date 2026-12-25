@@ -16,10 +16,10 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "9223e490d865a4bc7675321e7fd2c57b50b75ec907d4c08a275a71d33ae772b1",
-        "routes": "dd55ae396882c862c19ff5df96a2e5b1b3493c7a7d459452a6f0a2ddd7405f4b",
+        "schema": "bf4d4e69c171f37712bfe270086f8823dbcb151718cf91a8f4052aecc30ad4cc",
+        "routes": "7d9041663dd3e804982df418b5d61429e94ec730cbbe4d363d5e5314b2adc836",
         "vectors": "fb8af4029bc455cac481e3a6db9060dbfc158f58eaea5e3424eef1381f5bdbca",
-        "catalog": "0243542753f0ce07278dc15e9c310fb6fd31fe66dc5ea7dabea7bdff2cc0100b",
+        "catalog": "9b69e7223773e5bdccb74f4f5bc3c194635b811a59dc42882ad25d8da35ab6a1",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -59,7 +59,7 @@ def test_replies_of_a_later_service(case):
 
 
 TEXTS = ("x", "a" * 64, "1", "YQ==", "a" * 32, "00000000-0000-4000-8000-000000000000", "2026-12-01T00:00:00Z",
-         "00o" + "a" * 17, "00u" + "a" * 17, "abc", "/v1")
+         "00o" + "a" * 17, "00u" + "a" * 17, "abc", "/v1", "a.example")
 GRANTED = {"Policy", "Capabilities", "BindingDetail", "Manifest"}
 
 
@@ -163,8 +163,12 @@ def test_adapter_contract():
     for name in ["", ".", "..", "line\n", "\x7f", "é" * 512 + "a"]:
         with pytest.raises(ValueError):
             c.validate("AdapterInput", {"name": name})
-    for operation in ["adapter.disable@1", "adapter.disable@2", "adapter.enable@1", "adapter.enable@2"]:
+    for version in ["", "a b", "é", "v" * 129]:
+        with pytest.raises(ValueError):
+            c.validate("AdapterSwitchInput", {"name": "West", "expected_version": version})
+    for operation in ["adapter.disable@3", "adapter.enable@3"]:
         descriptor = c.CATALOG["operations"][operation]
+        assert descriptor["inputs"] == "AdapterSwitchInput"
         assert descriptor["adapter"] == "lc"
         assert descriptor["receipt"] == "none"
         assert "lookup" not in descriptor
@@ -273,9 +277,7 @@ def test_entity_limits():
 PROVIDER_OPERATIONS = {
     "quota.sensor_plan@1": ("lc", "read", "QuotaPlanInput", "QuotaPlanResult"),
     "quota.sensor_raise@1": ("lc", "effect", "QuotaRaiseInput", "QuotaRaiseResult"),
-    "mail.message@1": ("lc", "read", "MailInput", "MailMessage"),
     "mail.message@2": ("lc", "read", "MailInput", "MailRecord"),
-    "mail.quarantine@1": ("lc", "effect", "MailQuarantineInput", "MailDispatch"),
     "mail.quarantine@2": ("lc", "effect", "MailQuarantineInput", "MailDispatch"),
     "mail.action@1": ("lc", "read", "MailActionInput", "MailObservation"),
     "okta.user@1": ("okta", "read", "OktaUserInput", "OktaUser"),
@@ -323,15 +325,10 @@ PROVIDER_SAMPLES = {
     ),
     "QuotaRaiseResult": ({"requested": 120}, [{"requested": -1}, {"paid": True}]),
     "MailInput": ({"msg_uuid": MAIL_ID}, [{"msg_uuid": MAIL_ID.upper()}, {"msg_uuid": "x"}]),
-    "MailMessage": (
-        {"msg_uuid": MAIL_ID, "provider": "gworkspace", "mailbox_id": "a",
-         "updated_at": "2026-12-18T10:11:12Z", "verdict": "malicious"},
-        [{"provider": "exchange"}, {"verdict": "clean"}, {"mailbox_id": ""},
-         {"mailbox_id": "a\tb"}, {"updated_at": "2026-12-18"}, {"raw": ""}],
-    ),
     "MailRecord": (
         {"msg_uuid": MAIL_ID, "found": False},
-        [{"found": None}, {"found": "no"}, {"provider": "exchange"}, {"verdict": "clean"}, {"raw": ""}],
+        [{"found": None}, {"found": "no"}, {"provider": "exchange"}, {"verdict": "clean"}, {"mailbox_id": ""},
+         {"mailbox_id": "a\tb"}, {"updated_at": "2026-12-18"}, {"raw": ""}],
     ),
     "MailQuarantineInput": (
         QUARANTINE,

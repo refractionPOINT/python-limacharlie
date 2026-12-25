@@ -8,13 +8,13 @@ from typing_extensions import NotRequired, TypedDict
 
 from .models import (
     AdapterInput,
+    AdapterSwitchInput,
     CaseEntityInput,
     CaseInput,
     CaseLinkInput,
-    CaseMergeInput,
+    CaseMergeInput2,
     CaseMergeResult,
     CaseNoteInput,
-    CaseUpdateInput,
     CaseUpdateInput2,
     ClaimResult,
     HttpResponse,
@@ -252,13 +252,15 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["adapter.disable@1", "adapter.disable@2", "adapter.enable@1", "adapter.enable@2"],
+        operation: Literal["adapter.disable@3", "adapter.enable@3"],
         *,
         connection: str,
         target: str,
-        args: AdapterInput,
+        args: AdapterSwitchInput,
         operation_key: str,
-    ) -> Intent: ...
+    ) -> Intent:
+        """Target is args.name. ``expected_version`` is the ``version`` that ``adapter.get@1`` read"""
+        ...
     @overload
     def intent(
         self,
@@ -297,20 +299,6 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["cases.update@1"],
-        *,
-        connection: str,
-        target: int,
-        args: CaseUpdateInput,
-        operation_key: str,
-    ) -> Intent:
-        """Target is args.case_number"""
-        ...
-    @overload
-    def intent(
-        self,
-        step: str,
-        /,
         operation: Literal["cases.update@2"],
         *,
         connection: str,
@@ -325,14 +313,14 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["cases.note@1", "cases.note@2"],
+        operation: Literal["cases.note@2"],
         *,
         connection: str,
         target: int,
         args: CaseNoteInput,
         operation_key: str,
     ) -> Intent:
-        """Target is args.case_number. A public note needs an approval. Version 2 refuses a merged case"""
+        """Target is args.case_number. A public note needs an approval. A merged case is refused"""
         ...
     @overload
     def intent(
@@ -409,14 +397,17 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["cases.merge@1"],
+        operation: Literal["cases.merge@2"],
         *,
         connection: str,
         target: int,
-        args: CaseMergeInput,
+        args: CaseMergeInput2,
         operation_key: str,
     ) -> Reviewed[CaseMergeResult]:
-        """Merge source_case_numbers into args.case_number, which is the target. Needs an approval, and cannot be undone"""
+        """Merge the cases in sources into args.case_number, which is the target. Needs an approval, and cannot be undone.
+
+        Each ``expected_last_updated_at`` is the ``last_updated_at`` that ``cases.get@1`` read.
+        """
         ...
     @overload
     def intent(
@@ -481,7 +472,7 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["mail.quarantine@1", "mail.quarantine@2"],
+        operation: Literal["mail.quarantine@2"],
         *,
         connection: str,
         target: str,
@@ -495,7 +486,7 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["mail.quarantine_copies@1"],
+        operation: Literal["mail.quarantine_copies@2"],
         *,
         connection: str,
         target: str,

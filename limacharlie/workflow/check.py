@@ -27,11 +27,8 @@ _ASK_ADDED_TOKENS, _ASK_DATA_TOKENS = 2048, 16384
 PLATFORM_ADAPTERS = ("lc@1", "cases@1", "feedback@1")
 _EXTENSIONS = {
     "cases.create@1": "ext-cases/create_case",
-    "cases.receipt@1": "ext-cases/get_create_case_receipt",
     "cases.receipt@2": "ext-cases/get_create_case_receipt",
-    "cases.note@1": "ext-cases/add_case_note",
     "cases.note@2": "ext-cases/add_case_note",
-    "cases.note_receipt@1": "ext-cases/get_case_note_receipt",
     "cases.note_receipt@2": "ext-cases/get_case_note_receipt",
     "jira.sync@1": "ext-cases/add_case_note",
     "notify.fleet@1": "ext-feedback/send_notification",

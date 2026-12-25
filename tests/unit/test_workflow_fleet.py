@@ -719,7 +719,7 @@ def test_what_stays_behind_as_csv(gateway):
         left(
             changed(5, target_sensor={"sid": org(95), "hostname": "=ws,\u202e5"}),
             changed(1, "http.send@1", False, "unclear", connection="@vendor", reason="timeout"),
-            changed(1, "cases.note@1", False, targets_withheld=True), later=True,
+            changed(1, "cases.note@2", False, targets_withheld=True), later=True,
         ),
     ]
     gateway.left = list(pages)

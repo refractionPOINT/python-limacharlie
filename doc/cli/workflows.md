@@ -438,7 +438,7 @@ one sync YAML document with two enabled version 3 records under `hives`.
   Add `"require_review": true` to the grants to require a second identity.
   An operation that writes through an extension also needs a grant in `extensions`:
   `ext-cases/create_case` for `cases.create@1`, `ext-cases/add_case_note` for
-  `cases.note@1` and `cases.note@2`, and `ext-feedback/send_notification` for `notify.person@1` and `notify.person@2`. Without
+  `cases.note@2`, and `ext-feedback/send_notification` for `notify.person@1` and `notify.person@2`. Without
   it the policy is refused with `GRANT_EXCEEDED`.
 
 #### Many organizations with values of their own
@@ -676,7 +676,9 @@ the release may still deny it, but not approve it. `http_calls` lists each call 
 that the release can make: the connection, host, method and path, and the `token_host` to which
 an OAuth connection sends its refresh token. A call of a step also has its fixed `headers` and its
 `query`, where an entry without a `value` is filled by the run. A call that the code of an activity
-makes has the `activity`, and `code_chooses` names what the code chooses by itself. An empty
+makes has the `activity`, and `code_chooses` names what the code chooses by itself. `filled_headers` names the headers
+whose value the run fills. For an international name, `host` and `token_host` have the `xn--` form that is called, and
+`host_readable` and `token_host_readable` the same name in its own letters: read it beside the first, never instead. An empty
 list says that the release makes no such call. When `http_calls` is absent, they were not recorded.
 
 ```bash
@@ -812,7 +814,7 @@ A run has a `subject`, such as `Isolate ws-14`, in `about`, with the sensor, det
 key, detection ID, case number, rule or person. Case does not matter, and a part of a word does not match. A child run
 brings up the run that started it. `--find-in` looks in one of them only: `subject`, `key`, `sensor`, `detection`,
 `case`, `rule`, `started_by` or `decided_by`. Both go with `--workflow`, `--release-sha256`, `--source-oid`, `--state`,
-`--from-ms` and `--until-ms`. A `find_from_ms` in the answer says that runs created before it may be missing.
+`--from-ms` and `--until-ms`.
 A search reads the runs in parts: a page with a `cursor` can be short or empty, and the rest may have no run that
 matches. With `--all` it goes to the end.
 

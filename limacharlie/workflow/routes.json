@@ -317,6 +317,17 @@
     "response": "StopChangePage",
     "success_status": 200
   },
+  "fleet_stop_status": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "FleetStopStatusRequest",
+    "response": "StopStatuses",
+    "success_status": 200
+  },
   "get_activation_status": {
     "method": "GET",
     "mutation": false,

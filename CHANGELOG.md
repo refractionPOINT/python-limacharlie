@@ -92,6 +92,25 @@
 - `workflow records put`, `merge`, `incr`, `delete`, `get` and `list` (SDK `change_records` and `search_records`) need
   `workflow.evidence.get` as well: a record can hold what a run read.
 
+### Workflows: a change is refused when somebody changed the object since it was read
+
+These need a workflow service of generation 6.
+
+- An approval can stay open for hours. `cases.merge@2` takes the `last_updated_at` that the workflow read of each case
+  (`expected_last_updated_at`, and `sources` instead of `source_case_numbers`), and `adapter.enable@3` and
+  `adapter.disable@3` the `version` that the new read `adapter.get@1` gives (`expected_version`). When the object has
+  another version by then, nothing is changed and the step fails with `case_changed`, `case_got_detections` or
+  `adapter_changed`. `mail.quarantine_copies@2` fails with `message_changed` when the message that you decided on changed.
+- `http.send@1` can set `If-Match` or `If-Unmodified-Since`, so a service writes only when the object still has the
+  version that you read. A header value of `http.get@1` and `http.send@1` can come from the run, except in a header whose
+  name looks like a credential.
+- **These operations are gone. Use the later version**, then lock and build again: `adapter.enable@1`, `@2`,
+  `adapter.disable@1`, `@2`, `cases.merge@1`, `cases.note@1`, `cases.note_receipt@1`, `cases.receipt@1`,
+  `cases.update@1`, `event.around@1`, `mail.message@1`, `mail.quarantine@1`, `mail.quarantine_copies@1`,
+  `sensor.get@1` and `sensor.list@1`.
+- The review of a release (`http_calls`) names the headers that the run fills (`filled_headers`), and shows an
+  international host name in its own letters as well (`host_readable`, `token_host_readable`).
+
 ### Workflows: more Python in a flow, and refusals that say why
 
 These need a workflow service of generation 5.
@@ -104,15 +123,15 @@ These need a workflow service of generation 5.
   before the `if` again, and both sides of an `if` can return.
 - `and`, `or` and `not` take only true and false. A text, a number, an object or a list written there is refused when
   you check, and `True` is no longer equal to 1.
-- `cases.note@2`, `mail.quarantine@2`, `adapter.disable@2` and `adapter.enable@2` name why they refused:
+- `cases.note@2`, `mail.quarantine@2`, `adapter.disable@3` and `adapter.enable@3` name why they refused:
   the reason of the step is for example `case_not_found`, `message_changed` or `access_denied`, also in `except Failed`.
   `cases.note@2` does not write to a merged case: it fails with `case_merged` and names the case that is left. `mail.quarantine@2` also
-  needs `mailsec.get` on the key of the workflow, and `cases.note@2` the extension grant that `cases.note@1` needs.
+  needs `mailsec.get` on the key of the workflow, and `cases.note@2` the extension grant `ext-cases/add_case_note`.
 - A mistake in `workflow.toml` is shown at its line, with what to write instead.
 - **`workflow test` can fail where it passed before**, because it now does what a live run does. An `operation_key`
   belongs to the organization (of `http.send@1`: to the workflow), so the same key for the same operation through
   another connection name is an `operation_conflict`. An action that a person denied stays denied through another
-  connection name of a LimaCharlie service and in another version of the operation. Two connection names of an outside
+  connection name of a LimaCharlie service and with another version of what was read. Two connection names of an outside
   service stay two in a test.
 - A test refuses what the sandbox refuses: an activity that opens a file to write fails with `PermissionError`, also in
   `/tmp`. Fakes, fixtures and tests can still write files.
@@ -228,13 +247,13 @@ These need a workflow service of generation 4. Run `limacharlie workflow lock` i
 - `w.approval` takes `reason`, the author's words with places for values, and `facts`, the values.
 - In a workflow test, `fakes.asks` answers the questions. `run.subject`, `run.about`, `run.changes` and
   `approval_reason` of a step are what people see of the run. `cause` of `Project.run` is the event that started it.
-- New operations: `mail.message@3`, `mail.copies@1`, `mail.copies_action@1`, `mail.quarantine_copies@1`,
-  `event.around@2`, `cases.list@1`, `cases.find_by_entity@1`, `cases.add_entity@1`, `cases.merge@1`, `notify.fleet@1`,
+- New operations: `mail.message@3`, `mail.copies@1`, `mail.copies_action@1`, `mail.quarantine_copies@2`,
+  `event.around@2`, `cases.list@1`, `cases.find_by_entity@1`, `cases.add_entity@1`, `cases.merge@2`, `notify.fleet@1`,
   and version 2 of `cases.receipt` and `cases.note_receipt`.
-- `mail.quarantine_copies@1` needs `decided_on`, the message whose verdict you read and its `updated_at` then. A run
+- `mail.quarantine_copies@2` needs `decided_on`, the message whose verdict you read and its `updated_at` then. A run
   ends with `decision_outdated` when the list of copies has another version of it: nobody is asked, nothing is sent.
-- `changed` in the answers of `cases.merge@1` and `cases.add_entity@1` is missing when nobody knows who made the change.
-  Read it with `result.get("changed", default)`. In a test, `Fakes().ok("cases.merge@1", changed=None)` leaves it out.
+- `changed` in the answers of `cases.merge@2` and `cases.add_entity@1` is missing when nobody knows who made the change.
+  Read it with `result.get("changed", default)`. In a test, `Fakes().ok("cases.merge@2", changed=None)` leaves it out.
 - `cases.find_by_entity@1` gives the case that is left when a case was merged, once, with the numbers of the merged ones
   in `merged_from`. `merged: true` marks a merged case that no other case is left of.
 - A project can include `.md` and `.txt` files, such as the instructions of a question. They were refused before.
@@ -438,8 +457,7 @@ before you use the new steps.
 - A review target lists for each outside call also its fixed `headers`, its `query` and the
   `token_host`, or in `code_chooses` what the code of an activity chooses.
 - `sensor.list@2` returns pages that hold only sensors that match, and says with `truncated`
-  that more match than it can page. A build warns about `sensor.list@1`, whose pages can be empty
-  although sensors match, and human output shows the warnings of a build that passed.
+  that more match than it can page. Human output shows the warnings of a build that passed.
 - A value of `params` of an HTTP call may not have `/` or `\` in it. Write a fixed slash as `%2F` in
   the path.
 - `workflow test` counts the activities that the whole JSON suite starts. More than the 64
@@ -473,10 +491,10 @@ before you use the new steps.
   version. Before, a half-made project was left.
 - An error with a code that this version does not know keeps the service's
   sentence, reason and field.
-- New operations for flows: sensors (`sensor.get@2`, `sensor.list@1`,
+- New operations for flows: sensors (`sensor.get@2`, `sensor.list@2`,
   `sensor.count@1`, `sensor.isolate@1`, `sensor.rejoin@1`, `sensor.tag@1`), cases
-  (`cases.get@1`, `cases.update@1`, `cases.notes@1`, `cases.note@1`,
-  `cases.note_receipt@1`, `cases.link@1`), `detection.get@1`, `event.around@1`,
+  (`cases.get@1`, `cases.update@2`, `cases.notes@1`, `cases.note@2`,
+  `cases.note_receipt@2`, `cases.link@1`), `detection.get@1`, `event.around@2`,
   `search.query@1`, `lookup.get@1`, `ioc.prevalence@1`, `notify.person@1` and
   `adapter.list@1`. `operations.md` of the authoring skill lists all operations with
   their fields, the permissions of the key and the reasons for which they refuse.

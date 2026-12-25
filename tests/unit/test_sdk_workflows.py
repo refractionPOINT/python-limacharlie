@@ -217,14 +217,14 @@ def test_explicit_consent_and_observation_echo(sdk, send):
         "release_sha256": ID,
         "artifact_sha256": ARTIFACT,
         "at": AT,
-        "operation": "sensor.get@1",
+        "operation": "sensor.get@2",
         "fields": {"hostname": "sample"},
         "observed_at_ms": 3,
     }
     send.return_value = 200, canonical(sample)
     assert sdk.preview_read(**req, consent=True) == sample
     # A read may answer with lists and objects.
-    nested = dict(sample, operation="sensor.list@1", fields={"items": [{"tags": ["vip"]}], "x": {}})
+    nested = dict(sample, operation="sensor.list@2", fields={"items": [{"tags": ["vip"]}], "x": {}})
     send.return_value = 200, canonical(nested)
     assert sdk.preview_read(**req, consent=True) == nested
     for change in [
@@ -258,7 +258,7 @@ def test_a_reply_that_shows_values_may_be_a_whole_step_input(sdk, gateway, name)
             ),
             {
                 "workflow": "demo", "release_sha256": ID, "artifact_sha256": ARTIFACT, "at": AT,
-                "operation": "sensor.get@1", "observed_at_ms": 3,
+                "operation": "sensor.get@2", "observed_at_ms": 3,
             },
         ),
     }[name]

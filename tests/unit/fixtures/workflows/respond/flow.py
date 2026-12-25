@@ -6,10 +6,10 @@ async def respond(w: Flow, event: dict) -> dict:
     answer = await w.signal("wait", "go", timeout_s=600)
     change = w.intent(
         "propose",
-        "adapter.disable@1",
+        "adapter.disable@3",
         connection="lc",
         target=event["name"],
-        args={"name": event["name"]},
+        args={"name": event["name"], "expected_version": "v1"},
         operation_key=event["name"],
     )
     ok = await w.approval("ask", change, timeout_s=60)

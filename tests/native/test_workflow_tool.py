@@ -74,11 +74,11 @@ def test_adapter_composition(tmp_path):
     (project.root / "flow.py").write_bytes(GOLDEN.with_name("adapters.py").read_bytes())
     with (project.root / "workflow.toml").open("a") as manifest:
         manifest.write("""
-effects = ["adapter.disable@1", "adapter.enable@1"]
+effects = ["adapter.disable@3", "adapter.enable@3"]
 
 [connections.native]
 adapter = "lc@1"
-operations = ["adapter.disable@1", "adapter.enable@1"]
+operations = ["adapter.disable@3", "adapter.enable@3"]
 """)
     project.lock()
     result = project.build()
@@ -113,10 +113,10 @@ max_calls = 1
     "mail": ("""
 [connections.native]
 adapter = "lc@1"
-operations = ["mail.action@1", "mail.message@1", "mail.quarantine@1"]
+operations = ["mail.action@1", "mail.message@2", "mail.quarantine@2"]
 
 [reads.message]
-operation = "mail.message@1"
+operation = "mail.message@2"
 binding = "native"
 projection = ["/mailbox_id", "/msg_uuid", "/provider", "/updated_at", "/verdict"]
 max_calls = 1
@@ -128,12 +128,13 @@ projection = ["/completed_at", "/placement"]
 max_calls = 1
 """, """
     mail = await w.read("classify", "message", msg_uuid="0f1e2d3c-4b5a-4968-8776-655443322110")
-    if w.branch("isolate", mail.verdict == "malicious"):
-        request = w.value("request", {"msg_uuid": mail.msg_uuid, "mailbox_id": mail.mailbox_id,
-                                      "provider": mail.provider, "expected_updated_at": mail.updated_at,
+    if w.branch("isolate", mail.get("verdict", "unknown") == "malicious"):
+        request = w.value("request", {"msg_uuid": mail.msg_uuid, "mailbox_id": mail.get("mailbox_id", ""),
+                                      "provider": mail.get("provider", "m365"),
+                                      "expected_updated_at": mail.get("updated_at", ""),
                                       "reason": "Reviewed malicious message", "event_id": "evt-1",
                                       "placement": "organization_policy"})
-        change = w.intent("propose", "mail.quarantine@1", connection="native", target=mail.msg_uuid,
+        change = w.intent("propose", "mail.quarantine@2", connection="native", target=mail.msg_uuid,
                           args=request, operation_key="evt-1")
         {gate}
         audit = await w.read("verify", "audit", request=request, action_id="")
