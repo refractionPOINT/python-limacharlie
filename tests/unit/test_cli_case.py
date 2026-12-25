@@ -4,9 +4,11 @@ import json
 import os
 from unittest.mock import patch, MagicMock
 
+import pytest
 from click.testing import CliRunner
 
 from limacharlie.cli import cli
+from limacharlie.errors import LimaCharlieError, PermissionDeniedError, error_from_status_code
 
 
 # ---------------------------------------------------------------------------
@@ -237,6 +239,26 @@ class TestCaseList:
             mock_t.list_cases.assert_called_once()
             parsed = json.loads(result.output)
             assert "cases" in parsed
+
+    @pytest.mark.parametrize("cases, args, refused, said", [
+        ([], [], PermissionDeniedError("may not read its cases (investigation.get)"), True),
+        ([], [], error_from_status_code(403, {"error": {"code": "FORBIDDEN", "message": "may not read its cases (investigation.get)"}}), True),
+        ([], [], None, False),
+        ([], [], LimaCharlieError("no answer"), False),
+        ([], ["--cursor", "c"], PermissionDeniedError("no"), False),
+        ([{"case_id": "t1"}], [], PermissionDeniedError("no"), False),
+    ])
+    def test_an_empty_list_says_when_you_may_not_read_it(self, cases, args, refused, said):
+        p1, p2, p3 = _patch_cases()
+        with p1, p2, p3 as mock_t_cls:
+            mock_t = mock_t_cls.return_value
+            mock_t.list_cases.return_value = {"cases": cases}
+            mock_t.check_readable.side_effect = refused
+            result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "case", "list", *args])
+        # The list is what it was, also for a script.
+        assert result.exit_code == 0 and json.loads(result.stdout) == {"cases": cases}
+        assert ("may not read its cases (investigation.get)" in result.stderr) is said
+        assert bool(result.stderr) is said and "FORBIDDEN" not in result.stderr
 
     def test_list_with_filters(self):
         p1, p2, p3 = _patch_cases()

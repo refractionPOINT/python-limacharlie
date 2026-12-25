@@ -25,6 +25,8 @@
   it ended with an error. The same goes for a refusal because of too many requests (429) that says when to come back. When
   the service took nothing all the time, it says which idempotency key to use for the next try. In the SDK: `on_busy` of
   `publish`, and `hint` of the error. A refusal because of the limit of requests says that.
+- `case list` says on stderr when the list is empty because you may not read the cases (`investigation.get`), or because the
+  organization has no Cases. The list and the exit status stay as they were. In the SDK: `Cases.check_readable`.
 - The commands about one run take its ID without the option: `workflow run get RUN_ID`. `--run-id` works as before.
 - `workflow run get` says what the run is about: the subject, the sensor, the case, the detection and the event.
 - An error with a code that this version does not know keeps what the service says about asking again (`retryable` and

@@ -220,6 +220,12 @@ class TestListCases:
         assert args == ("GET", "api/v1/cases")
         assert kwargs["query_params"] == {"oids": "test-oid"}
 
+    def test_check_readable_asks_for_a_refusal(self, cases, mock_org):
+        cases.check_readable()
+        args, kwargs = _extract_call(mock_org)
+        assert args == ("GET", "api/v1/cases")
+        assert kwargs["query_params"] == {"oids": "test-oid", "strict": "true", "page_size": "1"}
+
     def test_all_filters(self, cases, mock_org):
         mock_org.client.request.return_value = {"cases": []}
         cases.list_cases(

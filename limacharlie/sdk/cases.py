@@ -162,6 +162,19 @@ class Cases:
             qp["page_token"] = page_token
         return self._request("GET", "cases", query_params=qp)
 
+    def check_readable(self) -> None:
+        """Raise when ``list_cases`` is empty although there can be cases.
+
+        It is, without an error, when you may not read them. An earlier
+        service ignores this check, and then nothing is raised.
+
+        Raises:
+            PermissionDeniedError: You may not read the cases of the
+                organization, which needs ``investigation.get``, or it is not
+                subscribed to Cases.
+        """
+        self._request("GET", "cases", query_params={"oids": self.oid, "strict": "true", "page_size": "1"})
+
     def get_case(self, case_number: int) -> dict[str, Any]:
         """Get a single case with its full event timeline."""
         return self._request(
