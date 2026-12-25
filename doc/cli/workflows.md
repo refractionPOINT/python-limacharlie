@@ -1018,8 +1018,8 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
   `POLICY_CHANGED`, and the step of one among many ends `blocked`.
 - When the service refuses an action that was sent this way, its outcome stays unclear: it may have been done before the
   restore. Look at its target. The step does not end as `not_applied`, and no `except Failed` takes over.
-- `held drop` ends the steps, and no `except Failed` takes over. The reason is then `restored_unclear`: the action was
-  not sent again after the restore, and nobody knows whether it was done before. The same happens at `ends_ms` without a
+- `held drop` ends the steps, and no `except Failed` takes over. The reason is then `restored_unclear`: nobody
+  knows whether the action was done. It can also mean that it was sent again and that this had no effect. The same happens at `ends_ms` without a
   decision. A host that a dropped action would have reconnected stays isolated until you reconnect it yourself. The
   command prints how, and `--reconnect-file FILE` writes the commands of all hosts to a file.
 - Both show first what they would do, the hosts at the top, and ask. `--dry-run` only shows it. With `--yes` they look

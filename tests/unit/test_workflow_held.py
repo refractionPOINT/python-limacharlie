@@ -363,7 +363,7 @@ def test_the_jobs_say_until_when_an_action_waits_and_what_was_not_sent_again(gat
     shown = flow("jobs", "--run-id", ID).stdout
     assert "Waits for workflow held send or held drop until" in shown
     assert "act  1970-01-08 02:13:20 UTC, send asks for its approval again" in shown
-    assert "Unclear: not sent again after a restore, and maybe done before it" in shown
+    assert "Unclear since a restore: the action may have been done" in shown
 
 
 def test_the_changes_say_what_to_do_about_a_restore(gateway, monkeypatch):
@@ -378,4 +378,4 @@ def test_the_changes_say_what_to_do_about_a_restore(gateway, monkeypatch):
     })]
     said = flow("changes", "--run-id", ID).stderr
     assert "To decide: workflow held send or workflow held drop" in said
-    assert "was not sent again after a restore. It may have been done before." in said
+    assert "With the reason restored_unclear nobody knows, since a restore, whether an action was done." in said

@@ -173,7 +173,7 @@ def _output_steps(ctx, page):
         ("reason", "Nothing was done yet. The service tries again at", waits),
         ("reason", "The answer was not ready. The step asks again at", polls),
         ("reason", "May have been done before a restore. Waits for workflow held send or held drop until", held),
-        ("reason", "Unclear: not sent again after a restore, and maybe done before it", unclear),
+        ("reason", "Unclear since a restore: the action may have been done", unclear),
         ("state", "Last question of the step to an AI (run events has all of them)", questions),
     ):
         _below(ctx, column, title, values)
@@ -311,7 +311,7 @@ def _change_lines(result):
             "backup. To decide: workflow held send or workflow held drop"
         )
     if "restored_unclear" in reasons:
-        lines.append("With the reason restored_unclear an action was not sent again after a restore. It may have been done before.")
+        lines.append("With the reason restored_unclear nobody knows, since a restore, whether an action was done.")
     return lines
 
 
