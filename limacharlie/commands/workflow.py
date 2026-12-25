@@ -794,6 +794,9 @@ def templates(ctx, offline):
 def init(ctx, directory, template, template_sha256):
     """Create a new project from a template, with synthetic cases and editor stubs.
 
+    The workflow gets the name of DIRECTORY, if a record can have that name.
+    Else it keeps the template's: change name in workflow.toml.
+
     Its deployment/grants.json is a start for render --policy-file: set identity
     and monitor.channel in it to hear about failed runs, or delete them.
 

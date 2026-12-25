@@ -73,6 +73,8 @@
   number of messages.
 - `workflow fleet status --expect` with the organizations named by `--oid` or `--oids` names those that do not have the
   workflow (`missing`), and exits 4. Before, it said only how many there are and exited 0.
+- `workflow init noisy-host` writes `name = "noisy-host"` in `workflow.toml`. Before, every project had the name of its
+  template, such as `decision`, and `workflow policy draft` did not find the rules that start the workflow.
 - `workflow validate` and `workflow stubs` work in a project whose suite has no case yet.
 - `workflow run list` in a narrow terminal shows the whole run IDs below the table.
 - An error of a `workflow` command is text in a terminal. In a pipe or a script it is the JSON line that it was.

@@ -16,7 +16,8 @@ def tool(tmp_path, monkeypatch):
 
 
 def test_workflow_tool(tmp_path):
-    p = WorkflowProject(tmp_path / "local")
+    # The folder names the workflow, and BUNDLE is the one named "decision".
+    p = WorkflowProject(tmp_path / "decision")
     p.init()
     p.lock()
     assert p.validate()["ok"]

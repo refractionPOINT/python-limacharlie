@@ -354,9 +354,21 @@ def test_template_and_canonical_bundle(project):
     assert files["workflow.lock"] == canonical(lock)
     assert files[doc["suite"]] == raw[m["suite"]["sha256"]]
     for entry in m["source"]:
-        assert files[entry["path"]] == raw[entry["blob"]["sha256"]]
+        expected = raw[entry["blob"]["sha256"]]
+        if entry["path"] == "workflow.toml":  # it has the name of its folder
+            expected = expected.replace(b'name = "decision"', b'name = "%s"' % project.root.name.encode())
+        assert files[entry["path"]] == expected
     with pytest.raises(FileExistsError):
         project.init()
+
+
+@pytest.mark.parametrize("folder,name", [("noisy-host", "noisy-host"), ("Noisy Host", "decision"), ("9-lives", "decision")])
+def test_init_names_the_workflow_after_its_folder(project, tmp_path, folder, name):
+    """A rule that starts the workflow is found by this name. A folder that can't name a record keeps the template's."""
+    before = (project.root / "workflow.toml").read_text().split("\n")
+    WorkflowProject(tmp_path / folder).init()
+    after = (tmp_path / folder / "workflow.toml").read_text().split("\n")
+    assert [line for line in after if line not in before] == [f'name = "{name}"']
 
 
 def _starter(project, name="nightly-export", **changes):

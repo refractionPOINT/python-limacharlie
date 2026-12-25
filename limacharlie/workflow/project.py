@@ -154,6 +154,16 @@ def _grants(files):
     return (json.dumps(grants, indent=2) + "\n").encode()
 
 
+def _named(raw: bytes, name: str) -> bytes:
+    """workflow.toml with the name of its folder, where that can be the name of a record
+
+    ``policy draft`` and ``validate`` look for the rules that start a workflow of this name.
+    """
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
+        return raw
+    return re.sub(rb'(?m)^name = "[^"\n]*"$', b'name = "%s"' % name.encode(), raw, count=1)
+
+
 TEMPLATES = {"decision@1": "One decision", "activity@1": "One Python activity"}
 _STARTER_FACTS = ("title", "category", "purpose", "uses", "prerequisites")
 
@@ -413,7 +423,7 @@ class WorkflowProject:
             for name, raw in files.items():
                 path = self.root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
-                write_file(path, raw)
+                write_file(path, _named(raw, self.root.name) if name == "workflow.toml" else raw)
             (self.root / GRANTS).parent.mkdir()
             write_file(self.root / GRANTS, _grants(files))
             self.stubs(self.root / "workflow_types.pyi", locked=False)

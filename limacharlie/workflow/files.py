@@ -194,7 +194,7 @@ def collect(root: Path, *, locked: bool, check_suite: bool = True) -> tuple[dict
         if has_no_case(saved):
             raise ValueError(
                 f"{suite} has no case yet: run the flow in a pytest test, save that run there with write_case, and run "
-                "this again"
+                "this again. A case that a test saved just now counts from the next run"
             )
         validate("Suite", saved)
     return doc, dict(sorted(files.items()))
