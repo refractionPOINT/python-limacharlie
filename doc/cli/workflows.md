@@ -534,11 +534,15 @@ refusal does not say which organization lacks the package.
 Publishing leaves Hive unchanged. The default wait ends on `completed`
 once the regional suite has passed and grants have been delivered. You can
 then write the policy once. With `--wait 0`, publication returns the build
-receipt immediately. A poll that gets no answer, a 408, a 429 or a 5xx is repeated
-with backoff until the wait is over. Then the command exits 4 with the
-`build_id` and a `reason`: `wait_timeout`, or `unavailable` when the last polls
-got no answer. The build goes on: resume polling with
-`builds get --build-id ID --wait 120`.
+receipt immediately. The command polls the build every second at first, and less
+often the longer it takes: every 15 to 19 seconds after two and a half minutes. So
+many builds can wait at the same time within the hourly limit for reads. A poll that
+gets no answer, a 408, a 429 or a 5xx is repeated with backoff, and not before the
+service wants it, until the wait is over. Then the command exits 4 with the
+`build_id` and a `reason`: `wait_timeout`, `unavailable` when the last polls got no
+answer, or `limit_reached` when the service refused them because of too many requests
+(`message` names the limit). The build goes on, so do not publish again: resume
+polling with `builds get --build-id ID --wait 120`.
 
 When the service has no room for another build, or refuses with a 429 that says when
 to come back, `publish` sends the same request again by itself, until `--wait` is over:

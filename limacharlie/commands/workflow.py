@@ -1816,7 +1816,7 @@ def _go_on(ctx, build_id):
     env = f"--env {shlex.quote(ctx.obj.environment)} " if ctx.obj.environment else ""
     oid = f"--oid {shlex.quote(ctx.obj.oid)} " if ctx.obj.oid else ""
     return (
-        "The build may still be running. Go on with: "
+        "The build may still be running, so do not publish it again. Go on with: "
         f"limacharlie {env}{oid}workflow builds get --build-id {shlex.quote(build_id)} --wait 600"
     )
 
@@ -1863,8 +1863,13 @@ def _waited(ctx, build, wait, root=None):
     ended = bool(wait) and state not in ("completed", "failed", "cancelled")
     page.failed = ended or state in ("failed", "cancelled")
     if ended:
-        why = "The time is up." if build["reason"] == "wait_timeout" else "The service did not answer."
-        page.problem = f"{why} {_go_on(ctx, build['build_id'])}"
+        why = {
+            "wait_timeout": "The time is up.",
+            "limit_reached": "The time is up, and the service refused the last reads of the build because of too many "
+            f"requests: {build.get('message')}.",
+        }.get(build["reason"], "The service did not answer.")
+        accepted = "The service accepted the build. " if state else ""
+        page.problem = f"{why} {accepted}{_go_on(ctx, build['build_id'])}"
     return page
 
 
@@ -2210,8 +2215,8 @@ register_explain(
     "Supply --project, --idempotency-key and any locked --wheels-dir. Without --target, only this "
     "organization receives it; with any --target, list this organization too if it needs the package. "
     "Compare the verified package_sha256 "
-    "with the rendered policy. The reason wait_timeout or unavailable means that the wait ended, not "
-    "the build: go on with builds get --build-id ID --wait SECONDS.",
+    "with the rendered policy. The reason wait_timeout, unavailable or limit_reached means that the "
+    "wait ended, not the build: do not publish again, go on with builds get --build-id ID --wait SECONDS.",
 )
 register_explain(
     "workflow.render",

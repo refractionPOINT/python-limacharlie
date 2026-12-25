@@ -43,6 +43,11 @@
   it ended with an error. The same goes for a refusal because of too many requests (429) that says when to come back. When
   the service took nothing all the time, it says which idempotency key to use for the next try. In the SDK: `on_busy` of
   `publish`, and `hint` of the error. A refusal because of the limit of requests says that.
+- **Many `workflow publish --wait` commands at once stay within the hourly limit for reads.** A build is polled every second
+  at first, and less often the longer it takes, up to every 15 to 19 seconds. Before, it was every second all the time. The
+  same goes for `--wait` of the other commands. After a 429, the wait goes on when the service says so. When the time is up
+  then, the `reason` is `limit_reached`, a new value, with the limit in `message`. Before, it was `unavailable`. The exit
+  status is still 4. The text says that the build may still be running, not to publish it again, and how to go on.
 - `case list` says on stderr when the list is empty because you may not read the cases (`investigation.get`), or because the
   organization has no Cases. The list and the exit status stay as they were. In the SDK: `Cases.check_readable`.
 - The commands about one run take its ID without the option: `workflow run get RUN_ID`. `--run-id` works as before.

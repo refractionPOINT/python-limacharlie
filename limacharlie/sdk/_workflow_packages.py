@@ -65,7 +65,25 @@ def _upload_data(directory, wheels_dir):
 
 # A poll is one small read: rather ask again than wait long for a lost answer.
 _POLL_SECONDS = 15
+# All commands of a caller in an organization share one hourly limit for reads, so a build is
+# polled less often the longer it takes: the pause is a tenth of the time so far.
+_MIN_PAUSE_SECONDS = 1
 _MAX_PAUSE_SECONDS = 15
+_PAUSE_PART = 0.1
+# The last poll is so long before the end, to see a build that ended during a long pause.
+_LAST_POLL_SECONDS = 2
+
+
+def _poll_pause(waited: float, failures: int, asked: float) -> float:
+    """The seconds until the next poll
+
+    ``failures`` is the number of polls in a row that failed, and ``asked`` the
+    pause that the service wants. Commands that began together spread out.
+    """
+    pause = min(max(_MIN_PAUSE_SECONDS, waited * _PAUSE_PART), _MAX_PAUSE_SECONDS)
+    if failures:
+        pause = max(pause, min(2 ** (failures - 1), _MAX_PAUSE_SECONDS), asked)
+    return pause * random.uniform(1, 1.25)
 
 
 def _passing(error: WorkflowsError) -> bool:
@@ -82,8 +100,11 @@ def _wait(service, receipt, seconds, expected=None, *, package_id=None, on_poll=
     build. A receipt without a state, only a ``build_id``, is polled at once.
     ``on_poll`` gets the last known receipt before each pause.
     """
-    deadline = time.monotonic() + seconds
-    reason, failures, pause = "wait_timeout", 0, 0.0
+    began = time.monotonic()
+    deadline = began + seconds
+    # What the result says when the wait ends before the build does.
+    ended = {"ok": False, "reason": "wait_timeout"}
+    failures, asked = 0, 0.0
     while True:
         if "state" in receipt:
             if package_id and receipt.get("package_sha256") != package_id:
@@ -100,30 +121,39 @@ def _wait(service, receipt, seconds, expected=None, *, package_id=None, on_poll=
             # Any other state, also one that this version does not know, may still change.
             if not seconds:
                 return receipt
-            pause = pause or 1
-        remaining = deadline - time.monotonic()
-        if pause and remaining > 0:
+        # The very first read is made at once and has its full time, so that a short wait shows a state.
+        first = "state" not in receipt and not failures
+        now = time.monotonic()
+        remaining = deadline - now
+        if not first and remaining > 0:
             if on_poll is not None:
                 on_poll(receipt)
+            pause = _poll_pause(now - began, failures, asked)
+            if remaining > _LAST_POLL_SECONDS and not asked:
+                pause = min(pause, remaining - _LAST_POLL_SECONDS)
             time.sleep(min(pause, remaining))
             remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return {**receipt, "ok": False, "reason": reason}
-        # The very first read has its full time, so that a short wait shows a state.
-        first = "state" not in receipt and not failures
+            return {**receipt, **ended}
         timeout = _POLL_SECONDS if first else min(_POLL_SECONDS, remaining)
         try:
             receipt = service._invoke("get_build", {"build_id": receipt["build_id"]}, timeout=timeout)
-            reason, failures, pause = "wait_timeout", 0, 0.0
+            ended = {"ok": False, "reason": "wait_timeout"}
+            failures, asked = 0, 0.0
         except WorkflowsError as exc:
             if not _passing(exc):
                 exc.build_id = receipt["build_id"]
                 raise
+            if exc.status_code == 429:
+                # This is an answer. It says which limit is reached, and nothing about the build.
+                ended = {"ok": False, "reason": "limit_reached"}
+                if exc.message is not None:
+                    ended["message"] = exc.message
             # A poll that the end of the wait cut short says nothing about the service.
-            if timeout == _POLL_SECONDS or exc.status_code is not None or time.monotonic() < deadline:
-                reason = "unavailable"
+            elif timeout == _POLL_SECONDS or exc.status_code is not None or time.monotonic() < deadline:
+                ended = {"ok": False, "reason": "unavailable"}
             failures += 1
-            pause = max(min(2 ** (failures - 1), _MAX_PAUSE_SECONDS), (exc.retry_after_ms or 0) / 1000)
+            asked = (exc.retry_after_ms or 0) / 1000
 
 
 # How long a publication asks again while the service has no room for it. A place is free when
@@ -238,8 +268,10 @@ class Packages(WorkflowRoutes):
         Returns:
             dict: Build with build_id and package_sha256. ok=False when the build
                 failed, or when the wait ended first: then reason is
-                "wait_timeout", or "unavailable" when the last polls got no
-                answer. The build goes on, so poll its build_id with get_build.
+                "wait_timeout", "unavailable" when the last polls got no answer,
+                or "limit_reached" when the service refused them because of too
+                many requests, with its sentence in message. The build goes on:
+                do not publish again, poll its build_id with get_build.
 
         Raises:
             ValueError: Invalid project, target list or wait duration.
