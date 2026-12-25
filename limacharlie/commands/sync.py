@@ -527,8 +527,10 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
 
     org = _get_org(ctx)
     configs = Configs(org)
+    warnings: list[dict[str, str]] = []
     results, errors = configs.push_from_file(
         config_file,
+        warnings=warnings,
         is_force=force,
         is_dry_run=dry_run,
         **flags,
@@ -545,6 +547,8 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
             click.echo("Errors:", err=True)
             for err in errors:
                 click.echo(f"  {err}", err=True)
+        for warning in warnings:
+            click.echo(f"Warning: {warning.get('hive', '')}/{warning.get('key', '')}: {warning['message']}", err=True)
         if hive_workflow and hive_workflow_policy:
             for text in workflow_package_notes(config_file):
                 click.echo(f"Note: {text}", err=True)

@@ -297,25 +297,11 @@
     }
   },
   "operations": {
-    "adapter.disable@1": {
+    "adapter.disable@3": {
       "adapter": "lc",
       "approval": false,
-      "description": "Stop an adapter (cloud sensor) from collecting by disabling its record.",
-      "inputs": "AdapterInput",
-      "kind": "effect",
-      "outputs": "AdapterResult",
-      "permissions": [
-        "cloudsensor.get.mtd",
-        "cloudsensor.set.mtd"
-      ],
-      "receipt": "none",
-      "version": "1"
-    },
-    "adapter.disable@2": {
-      "adapter": "lc",
-      "approval": false,
-      "description": "Stop an adapter (cloud sensor) from collecting by disabling its record. A refusal says why, and then nothing was changed.",
-      "inputs": "AdapterInput",
+      "description": "Stop an adapter (cloud sensor) from collecting by disabling its record, if nobody changed it since the workflow read its version.",
+      "inputs": "AdapterSwitchInput",
       "kind": "effect",
       "outputs": "AdapterResult",
       "permissions": [
@@ -333,25 +319,11 @@
       ],
       "version": "1"
     },
-    "adapter.enable@1": {
+    "adapter.enable@3": {
       "adapter": "lc",
       "approval": false,
-      "description": "Start an adapter (cloud sensor) collecting again by enabling its record.",
-      "inputs": "AdapterInput",
-      "kind": "effect",
-      "outputs": "AdapterResult",
-      "permissions": [
-        "cloudsensor.get.mtd",
-        "cloudsensor.set.mtd"
-      ],
-      "receipt": "none",
-      "version": "1"
-    },
-    "adapter.enable@2": {
-      "adapter": "lc",
-      "approval": false,
-      "description": "Start an adapter (cloud sensor) collecting again by enabling its record. A refusal says why, and then nothing was changed.",
-      "inputs": "AdapterInput",
+      "description": "Start an adapter (cloud sensor) collecting again by enabling its record, if nobody changed it since the workflow read its version.",
+      "inputs": "AdapterSwitchInput",
       "kind": "effect",
       "outputs": "AdapterResult",
       "permissions": [
@@ -366,6 +338,22 @@
         "destination_busy",
         "invalid_request",
         "unauthorized_acl_tag"
+      ],
+      "version": "1"
+    },
+    "adapter.get@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Read whether an adapter (cloud sensor) is enabled, and the version of its record. found: false when there is no such adapter.",
+      "inputs": "AdapterInput",
+      "kind": "read",
+      "outputs": "AdapterView",
+      "permissions": [
+        "cloudsensor.get.mtd"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied"
       ],
       "version": "1"
     },
@@ -462,7 +450,7 @@
       "description": "Open a case, or return the case that already holds the detection.",
       "inputs": "CaseInput",
       "kind": "effect",
-      "lookup": "cases.receipt@1",
+      "lookup": "cases.receipt@2",
       "outputs": "CaseCreateResult",
       "permissions": [
         "ext.request"
@@ -545,11 +533,11 @@
       ],
       "version": "1"
     },
-    "cases.merge@1": {
+    "cases.merge@2": {
       "adapter": "cases",
       "approval": true,
-      "description": "Move the detections of up to 20 cases into one case and close them. Notes, entities and files stay in the closed cases. This cannot be undone.",
-      "inputs": "CaseMergeInput",
+      "description": "Move the detections of up to 20 cases into one case and close them, if none of the cases changed since the workflow read it. Notes, entities and files stay in the closed cases. This cannot be undone.",
+      "inputs": "CaseMergeInput2",
       "kind": "effect",
       "outputs": "CaseMergeResult",
       "permissions": [
@@ -559,39 +547,15 @@
       "receipt": "none",
       "refusals": [
         "access_denied",
+        "case_changed",
         "case_closed",
+        "case_got_detections",
         "case_merged",
         "case_not_found",
         "destination_busy",
         "invalid_request",
         "merge_too_large",
         "request_refused"
-      ],
-      "version": "1"
-    },
-    "cases.note@1": {
-      "adapter": "cases",
-      "approval": false,
-      "approval_args": [
-        "public"
-      ],
-      "description": "Add a note to a case, once. A public note, which a customer reads, needs an approval by default.",
-      "inputs": "CaseNoteInput",
-      "kind": "effect",
-      "lookup": "cases.note_receipt@1",
-      "outputs": "CaseNoteResult",
-      "permissions": [
-        "ext.request"
-      ],
-      "receipt": "atomic",
-      "refusals": [
-        "case_not_found",
-        "destination_busy",
-        "gateway_refused",
-        "invalid_request",
-        "operation_conflict",
-        "request_refused",
-        "tenant_inactive"
       ],
       "version": "1"
     },
@@ -604,7 +568,7 @@
       "description": "Add a note to a case, once. A merged case is refused, and the refusal names the one that is left. A public note, which a customer reads, needs an approval by default.",
       "inputs": "CaseNoteInput",
       "kind": "effect",
-      "lookup": "cases.note_receipt@1",
+      "lookup": "cases.note_receipt@2",
       "outputs": "CaseNoteResult",
       "permissions": [
         "ext.request"
@@ -620,19 +584,6 @@
         "request_refused",
         "tenant_inactive"
       ],
-      "version": "1"
-    },
-    "cases.note_receipt@1": {
-      "adapter": "cases",
-      "approval": false,
-      "description": "Read the receipt of a case note by its operation key.",
-      "inputs": "CaseLookup",
-      "kind": "read",
-      "outputs": "CaseNoteLookupResult",
-      "permissions": [
-        "ext.request"
-      ],
-      "receipt": "none",
       "version": "1"
     },
     "cases.note_receipt@2": {
@@ -671,19 +622,6 @@
       ],
       "version": "1"
     },
-    "cases.receipt@1": {
-      "adapter": "cases",
-      "approval": false,
-      "description": "Read the receipt of a case creation by its operation key.",
-      "inputs": "CaseLookup",
-      "kind": "read",
-      "outputs": "CaseLookupResult",
-      "permissions": [
-        "ext.request"
-      ],
-      "receipt": "none",
-      "version": "1"
-    },
     "cases.receipt@2": {
       "adapter": "cases",
       "approval": false,
@@ -700,29 +638,6 @@
         "gateway_refused",
         "request_refused",
         "tenant_inactive"
-      ],
-      "version": "1"
-    },
-    "cases.update@1": {
-      "adapter": "cases",
-      "approval": false,
-      "description": "Change a case status, severity, assignees, classification, summary, conclusion or tags (the whole list), or reopen it, only if the case is still at the version that was read.",
-      "inputs": "CaseUpdateInput",
-      "kind": "effect",
-      "outputs": "CaseUpdateResult",
-      "permissions": [
-        "investigation.get",
-        "investigation.set"
-      ],
-      "receipt": "none",
-      "refusals": [
-        "access_denied",
-        "case_changed",
-        "case_merged",
-        "case_not_found",
-        "destination_busy",
-        "invalid_request",
-        "invalid_transition"
       ],
       "version": "1"
     },
@@ -771,20 +686,6 @@
       "outputs": "EntityResult",
       "permissions": [
         "cloudsec.get"
-      ],
-      "receipt": "none",
-      "version": "1"
-    },
-    "event.around@1": {
-      "adapter": "lc",
-      "approval": false,
-      "description": "Read the sensor's events from before to after a detection (each side up to 10 minutes). found: false when the detection is gone or names no sensor; reason says which.",
-      "inputs": "EventAroundInput",
-      "kind": "read",
-      "outputs": "EventWindow",
-      "permissions": [
-        "insight.det.get",
-        "insight.evt.get"
       ],
       "receipt": "none",
       "version": "1"
@@ -941,23 +842,10 @@
       ],
       "version": "1"
     },
-    "mail.message@1": {
-      "adapter": "lc",
-      "approval": false,
-      "description": "Read an email's verdict and mailbox, without its content.",
-      "inputs": "MailInput",
-      "kind": "read",
-      "outputs": "MailMessage",
-      "permissions": [
-        "mailsec.get"
-      ],
-      "receipt": "none",
-      "version": "1"
-    },
     "mail.message@2": {
       "adapter": "lc",
       "approval": false,
-      "description": "Read an email's verdict and mailbox, without its content. found: false when the organization has no such email, or has it no longer.",
+      "description": "Read an email's verdict and mailbox, and nothing its sender wrote: take it over mail.message@3 when a sender or subject must not reach the workflow or an AI. found: false when there is no such email.",
       "inputs": "MailInput",
       "kind": "read",
       "outputs": "MailRecord",
@@ -986,19 +874,6 @@
       ],
       "version": "1"
     },
-    "mail.quarantine@1": {
-      "adapter": "lc",
-      "approval": true,
-      "description": "Move an email to quarantine under the organization's mail policy.",
-      "inputs": "MailQuarantineInput",
-      "kind": "effect",
-      "outputs": "MailDispatch",
-      "permissions": [
-        "mailsec.act"
-      ],
-      "receipt": "none",
-      "version": "1"
-    },
     "mail.quarantine@2": {
       "adapter": "lc",
       "approval": true,
@@ -1020,10 +895,10 @@
       ],
       "version": "1"
     },
-    "mail.quarantine_copies@1": {
+    "mail.quarantine_copies@2": {
       "adapter": "lc",
       "approval": true,
-      "description": "Quarantine the listed copies of one email. decided_on is the one whose verdict was read, at that version. A copy that changed later is left alone. mail.copies_action@1 tells the outcome.",
+      "description": "Quarantine the listed copies of one email, if the one whose verdict was read (decided_on) has not changed since. A copy that changed later is left alone. mail.copies_action@1 tells the outcome.",
       "inputs": "MailCopiesQuarantineInput",
       "kind": "effect",
       "outputs": "MailCopiesDispatch",
@@ -1037,6 +912,7 @@
         "destination_busy",
         "invalid_request",
         "mail_not_enabled",
+        "message_changed",
         "not_one_group",
         "request_refused",
         "too_many_copies"
@@ -1065,7 +941,7 @@
     "notify.person@1": {
       "adapter": "feedback",
       "approval": false,
-      "description": "Send a fixed notice with a link to this run to a feedback channel. The message holds no text of the author: the details are on the run page.",
+      "description": "Send a fixed notice with a link to this run to a feedback channel. It holds no text of yours, so it reaches channels that do not allow workflow text; for your own text take notify.person@2.",
       "inputs": "NotifyInput",
       "kind": "effect",
       "outputs": "NotifyResult",
@@ -1177,19 +1053,6 @@
       "receipt": "none",
       "version": "1"
     },
-    "sensor.get@1": {
-      "adapter": "lc",
-      "approval": false,
-      "description": "Read a sensor's hostname.",
-      "inputs": "SensorInput",
-      "kind": "read",
-      "outputs": "SensorOutput",
-      "permissions": [
-        "sensor.get"
-      ],
-      "receipt": "none",
-      "version": "1"
-    },
     "sensor.get@2": {
       "adapter": "lc",
       "approval": false,
@@ -1221,19 +1084,6 @@
         "invalid_request",
         "sensor_not_found"
       ],
-      "version": "1"
-    },
-    "sensor.list@1": {
-      "adapter": "lc",
-      "approval": false,
-      "description": "Read the sensors a selector matches, looking at limit (up to 100) sensors of the organization at a time: a page can be empty although more match. Use sensor.list@2, whose pages hold matches.",
-      "inputs": "SensorListInput",
-      "kind": "read",
-      "outputs": "SensorPage",
-      "permissions": [
-        "sensor.list"
-      ],
-      "receipt": "none",
       "version": "1"
     },
     "sensor.list@2": {
@@ -1306,8 +1156,6 @@
     "le",
     "gt",
     "ge",
-    "and",
-    "or",
     "not",
     "object",
     "array",

@@ -252,7 +252,7 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
         "get", "init", "library", "list", "lock", "monitors", "operations", "package", "policy", "reads",
         "records", "release", "replay", "replays", "review", "run", "save", "schedule", "schema",
         "simulate", "stubs", "table", "template", "test", "tool", "usage", "validate", "vendor", "webhook",
-        "fleet", "graph", "health", "history", "queue", "rollback", "skill",
+        "fleet", "graph", "health", "held", "history", "queue", "rollback", "skill",
     }),
 }
 

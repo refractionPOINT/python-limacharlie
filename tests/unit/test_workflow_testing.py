@@ -7,12 +7,14 @@ set, every scenario also runs through the real tool.
 """
 
 import copy
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,7 +37,12 @@ from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, 
 STANDIN = Path(__file__).with_name("workflow_standin.py")
 PROJECTS = Path(__file__).parent / "fixtures/workflows"
 NATIVE = "LC_TEST_WORKFLOW_TOOL" in os.environ
-START = {"id": "d1", "sid": "s1"}
+SID = "0b7e3a52-6c1d-4a55-8f0e-6a3b5a0c9d11"
+START = {"id": "d1", "sid": SID}
+SENSOR_READ = {
+    "architecture": "x64", "found": True, "hostname": "ws1.s1", "isolated": False, "isolation_requested": False,
+    "last_seen_ms": 1, "online": True, "platform": "windows", "tags": [], "tags_complete": True,
+}
 KEYED = {"kind": "dr", "key": "ws1", "delay_seconds": 900}
 TARGET = {"name": "a1"}
 RECEIPT = {"changed": True, "enabled": False, "name": "a1"}
@@ -123,7 +130,7 @@ def scoring_fakes(mode=None):
     fakes.tables.define("entity_scores", {"columns": {"score": "number"}, "ttl_seconds": 3600})
     if mode:
         fakes.tables["runtime_config"]["flags"] = {"mode": mode}
-    fakes.reads["sensor"] = lambda args: {"sid": args["sid"], "hostname": "ws1." + args["sid"]}
+    fakes.reads["sensor"] = lambda args: {**SENSOR_READ, "sid": args["sid"]}
     fakes.reads["owner"] = lambda args: {**OWNER, "input": args}
     return fakes
 
@@ -132,7 +139,7 @@ def respond_fakes(approval=True, receipt=RECEIPT):
     fakes = Fakes()
     fakes.signals.at(5000, "go", {"note": "isolate"})
     fakes.approvals["ask"] = approval
-    fakes.effects["adapter.disable@1"] = receipt
+    fakes.effects["adapter.disable@3"] = receipt
     return fakes
 
 
@@ -145,9 +152,9 @@ def replayed(wf, run):
 
 def test_keyed_delay_collects_events_then_scores(scoring):
     fakes = scoring_fakes("shadow")
-    fakes.events.at(60_000, {"id": "d2", "sid": "s1"})
-    fakes.events.at(120_000, {"id": "d3", "sid": "s1"})
-    fakes.events.at(2_000_000, {"id": "late", "sid": "s1"})
+    fakes.events.at(60_000, {"id": "d2", "sid": SID})
+    fakes.events.at(120_000, {"id": "d3", "sid": SID})
+    fakes.events.at(2_000_000, {"id": "late", "sid": SID})
     run = scoring.run("scoring", inputs=START, trigger=KEYED, fakes=fakes)
     assert run.state == "completed", run
     # The run was held 900 s, so both early events coalesced; the late one did not.
@@ -155,7 +162,7 @@ def test_keyed_delay_collects_events_then_scores(scoring):
     assert run.step("batch").clock_ms == fakes.clock_ms + 900_000
     assert run.output == {"mode": "shadow", "owner": "eh_abc", "score": 3}
     assert run.step("host").output == {"hostname": "ws1.s1"}
-    assert fakes.tables["entity_scores"]["s1"] == {"score": 3}
+    assert fakes.tables["entity_scores"][SID] == {"score": 3}
     assert run.step("stored").branch == "then"
     assert run.intents == [] and run.logs[0]["fields"] == {"mode": "shadow"}
     assert replayed(scoring, run)["passed"]
@@ -184,7 +191,7 @@ def test_a_step_that_did_not_run(scoring):
 
 def test_flush_event_ends_the_delay(scoring):
     fakes = scoring_fakes()
-    fakes.events.at(30_000, {"id": "crit", "sid": "s1"}, flush=True)
+    fakes.events.at(30_000, {"id": "crit", "sid": SID}, flush=True)
     run = scoring.run(inputs=START, trigger=KEYED, fakes=fakes)
     assert run.step("batch").clock_ms == fakes.clock_ms + 30_000
     assert [e["id"] for e in run.step("batch").output] == ["crit"]
@@ -192,7 +199,7 @@ def test_flush_event_ends_the_delay(scoring):
 
 def test_unkeyed_run_collects_nothing(scoring):
     fakes = scoring_fakes()
-    fakes.events.at(0, {"id": "ignored", "sid": "s1"})
+    fakes.events.at(0, {"id": "ignored", "sid": SID})
     assert scoring.run(inputs=START, fakes=fakes).step("batch").output == []
 
 
@@ -205,13 +212,13 @@ def test_flag_flip_changes_behaviour_without_a_release(scoring):
 
 def test_table_precondition_conflict_takes_the_other_branch(scoring):
     fakes = scoring_fakes()
-    fakes.tables["entity_scores"]["s1"] = {"score": 99}
+    fakes.tables["entity_scores"][SID] = {"score": 99}
     run = scoring.run(inputs=START, fakes=fakes)
     assert run.step("save").output == {
-        "ok": False, "results": [], "conflicts": [{"table": "entity_scores", "key": "s1", "reason": "exists"}]
+        "ok": False, "results": [], "conflicts": [{"table": "entity_scores", "key": SID, "reason": "exists"}]
     }
     assert run.step("stored").branch == "else"
-    assert fakes.tables["entity_scores"]["s1"] == {"score": 99}
+    assert fakes.tables["entity_scores"][SID] == {"score": 99}
     assert replayed(scoring, run)["passed"]
 
 
@@ -299,6 +306,61 @@ def test_activity_exception_fails_the_run_with_its_traceback(scoring, capsys):
     assert replayed(scoring, run)["passed"]
 
 
+@pytest.mark.parametrize("write", [
+    lambda path: path.write_text("x"),
+    lambda path: open(path, "a"),
+    lambda path: os.open(path, os.O_RDWR),
+    lambda path: tempfile.NamedTemporaryFile(dir=path.parent),
+], ids=["create", "append", "update", "library"])
+def test_an_activity_cannot_write_files(scoring, monkeypatch, tmp_path, write):
+    """As in the sandbox, only its own code: the fakes that answer it and the test still can"""
+    kept, answered = tmp_path / "kept.txt", tmp_path / "answered.txt"
+    kept.write_text("old")
+
+    def score(ctx, inputs):
+        ctx.read("owner", {"type": "hostname", "value": inputs["hostname"]}, key="owner")
+        assert kept.read_text() == "old"
+        write(kept)
+
+    def owner(args):
+        answered.write_text("new")
+        return {**OWNER, "input": args}
+
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", score)
+    fakes = scoring_fakes()
+    fakes.reads["owner"] = owner
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert run.state == "failed" and run.step("score").reason == "user_error"
+    why = run.failures[0][1]
+    assert "PermissionError: [Errno 1] Operation not permitted" in why
+    assert "An activity cannot write files, also not in /tmp" in why and str(tmp_path) in why
+    assert kept.read_text() == "old" and answered.read_text() == "new"
+    assert sorted(p.name for p in tmp_path.glob("*.txt")) == ["answered.txt", "kept.txt"]
+    kept.write_text("the test writes")
+
+
+def test_python_keeps_what_it_compiles_and_an_activity_nothing(scoring, monkeypatch, tmp_path):
+    (tmp_path / "late_helper.py").write_text("VALUE = 1\n")
+    compiled = Path(importlib.util.cache_from_source(str(tmp_path / "late_helper.py")))
+
+    def score(ctx, inputs):
+        assert importlib.import_module("late_helper").VALUE == 1
+        assert compiled.exists()
+        # The name of such a file is not enough.
+        compiled.with_name("other.pyc").write_bytes(b"x")
+
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    monkeypatch.setattr(sys, "pycache_prefix", None)
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", score)
+    run = scoring.run(inputs=START, fakes=scoring_fakes())
+    sys.modules.pop("late_helper")
+    assert "An activity cannot write files" in run.failures[0][1] and "other.pyc" in run.failures[0][1]
+    assert compiled.exists() and not compiled.with_name("other.pyc").exists()
+
+
 def test_an_activity_cannot_catch_a_failed_read(scoring):
     fakes = scoring_fakes("swallow")
     assert scoring.run(inputs=START, fakes=fakes).output["mode"] == "swallow"
@@ -329,7 +391,7 @@ def test_activities_run_in_process(scoring, monkeypatch):
 @pytest.mark.parametrize(
     "read,why",
     [
-        (lambda ctx: ctx.read("sensor", {"sid": "s1"}, key="k"), "list the alias"),
+        (lambda ctx: ctx.read("sensor", {"sid": SID}, key="k"), "list the alias"),
         (lambda ctx: ctx.read("owner", {"type": "hostname", "value": "h"}, key=""), "key is a string"),
         (lambda ctx: ctx.read("owner", {"type": "ip", "value": "h"}, key="k"), "arguments are not"),
         (lambda ctx: [ctx.read("owner", {"type": "hostname", "value": v}, key="k") for v in "ab"], "already used"),
@@ -507,13 +569,13 @@ def test_a_fake_can_change_a_record_as_another_run_would(scoring):
     sensor = fakes.reads["sensor"]
 
     def meanwhile(args):
-        fakes.tables["entity_scores"]["s1"] = {"score": 9}
+        fakes.tables["entity_scores"][SID] = {"score": 9}
         return sensor(args)
 
     fakes.reads["sensor"] = meanwhile
     run = scoring.run(inputs=START, fakes=fakes)
     assert run.state == "completed" and run.step("stored").branch == "else"
-    assert fakes.tables["entity_scores"]["s1"] == {"score": 9}
+    assert fakes.tables["entity_scores"][SID] == {"score": 9}
 
 
 def test_signal_fakes_and_timeouts(respond):
@@ -622,27 +684,43 @@ def test_a_run_that_does_not_fit_the_flow_is_not_a_compile_error(tool, monkeypat
         project(PROJECTS / "respond").run(inputs={}, fakes=respond_fakes())
 
 
+@pytest.mark.parametrize("code, response, kind, operation", [
+    ("http_refused", {"status": 409}, "effect", "http.send@1"), ("unknown", {"status": 500}, "read", "http.get@1"),
+])
+def test_a_fault_has_one_answer(code, response, kind, operation):
+    assert Fault("failed", code, response=response).result(kind, operation)["value"] == response
+    with pytest.raises(ValueError, match="use response or merged_into, not both"):
+        Fault("failed", code, response=response, merged_into=9).result(kind, operation)
+
+
+@pytest.mark.parametrize("more", [{"response": {"status": 500}}, {"merged_into": 9}])
+def test_a_child_workflow_answers_with_no_value(more):
+    assert Fault("failed").result("child") == {"status": "failed"}
+    with pytest.raises(ValueError, match="no response and no merged_into"):
+        Fault("failed", **more).result("child")
+
+
 def test_a_refused_effect_names_the_case_it_was_merged_into():
     refused = Fault("failed", "case_merged", merged_into=9)
     result = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}
-    assert refused.result("effect", "cases.update@1") == result
+    assert refused.result("effect", "cases.update@2") == result
     validate("Result", result)
-    assert Fault("failed", "case_merged").result("effect", "cases.update@1") == {"status": "failed", "code": "case_merged"}
+    assert Fault("failed", "case_merged").result("effect", "cases.update@2") == {"status": "failed", "code": "case_merged"}
     for fault in (Fault("failed", "conflict", merged_into=9), Fault("denied", merged_into=9)):
         with pytest.raises(ValueError, match="only an effect that fails with case_merged has merged_into"):
-            fault.result("effect", "cases.update@1")
+            fault.result("effect", "cases.update@2")
     for number in (0, -1, True, 1.0, "9", 1 << 53):
         with pytest.raises(ValueError, match="merged_into is the number of a case"):
-            Fault("failed", "case_merged", merged_into=number).result("effect", "cases.update@1")
+            Fault("failed", "case_merged", merged_into=number).result("effect", "cases.update@2")
 
 
 def test_a_merged_case_goes_through_a_run_and_its_case(respond):
     message = {
         "call": "effect", "at": {"step_id": "apply", "path": [], "attempt": 1}, "now_ms": Fakes().clock_ms,
-        "alias": "cases", "op": "cases.update@1", "request": {"operation": "cases.update@1"},
+        "alias": "cases", "op": "cases.update@2", "request": {"operation": "cases.update@2"},
     }
     fakes = Fakes()
-    fakes.effects["cases.update@1"] = Mock(side_effect=Fault("failed", "case_merged", merged_into=9))
+    fakes.effects["cases.update@2"] = Mock(side_effect=Fault("failed", "case_merged", merged_into=9))
     session = _Session(respond, fakes, fakes.clock_ms)
     fault = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}
     assert session(message) == {"fault": fault}
@@ -869,6 +947,13 @@ def test_a_fake_wins_over_the_real_child(family):
     assert run.output["owner"] == "team-ops" and not run.ran("go")
 
 
+def test_a_fake_that_lacks_fields_names_all_of_them(family):
+    fakes = family_fakes()
+    fakes.reads["entity"] = lambda args: {k: v for k, v in {**OWNER, "input": args}.items() if k not in ("entity_id", "confidence")}
+    with pytest.raises(WorkflowTestError, match=" is required and must be (?s:.*)it lacks (confidence, entity_id|entity_id, confidence)$"):
+        family.run(inputs=TARGET, fakes=fakes)
+
+
 def test_a_step_of_the_real_child_fails_as_its_own(family):
     fakes = family_fakes()
     fakes.reads["entity"] = lambda args: {**OWNER, "input": args, "entity_id": 7}
@@ -910,10 +995,10 @@ def test_effects_and_approvals_need_fakes(respond):
         respond.run(inputs=TARGET, fakes=fakes)
     assert err.value.kind == "approval" and err.value.step_id == "ask"
     fakes = respond_fakes()
-    del fakes.effects["adapter.disable@1"]
+    del fakes.effects["adapter.disable@3"]
     with pytest.raises(UnfakedCall) as err:
         respond.run(inputs=TARGET, fakes=fakes)
-    assert err.value.kind == "effect" and err.value.name == "adapter.disable@1"
+    assert err.value.kind == "effect" and err.value.name == "adapter.disable@3"
 
 
 def test_effects_and_denied_approvals(respond):
@@ -945,7 +1030,7 @@ def test_effect_faults(respond, fault, state):
 
 def test_to_case_promotes_the_run_into_a_v3_suite(scoring, tmp_path):
     fakes = scoring_fakes("shadow")
-    fakes.events.at(1000, {"id": "d2", "sid": "s1"})
+    fakes.events.at(1000, {"id": "d2", "sid": SID})
     run = scoring.run(inputs=START, trigger={"kind": "dr", "key": "ws1"}, fakes=fakes)
     promoted = run.to_case("regression/keyed-batch")
     case = promoted["case"]
@@ -1004,7 +1089,7 @@ def test_suite_case_reports_what_does_not_hold(scoring):
     result = report(observations=[*case["observations"], unused])
     assert result["issues"] == ["unused_observation"] and not result["passed"]
     with pytest.raises(WorkflowTestError, match="step 'host': no observation answers read"):
-        report(observations=[o for o in case["observations"] if o.get("op") != "sensor.get@1"])
+        report(observations=[o for o in case["observations"] if o.get("op") != "sensor.get@2"])
 
 
 def test_only_an_attempt_whose_code_runs_is_counted(scoring):
@@ -1440,7 +1525,7 @@ if NATIVE:
             here = project(root)
             assert here.run(inputs=TARGET, fakes=respond_fakes()).state == "completed"
             assert here.run(inputs=TARGET, fakes=respond_fakes()).to_case("loop/again")
-            with pytest.raises((WorkflowTestError, ValueError), match="does not compile|invalid Workflows JSON|suites must hold"):
+            with pytest.raises((WorkflowTestError, ValueError), match="does not compile|invalid Workflows JSON|has no case yet"):
                 here.build()
         with pytest.raises(WorkflowTestError, match="the run does not fit the workflow:\n.*the inputs do not fit") as refused:
             project(root).run(inputs={}, fakes=respond_fakes())
@@ -1479,7 +1564,7 @@ if NATIVE:
     TEXT = {"type": "string"}
     HOST = closed(host=TEXT)
     LC = '[connections.lc]\nadapter = "lc@1"\noperations = [{}]\n'
-    SENSOR = '[reads.sensor]\noperation = "sensor.get@1"\nbinding = "lc"\nprojection = ["/hostname"]\nmax_calls = 1\n'
+    SENSOR = '[reads.sensor]\noperation = "sensor.get@2"\nbinding = "lc"\nprojection = ["/hostname"]\nmax_calls = 1\n'
 
     def skill_project(tmp_path, flow, code, inputs, outputs, activities, toml="", head="", case=None):
         """The example of the skill with another flow, for the blocks of the reference."""
@@ -1540,18 +1625,18 @@ if NATIVE:
         wf = skill_project(
             tmp_path, flow, code, closed(sensors={"type": "array", "items": closed(sid=TEXT)}), report,
             {"report": ("report", json.loads(skill_blocks("json", text)[0]), report)},
-            toml=LC.format('"sensor.get@1"') + SENSOR,
+            toml=LC.format('"sensor.get@2"') + SENSOR,
             case={"inputs": {"sensors": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
         )
         fakes = Fakes()
 
         def sensor(args):
-            if args["sid"] == "s2":
+            if args["sid"] != SID:
                 raise Fault(*fault)
-            return {"sid": args["sid"], "hostname": "ws1"}
+            return {**SENSOR_READ, "sid": args["sid"], "hostname": "ws1"}
 
         fakes.reads["sensor"] = sensor
-        run = wf.run(inputs={"sensors": [{"sid": "s1"}, {"sid": "s2"}]}, fakes=fakes)
+        run = wf.run(inputs={"sensors": [{"sid": SID}, {"sid": SID.replace("0b", "1b")}]}, fakes=fakes)
         assert run.state == "completed" and run.output == {"found": ["ws1"], "missing": 1}, run
         good, bad = run.step("hosts").output
         assert good == {"state": "completed", "value": {"hostname": "ws1"}}
@@ -1561,7 +1646,7 @@ if NATIVE:
 async def tidy(w, event):
     request = w.value("request", {"event_id": "e1", "group_id": event["group"], "reason": "Reported as phishing",
                                   "decided_on": event["read"], "copies": event["copies"]})
-    intent = w.intent("move", "mail.quarantine_copies@1", connection="lc", target=event["group"], args=request,
+    intent = w.intent("move", "mail.quarantine_copies@2", connection="lc", target=event["group"], args=request,
                       operation_key="e1")
     ok = await w.approval("ask", intent, timeout_s=600)
     done = await w.effect("send", intent, approval=ok)
@@ -1584,10 +1669,10 @@ async def tidy(w, event):
             closed(group=TEXT, read=closed(**dict.fromkeys(message, TEXT)),
                    copies={"type": "array", "items": closed(**dict.fromkeys(copy, TEXT))}),
             closed(accepted={"type": "boolean"}), {},
-            toml='effects = ["mail.quarantine_copies@1"]\napprovals = ["ask"]\n\n' + LC.format('"mail.quarantine_copies@1"'),
+            toml='effects = ["mail.quarantine_copies@2"]\napprovals = ["ask"]\n\n' + LC.format('"mail.quarantine_copies@2"'),
             case={"inputs": inputs, "observations": [], "expect": {"state": "completed", "assertions": []}},
         )
-        fakes, asked = Fakes().ok("mail.quarantine_copies@1"), []
+        fakes, asked = Fakes().ok("mail.quarantine_copies@2"), []
         fakes.approvals["ask"] = lambda *a: asked.append(a) or True
         run = wf.run(inputs={**inputs, "read": {**message, **read}}, fakes=fakes)
         if detail is None:
@@ -1638,20 +1723,22 @@ async def seeds(w, event):
 
     CHANGE = """@workflow
 async def change(w, event):
-    host = await w.read("host", "sensor", args={"sid": event["sid"]}, timeout_s=10)
-    i = w.intent("change", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="d1")
+    host = await w.read("host", "adapter", args={"name": event["name"]}, timeout_s=10)
+    i = w.intent("change", "adapter.disable@3", connection="lc", target="a1",
+                 args={"name": "a1", "expected_version": host.get("version", "")}, operation_key="d1")
     await w.effect("disable", i, timeout_s=10)
-    return host
+    return {"found": host["found"]}
 """
 
     def test_native_skill_observations(tmp_path, monkeypatch):
         """The read, the effect and its assertion that the reference writes by hand fit a flow."""
         native_install(tmp_path, monkeypatch)
-        block = json.loads(next(b for b in skill_blocks("json", "A case can also be written by hand") if "sensor.get" in b))
-        case = {"inputs": {"sid": "s1"}, **block}
-        toml = LC.format('"adapter.disable@1", "sensor.get@1"') + SENSOR
-        wf = skill_project(tmp_path, CHANGE, "", closed(sid=TEXT), closed(hostname=TEXT), {}, toml=toml,
-                           head='effects = ["adapter.disable@1"]\n', case=case)
+        block = json.loads(next(b for b in skill_blocks("json", "A case can also be written by hand") if "adapter.get" in b))
+        case = {"inputs": {"name": "a1"}, **block}
+        toml = LC.format('"adapter.disable@3", "adapter.get@1"') + SENSOR.replace("[reads.sensor]", "[reads.adapter]").replace(
+            "sensor.get@2", "adapter.get@1").replace('"/hostname"', '"/found", "/version"')
+        wf = skill_project(tmp_path, CHANGE, "", closed(name=TEXT), closed(found={"type": "boolean"}), {}, toml=toml,
+                           head='effects = ["adapter.disable@3"]\n', case=case)
         wf.build()
         case = {"id": "c", "name": "c", "config": {}, "clock_ms": 1, "seed": 1, **case}
         report = CaseSession(wf, "s/c", case=case).run()
@@ -1705,9 +1792,14 @@ async def triage(w, event):
         shown = render(WorkflowProject(wf.root).validate()["diagnostics"], wf.root)
         assert shown.startswith("flow.py:6:") and advice in shown
 
-    SECOND = {
-        "adapter.disable@2": ("a1", {"name": "a1"}, "adapter_not_found"),
-        "adapter.enable@2": ("a1", {"name": "a1"}, "adapter_changed"),
+    REFUSALS = {
+        "adapter.disable@3": ("a1", {"name": "a1", "expected_version": "v1"}, "adapter_not_found"),
+        "adapter.enable@3": ("a1", {"name": "a1", "expected_version": "v1"}, "adapter_changed"),
+        "cases.merge@2": (
+            7, {"case_number": 7, "expected_last_updated_at": "2026-12-18T10:11:12Z",
+                "sources": [{"case_number": 8, "expected_last_updated_at": "2026-12-18T10:11:13Z"}]},
+            "case_got_detections",
+        ),
         "cases.note@2": (7, {"case_number": 7, "content": "Isolated"}, "case_merged"),
         "mail.quarantine@2": (
             "0f1e2d3c-4b5a-4968-8776-655443322110",
@@ -1717,13 +1809,13 @@ async def triage(w, event):
         ),
     }
 
-    @pytest.mark.parametrize("operation", sorted(SECOND))
-    def test_native_a_second_version_says_why_it_refused(tmp_path, monkeypatch, operation):
+    @pytest.mark.parametrize("operation", sorted(REFUSALS))
+    def test_native_an_operation_says_why_it_refused(tmp_path, monkeypatch, operation):
         native_install(tmp_path, monkeypatch)
-        target, args, reason = SECOND[operation]
+        target, args, reason = REFUSALS[operation]
         gated = CATALOG["operations"][operation].get("approval", False)
         # A quarantine reads the message first, so its connection lists that too.
-        toml = LC.format('"mail.message@1", "mail.quarantine@2"' if gated else f'"{operation}"')
+        toml = LC.format('"mail.message@2", "mail.quarantine@2"' if operation == "mail.quarantine@2" else f'"{operation}"')
         toml = toml.replace("lc@1", CATALOG["operations"][operation]["adapter"] + "@1")
         ask, vote = ('    vote = await w.approval("ask", i, timeout_s=60)\n', ", approval=vote") if gated else ("", "")
         flow = f"""from limacharlie.workflow import Failed
@@ -1759,9 +1851,10 @@ async def act(w, event):
 
 @workflow
 async def twice(w, event):
-    first = w.intent("first", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="k1")
-    second = w.intent("second", "adapter.disable@2", connection="also", target="a1", args={"name": "a1"},
-                      operation_key=event["key"])
+    first = w.intent("first", "adapter.disable@3", connection="lc", target="a1",
+                     args={"name": "a1", "expected_version": "v1"}, operation_key="k1")
+    second = w.intent("second", "adapter.disable@3", connection="also", target="a1",
+                      args={"name": "a1", "expected_version": event["version"]}, operation_key=event["key"])
     try:
         vote = await w.approval("ask", first, timeout_s=60)
     except Denied:
@@ -1773,20 +1866,19 @@ async def twice(w, event):
 """
 
     def test_native_two_names_of_a_limacharlie_connection_are_one(tmp_path, monkeypatch):
-        """A key belongs to the organization, and a denied action stays denied, whatever the name and the version."""
+        """A key belongs to the organization, and a denied action stays denied, whatever the name and the version that was read."""
         native_install(tmp_path, monkeypatch)
-        operations = '"adapter.disable@1", "adapter.disable@2"'
-        toml = LC.format('"adapter.disable@1"') + LC.format('"adapter.disable@2"').replace("connections.lc", "connections.also")
-        wf = skill_project(tmp_path, TWO_NAMES, "", closed(key=TEXT), closed(key=TEXT), {}, toml=toml,
-                           head=f'effects = [{operations}]\napprovals = ["ask"]\n',
-                           case={"inputs": {"key": "k1"}, "observations": [], "expect": {"state": "completed", "assertions": []}})
-        fakes = Fakes().ok("adapter.disable@1").ok("adapter.disable@2")
+        toml = LC.format('"adapter.disable@3"') + LC.format('"adapter.disable@3"').replace("connections.lc", "connections.also")
+        wf = skill_project(tmp_path, TWO_NAMES, "", closed(key=TEXT, version=TEXT), closed(key=TEXT, version=TEXT), {}, toml=toml,
+                           head='effects = ["adapter.disable@3"]\napprovals = ["ask"]\n',
+                           case={"inputs": {"key": "k1", "version": "v1"}, "observations": [], "expect": {"state": "completed", "assertions": []}})
+        fakes = Fakes().ok("adapter.disable@3")
         fakes.approvals["ask"] = True
-        assert wf.run(inputs={"key": "k2"}, fakes=fakes).state == "completed"
-        run = wf.run(inputs={"key": "k1"}, fakes=fakes)
+        assert wf.run(inputs={"key": "k2", "version": "v2"}, fakes=fakes).state == "completed"
+        run = wf.run(inputs={"key": "k1", "version": "v1"}, fakes=fakes)
         assert run.state == "blocked" and run.step("same").reason == "operation_conflict", run
         fakes.approvals["ask"] = False
-        run = wf.run(inputs={"key": "k2"}, fakes=fakes)
+        run = wf.run(inputs={"key": "k2", "version": "v2"}, fakes=fakes)
         assert run.step("again").reason == "denied_by_person" and not run.effects, run
 
     IN_FLIGHT = """async def act(w, item):
@@ -1821,7 +1913,8 @@ async def outer(w, event):
     h = await w.spawn("bg", fn=inner, inputs=event, timeout_s=900)
     g = await w.spawn("aside", fn=aside, inputs=event, timeout_s=900)
     await w.sleep_until("pause", 1767225660000, timeout_s=600)
-    i = w.intent("plan", "adapter.disable@1", connection="lc", target="a1", args={"name": "a1"}, operation_key="a1")
+    i = w.intent("plan", "adapter.disable@3", connection="lc", target="a1",
+                 args={"name": "a1", "expected_version": "v1"}, operation_key="a1")
     ok = await w.approval("ask", i, timeout_s=60)
     await w.effect("send", i, approval=ok, timeout_s=10)
     await w.join("early", h, timeout_s=60)
@@ -1836,7 +1929,7 @@ async def outer(w, event):
         items = {"type": "array", "items": closed(id=TEXT)}
         wf = skill_project(
             tmp_path, IN_FLIGHT, "", closed(early=flag, items=items), closed(ok=flag), {},
-            toml=LC.format('"adapter.disable@1"'), head='effects = ["adapter.disable@1"]\napprovals = ["ask"]\n',
+            toml=LC.format('"adapter.disable@3"'), head='effects = ["adapter.disable@3"]\napprovals = ["ask"]\n',
             case={"inputs": {"early": False, "items": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
         )
         fakes = Fakes()
@@ -1880,7 +1973,7 @@ def test_a_field_that_an_answer_leaves_out_is_absent(monkeypatch):
 
 def test_a_fault_takes_the_codes_with_which_the_operation_refuses():
     fault = Fault("failed", "case_changed")
-    assert fault.result("effect", "cases.update@1") == {"status": "failed", "code": "case_changed"}
+    assert fault.result("effect", "cases.update@2") == {"status": "failed", "code": "case_changed"}
     for kind, *operations in [
         ("effect", "cases.create@1"), ("read", "cases.get@1"), ("activity", "cases.get@1"), ("activity",), ("approval",),
     ]:

@@ -20,10 +20,10 @@ async def judge(w: Flow, event: dict) -> dict:
         return {"verdict": said["verdict"], "why": said["why"]}
     stop = w.intent(
         "propose",
-        "adapter.disable@1",
+        "adapter.disable@3",
         connection="lc",
         target=event["host"],
-        args={"name": event["host"]},
+        args={"name": event["host"], "expected_version": "v1"},
         operation_key=event["host"],
     )
     ok = await w.approval(

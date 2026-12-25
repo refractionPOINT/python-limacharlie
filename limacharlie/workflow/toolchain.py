@@ -46,9 +46,9 @@ from .contract import CATALOG, canonical, loads, sha256, validate
 COMPILER = {
     "version": "1.0.0",
     "blob": {
-        "sha256": "47c8f2fcbbc58e0032297a8fd9c93a3c1710d4b9a25d26f61a817b50bb1b38cf",
+        "sha256": "386221d41a2be83c0027d21a4978f312fb12e494293418d3ca34c335b9c4390f",
         "media_type": "text/x-python",
-        "size": 87829,
+        "size": 87539,
     },
 }
 MAX_REQUEST = 48 << 20
@@ -78,6 +78,8 @@ def read_file(path: Path, limit: int) -> bytes:
     """Read a bounded regular file without following a final symlink"""
     if path.is_symlink():
         raise ValueError("symlink not permitted")
+    if path.is_dir():
+        raise ValueError(f"{path} is a folder, and a file is needed here")
     fd = os.open(
         path,
         os.O_RDONLY
@@ -87,16 +89,29 @@ def read_file(path: Path, limit: int) -> bytes:
     )
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
-            raise ValueError("expected bounded regular file")
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{path} is a pipe or a device, and a regular file is needed here")
+        if info.st_size > limit:
+            raise ValueError(f"{path} is larger than the {limit} bytes that are read here")
         data = stream.read(limit + 1)
         if len(data) != info.st_size:
             raise ValueError("file size changed")
         return data
 
 
-def write_file(path: Path, data: bytes, mode: int = 0o600) -> None:
-    """Atomically replace an output with private permissions"""
+def write_file(path: Path, data: bytes, mode: int = 0o600, *, new: bool = False) -> None:
+    """Atomically replace an output with private permissions. new fails when the file is there, also a moment ago"""
+    if new:
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode), "wb") as stream:
+            try:
+                stream.write(data)
+                stream.flush()
+                # What the caller does next may be impossible to repeat.
+                os.fsync(stream.fileno())
+            except OSError:
+                path.unlink(missing_ok=True)
+                raise
+        return
     fd, temp = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -392,6 +407,7 @@ MAX_LINE = 48 << 20
 
 
 def _session(executable, python, request, handler, timeout):
+    __tracebackhide__ = True  # in a failure of a pytest test, whose cause handler found
     # Private cwd, no inherited environment, killed as a group whatever happens.
     with tempfile.TemporaryDirectory(dir=_HOME) as work:
         deadline = time.monotonic() + timeout
@@ -699,6 +715,7 @@ class Toolchain:
         -> reply`` instead of being matched against the case's observations.
         Nothing leaves this machine.
         """
+        __tracebackhide__ = True
         if command not in {"simulate", "test"}:
             raise ValueError("callbacks are only available to simulate and test")
         request = {"command": command, "version": 1, **fields}

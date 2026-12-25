@@ -1071,6 +1071,16 @@ def test_hive_command_bounds_the_refusal():
     assert e.raw_message == "API error (400): a [31m b " + "x" * 1015 + "... (invalid)"
 
 
+def test_no_code_is_said_twice():
+    text = "identity: the secret robot is disabled; enable it (unprocessable)"
+    body = {"error_code": "unprocessable", "retryable": False, "http_status": 422, "error": text}
+    e = http._error("hive", 422, body, True)
+    assert e.raw_message == e.message == text and e.error_code == "unprocessable"
+    assert error_from_status_code(422, body).raw_message == f"Validation error: {text}"
+    # The code of another refusal is not this one.
+    assert http._error("hive", 422, dict(body, error="x (invalid)"), True).raw_message == "unprocessable: x (invalid)"
+
+
 def test_refusal_says_what_to_do():
     e = http._error("hive", 400, {"error": "lc_error_code:INVALID - workflow_policy/score: a table could not be read now",
                                   "retry": True}, True)
@@ -1381,6 +1391,112 @@ def test_fleet_token_spans_the_users_orgs(send, monkeypatch):
             assert minted == [] and fleet == "Bearer org-token"
 
 
+@pytest.mark.parametrize("credentials, own, wide", [
+    ({"uid": "user", "api_key": "key"}, "org-token", "user-token"),
+    ({"api_key": "key"}, "org-token", "org-token"),
+    ({"jwt": "given"}, "given", "given"),
+])
+def test_only_a_package_for_other_orgs_has_the_token_of_a_fleet_call(send, monkeypatch, credentials, own, wide):
+    """The gateway needs a permission in each target. The token of the project's org has it in that org alone."""
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    client = Client(oid=OID, **credentials)
+    minted = []
+    monkeypatch.setattr(client, "mint_jwt", lambda **kw: minted.append(kw.get("oid")) or "user-token")
+    monkeypatch.setattr(client, "refresh_jwt", lambda *a, **kw: setattr(client, "_jwt", "org-token"))
+    service = Workflows(Organization(client))
+    build = dict(
+        project_sha256=ID, lock_sha256=ID, source_tree_sha256=ID, suite_sha256=ID, runtime_id="python",
+        upload_id="up", idempotency_key="k",
+    )
+    queued = 202, canonical({"build_id": "one", "state": "queued", "revision": "1"})
+
+    def refusal(status, **error):
+        return status, canonical({"retryable": False, **error})
+
+    def used(call, *replies, fails=None):
+        send.reset_mock()
+        send.side_effect = replies
+        if fails is None:
+            call()
+        else:
+            with pytest.raises(WorkflowsError, match=fails):
+                call()
+        assert len({call.args[2] for call in send.call_args_list}) == 1
+        return [call.args[3]["Authorization"].removeprefix("Bearer ") for call in send.call_args_list]
+
+    def upload(**targets):
+        return lambda: service.create_upload(files=[{"kind": "source", "sha256": ID, "size": 3}], idempotency_key="k", **targets)
+
+    def compiled(upload_id="up"):
+        return service.compile_project(**{**build, "upload_id": upload_id})
+
+    # Without other orgs the token of the org is enough, and no other one is asked for.
+    busy = refusal(429, error_code="budget_exceeded")
+    assert used(upload(), busy, fails="budget_exceeded") == [own]
+    assert used(compiled, queued) == [own]
+    assert minted == []
+    # With targets the first upload already has the wide one.
+    assert used(upload(targets=[OID, OTHER]), busy, fails="budget_exceeded") == [wide]
+    # Unless the package is for its own org alone.
+    assert used(upload(targets=[OID]), busy, fails="budget_exceeded") == [own]
+    # A build does not say whom its upload is for: the service does, and nothing is built by then.
+    targets = refusal(403, error_code="denied", reason_code="NOT_ALLOWED", field="targets")
+    if wide == own:
+        assert used(compiled, targets, fails="denied") == [own]
+    else:
+        assert used(lambda: compiled("other"), targets, targets, fails="denied") == [own, wide]
+        # A repeat of the same build begins with the token that it needs.
+        assert used(lambda: compiled("busy"), targets, busy, fails="budget_exceeded") == [own, wide]
+        assert used(lambda: compiled("busy"), queued) == [wide]
+        assert minted == ["-"]
+    # Any other refusal stands.
+    assert used(compiled, refusal(403, error_code="denied", reason_code="NOT_ALLOWED"), fails="denied") == [own]
+    assert used(compiled, refusal(400, error_code="invalid", field="targets"), fails="invalid") == [own]
+    for status in 400, 409, 429:
+        later = refusal(status, error_code="a_later_code", reason_code="NOT_ALLOWED", field="targets")
+        assert used(compiled, later, fails=".") == [own]
+
+
+def test_a_build_keeps_a_given_token(send, monkeypatch):
+    """The JWT ends between the upload and the build: a key that nobody named may be of somebody else."""
+    monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
+    monkeypatch.setenv("LC_API_KEY", "ambient")
+    monkeypatch.setenv("LC_UID", "ambient")
+    build = dict(
+        project_sha256=ID, lock_sha256=ID, source_tree_sha256=ID, suite_sha256=ID, runtime_id="python",
+        upload_id="up", idempotency_key="k",
+    )
+    queued = 202, canonical({"build_id": "one", "state": "queued", "revision": "1"})
+    targets = 403, canonical({"error_code": "denied", "reason_code": "NOT_ALLOWED", "field": "targets", "retryable": False})
+
+    def used(*replies, replaced="given-token", **given):
+        client = Client(oid=OID, jwt="given-token", **given)
+        client._jwt = replaced
+        monkeypatch.setattr(client, "mint_jwt", Mock(side_effect=AssertionError("minted a token")))
+        monkeypatch.setattr(client, "refresh_jwt", lambda timeout=None: setattr(client, "_jwt", "new-token"))
+        send.reset_mock()
+        send.side_effect = replies
+        try:
+            Workflows(Organization(client)).compile_project(**build)
+        except WorkflowsError as exc:
+            refused = exc.error_code
+        else:
+            refused = None
+        return refused, [c.args[3]["Authorization"].removeprefix("Bearer ") for c in send.call_args_list]
+
+    assert used((401, b"{}")) == ("unauthorized", ["given-token"])
+    assert used(targets) == ("denied", ["given-token"])
+    # Another call of the client has replaced the JWT, or dropped it.
+    for replaced in ("somebody-else", None):
+        assert used(queued, replaced=replaced) == (None, ["given-token"])
+        assert used((401, b"{}"), replaced=replaced) == ("unauthorized", ["given-token"])
+    # The caller named the key too, or renews the JWT.
+    assert used(queued, api_key="own", replaced="new-token") == (None, ["new-token"])
+    assert used((401, b"{}"), queued, api_key="own") == (None, ["given-token", "new-token"])
+    renew = {"on_refresh_auth": lambda c: setattr(c, "_jwt", "renewed-token")}
+    assert used((401, b"{}"), queued, **renew) == (None, ["given-token", "renewed-token"])
+
+
 def test_fleet_keeps_a_given_token(send, monkeypatch):
     """A caller's JWT is the identity, whatever credentials the environment holds."""
     monkeypatch.setattr(http.api, "ROOT_URL", "https://gateway.invalid")
@@ -1514,6 +1630,10 @@ def test_diagnostics_render_caret_and_hint():
     assert render([{"code": "suite_version", "message": "v2", "step_id": "suite"}], {}).startswith(
         "step suite: error[suite_version]: v2"
     )
+    # A file from Windows shows its line without the end of it.
+    windows = source.replace(b"\n", b"\r\n")
+    span = {"path": "flow.py", "file_sha256": sha256(windows), "start_byte": start + 1, "end_byte": start + 8}
+    assert render_one({**diag, "span": span}, {"flow.py": windows}) == text
     # A diagnostic without a hint gets this SDK's advice for its code.
     assert render_one({"code": "suite_version", "message": "v2"}).endswith(f"  = hint: {HINTS['suite_version']}")
 

@@ -32,6 +32,7 @@ _HINTS = {
     "not_found": "Check the name or ID and the organization.",
     "denied": "Check the policy of the workflow and the permissions of the caller.",
     "forbidden": "Check the policy of the workflow and the permissions of the caller.",
+    "selection_changed": "Organizations joined or left meanwhile. Start again without a cursor.",
     "budget_exceeded": "Wait, or raise the limit in the policy of the workflow.",
 }
 
@@ -82,7 +83,7 @@ class WorkflowsError(ApiError):
         self.build_id: str | None = None
         # Fields of the answer that only a later version knows: names, never values.
         self.unknown_fields: list[str] = []
-        # What the CLI adds about the operation that failed.
+        # What this package adds about the operation that failed, and the CLI shows.
         self.hint: str | None = None
         self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 422: 4, 429: 5}.get(
             status or 0, 1
@@ -93,7 +94,8 @@ class WorkflowsError(ApiError):
         if field is not None:
             body["field"] = field
         super().__init__(
-            code if message is None else f"{code}: {message}",
+            # The gateway can end its sentence with the code.
+            code if message is None else message if message.endswith(f"({code})") else f"{code}: {message}",
             status_code=status,
             response_body=body,
             suggestion="Try again later."
@@ -166,6 +168,9 @@ def _error(op, status, data, mutation):
         if data.get("error") not in (data.get("error_code"), data.get("reason_code")):
             message = one_sentence(data.get("error"))
         data = {k: v for k, v in data.items() if k not in ("http_status", "error")}
+    elif status == 429:
+        # The gateway counts requests before the service sees them, and adds its own text to the answer.
+        data = {k: v for k, v in data.items() if k != "error"}
     later = {}
     try:
         data, reason, sentence, unknown = _contract_error(data)
@@ -193,7 +198,13 @@ def _error(op, status, data, mutation):
             return failure
         if code not in DEFS["Error"]["properties"]["error_code"]["enum"]:
             # A code of a later service: the status says what it means here.
-            later = {"reason": reason, "field": data.get("field"), "message": message or sentence}
+            later = {
+                "reason": reason,
+                "field": data.get("field"),
+                "message": message or sentence,
+                "retryable": data["retryable"],
+                "retry_after_ms": data.get("retry_after_ms"),
+            }
     except ValueError:
         pass
     if status in (408, 500, 502, 503, 504) and mutation:
@@ -205,6 +216,9 @@ def _error(op, status, data, mutation):
             status,
             message=f"the caller needs the permission {missing[1]}" if missing else None,
         )
+    if status == 429 and op != "hive" and not later:
+        # An earlier gateway has only its own text.
+        later = {"message": "the limit for requests of this kind is reached. Try again later"}
     return WorkflowsError(
         {
             400: "invalid",
@@ -276,6 +290,17 @@ def _http(url, verb, body, headers, limit, timeout, context=None):
         conn.close()
 
 
+def _kept_jwt(client):
+    """The JWT that the caller gave and only the caller can renew, or None
+
+    Credentials from the environment or the config file can be those of somebody
+    else. A call outside of this module may have replaced the JWT with one of theirs.
+    """
+    if client._given_credentials or client._on_refresh_auth is not None:
+        return None
+    return client._given_jwt
+
+
 def _refresh(client, deadline):
     timeout = deadline - time.monotonic()
     if timeout <= 0:
@@ -284,6 +309,8 @@ def _refresh(client, deadline):
         if client._on_refresh_auth is not None:
             # The caller's own renewal, which bounds itself.
             client._on_refresh_auth(client)
+        elif _kept_jwt(client) is not None:
+            raise AuthenticationError("The given JWT was refused.")
         else:
             client.refresh_jwt(timeout=timeout)
     except AuthenticationError as exc:
@@ -304,7 +331,8 @@ def _request(
         timeout = min(timeout, client._timeout or timeout)
     url = f"{api.ROOT_URL}/{api.API_VERSION}/{path}"
     deadline = time.monotonic() + timeout
-    if client is not None and client._jwt is None:
+    kept = None if client is None else _kept_jwt(client)
+    if client is not None and client._jwt is None and kept is None:
         _refresh(client, deadline)
         timeout = deadline - time.monotonic()
         if timeout <= 0:
@@ -315,7 +343,7 @@ def _request(
             attempt_headers["Accept"] = _DETAIL
         payload = body
         if client is not None:
-            jwt = client._jwt
+            jwt = kept or client._jwt
             if not jwt:
                 raise WorkflowsError("unauthorized", 401)
             attempt_headers["Authorization"] = "Bearer " + jwt
@@ -399,12 +427,20 @@ def _object_path(url):
         raise ValueError("untrusted workflow upload destination") from None
 
 
+def _upload_expired():
+    # The service gives no links again for the key of an upload that has expired.
+    return WorkflowsError(
+        "upload_expired",
+        message="an upload is good for 15 minutes, which were not enough. Publish again with a new idempotency key",
+    )
+
+
 def _put(url, data, expires):
     _object_path(url)
     # Allow a minute for setup plus transfer at 256 KiB/s, within the lease.
     timeout = min(60 + len(data) / (256 << 10), expires / 1000 - time.time())
     if timeout <= 0:
-        raise WorkflowsError("upload_expired")
+        raise _upload_expired()
     try:
         status, _ = _http(
             url,

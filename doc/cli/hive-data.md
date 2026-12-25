@@ -121,6 +121,9 @@ limacharlie secret set --key my-secret --input-file secret.json
 limacharlie secret delete --key my-secret --confirm
 ```
 
+A new secret is disabled until you enable it, and nothing can use it until then. Add `--enabled` to `secret set`, or run
+`limacharlie secret enable --key my-secret` afterwards. `secret set` says so when the secret is disabled.
+
 ### lookup
 
 ```bash

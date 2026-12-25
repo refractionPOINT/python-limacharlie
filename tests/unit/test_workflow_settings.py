@@ -23,6 +23,8 @@ from tests.unit.test_workflow_project import project as local_project  # noqa: F
 RESPOND = Path(__file__).parent / "fixtures" / "workflows" / "respond"
 # A flow that asks one question for 600 seconds and one approval for 60.
 DOC, FILES = collect(RESPOND, locked=False, check_suite=False)
+# What a policy needs for the messages of its monitor.
+SENDS = {"identity": "hive://secret/bot", "extensions": ["ext-feedback/send_notification"]}
 
 
 def invoke(*args, **kwargs):
@@ -42,13 +44,13 @@ def org(n):
     ({"monitor": {"questions": ["verdict"], "channel": "soc"}}, "it waits for go"),
 ])
 def test_a_question_that_no_step_asks_is_an_error(policy, said):
-    found = check_settings(DOC, FILES, policy)
+    found = check_settings(DOC, FILES, {**SENDS, **policy})
     assert [(f["code"], f["severity"]) for f in found] == ([("question_unknown", "error")] if said else [])
     assert said is None or said in found[0]["message"]
 
 
 def test_a_question_with_a_computed_name_can_be_any():
-    policy = {"monitor": {"questions": ["goo"], "channel": "soc"}}
+    policy = {**SENDS, "monitor": {"questions": ["goo"], "channel": "soc"}}
     helper = b"async def ask(w, name):\n    return await w.signal('ask', name, timeout_s=60)\n"
     assert check_settings(DOC, {**FILES, "helper.py": helper}, policy) == []
     assert check_settings(DOC, {**FILES, "helper.py": helper.replace(b"'ask', name", b"'ask', 'other'")}, policy)
@@ -66,15 +68,24 @@ def test_a_question_with_a_computed_name_can_be_any():
     ({"limits": {"run_seconds": 600}}, "limits.run_seconds is 600, and the step wait may wait 600 seconds"),
     ({"limits": {"run_seconds": 30}}, "the step wait may wait 600 seconds, as may ask"),
     ({}, None),
+    ({"identity": "", "monitor": {"failures": True, "channel": "soc"}}, "no message goes to it without an identity"),
+    ({"extensions": ["ext-cases/create_case"], "monitor": {"failures": True, "channel": "soc"}},
+     "monitor names a channel, and no message goes to it without ext-feedback/send_notification in extensions"),
+    ({"identity": "", "extensions": [], "monitor": {"approvals": True, "approval_channel": "soc"}},
+     "without an identity and ext-feedback/send_notification in extensions"),
+    ({"extensions": [], "monitor": {"approval_channel": "soc", "questions": ["go"]}}, "monitor names a channel"),
+    # Nothing would go there with the grant either.
+    ({"extensions": [], "monitor": {"approval_channel": "soc"}}, None),
+    ({"extensions": [], "monitor": {"approval_escalation": {"after_seconds": 59, "channel": "leads"}}}, None),
 ])
 def test_a_setting_without_effect_is_a_warning(policy, said):
-    found = check_settings(DOC, FILES, policy)
+    found = check_settings(DOC, FILES, {**SENDS, **policy})
     assert [(f["code"], f["severity"]) for f in found] == ([("no_effect", "warning")] if said else [])
     assert said is None or said in found[0]["message"]
 
 
 def test_an_approval_may_be_in_a_file_that_the_flow_imports():
-    policy = {"monitor": {"approval_reminders_seconds": [90], "approvals": True, "channel": "soc"}}
+    policy = {**SENDS, "monitor": {"approval_reminders_seconds": [90],"approvals": True, "channel": "soc"}}
     helper = b"async def ask(w, change):\n    return await w.approval('second', change, quorum=2, timeout_s=120)\n"
     assert check_settings(DOC, FILES, policy)
     assert check_settings(DOC, {**FILES, "helper.py": helper}, policy) == []
@@ -94,7 +105,7 @@ def test_more_votes_than_approvers():
 
 def test_what_only_a_run_knows_is_not_judged():
     files = {**FILES, "flow.py": FILES["flow.py"].replace(b'"go"', b'event["name"]').replace(b"timeout_s=60)", b"timeout_s=event[\"t\"])")}
-    policy = {"monitor": {"questions": ["other"], "approval_reminders_seconds": [9999], "approvals": True, "channel": "soc"}}
+    policy = {**SENDS, "monitor": {"questions": ["other"],"approval_reminders_seconds": [9999], "approvals": True, "channel": "soc"}}
     assert check_settings(DOC, files, policy) == []
     assert check_settings(DOC, {**FILES, "flow.py": b"def ("}, policy) == []
 
@@ -139,7 +150,7 @@ def shared(directory, monkeypatch):  # noqa: F811
     (around / "values").mkdir(parents=True)
     (around / "profile.json").write_text("{}")
     (around / "policy.json").write_text(json.dumps({
-        "allow_manual": True, "max_active": 10, "monitor": {"failures": True, "channel": "soc"},
+        **SENDS, "allow_manual": True, "max_active": 10, "monitor": {"failures": True, "channel": "soc"},
     }))
     return directory, around
 

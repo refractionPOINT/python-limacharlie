@@ -98,16 +98,19 @@ def test_io_of_another_step_of_the_job(cli_sdk, send):
 
 
 def test_health_says_until_when_an_old_release_runs(cli_sdk, send):
-    health = {
-        "workflow": "triage", "active": "0", "waiting": "0", "pending_keys": "0", "queued_events": "0", "lag_ms": 0,
-        "starts_last_hour": "0", "events_last_hour": "0", "failures_last_hour": "0", "refusals_last_hour": {},
-        "thresholds": {}, "state": "ok", "alerts": [], "rebuild_required": True, "rebuild_by_ms": FUTURE,
-    }
+    health = {**HEALTH, "rebuild_required": True, "rebuild_by_ms": FUTURE}
     send.return_value = 200, canonical(health)
     result = invoke("health", "get", "triage")
     assert result.exit_code == 0 and json.loads(result.stdout) == health
     send.return_value = 200, canonical({**health, "rebuild_by_ms": "soon"})
     assert invoke("health", "get", "triage").exit_code != 0
+
+
+HEALTH = {
+    "workflow": "triage", "active": "0", "waiting": "0", "pending_keys": "0", "queued_events": "0", "lag_ms": 0,
+    "starts_last_hour": "0", "events_last_hour": "0", "failures_last_hour": "0", "refusals_last_hour": {}, "thresholds": {},
+    "state": "ok", "alerts": [],
+}
 
 
 def test_unknown_field_shows_in_json_output(cli_sdk, send):
@@ -228,15 +231,15 @@ def test_later_value_in_what_the_service_writes(model, value):
 
 
 def test_later_error_code_keeps_what_the_service_says(cli_sdk, sdk, send):
-    """The status gives the code: callers decide by it. The sentence and the reason stay"""
+    """The status gives the code: callers decide by it. All else stays, also whether and when to ask again"""
     error = {"error_code": "a_later_code", "retryable": True, "reason_code": "A_LATER_REASON", "field": "limit",
-             "message": "The limit is 5."}
+             "message": "The limit is 5.", "retry_after_ms": 2000}
     send.return_value = 409, canonical(error)
     with pytest.raises(WorkflowsError) as failure:
         sdk.list_revocations()
     e = failure.value
-    assert (e.error_code, e.reason_code, e.field, e.message, e.retryable) == (
-        "conflict", "A_LATER_REASON", "limit", "The limit is 5.", False)
+    assert (e.error_code, e.reason_code, e.field, e.message, e.retryable, e.retry_after_ms) == (
+        "conflict", "A_LATER_REASON", "limit", "The limit is 5.", True, 2000)
     assert "The limit is 5." in invoke("policy", "revocations").output
 
 

@@ -1,0 +1,320 @@
+"""What the CLI says to do next: about an approval, a run that went wrong, an error, a project. Offline only."""
+
+import json
+
+import pytest
+from click.testing import CliRunner
+
+from limacharlie import output
+from limacharlie.cli import cli
+from limacharlie.commands import workflow
+from limacharlie.workflow import WorkflowProject, files
+from limacharlie.workflow.contract import canonical
+from limacharlie.workflow.files import collect
+from limacharlie.workflow.toolchain import read_file
+from tests.unit.test_workflow_project import install  # noqa: F401
+from tests.unit.test_workflow_project import project as local_project  # noqa: F401
+from tests.unit.test_workflow_waits import asked, invoke, pages
+from tests.unit.test_workflow_wave2 import ID, OLD, cli_sdk, sdk, send  # noqa: F401
+from tests.unit.test_workflow_wave3 import RUN, WAITING
+
+AT = {"step_id": "ask", "path": [], "attempt": 1}
+JOB = {"job_id": "a" * 64, "at": AT, "state": "approval", "revision": "3", "approval_id": OLD, "intent_sha256": "b" * 64}
+OTHER = {**JOB, "job_id": "c" * 64, "approval_id": "d" * 64, "intent_sha256": "e" * 64}
+EMPTY = {"format": "limacharlie.workflow-tests", "version": 3, "suites": []}
+
+
+def decide(*more):
+    return invoke("run", "decide", "--run-id", ID, "--decision", "approve", *more)
+
+
+# ---- decide ----
+
+
+def test_a_decision_reads_the_job_of_the_approval(cli_sdk, send):  # noqa: F811
+    receipt = [(202, canonical({"state": "accepted", "revision": "4"}))]
+    send.side_effect = pages({"items": [OTHER, JOB]}) + receipt
+    sent = decide("--approval-id", OLD)
+    assert sent.exit_code == 0, sent.output
+    looked, request = asked(send)
+    assert looked["state"] == "approval"
+    assert {k: request[k] for k in ("job_id", "at", "expected_revision", "approval_id", "intent_sha256", "decision")} == {
+        "job_id": JOB["job_id"], "at": AT, "expected_revision": "3", "approval_id": OLD, "intent_sha256": "b" * 64,
+        "decision": "approve",
+    }
+    # What was printed sends the same request again, without another look at the run.
+    again = next(line for line in sent.stderr.splitlines() if line.startswith("{"))
+    path = send.call_args.args[0]
+    send.reset_mock(side_effect=True)
+    send.side_effect = receipt
+    repeated = CliRunner().invoke(
+        cli, ["workflow", "run", "decide", "--run-id", ID, "--approval-id", OLD, "--decision", "approve", "--file", "-"],
+        input=again,
+    )
+    assert repeated.exit_code == 0, repeated.output
+    assert asked(send) == [request] and send.call_args.args[0] == path
+
+
+def test_what_is_printed_for_a_repeat_is_plain_text(cli_sdk, send):  # noqa: F811
+    """The key of an item can come from an event, and a terminal would act on it"""
+    at = {**AT, "path": [{"scope": "each", "key": "\x9b2J\x7f‮é"}]}
+    send.side_effect = pages({"items": [{**JOB, "at": at}]}) + [(202, canonical({"state": "accepted", "revision": "4"}))]
+    sent = decide("--approval-id", OLD)
+    assert sent.exit_code == 0
+    line = next(line for line in sent.stderr.splitlines() if line.startswith("{"))
+    assert line.isascii() and line.isprintable() and json.loads(line)["at"] == at == asked(send)[-1]["at"]
+
+
+@pytest.mark.parametrize("more, why", [
+    # Never whatever happens to wait: a person decides what they looked at.
+    ((), "--approval-id is required"),
+    (("--approval-id", OLD, "--expected-revision", "3"), "give --job-id, --at-file, --intent-sha256 and --expected-revision"),
+    (("--approval-id", OLD, "--job-id", JOB["job_id"]), "together, or let them be read from the run"),
+])
+def test_a_decision_needs_its_approval(cli_sdk, send, more, why):  # noqa: F811
+    refused = decide(*more)
+    assert refused.exit_code == 4 and why in refused.stderr and not send.called
+
+
+def test_a_decision_on_an_approval_that_does_not_wait(cli_sdk, send):  # noqa: F811
+    send.side_effect = pages({"items": [OTHER]}, {"items": []})
+    refused = decide("--approval-id", OLD)
+    assert refused.exit_code == 4 and "no step of this run waits for that approval now" in refused.stderr
+    assert "may have arrived" not in refused.stderr
+    assert "may have arrived" in decide("--approval-id", OLD, "--idempotency-key", "k1").stderr
+    assert send.call_count == 2  # Nothing but the two lists.
+
+
+def test_a_decision_says_which_action_it_is_about(cli_sdk, send):  # noqa: F811
+    detail = {
+        **WAITING, "approval_id": OLD, "intent_sha256": JOB["intent_sha256"], "binding": "lc", "target_ref": ID, "arguments_sha256": ID,
+        "fields": {}, "quorum": 1, "votes": 0,
+    }
+    send.side_effect = pages(detail)
+    shown = f"--approval-id {OLD} --intent-sha256 {JOB['intent_sha256']} --decision approve"
+    assert shown in invoke("run", "approval", "--run-id", ID, "--approval-id", OLD).stderr
+
+    receipt = [(202, canonical({"state": "accepted", "revision": "4"}))]
+    send.side_effect = pages({"items": [JOB]}) + receipt
+    assert decide("--approval-id", OLD, "--intent-sha256", JOB["intent_sha256"]).exit_code == 0
+    send.reset_mock(side_effect=True)
+    send.side_effect = pages({"items": [JOB]})
+    refused = decide("--approval-id", OLD, "--intent-sha256", "e" * 64)
+    assert refused.exit_code == 4 and "about another action than --intent-sha256" in refused.stderr
+    assert send.call_count == 1  # Nothing but the list.
+
+
+def test_a_waiting_run_names_the_next_command(cli_sdk, send):  # noqa: F811
+    child = {**WAITING, "approval_id": OLD, "run_id": "f" * 64}
+    send.side_effect = pages({**RUN, "pending_approvals": [WAITING, child]})
+    said = invoke("run", "get", "--run-id", ID).stderr
+    assert f"workflow run approval --run-id {ID} --approval-id {WAITING['approval_id']}\n" in said
+    assert f"workflow run approval --run-id {'f' * 64} --approval-id {OLD}\n" in said
+
+
+@pytest.mark.parametrize("more, where", [
+    ({}, f"list --waits-for approval --workflow {RUN['workflow']}"),
+    ({"parent_run_id": "f" * 64}, f"jobs --run-id {ID} --state approval"),
+])
+def test_a_waiting_run_says_where_its_approval_is(cli_sdk, send, more, where):  # noqa: F811
+    """The service gives the approvals in the list of runs, not with one run"""
+    send.side_effect = pages({**RUN, "state": "waiting", "waits_for": ["approval", "signal"], **more})
+    assert f"limacharlie workflow run {where}\n" in invoke("run", "get", "--run-id", ID).stderr
+    send.side_effect = pages({**RUN, "state": "waiting", "waits_for": ["signal"], **more})
+    assert "waits for approval" not in invoke("run", "get", "--run-id", ID).stderr
+
+
+# ---- which run, and what it is about ----
+
+
+def test_a_run_id_needs_no_option(cli_sdk, send):  # noqa: F811
+    send.side_effect = lambda *args: (200, canonical(RUN))
+    for given in ([ID], ["--run-id", ID], [ID, "--run-id", ID]):
+        assert invoke("run", "get", *given).exit_code == 0
+        assert send.call_args.args[0].endswith(f"/runs/{ID}")
+    send.reset_mock()
+    twice = invoke("run", "get", ID, "--run-id", OLD)
+    assert twice.exit_code == 4 and "run_id given twice" in twice.stderr
+    assert send.call_count == 0
+
+
+def test_a_signal_takes_its_run_and_its_name(cli_sdk, send, tmp_path):  # noqa: F811
+    (tmp_path / "value.json").write_text("true")
+    send.side_effect = [(202, canonical({"state": "accepted", "revision": "4"}))]
+    sent = invoke("run", "signal", ID, "--name", "answer", "--value-file", str(tmp_path / "value.json"))
+    assert sent.exit_code == 0, sent.stderr
+    assert f"/runs/{ID}/" in send.call_args.args[0]
+    assert {k: asked(send)[0][k] for k in ("name", "value")} == {"name": "answer", "value": True}
+
+
+def test_a_run_says_what_it_is_about(cli_sdk, send):  # noqa: F811
+    sid, detection = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+    about = {
+        "subject": "Login from ‮a new place", "subject_from": "workflow",
+        "sensor": {"sid": sid, "hostname": "web-1", "from": "event"},
+        "case": {"number": 12, "from": "workflow"},
+        "detection": {"id": detection, "from": "rule"},
+    }
+    send.side_effect = pages({**RUN, "state": "active", "reason": "unknown", "about": about})
+    said = invoke("run", "get", ID).stderr
+    assert "‮" not in said and "a new place, " in said
+    assert f"sensor {sid} (web-1), case 12, detection {detection}\n" in said
+    assert "The service goes on with that step by itself." in said
+    send.side_effect = pages({**RUN, "state": "active"})
+    assert invoke("run", "get", ID).stderr == ""
+
+
+# ---- a run that went wrong ----
+
+
+def test_a_failed_run_says_why(cli_sdk, send):  # noqa: F811
+    job = {
+        "job_id": "a" * 64, "at": {**AT, "step_id": "each"}, "state": "failed", "revision": "4", "reason": "invalid_fanout",
+        "detail": "The key `/name` of item 1 is\x1b[2J taken.",
+        "failure": {"summary": "The items cannot be used.", "step": {"path": "flow.py", "line": 16}},
+    }
+    none = {"complete": True, "items": [], "counts": dict.fromkeys(
+        ("applied", "not_applied", "unclear", "in_progress", "already_done", "hosts_isolated"), 0)}
+    run = {**RUN, "state": "failed", "failed_step": "each"}
+    send.side_effect = pages(run, {"items": [job], "cursor": "c1"}, none)
+    result = invoke("run", "get", "--run-id", ID)
+    assert result.exit_code == 4 and json.loads(result.stdout) == run
+    assert "Step each (flow.py:16) failed: invalid_fanout. The items cannot be used. The key `/name` of item 1 is" in result.stderr
+    assert "\x1b" not in result.stderr
+    assert f"There can be more: limacharlie workflow run jobs --run-id {ID} --state failed --all" in result.stderr
+
+    send.side_effect = pages(run, {"items": []}, none)
+    assert f"To see all steps: limacharlie workflow run jobs --run-id {ID} --all" in invoke("run", "get", "--run-id", ID).stderr
+    # The run itself was read.
+    refused = 403, canonical({"error_code": "denied", "retryable": False})
+    send.side_effect = [*pages(run), refused, refused]
+    result = invoke("run", "get", "--run-id", ID)
+    assert json.loads(result.stdout) == run and f"To see why: limacharlie workflow run jobs --run-id {ID}" in result.stderr
+
+
+def test_an_unclear_action_names_the_command_that_settles_it(cli_sdk, send):  # noqa: F811
+    job = {"job_id": "a" * 64, "at": AT, "state": "needs_resolution", "revision": "4", "reason": "outcome_unknown"}
+    run = {**RUN, "state": "needs_resolution"}
+    refused = 403, canonical({"error_code": "denied", "retryable": False})
+    for more, said in (({"effect_id": "b" * 64}, True), ({}, False)):
+        send.side_effect = [*pages(run, {"items": [{**job, **more}]}), refused]
+        shown = invoke("run", "get", "--run-id", ID).stderr
+        assert "Step ask needs_resolution: outcome_unknown" in shown
+        assert (f"workflow run reconcile --run-id {ID} --outcome applied" in shown) is said
+
+
+@pytest.mark.parametrize("columns", [80, 150, 240])
+def test_a_list_of_runs_shows_whole_ids(cli_sdk, send, monkeypatch, columns):  # noqa: F811
+    monkeypatch.setattr(output, "_term_width", lambda: columns)
+    # A wide enough terminal still cuts a cell at 60, and an ID has 64 characters.
+    send.side_effect = pages({"items": [RUN]}, {"items": [RUN]})
+    shown = invoke("run", "list", output="table").stdout
+    assert f"  {ID}\n" in shown and "Run IDs:" in shown
+    monkeypatch.setattr(output, "_wide_mode", True)
+    wide = CliRunner(mix_stderr=False).invoke(cli, ["--output", "table", "--wide", "workflow", "run", "list"]).stdout
+    assert ID in wide and "Run IDs:" not in wide
+
+
+# ---- errors ----
+
+
+def test_a_person_gets_an_error_as_text(cli_sdk, send, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(workflow, "_at_a_terminal", lambda: True)
+    answer = {"error_code": "conflict", "reason_code": "STATE_CHANGED", "field": "approval_id", "retryable": True,
+              "message": "it was\x1b[2J decided"}
+    send.return_value = 409, canonical(answer)
+    ask = ("workflow", "run", "approval", "--run-id", ID, "--approval-id", ID)
+    said = CliRunner(mix_stderr=False).invoke(cli, ["--output", "table", *ask])
+    assert said.exit_code == 4 and said.stderr.startswith("Error: it was") and "\x1b" not in said.stderr
+    assert "\n  Code: conflict/STATE_CHANGED\n  Field: approval_id\n  You can try again" in said.stderr
+    # A program that asked for JSON gets it, at a terminal too.
+    assert json.loads(CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", *ask]).stderr)["field"] == "approval_id"
+
+
+# ---- a build in the region ----
+
+
+@pytest.mark.parametrize("terminal, options, shown", [(True, [], True), (True, ["--quiet"], False), (False, [], False)])
+def test_a_terminal_shows_that_a_build_still_runs(cli_sdk, send, monkeypatch, terminal, options, shown):  # noqa: F811
+    monkeypatch.setattr(workflow, "_at_a_terminal", lambda: terminal)
+    monkeypatch.setattr("limacharlie.sdk._workflow_packages.time.sleep", lambda delay: None)
+    build = {"build_id": "one", "revision": "1", "package_sha256": ID}
+    send.side_effect = pages(
+        *({**build, "state": state} for state in ("queued", "building", "building")),
+        {**build, "state": "completed", "artifact_sha256": ID},
+    )
+    said = CliRunner(mix_stderr=False).invoke(
+        cli, [*options, "--output", "json", "workflow", "builds", "get", "--build-id", "one", "--wait", "60"]
+    )
+    assert said.exit_code == 0
+    # --quiet leaves out the result too.
+    assert said.stdout == "" if options else json.loads(said.stdout)["state"] == "completed"
+    if shown:
+        lines = said.stderr.split("\r")
+        assert [line.split(",")[0] for line in lines[1:4]] == [
+            "The build is queued", "The build is building", "The build is building"
+        ]
+        # The line goes away before the result.
+        assert lines[4].strip() == "" and len(lines[4]) >= len(lines[3]) and lines[5:] == [""]
+    else:
+        assert said.stderr == ""
+
+
+# ---- a project ----
+
+
+def test_a_file_that_is_too_large_is_named_with_its_folder(local_project, monkeypatch):  # noqa: F811
+    root = local_project.root
+    sources = sum(len(raw) for name, raw in collect(root, locked=True)[1].items() if name not in {
+        "tests/workflow.json", "pylock.toml", "workflow.lock"})
+    monkeypatch.setitem(files.LIMITS, "source_bytes", sources)
+    collect(root, locked=True)
+    # All sources share one limit, which the message gives whole and not what is left of it.
+    monkeypatch.setitem(files.LIMITS, "source_bytes", sources - 1)
+    with pytest.raises(ValueError, match=rf"has \d+ bytes: the sources of a project have at most {sources - 1} bytes in all"):
+        collect(root, locked=True)
+    monkeypatch.undo()
+    monkeypatch.setitem(files.LIMITS, "suite_bytes", 10)
+    with pytest.raises(ValueError, match=r"^tests/workflow.json has \d+ bytes, and may have at most 10$"):
+        collect(root, locked=True)
+
+
+@pytest.mark.parametrize("command", ["lock", "validate", "test"])
+def test_a_folder_that_is_no_project(command, tmp_path, local_project):  # noqa: F811
+    said = invoke(command, "--project", str(tmp_path))
+    assert said.exit_code == 4 and "limacharlie workflow init" in said.stderr
+
+
+def test_init_says_what_comes_next(tmp_path, local_project):  # noqa: F811
+    made = invoke("init", str(tmp_path / "my flow"))
+    assert made.exit_code == 0, made.stderr
+    assert json.loads(made.stdout) == {"project": str(tmp_path / "my flow")}
+    assert f"Next: cd '{tmp_path}/my flow', then limacharlie workflow lock" in made.stderr
+
+
+def test_a_file_that_cannot_be_read_is_named(tmp_path):
+    with pytest.raises(ValueError, match="is a folder") as refused:
+        read_file(tmp_path, 10)
+    assert str(tmp_path) in str(refused.value)
+    (tmp_path / "big").write_bytes(b"x" * 11)
+    with pytest.raises(ValueError, match="big is larger than the 10 bytes"):
+        read_file(tmp_path / "big", 10)
+
+
+def test_a_flow_is_checked_before_it_has_a_case(local_project, monkeypatch, tmp_path):  # noqa: F811
+    suite = local_project.root / "tests/workflow.json"
+    suite.write_bytes(canonical(EMPTY))
+    broken = {"code": "unknown_operation", "severity": "error", "message": "`w.reed` is not a Flow operation."}
+    unfit = {"code": "invalid_suite", "severity": "error", "message": "Case none/none: /flag is missing."}
+    # Whatever a compiler says about the made-up case, now or later, is not about something the user wrote.
+    failed = {"code": "test_failed", "severity": "error", "message": "Case none/none failed.", "pointer": "/suites/0/cases/0"}
+    for found, codes in (
+        ([unfit], ["no_case"]), ([], ["no_case"]), ([failed], ["no_case"]), ([broken, unfit, failed], ["unknown_operation"]),
+    ):
+        monkeypatch.setattr(WorkflowProject, "_compile", lambda self, command, suite=None, f=found: {"diagnostics": f})
+        checked = local_project.validate()
+        assert not checked["ok"] and [d["code"] for d in checked["diagnostics"]] == codes
+    monkeypatch.undo()
+    local_project.stubs(tmp_path / "s.pyi", locked=False)
+    with pytest.raises(ValueError, match="tests/workflow.json has no case yet: .*write_case"):
+        local_project.build()

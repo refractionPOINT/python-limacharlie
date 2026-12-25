@@ -290,7 +290,7 @@ def test_cli_shows_when_a_refused_write_goes_out_again(cli_sdk, send):  # noqa: 
     send.return_value = 200, canonical({"items": [waits]})
     shown = CliRunner().invoke(cli, ["--output", "table", "workflow", "run", "jobs", "--run-id", "c" * 64])
     assert shown.exit_code == 0, shown.output
-    assert "send_ticket  2027-01-15 08:01:00 UTC (sent so far: 3)" in shown.output
+    assert "send_ticket  2027-01-15 08:01:00 UTC (rate_limited, tries so far: 3)" in shown.output
 
 
 def test_cli_lists_the_runs_behind_the_failure_counts(cli_sdk, send):  # noqa: F811

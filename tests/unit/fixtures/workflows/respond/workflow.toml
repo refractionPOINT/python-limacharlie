@@ -10,8 +10,8 @@ runtime = "cpython-3.13-linux-amd64"
 target = "linux-amd64"
 triggers = ["dr", "manual"]
 approvals = ["ask"]
-effects = ["adapter.disable@1"]
+effects = ["adapter.disable@3"]
 
 [connections.lc]
 adapter = "lc@1"
-operations = ["adapter.disable@1"]
+operations = ["adapter.disable@3"]

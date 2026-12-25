@@ -40,7 +40,7 @@ from ._workflow_wire import (
     _verify,
     _webhook_key,
 )
-from ..errors import AuthenticationError
+from ..errors import AuthenticationError, policy_warnings
 from .hive import _split_listing
 from .organization import Organization
 
@@ -667,6 +667,8 @@ class Workflows(Fleet, Packages):
         # Without one only the calls about many organizations work.
         self._oid = _oid(org.oid) if org.oid else None
         self._fleet_auth: _FleetAuth | None = None
+        # The last upload whose build needed the token of a fleet call.
+        self._wider_upload: str | None = None
 
     @property
     def oid(self) -> str:
@@ -685,18 +687,39 @@ class Workflows(Fleet, Packages):
             request = {"limit": USAGE_SOURCES, **request}
         path, body, headers = _prepare(operation, self.oid, request)
         client = None if operation in _SIGNED else self._org.client
-        out = _request(
-            client,
-            operation,
-            route["method"],
-            path,
-            body,
-            headers=headers,
-            timeout=timeout,
-            mutation=route["mutation"],
-            expected=route["success_status"],
-            limit=_response_limit(route["response"]),
-        )
+
+        def ask(client):
+            return _request(
+                client,
+                operation,
+                route["method"],
+                path,
+                body,
+                headers=headers,
+                timeout=timeout,
+                mutation=route["mutation"],
+                expected=route["success_status"],
+                limit=_response_limit(route["response"]),
+            )
+
+        # A package for other organizations needs a permission in each of them, and the client's
+        # own token names one. The gateway looks up the others behind the token of a fleet call.
+        if operation == "create_upload" and any(oid != self.oid for oid in request.get("targets") or ()):
+            client = self._fleet_client()
+        if operation == "compile_project" and request["upload_id"] == self._wider_upload:
+            client = self._fleet_client()  # A repeat while the service has no room.
+        try:
+            out = ask(client)
+        except WorkflowsError as exc:
+            # Only the service knows whom an upload is for. This refusal says that nothing was built.
+            refusal = exc.status_code, exc.error_code, exc.reason_code, exc.field
+            if operation != "compile_project" or refusal != (403, "denied", "NOT_ALLOWED", "targets"):
+                raise
+            wider = self._fleet_client()
+            if wider is client or isinstance(wider, _GivenAuth):
+                raise  # There is no other token to get.
+            self._wider_upload = request["upload_id"]
+            out = ask(wider)
         try:
             # A later service may send fields that this version does not know.
             # They are not checked, and the caller still gets them.
@@ -846,10 +869,13 @@ class Workflows(Fleet, Packages):
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         if versioned:
+            warnings = policy_warnings(receipt)
             try:
                 receipt = _write_receipt(receipt, hive, self.oid, name, expected_version)
             except ValueError:
                 raise WorkflowsError("outcome_unknown") from None
+            if warnings:
+                receipt["warnings"] = warnings
         return receipt
 
     def save_workflow(
@@ -900,7 +926,10 @@ class Workflows(Fleet, Packages):
             expected_version: Matching write version or an empty string for creation.
 
         Returns:
-            dict: Committed record identity, etag and write_version.
+            dict: Committed record identity, etag and write_version. Also
+                ``warnings`` when the policy is written and something in it
+                has no effect, such as a channel that does not exist: a list
+                of ``{"code", "field", "message"}``. Codes may be added.
 
         Raises:
             ValueError: Invalid policy or precondition, or a field that this
@@ -1138,6 +1167,117 @@ class Workflows(Fleet, Packages):
         )
         return {**_job_ref(found[0]), "effect_id": found[0]["effect_id"]}
 
+    def waiting_approval(self, run_id: str, approval_id: str) -> dict[str, Any]:
+        """Find the step of a run that waits for one approval now, with workflow.run.get.
+
+        The result completes a call of decide, after you looked at the approval
+        with get_approval::
+
+            service.decide(
+                run_id=run_id, decision="approve", idempotency_key=key,
+                **service.waiting_approval(run_id, approval_id),
+            )
+
+        Keep the result, and send the same request again after an uncertain
+        outcome. An approval of a child run is decided with the ID of that run.
+
+        Args:
+            run_id: The run whose step waits.
+            approval_id: The approval that you looked at.
+
+        Returns:
+            dict: ``job_id``, ``at``, ``expected_revision``, ``approval_id`` and
+                ``intent_sha256``.
+
+        Raises:
+            ValueError: No step of this run waits for that approval.
+            WorkflowsError: Access refused, or an incomplete listing.
+        """
+        found = [job for job in self._jobs_in(run_id, "approval", None, None) if job.get("approval_id") == approval_id]
+        _require(
+            len(found) == 1 and "intent_sha256" in found[0],
+            "no step of this run waits for that approval now: it was decided, it expired, the run ended, or it is of a "
+            "child run. See run get, and run jobs --state approval",
+        )
+        return {**_job_ref(found[0]), "approval_id": approval_id, "intent_sha256": found[0]["intent_sha256"]}
+
+    def held_action(
+        self, run_id: str, *, step_id: str | None = None, job_id: str | None = None, effect_id: str | None = None
+    ) -> dict[str, Any]:
+        """Find the action of a run that waits since a restore, with workflow.run.get.
+
+        The result completes a call of decide_held_action::
+
+            service.decide_held_action(
+                run_id=run_id, decision="drop", idempotency_key=key,
+                **service.held_action(run_id),
+            )
+
+        Keep the result, and send the same request again after an uncertain
+        outcome. Do not look for the action again then without its effect_id:
+        once it was decided, another action of the run can be the only one that
+        waits. An action of a child run is decided with the ID of that run.
+
+        Args:
+            run_id: The run that would send the action.
+            step_id: Only this step. Needed when several actions wait.
+            job_id: Only this job, for one item of a ``w.map``.
+            effect_id: Only this action, and never one that comes after it.
+
+        Returns:
+            dict: ``job_id``, ``at``, ``expected_revision`` and ``effect_id``.
+
+        Raises:
+            ValueError: No action waits, or more than one does.
+            WorkflowsError: Access refused, or an incomplete listing.
+        """
+        job = self._held_job(run_id, step_id, job_id, effect_id)
+        return {**_job_ref(job), "effect_id": job["effect_id"]}
+
+    def _held_one(self, run_id, step_id, job_id, effect_id):
+        """The request of decide_held_action for one action, and its row in fleet_held_actions"""
+        job = self._held_job(run_id, step_id, job_id, effect_id)
+        # Only that list says what the action is about and whether its host is isolated.
+        silent = None
+        for page in self.fleet_held_actions_pages(oids=[self.oid], limit=500):
+            for row in page["items"]:
+                if (row["run_id"], row["job_id"], row["effect_id"]) == (run_id, job["job_id"], job["effect_id"]):
+                    request = _job_ref(job)
+                    # What is shown and what is decided must be the same.
+                    _require(
+                        (project("Occurrence", row["at"])[0], row["job_revision"], row["restore_hold"]["since_ms"])
+                        == (request["at"], request["expected_revision"], job["restore_hold"]["since_ms"]),
+                        "the action changed while this looked at it: look again",
+                    )
+                    return {**request, "effect_id": job["effect_id"]}, row
+            if page.get("not_allowed"):
+                raise WorkflowsError("denied", 403)
+            silent = next((row["reason"] for row in page["unknown"]), silent)
+        if silent is not None:
+            raise WorkflowsError("unavailable", reason=silent)
+        raise ValueError(f"the action of the step {job['at']['step_id']} is not in the list of what waits any more")
+
+    def _held_job(self, run_id, step_id, job_id, effect_id):
+        if effect_id is not None:
+            validate("hash", effect_id)
+        found = [
+            job for job in self._jobs_in(run_id, "needs_resolution", step_id, job_id)
+            if "restore_hold" in job and "effect_id" in job and effect_id in (None, job["effect_id"])
+        ]
+        _require(bool(found) or effect_id is None, "this action does not wait any more")
+        _require(
+            bool(found),
+            "no action of this run waits there since a restore: see run jobs --state needs_resolution, and run jobs "
+            "--state subflow for a child run that may have it",
+        )
+        steps = sorted({job["at"]["step_id"] for job in found})
+        _require(
+            len(found) == 1,
+            f"{len(found)} actions wait (steps: {', '.join(steps)}). "
+            + ("Choose a step" if len(steps) > 1 else "Choose a job ID from run jobs --state needs_resolution"),
+        )
+        return found[0]
+
     def update_controls(self, workflow: str, controls: dict[str, Any]) -> dict[str, Any]:
         """Change live controls of a policy, with workflow_policy.get and workflow_policy.set.
 
@@ -1324,9 +1464,7 @@ class Workflows(Fleet, Packages):
             limit: Orgs per page, up to 2048.
             health: Add ``last_run_ms``, ``last_state`` and ``open_alerts`` to
                 each item. This also needs workflow.run.get in the org: without
-                it the item has ``health_withheld``. An item with
-                ``health_unsupported`` is in a region that cannot tell yet, so
-                a missing last run does not mean that it never ran.
+                it the item has ``health_withheld``.
 
         Returns:
             dict: ``{"items": [FleetActivation + optional name], "cursor"?}``.
@@ -1372,7 +1510,6 @@ class Workflows(Fleet, Packages):
         )
         try:
             _require(isinstance(out, dict) and isinstance(out.get("items"), list))
-            requested = set(oids) if oids is not None and group_id is None else None
             previous = ("", "")
             items = []
             for row in out["items"]:
@@ -1393,8 +1530,7 @@ class Workflows(Fleet, Packages):
                 previous = position
                 _require(workflow is None or row["workflow"] == workflow)
                 _require(package_sha256 is None or unknown or row.get("package_sha256") == package_sha256)
-                _require(requested is None or row["oid"] in requested)
-            _reached(out, requested)
+            _reached(out, oids, group_id, items)
             page = {**{k: v for k, v in out.items() if k != "cursor"}, "items": items}
             following = out.get("cursor") or None
             if following is not None:

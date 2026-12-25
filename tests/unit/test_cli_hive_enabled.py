@@ -263,6 +263,20 @@ def test_shortcut_new_record_with_tag_warns_and_is_created_disabled():
     assert "created DISABLED" in result.stderr
 
 
+@pytest.mark.parametrize("stored, warned", [
+    (_existing({"enabled": False}), True),
+    (_existing({"enabled": True}), False),
+    # The secret was written: a key that cannot read metadata gets no error for it.
+    (ApiError("API error (400)", status_code=400, response_body=_DENIED_BODY), False),
+])
+def test_shortcut_says_that_a_secret_is_disabled(stored, warned):
+    gets, posts, result = _shortcut_set(["secret"], stored, [], {"secret": "v"})
+    assert result.exit_code == 0, result.output
+    assert len(posts) == 1 and "usr_mtd" not in posts[0][2]
+    assert ("this secret is DISABLED" in result.stderr) is warned
+    assert ("limacharlie secret enable --key k" in result.stderr) is warned
+
+
 def test_shortcut_explicit_enabled_keeps_other_metadata():
     gets, posts, result = _shortcut_set(
         ["secret"], _existing({"enabled": False, "tags": ["old"], "comment": "server"}),
@@ -304,9 +318,8 @@ def test_shortcut_input_metadata_without_enabled_means_disabled(metadata, want):
 
 
 def test_shortcut_data_only_set_sends_no_metadata():
-    gets, posts, result = _shortcut_set(["secret"], _existing({"enabled": True}), [], {"data": {"secret": "v"}})
+    _, posts, result = _shortcut_set(["secret"], _existing({"enabled": True}), [], {"data": {"secret": "v"}})
     assert result.exit_code == 0, result.output
-    assert gets == []
     assert "usr_mtd" not in posts[0][2]
 
 

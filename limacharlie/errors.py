@@ -380,6 +380,23 @@ def one_sentence(text: Any) -> str | None:
     return text or None
 
 
+def policy_warnings(answer: Any) -> list[dict[str, str]]:
+    """What the service says about a workflow policy that it accepted all the same
+
+    Each has ``message``, a sentence that starts with the field, and ``code``
+    and ``field`` when the service names them. Those of a sync also have the
+    ``hive``, ``key`` and ``operation`` of the record. The policy is written, so a
+    warning that cannot be read is left out and never an error.
+    """
+    out = []
+    found = answer.get("warnings") if isinstance(answer, dict) else None
+    for warning in found if isinstance(found, list) else []:
+        if isinstance(warning, dict) and (message := one_sentence(warning.get("message"))):
+            named = {key: text for key in ("hive", "key", "operation", "code", "field") if (text := one_sentence(warning.get(key)))}
+            out.append({**named, "message": message})
+    return out
+
+
 # The record store wraps this code in the code INVALID, without a sentence.
 _PAST_EXPIRY = re.compile(r"lc_error_code:(?:INVALID - lc_error_code:)?INVALID_EXPIRY_TIME\b")
 
@@ -407,13 +424,13 @@ def _refusal_text(status_code: int, body: Any) -> str | None:
     text, code = one_sentence(body.get("error")), body.get("error_code")
     if text is None or not is_refusal(code, status_code) or not isinstance(body.get("retryable"), bool):
         return None
-    details = [str(code)]
+    details = [] if text.endswith(f"({code})") else [str(code)]
     reason, field = body.get("reason_code"), body.get("field")
     if isinstance(reason, str) and re.fullmatch("[A-Za-z][A-Za-z_]{0,63}", reason) and reason not in text:
         details.append(reason)
     if isinstance(field, str) and re.fullmatch(r"[A-Za-z0-9_./\[\]-]{1,256}", field):
         details.append(f"field {field}")
-    return f"{text} ({', '.join(details)})"
+    return f"{text} ({', '.join(details)})" if details else text
 
 
 def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieError:

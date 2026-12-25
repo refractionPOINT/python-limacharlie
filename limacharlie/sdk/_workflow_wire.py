@@ -460,6 +460,7 @@ def _response_limit(model):
         "ScheduleStatus",
         "ReadSession",
         "Operations",
+        "HeldDecision",
     ):
         return 16 << 10
     return 2 << 20
@@ -649,6 +650,11 @@ def _verify(op, oid, req, out):
             out["review"] == verdict[req["decision"]]
             and int(out["revision"]) == int(req["expected_revision"]) + 1
         )
+    elif model == "HeldDecision":
+        # With another outcome nobody knows what became of the action.
+        _require(out["outcome"] in ("sends", "asks_approval", "dropped"))
+        _require((out["outcome"] == "dropped") == (req["decision"] == "drop"))
+        _require(("approval_id" in out) == (out["outcome"] == "asks_approval"))
     elif model == "Replay":
         # Revisions are opaque. A comparison describes only a completed
         # evaluation, and its own state must agree with the replay. Of a state

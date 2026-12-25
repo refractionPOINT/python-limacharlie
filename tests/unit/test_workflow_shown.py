@@ -46,7 +46,7 @@ def approval(operation, fields=None):
 
 def sample(fields):
     return {
-        "workflow": "demo", "release_sha256": ID, "artifact_sha256": ARTIFACT, "at": AT, "operation": "sensor.list@1",
+        "workflow": "demo", "release_sha256": ID, "artifact_sha256": ARTIFACT, "at": AT, "operation": "sensor.list@2",
         "observed_at_ms": 3, "fields": fields,
     }
 

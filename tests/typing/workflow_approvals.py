@@ -34,7 +34,7 @@ async def review(
     assert_type(await w.effect("send_quota", quota_intent, approval=quota_vote), QuotaRaiseResult)
 
     mail_intent = w.intent(
-        "plan_mail", "mail.quarantine@1", connection="mail", target=mail["msg_uuid"],
+        "plan_mail", "mail.quarantine@2", connection="mail", target=mail["msg_uuid"],
         args=mail, operation_key=mail["event_id"],
     )
     await w.effect("unapproved_mail", mail_intent)  # type: ignore[call-overload]

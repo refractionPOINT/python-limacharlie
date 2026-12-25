@@ -64,7 +64,7 @@ def test_every_effect_has_a_ready_answer():
     assert sorted(seen) == EFFECTS
 
 
-@pytest.mark.parametrize("operation", ["cases.merge@1", "cases.add_entity@1"])
+@pytest.mark.parametrize("operation", ["cases.merge@2", "cases.add_entity@1"])
 def test_an_answer_may_not_know_who_made_the_change(operation):
     request = next(a[3] for a in ANSWERS if a[0] == operation and a[1])
     _, value = Fakes().ok(operation, changed=None).answer("effect", operation, request)
@@ -113,11 +113,11 @@ def test_a_wrong_fake_names_its_field_and_the_ready_one(respond):  # noqa: F811
     with pytest.raises(WorkflowTestError) as refused:
         respond.run(inputs=TARGET, fakes=respond_fakes(receipt={"changed": True, "enabled": True, "name": "a1"}))
     text = str(refused.value)
-    assert "enabled must be what this operation does: False, not True" in text and "fakes.ok('adapter.disable@1')" in text and "step '" in text
+    assert "enabled must be what this operation does: False, not True" in text and "fakes.ok('adapter.disable@3')" in text and "step '" in text
 
 
 def test_a_ready_answer_runs(respond):  # noqa: F811
-    run = respond.run(inputs=TARGET, fakes=respond_fakes(receipt={}).ok("adapter.disable@1"))
+    run = respond.run(inputs=TARGET, fakes=respond_fakes(receipt={}).ok("adapter.disable@3"))
     assert run.state == "completed" and run.output == {"changed": True, "note": "isolate"}
     assert run.to_case("respond/ready")
 
@@ -504,6 +504,19 @@ def test_validate_compares_a_project_with_its_surroundings(local_project, tmp_pa
     found = answer(bad)
     assert bad.exit_code == 4 and not found["ok"]
     assert {d["code"] for d in found["diagnostics"]} >= {"config_invalid", "never_starts"}
+    # The same before the suite has a case, but not when the flow does not compile.
+    suite = root / "tests/workflow.json"
+    saved = suite.read_bytes()
+    suite.write_text(json.dumps({"format": "limacharlie.workflow-tests", "version": 3, "suites": []}))
+    for code, around_too in ("no_case", True), ("syntax_error", False):
+        wrong = {"code": code, "severity": "error", "message": "m"}
+        monkeypatch.setattr(WorkflowProject, "validate", lambda self, d=wrong: {"ok": False, "diagnostics": [d]})
+        unfinished = invoke("validate", *where, *around)
+        assert unfinished.exit_code == 4
+        codes = [d["code"] for d in answer(unfinished)["diagnostics"]]
+        assert codes[0] == code and ({"config_invalid", "never_starts"} <= set(codes)) is around_too
+    suite.write_bytes(saved)
+    monkeypatch.setattr(WorkflowProject, "validate", lambda self: {"ok": True, "diagnostics": []})
     # A setting that could never have an effect.
     unheard = tmp_path / "unheard.json"
     unheard.write_text(json.dumps({"monitor": {"approvals": True, "approval_escalation": {

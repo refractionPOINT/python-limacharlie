@@ -6,6 +6,15 @@ or check for it.
 
 ## Reads
 
+### `adapter.get@1`
+
+Read whether an adapter (cloud sensor) is enabled, and the version of its record. found: false when there is no such adapter.
+
+- args: `name`
+- result: `enabled`?, `found`, `name`, `version`?
+- permissions of the key: `cloudsensor.get.mtd`
+- can refuse with: `access_denied`
+
 ### `adapter.list@1`
 
 List one page of adapters (cloud sensors) and whether each is enabled. No last-seen time: sensor.list@2 has it for the sensors of the hostname the adapter reports.
@@ -51,14 +60,6 @@ List one page of the cases created in a time range, newest first; pass the curso
 - permissions of the key: `investigation.get`
 - can refuse with: `access_denied`, `invalid_request`, `request_refused`
 
-### `cases.note_receipt@1`
-
-Read the receipt of a case note by its operation key.
-
-- args: `operation_key`
-- result: `receipt`, `resource_state`
-- permissions of the key: `ext.request`
-
 ### `cases.note_receipt@2`
 
 Read the receipt of a case note by its operation key. found: false when nothing is stored under the key now.
@@ -76,14 +77,6 @@ Read one page of a case's notes, newest first, private notes included; pass the 
 - result: `cursor`, `found`, `notes`
 - permissions of the key: `investigation.get`
 - can refuse with: `access_denied`, `invalid_request`
-
-### `cases.receipt@1`
-
-Read the receipt of a case creation by its operation key.
-
-- args: `operation_key`
-- result: `receipt`, `resource_state`
-- permissions of the key: `ext.request`
 
 ### `cases.receipt@2`
 
@@ -109,14 +102,6 @@ Resolve a hostname or sensor ID to one host entity, with how sure the match is.
 - args: `type`, `value`
 - result: `ambiguous`, `approximate`, `confidence`, `entity_id`, `index_ready`, `input`, `match_count`, `observed_at_ms`, `possible_count`, `source_count`, `stale_source_count`
 - permissions of the key: `cloudsec.get`
-
-### `event.around@1`
-
-Read the sensor's events from before to after a detection (each side up to 10 minutes). found: false when the detection is gone or names no sensor; reason says which.
-
-- args: `after_s`?, `before_s`?, `detection_id`, `limit`?
-- result: `end_ms`, `found`, `partial`, `reason`?, `rows`, `sid`?, `start_ms`
-- permissions of the key: `insight.det.get`, `insight.evt.get`
 
 ### `event.around@2`
 
@@ -185,17 +170,9 @@ Read what a quarantine of copies has done so far, for each copy.
 - permissions of the key: `mailsec.get`
 - can refuse with: `access_denied`, `mail_not_enabled`
 
-### `mail.message@1`
-
-Read an email's verdict and mailbox, without its content.
-
-- args: `msg_uuid`
-- result: `mailbox_id`, `msg_uuid`, `provider`, `updated_at`, `verdict`
-- permissions of the key: `mailsec.get`
-
 ### `mail.message@2`
 
-Read an email's verdict and mailbox, without its content. found: false when the organization has no such email, or has it no longer.
+Read an email's verdict and mailbox, and nothing its sender wrote: take it over mail.message@3 when a sender or subject must not reach the workflow or an AI. found: false when there is no such email.
 
 - args: `msg_uuid`
 - result: `found`, `mailbox_id`?, `msg_uuid`, `provider`?, `updated_at`?, `verdict`?
@@ -243,14 +220,6 @@ Count the sensors a selector matches, up to at_most. more: true means at least t
 - result: `count`, `more`
 - permissions of the key: `sensor.list`
 
-### `sensor.get@1`
-
-Read a sensor's hostname.
-
-- args: `sid`
-- result: `hostname`, `sid`
-- permissions of the key: `sensor.get`
-
 ### `sensor.get@2`
 
 Read a sensor: hostname, platform, online state, tags, isolation and last_seen_ms, when it last connected (not its last event). A sensor not in the organization is found: false.
@@ -258,14 +227,6 @@ Read a sensor: hostname, platform, online state, tags, isolation and last_seen_m
 - args: `sid`
 - result: `architecture`, `found`, `hostname`, `isolated`, `isolation_requested`, `last_seen_ms`, `online`, `platform`, `sid`, `tags`, `tags_complete`
 - permissions of the key: `sensor.get`
-
-### `sensor.list@1`
-
-Read the sensors a selector matches, looking at limit (up to 100) sensors of the organization at a time: a page can be empty although more match. Use sensor.list@2, whose pages hold matches.
-
-- args: `cursor`?, `limit`?, `online_only`?, `selector`
-- result: `cursor`, `items`
-- permissions of the key: `sensor.list`
 
 ### `sensor.list@2`
 
@@ -278,36 +239,20 @@ List one page (up to 100) of the sensors a selector matches; pass the cursor bac
 
 ## Effects
 
-### `adapter.disable@1`
+### `adapter.disable@3`
 
-Stop an adapter (cloud sensor) from collecting by disabling its record.
+Stop an adapter (cloud sensor) from collecting by disabling its record, if nobody changed it since the workflow read its version.
 
-- args: `name`
-- result: `changed`, `enabled`, `name`
-- permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
-
-### `adapter.disable@2`
-
-Stop an adapter (cloud sensor) from collecting by disabling its record. A refusal says why, and then nothing was changed.
-
-- args: `name`
+- args: `expected_version`, `name`
 - result: `changed`, `enabled`, `name`
 - permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
 - can refuse with: `access_denied`, `adapter_changed`, `adapter_not_found`, `destination_busy`, `invalid_request`, `unauthorized_acl_tag`
 
-### `adapter.enable@1`
+### `adapter.enable@3`
 
-Start an adapter (cloud sensor) collecting again by enabling its record.
+Start an adapter (cloud sensor) collecting again by enabling its record, if nobody changed it since the workflow read its version.
 
-- args: `name`
-- result: `changed`, `enabled`, `name`
-- permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
-
-### `adapter.enable@2`
-
-Start an adapter (cloud sensor) collecting again by enabling its record. A refusal says why, and then nothing was changed.
-
-- args: `name`
+- args: `expected_version`, `name`
 - result: `changed`, `enabled`, `name`
 - permissions of the key: `cloudsensor.get.mtd`, `cloudsensor.set.mtd`
 - can refuse with: `access_denied`, `adapter_changed`, `adapter_not_found`, `destination_busy`, `invalid_request`, `unauthorized_acl_tag`
@@ -347,25 +292,15 @@ Link a detection to a case. A detection can be in several cases; one already in 
 - permissions of the key: `insight.det.get`, `investigation.get`, `investigation.set`
 - can refuse with: `access_denied`, `case_merged`, `case_not_found`, `destination_busy`, `detection_not_found`, `invalid_request`
 
-### `cases.merge@1`
+### `cases.merge@2`
 
-Move the detections of up to 20 cases into one case and close them. Notes, entities and files stay in the closed cases. This cannot be undone.
+Move the detections of up to 20 cases into one case and close them, if none of the cases changed since the workflow read it. Notes, entities and files stay in the closed cases. This cannot be undone.
 
-- args: `case_number`, `source_case_numbers`
+- args: `case_number`, `expected_last_updated_at`, `sources`
 - result: `case_number`, `changed`?, `last_updated_at`, `merged`
 - needs an approval
 - permissions of the key: `investigation.get`, `investigation.set`
-- can refuse with: `access_denied`, `case_closed`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `merge_too_large`, `request_refused`
-
-### `cases.note@1`
-
-Add a note to a case, once. A public note, which a customer reads, needs an approval by default.
-
-- args: `case_number`, `content`, `note_type`?, `public`?
-- result: `receipt`, `replayed`, `resource_state`
-- may need an approval, by `public`
-- permissions of the key: `ext.request`
-- can refuse with: `case_not_found`, `destination_busy`, `gateway_refused`, `invalid_request`, `operation_conflict`, `request_refused`, `tenant_inactive`
+- can refuse with: `access_denied`, `case_changed`, `case_closed`, `case_got_detections`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `merge_too_large`, `request_refused`
 
 ### `cases.note@2`
 
@@ -376,15 +311,6 @@ Add a note to a case, once. A merged case is refused, and the refusal names the 
 - may need an approval, by `public`
 - permissions of the key: `ext.request`
 - can refuse with: `case_merged`, `case_not_found`, `destination_busy`, `gateway_refused`, `invalid_request`, `operation_conflict`, `request_refused`, `tenant_inactive`
-
-### `cases.update@1`
-
-Change a case status, severity, assignees, classification, summary, conclusion or tags (the whole list), or reopen it, only if the case is still at the version that was read.
-
-- args: `assignees`?, `case_number`, `classification`?, `conclusion`?, `expected_last_updated_at`, `reopen`?, `severity`?, `status`?, `summary`?, `tags`?
-- result: `case_number`, `changed`, `last_updated_at`
-- permissions of the key: `investigation.get`, `investigation.set`
-- can refuse with: `access_denied`, `case_changed`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `invalid_transition`
 
 ### `cases.update@2`
 
@@ -411,15 +337,6 @@ Copy a case's status or comment to its linked Jira issue, once.
 - result: `case_revision`, `comment_id`, `content_sha256`, `cursor`, `field`, `jira_revision`, `note_id`, `origin`
 - needs an approval
 
-### `mail.quarantine@1`
-
-Move an email to quarantine under the organization's mail policy.
-
-- args: `event_id`, `expected_updated_at`, `mailbox_id`, `msg_uuid`, `placement`, `provider`, `reason`
-- result: `action_id`, `msg_uuid`, `result`
-- needs an approval
-- permissions of the key: `mailsec.act`
-
 ### `mail.quarantine@2`
 
 Move an email to quarantine under the organization's mail policy. A refusal says why, and then nothing was moved.
@@ -430,15 +347,15 @@ Move an email to quarantine under the organization's mail policy. A refusal says
 - permissions of the key: `mailsec.act`, `mailsec.get`
 - can refuse with: `access_denied`, `destination_busy`, `mail_not_enabled`, `message_changed`, `message_not_found`
 
-### `mail.quarantine_copies@1`
+### `mail.quarantine_copies@2`
 
-Quarantine the listed copies of one email. decided_on is the one whose verdict was read, at that version. A copy that changed later is left alone. mail.copies_action@1 tells the outcome.
+Quarantine the listed copies of one email, if the one whose verdict was read (decided_on) has not changed since. A copy that changed later is left alone. mail.copies_action@1 tells the outcome.
 
 - args: `copies`, `decided_on`, `event_id`, `group_id`, `reason`
 - result: `accepted`, `bulk_id`
 - needs an approval
 - permissions of the key: `mailsec.act`, `mailsec.get`
-- can refuse with: `access_denied`, `destination_busy`, `invalid_request`, `mail_not_enabled`, `not_one_group`, `request_refused`, `too_many_copies`
+- can refuse with: `access_denied`, `destination_busy`, `invalid_request`, `mail_not_enabled`, `message_changed`, `not_one_group`, `request_refused`, `too_many_copies`
 
 ### `notify.fleet@1`
 
@@ -451,7 +368,7 @@ Send a fixed notice that a workflow needs attention in one or more organizations
 
 ### `notify.person@1`
 
-Send a fixed notice with a link to this run to a feedback channel. The message holds no text of the author: the details are on the run page.
+Send a fixed notice with a link to this run to a feedback channel. It holds no text of yours, so it reaches channels that do not allow workflow text; for your own text take notify.person@2.
 
 - args: `channel`, `step`?
 - result: `notification_id`

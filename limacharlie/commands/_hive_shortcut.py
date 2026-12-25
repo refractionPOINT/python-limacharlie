@@ -420,6 +420,21 @@ def make_hive_group(group_name: str, hive_name: str, noun_singular: str, noun_pl
             record.enabled = enabled
         result = hive.set(record)
         _output(ctx, result)
+        if value_key and enabled is None and not input_has_mtd:
+            _warn_if_disabled(ctx, hive, key)
+
+    def _warn_if_disabled(ctx, hive: Hive, key: str) -> None:
+        # A caller who said nothing about it gets the hive's default, which is
+        # disabled for a new secret: whatever refers to it is then refused.
+        try:
+            stored = hive.get_metadata(key)
+        except Exception:
+            return  # It was written. Reading metadata takes its own permission.
+        if stored.enabled is False:
+            note(ctx, (
+                f"Warning: this {noun_singular} is DISABLED, so nothing can use it yet. "
+                f"To enable it: limacharlie {explain_prefix.replace('.', ' ')} enable --key {shlex.quote(key)}"
+            ))
 
     @grp.command("delete", help=f"Delete {article} {noun_singular}.")
     @click.option("--key", required=True, help="Record key name.")

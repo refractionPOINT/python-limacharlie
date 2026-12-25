@@ -21,7 +21,7 @@ from limacharlie.workflow.files import check_path, collect, lock_bytes
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "c9b5f9f6cfceb5bdb0888b67fd03f3d4e52b16d406cba1991f151a8f39c6dd9a"
+ARTIFACT = "4a48df6381b85a3d54f50c298de797300fdd2448d2886721ac07d6f8f979217d"
 BUNDLE = loads(GOLDEN.read_bytes())
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 
@@ -354,9 +354,21 @@ def test_template_and_canonical_bundle(project):
     assert files["workflow.lock"] == canonical(lock)
     assert files[doc["suite"]] == raw[m["suite"]["sha256"]]
     for entry in m["source"]:
-        assert files[entry["path"]] == raw[entry["blob"]["sha256"]]
+        expected = raw[entry["blob"]["sha256"]]
+        if entry["path"] == "workflow.toml":  # it has the name of its folder
+            expected = expected.replace(b'name = "decision"', b'name = "%s"' % project.root.name.encode())
+        assert files[entry["path"]] == expected
     with pytest.raises(FileExistsError):
         project.init()
+
+
+@pytest.mark.parametrize("folder,name", [("noisy-host", "noisy-host"), ("Noisy Host", "decision"), ("9-lives", "decision")])
+def test_init_names_the_workflow_after_its_folder(project, tmp_path, folder, name):
+    """A rule that starts the workflow is found by this name. A folder that can't name a record keeps the template's."""
+    before = (project.root / "workflow.toml").read_text().split("\n")
+    WorkflowProject(tmp_path / folder).init()
+    after = (tmp_path / folder / "workflow.toml").read_text().split("\n")
+    assert [line for line in after if line not in before] == [f'name = "{name}"']
 
 
 def _starter(project, name="nightly-export", **changes):
@@ -697,11 +709,11 @@ def test_read_hints_follow_broker_projections(project):
     from limacharlie.workflow.stubs import generate
 
     doc, files = collect(project.root, locked=True)
-    read = {"operation": "sensor.get@1", "projection": ["/hostname"]}
+    read = {"operation": "sensor.get@2", "projection": ["/hostname"]}
     doc["reads"] = {"host": read}
     stub = generate(doc, files)
     assert "'hostname': str" in stub and "'sid':" not in stub
-    assert "m.SensorInput" in stub and "m.SensorOutput" not in stub
+    assert "m.SensorRef" in stub and "m.SensorRecord" not in stub
     read["projection"] = ["/unknown"]
     with pytest.raises(ValueError):
         generate(doc, files)
@@ -805,7 +817,7 @@ def test_identity_read_hints(project):
 
 
 OPERATIONS = {
-    "quota": "quota.sensor_raise@1", "mail": "mail.quarantine@1",
+    "quota": "quota.sensor_raise@1", "mail": "mail.quarantine@2",
     "okta": "okta.suspend@1", "jira": "jira.sync@1",
 }
 
@@ -814,7 +826,7 @@ OPERATIONS = {
     ("quota.sensor_plan@1", "QuotaPlanInput", ["/decision", "/revision"],
      ["'decision': Literal['sufficient', 'raise', 'limit', 'cooldown', 'pending', 'drift']", "'revision': str"],
      ["'usage':"]),
-    ("mail.message@1", "MailInput", ["/verdict", "/updated_at"],
+    ("mail.message@2", "MailInput", ["/verdict", "/updated_at"],
      ["'verdict': Literal['malicious',", "'updated_at': str"], ["'mailbox_id':"]),
     ("mail.action@1", "MailActionInput", ["/placement"],
      ["'placement': Literal['unconfirmed', 'fallback', 'already_quarantined', 'quarantine_observed']"],

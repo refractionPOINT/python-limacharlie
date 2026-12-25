@@ -97,6 +97,11 @@ STEP_HINTS = {
     "step_id": "Another step of the same job, instead of the job's current one.",
 }
 
+HELD_HINTS = {
+    "decision": "send lets the action go out, maybe for the second time. drop ends the step without sending it.",
+    "note": "A note for the run's history, 1-512 characters.",
+}
+
 JOB_HINTS = {
     "state": "Only jobs in this state, looked for in the whole run. A page can then be short or empty and "
     "still have a cursor: continue while there is one.",
@@ -249,6 +254,19 @@ def methods():
             ])
         if op == "answer_webhook":
             out.append("        Make the signature with answer_headers.")
+        if op == "decide_held_action":
+            out.extend([
+                "",
+                "        Most writes of a run from before a restore wait, because they may have been",
+                "        done already: the backup does not say so. fleet_held_actions says which do",
+                "        not wait, and held_action finds what this needs. For many at once see",
+                "        fleet_decide_held. An action whose",
+                "        approval has expired asks for it again before it goes out: the outcome is then",
+                "        asks_approval, with the approval_id. DECIDER_NOT_ALLOWED",
+                "        refuses a person who could not decide that approval. STATE_CHANGED also",
+                "        refuses send for an action that a fleet_decide_held dropped and whose step has",
+                "        only not ended yet: a drop is final, so start a new run.",
+            ])
         if op == "list_run_changes":
             out.extend([
                 "",
@@ -306,6 +324,8 @@ def methods():
                     hint = "The same text as id."
                 elif op in {"answer", "answer_webhook"} and k in ANSWER_HINTS:
                     hint = ANSWER_HINTS[k]
+                elif op == "decide_held_action" and k in HELD_HINTS:
+                    hint = HELD_HINTS[k]
                 elif op == "get_step_io" and k in STEP_HINTS:
                     hint = STEP_HINTS[k]
                 out.append(f"            {k}: " + hint)

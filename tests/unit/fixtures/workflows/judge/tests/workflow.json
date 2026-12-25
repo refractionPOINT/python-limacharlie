@@ -8,19 +8,39 @@
           "config": {},
           "expect": {
             "assertions": [
-              {"equals": {"verdict": "malicious", "why": "It hides a download."}, "kind": "output"},
-              {"equals": "web-1: curl x | sh", "kind": "subject"},
               {
-                "at": {"attempt": 1, "path": [], "step_id": "ask"},
+                "equals": {
+                  "verdict": "malicious",
+                  "why": "It hides a download."
+                },
+                "kind": "output"
+              },
+              {
+                "equals": "web-1: curl x | sh",
+                "kind": "subject"
+              },
+              {
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "ask"
+                },
                 "equals": "Stop \"web-1\": the AI calls its command malicious. \"It hides a download.\"",
                 "kind": "approval_reason"
               },
               {
-                "at": {"attempt": 1, "path": [], "step_id": "apply"},
+                "at": {
+                  "attempt": 1,
+                  "path": [],
+                  "step_id": "apply"
+                },
                 "equals": {
-                  "args": {"name": "web-1"},
+                  "args": {
+                    "name": "web-1",
+                    "expected_version": "v1"
+                  },
                   "connection": "lc",
-                  "operation": "adapter.disable@1",
+                  "operation": "adapter.disable@3",
                   "operation_key": "web-1",
                   "target": "web-1"
                 },
@@ -30,48 +50,97 @@
             "state": "completed"
           },
           "id": "malicious",
-          "inputs": {"command": "curl x | sh", "host": "web-1"},
+          "inputs": {
+            "command": "curl x | sh",
+            "host": "web-1"
+          },
           "name": "malicious",
           "observations": [
             {
-              "at": {"attempt": 1, "path": [], "step_id": "judge"},
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "judge"
+              },
               "kind": "read",
               "offset_ms": 3000,
               "op": "ai.ask@1",
-              "request": {"data": {"host": "web-1", "words": ["curl", "x", "|", "sh"]}},
-              "result": {"status": "ok", "value": {"verdict": "malicious", "why": "It hides a download."}}
+              "request": {
+                "data": {
+                  "host": "web-1",
+                  "words": [
+                    "curl",
+                    "x",
+                    "|",
+                    "sh"
+                  ]
+                }
+              },
+              "result": {
+                "status": "ok",
+                "value": {
+                  "verdict": "malicious",
+                  "why": "It hides a download."
+                }
+              }
             },
             {
-              "at": {"attempt": 1, "path": [], "step_id": "ask"},
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "ask"
+              },
               "kind": "approval",
               "offset_ms": 5000,
-              "op": "adapter.disable@1",
+              "op": "adapter.disable@3",
               "request": {
-                "args": {"name": "web-1"},
+                "args": {
+                  "name": "web-1",
+                  "expected_version": "v1"
+                },
                 "connection": "lc",
-                "operation": "adapter.disable@1",
+                "operation": "adapter.disable@3",
                 "operation_key": "web-1",
                 "target": "web-1"
               },
-              "result": {"status": "ok", "value": true}
+              "result": {
+                "status": "ok",
+                "value": true
+              }
             },
             {
-              "at": {"attempt": 1, "path": [], "step_id": "apply"},
+              "at": {
+                "attempt": 1,
+                "path": [],
+                "step_id": "apply"
+              },
               "kind": "effect",
               "offset_ms": 6000,
-              "op": "adapter.disable@1",
+              "op": "adapter.disable@3",
               "request": {
-                "args": {"name": "web-1"},
+                "args": {
+                  "name": "web-1",
+                  "expected_version": "v1"
+                },
                 "connection": "lc",
-                "operation": "adapter.disable@1",
+                "operation": "adapter.disable@3",
                 "operation_key": "web-1",
                 "target": "web-1"
               },
-              "result": {"status": "ok", "value": {"changed": true, "enabled": false, "name": "web-1"}}
+              "result": {
+                "status": "ok",
+                "value": {
+                  "changed": true,
+                  "enabled": false,
+                  "name": "web-1"
+                }
+              }
             }
           ],
           "seed": 1,
-          "trigger": {"kind": "manual"}
+          "trigger": {
+            "kind": "manual"
+          }
         }
       ],
       "id": "loop",

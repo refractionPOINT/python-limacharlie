@@ -11,6 +11,7 @@ from limacharlie.cli import cli
 from limacharlie.sdk.workflows import WorkflowsError, rollback_policy_document
 from limacharlie.workflow.contract import canonical, sha256
 from tests.unit.test_workflow_failed_step import LIVE, update  # noqa: F401
+from tests.unit.test_workflow_later_service import HEALTH
 from tests.unit.test_workflow_testing import PROJECTS
 from tests.unit.test_workflow_waits import asked, invoke, older, pages
 from tests.unit.test_workflow_wave2 import CHILD, ID, OLD, cli_sdk, sdk, send  # noqa: F401
@@ -36,19 +37,88 @@ def changes(*items, complete=True, **more):
     return {"complete": complete, "counts": COUNTS, "items": list(items), **more}
 
 
+def test_a_run_that_begins_later_and_one_that_handled_failures(cli_sdk, send):  # noqa: F811
+    later = {**RUN, "state": "active", "not_before_ms": 4102444800000}
+    begun = {**RUN, "state": "active", "not_before_ms": 1000}
+    handled = {**RUN, "handled_failures": {
+        "count": 2, "step_id": "enrich", "reason": "unknown", "status": 503, "detail_code": "service_error",
+    }}
+    send.side_effect = pages(later)
+    assert "The run was accepted, and begins at 2100-01-01 00:00:00 UTC." in invoke("run", "get", "--run-id", ID).stderr
+    send.side_effect = pages(begun)
+    assert "begins at" not in invoke("run", "get", "--run-id", ID).stderr
+    send.side_effect = pages(handled)
+    assert "Failures that the flow handled: 2. The first: step enrich (unknown, status 503, service_error)" in invoke(
+        "run", "get", "--run-id", ID
+    ).stderr
+    send.side_effect = pages({"items": [later, begun]})
+    shown = CliRunner().invoke(cli, ["-W", "--output", "table", "workflow", "run", "list"]).stdout
+    assert shown.count("begins") == 1 and "begins 2100-01-01" in shown
+
+
+# ---- what is wrong with a workflow ----
+
+
+def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send):  # noqa: F811
+    warning = {"code": "channel_not_found", "field": "monitor.channel", "message": "monitor.channel: there is no channel soc"}
+    more = {"starts_held_last_hour": "12", "slow_handoffs_last_hour": "3", "monitor_warnings": [warning]}
+    send.return_value = 200, canonical({**HEALTH, **more})
+    result = invoke("health", "get", "triage")
+    assert result.exit_code == 0 and json.loads(result.stdout) == {**HEALTH, **more}
+    assert "12 starts waited for that, and 0 were dropped" in result.stderr
+    assert "slow to send their request: 3" in result.stderr and f"Warning: {warning['message']}" in result.stderr
+    send.return_value = 200, canonical({"items": [HEALTH, {**HEALTH, "workflow": "zeta", "starts_dropped_last_hour": "2"}]})
+    said = invoke("health", "list").stderr
+    assert said.startswith("zeta: ") and "0 starts waited for that, and 2 were dropped" in said
+    # An older service says none of it.
+    send.return_value = 200, canonical(HEALTH)
+    assert not invoke("health", "get", "triage").stderr
+
+
+def test_an_alert_says_how_it_ended_and_why_nobody_got_it(cli_sdk, send):  # noqa: F811
+    alert = {"workflow": "contain", "reason": "approval", "raised_ms": 1000, "changed_ms": 2000}
+    lost = {"message": "not_sent", "detail_code": "channel_not_found", "detail": "nobody got the message"}
+    page = {"items": [{**alert, "state": "settled", "outcome": "denied"}, {**alert, **lost, "state": "waiting"}], "incomplete": True}
+    send.side_effect = lambda *a, **k: (200, canonical(page))
+    shown = CliRunner().invoke(cli, ["-W", "--output", "table", "workflow", "monitors"]).stdout
+    assert "settled (approval), denied" in shown and "not_sent (channel_not_found)" in shown
+    result = invoke("monitors")
+    assert "contain: nobody got the message" in result.stderr and "The list is not complete" in result.stderr
+    assert json.loads(result.stdout) == page
+
+
+def test_a_start_that_the_service_had_no_room_for(cli_sdk, send, tmp_path):  # noqa: F811
+    (tmp_path / "in.json").write_text("{}")
+    send.return_value = 503, canonical({
+        "error_code": "unavailable", "reason_code": "CAPACITY_BUSY", "retryable": True, "retry_after_ms": 30000,
+    })
+    result = invoke("run", "start", "triage", "--input-file", str(tmp_path / "in.json"), "--idempotency-key", "k1")
+    error = json.loads(result.stderr)
+    assert result.exit_code != 0 and error["retry_after_ms"] == 30000 and send.call_count == 1
+    assert error["hint"] == "Nothing happened. Send the same command again after that time, with the same --idempotency-key."
+
+
+@pytest.mark.parametrize("reason, said", [("not_recorded", "records nothing"), ("expired", "past its retention"), (None, "")])
+def test_a_run_without_a_recording_says_why(cli_sdk, send, reason, said):  # noqa: F811
+    page = {"items": [], **({"reason": reason} if reason else {})}
+    send.return_value = 200, canonical(page)
+    result = invoke("evidence", "search", "--run-id", ID)
+    assert result.exit_code == 0 and json.loads(result.stdout) == page
+    assert said in result.stderr if said else not result.stderr
+
+
 # ---- find a run ----
 
 
 def test_find_goes_out_with_the_other_filters(cli_sdk, send):  # noqa: F811
     send.side_effect = pages(
-        {"items": [], "cursor": "c1"}, {"items": [], "cursor": "c2", "find_from_ms": 5},
-        {"items": [{**RUN, "about": ABOUT}], "find_from_ms": 4},
+        {"items": [], "cursor": "c1"}, {"items": [], "cursor": "c2"},
+        {"items": [{**RUN, "about": ABOUT}]},
     )
     result = invoke("run", "list", "--find", "WS-14", "--find-in", "sensor", "--workflow", "contain", "--all")
     assert result.exit_code == 0, result.output
     shown = json.loads(result.stdout)
-    assert shown["items"][0]["about"] == ABOUT and shown["find_from_ms"] == 5
-    assert "Runs created before 1970-01-01 00:00:00 UTC may be missing" in result.stderr
+    assert shown["items"][0]["about"] == ABOUT
     wanted = {"find": "WS-14", "find_in": "sensor", "workflow": "contain", "limit": 100}
     assert asked(send) == [wanted, {**wanted, "cursor": "c1"}, {**wanted, "cursor": "c2"}]
 
@@ -145,9 +215,9 @@ def test_the_changes_of_a_run_and_of_the_runs_below_it(cli_sdk, send):  # noqa: 
     assert re.search(r"cases\.update@2 +applied +case 7 ", table.stdout)
     assert "owed at 1970-01-01 00:00:03 UTC" in table.stdout and "applied, says a person" in table.stdout
     assert "maybe not made" not in table.stdout
-    send.side_effect = pages(changes(change(operation="cases.merge@1", target_label="7", maker_unknown=True)))
+    send.side_effect = pages(changes(change(operation="cases.merge@2", target_label="7", maker_unknown=True)))
     table = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", *CHANGES])
-    assert re.search(r"cases\.merge@1 +applied, maybe not made by this run +case 7 ", table.stdout), table.stdout
+    assert re.search(r"cases\.merge@2 +applied, maybe not made by this run +case 7 ", table.stdout), table.stdout
 
 
 def test_a_list_that_may_miss_changes_says_so(cli_sdk, send):  # noqa: F811
@@ -253,6 +323,10 @@ def test_why_an_approval_is_asked_and_who_may_decide(cli_sdk, send, tmp_path):  
     shown = invoke(*ask, output="table").stdout
     assert '\nreason:\n  The AI says "malicious\\U0000202E"\n' in shown
     assert "who may decide:\n  entries:\n  - ana@provider.example\n  may_decide: false\n" in shown
+    assert "headers" not in shown
+    send.return_value = pages({**APPROVAL, "filled_headers": ["X-Case", "X-Team"]})[0]
+    assert "\nheaders whose value the run fills:\n  X-Case, X-Team\n" in invoke(*ask, output="table").stdout
+    send.return_value = pages(APPROVAL)[0]
     # Saved to a private file, the text is not repeated on the screen.
     saved = invoke(*ask, "--out", str(tmp_path / "approval.json"))
     assert saved.exit_code == 0 and json.loads(saved.stdout) == {"saved": True}

@@ -6,6 +6,7 @@ from typing import Any
 
 import click
 
+from ..errors import policy_warnings
 from ..output import detect_output_format, format_output
 
 
@@ -23,6 +24,12 @@ def command_output(ctx: click.Context, data: Any) -> None:
     fmt = ctx.obj.output_format or detect_output_format()
     if not ctx.obj.quiet:
         click.echo(format_output(data, fmt))
+
+
+def note_warnings(ctx: click.Context, answer: Any) -> None:
+    """Say on STDERR what a workflow policy that was accepted cannot do"""
+    for warning in policy_warnings(answer):
+        note(ctx, f"Warning: {warning['message']}")
 
 
 def note(ctx: click.Context, text: str) -> None:

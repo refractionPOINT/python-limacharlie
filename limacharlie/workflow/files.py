@@ -67,11 +67,16 @@ def _open_at(parent, name, directory=False):
         os.close(fd)
 
 
-def _read(fd, name, limit):
+def _read(fd, name, path, limit, used=0):
+    """Read the file name of the folder fd. path is its place in the project, and used what others took of the limit"""
     with _open_at(fd, name) as stream:
         info = os.fstat(stream)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
-            raise ValueError("expected a bounded regular file without links")
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError(f"{path} is not a file that a project can have: a regular file without hard links")
+        if used and used + info.st_size > limit:
+            raise ValueError(f"{path} has {info.st_size} bytes: the sources of a project have at most {limit} bytes in all")
+        if info.st_size > limit:
+            raise ValueError(f"{path} has {info.st_size} bytes, and may have at most {limit}")
         with os.fdopen(stream, "rb", closefd=False) as f:
             data = f.read(info.st_size + 1)
         if len(data) != info.st_size:
@@ -145,12 +150,11 @@ def collect(root: Path, *, locked: bool, check_suite: bool = True) -> tuple[dict
                         "Make the pattern in include narrower"
                     )
                 if name == suite:
-                    limit = LIMITS["suite_bytes"]
+                    data = _read(fd, entry.name, name, LIMITS["suite_bytes"])
                 elif name in {"pylock.toml", "workflow.lock"}:
-                    limit = 1 << 20
+                    data = _read(fd, entry.name, name, 1 << 20)
                 else:
-                    limit = LIMITS["source_bytes"] - total
-                data = _read(fd, entry.name, limit)
+                    data = _read(fd, entry.name, name, LIMITS["source_bytes"], used=total)
                 data.decode()
                 if name not in {suite, "workflow.lock", "pylock.toml"}:
                     total += len(data)
@@ -159,7 +163,7 @@ def collect(root: Path, *, locked: bool, check_suite: bool = True) -> tuple[dict
                     raise ValueError("too many source files")
 
     with _open_at(None, root, True) as fd:
-        raw = _read(fd, "workflow.toml", 1 << 20)
+        raw = _read(fd, "workflow.toml", "workflow.toml", 1 << 20)
         doc = toml(raw)
         if type(doc.get("format")) is not int or doc["format"] != 1:
             raise ValueError("expected workflow.toml format 1")
@@ -186,7 +190,13 @@ def collect(root: Path, *, locked: bool, check_suite: bool = True) -> tuple[dict
         raise ValueError("too many source files")
     _check_named(doc, files, root)
     if check_suite:
-        validate("Suite", loads(files[suite]))
+        saved = loads(files[suite])
+        if has_no_case(saved):
+            raise ValueError(
+                f"{suite} has no case yet: run the flow in a pytest test, save that run there with write_case, and run "
+                "this again. A case that a test saved just now counts from the next run"
+            )
+        validate("Suite", saved)
     return doc, dict(sorted(files.items()))
 
 
@@ -404,7 +414,7 @@ def wheels(pylock: bytes, project: bytes, target: str, directory: Path | None) -
     with _open_at(None, directory, True) as fd:
         for spec in specs:
             try:
-                data = _read(fd, spec["name"], LIMITS["wheel_bytes"])
+                data = _read(fd, spec["name"], spec["name"], LIMITS["wheel_bytes"])
             except FileNotFoundError:
                 raise ValueError(f"the wheel {spec['name']} of pylock.toml is not in {directory}") from None
             if len(data) != spec["size"] or sha256(data) != spec["hashes"]["sha256"]:

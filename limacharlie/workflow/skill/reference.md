@@ -24,7 +24,7 @@ suite = "tests/workflow.json"             # not matched by include
 runtime = "cpython-3.13-linux-amd64"
 target = "linux-amd64"
 triggers = ["dr", "manual"]               # dr, manual, schedule, subflow, webhook
-effects = ["adapter.disable@1"]           # every operation a w.intent names
+effects = ["adapter.disable@3"]           # every operation a w.intent names
 approvals = ["ask"]                       # every w.approval step ID
 
 [about]                                   # see "What a run is about"
@@ -38,10 +38,10 @@ max_output_tokens = 400
 
 [connections.lc]                          # exactly the operations the project uses
 adapter = "lc@1"
-operations = ["adapter.disable@1", "sensor.get@1"]
+operations = ["adapter.disable@3", "sensor.get@2"]
 
 [reads.sensor]
-operation = "sensor.get@1"
+operation = "sensor.get@2"
 binding = "lc"                            # a connection
 projection = ["/hostname"]                # the only fields the code sees
 max_calls = 1                             # per step, 1 to 8
@@ -167,6 +167,12 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   breaks this fails the activity.
 - One attempt makes at most 65 `ctx.read` and `ctx.log` calls together: log a
   summary, not a line per item. At most 16 are reads, also of the same key.
+- An activity cannot write files, also not in `/tmp`. Opening a file to write,
+  create, truncate or append fails with `PermissionError`, and so does a library
+  that writes a cache or a temporary file. Keep data in memory and return it, and
+  keep state between runs in a table. Reading the files of the package works. A
+  test refuses it in the same way while the activity's own code runs: fakes,
+  fixtures and tests can write files.
 - `object_id` is reserved: no key of an activity's input or output has that name,
   at any depth.
 - `ctx.clock` is the time in epoch ms at which the step was scheduled, and
@@ -299,22 +305,38 @@ cannot pass for your words. Each fact is named in the reason, and each `{place}`
 braces. In a test, `run.step("approve").approval_reason` is the text that the person reads.
 
 `operation_key` makes the effect idempotent. Approval-gated operations
-(`quota.sensor_raise@1`, `mail.quarantine@1`, `mail.quarantine@2`, `mail.quarantine_copies@1`, `cases.merge@1`, `okta.suspend@1`,
-`jira.sync@1`, `sensor.isolate@1`) need `approval=`. So do `cases.note@1` and `cases.note@2` with a `public`
+(`quota.sensor_raise@1`, `mail.quarantine@2`, `mail.quarantine_copies@2`, `cases.merge@2`, `okta.suspend@1`,
+`jira.sync@1`, `sensor.isolate@1`) need `approval=`. So do `cases.note@2` with a `public`
 note and `sensor.tag@1` with a tag that starts with `acl:` or `lc:`, or when these are
 computed. LimaCharlie stores tags in lower case: adding `Vip` gives `vip` in the result,
 and a fake that answers with `Vip` is refused. The `target` of an effect on a sensor, a case or a channel equals the `sid`,
-`case_number` or `channel` in its `args`. That of `mail.quarantine_copies@1` is the `group_id`, and its
+`case_number` or `channel` in its `args`. That of `mail.quarantine_copies@2` is the `group_id`, and its
 `operation_key` is the `event_id` in its `args`. A denied or late approval ends the run
 (`blocked` or `timed_out`), unless the flow catches it (below). After a denial the same
 action can no longer be asked for or sent in that run or its children: the step fails with
-`denied_by_person`. It stays the same action in another version of the operation, with another
+`denied_by_person`. It stays the same action with another version of what you read, with another
 `operation_key`, and through another connection of a LimaCharlie service. For an outside service another
 account is another action; a test takes each connection name for one account. The approver is a user or an org API key with
 `workflow.approve` that neither started the run nor gave it input. A user's
 API keys count as that user; an org API key is its own person.
 
-`mail.quarantine_copies@1` also takes `decided_on`: the `msg_uuid` and `updated_at` of the message whose verdict you
+An approval can stay open for hours, so some operations take the version of what you read and refuse when it is
+another one by then. Nothing is changed in that case.
+
+| Operation | What you give | The refusal |
+|---|---|---|
+| `cases.update@2` | `expected_last_updated_at`: `last_updated_at` of `cases.get@1` | `case_changed` |
+| `cases.merge@2` | the same for the target, and in `sources` for each case that is merged into it | `case_changed`, or `case_got_detections` when only detections were added |
+| `adapter.enable@3`, `adapter.disable@3` | `expected_version`: `version` of `adapter.get@1` | `adapter_changed` |
+| `mail.quarantine@2` | `expected_updated_at`: `updated_at` of `mail.message@2` or `@3` | `message_changed` |
+| `mail.quarantine_copies@2` | `decided_on`, see below | `message_changed` |
+
+Copy each version exactly as it was read, and read after the workflow's own last write to that object: a note moves the
+version of a case too. A switch answers without the new version, so a flow that turns an adapter off and on again reads
+`adapter.get@1` in between. After such a refusal read again, decide again, ask for a new approval, and use a new
+`operation_key`, for example one with the version in it: the old key with other `args` ends with `operation_conflict`.
+
+`mail.quarantine_copies@2` also takes `decided_on`: the `msg_uuid` and `updated_at` of the message whose verdict you
 read. `mail.copies@1` lists no verdicts and is read later. If the list does not have that message at exactly that
 version, the run ends at the intent with `decision_outdated`. Nobody is asked and nothing is sent, in a deployed run
 and in a test, where `run.detail` says why. No `try` goes around `w.intent`. A changed message is a normal case: let
@@ -404,12 +426,21 @@ i = w.intent("close", "http.send@1", connection="tickets", target=ticket["id"],
 sent = await w.effect("send_close", i)
 ```
 
-- `method`, `path`, the names and values of `headers`, and the names in `params` and
-  `query` are literals. Data fills only the values of `params` and `query`, and the body
-  (`json` or `text`, not both). A value of `params` becomes one part of the path. When it is
+- `method`, `path`, and the names in `params`, `query` and `headers` are literals. Data fills only
+  the values of these three, and the body (`json` or `text`, not both). A value of `params` becomes one part of the path. When it is
   empty, has a `/` or `\` in it, or makes the part `.` or `..` (alone or before a `;`), the
   step fails with `invalid_request`, and nothing is sent. Write a fixed slash as `%2F` in the
   path: `/projects/{group}%2F{name}`. The path is ASCII: percent-encode other characters.
+- The value of a header is printable ASCII, at most 1024 bytes, and with anything else in it the step fails with
+  `invalid_request`. A header whose name has `access-key` in it or looks like a credential takes only fixed text.
+  A value from an event can choose the account that the service acts for (`X-Account-Id`): check it in the flow first.
+- `http.send@1` can write only what has not changed: `"headers": {"If-Match": user.etag}`. A service that has another
+  version answers 412, and the step fails with `http_refused` and `failure.status` 412. `If-Match` takes one version in
+  double quotes, which are a part of it (`"33a64df5"`), never a list or `*`. When the service gives the version without
+  them, let an activity add them. `If-Unmodified-Since` takes a date that the service gave, in the form
+  `Thu, 24 Dec 2026 08:00:00 GMT`. Use one of the two, and put the version into the `operation_key`. A service that does
+  not know the header writes without a check, so look it up in its documentation. A flow gets the body of an answer and
+  not its headers, so the version has to be in a body.
 - An activity that uses `ctx.read` with `http.get@1` declares the paths it may ask, sorted, in
   `[reads.x]`: `paths = ["/v2/users/{id}"]`. It passes one of them as `path`, with its `params`.
 - The answer has `status` and the body in `json` or `text`, or in `omitted` why there is none.
@@ -417,6 +448,10 @@ sent = await w.effect("send_close", i)
   `http_refused`. In a test:
   `Fault("failed", "http_refused", response={"status": 409, "json": {...}})`.
   Of a refused read you get `status` and what its `projection` selects.
+- A 408, 429 or 5xx is no answer: `http.get@1` is tried again (`retry`), and then fails with `unknown`.
+  `except NoAnswer` takes that as it takes a silence. Without it the step is `failed`, and
+  `failure.status` is the status. After a silence at the end it is `timed_out`, with the status 0.
+  In a test: `Fault("failed", "unknown", response={"status": 500})`.
 - `await w.effect("send_close", i, projection=["/json/id", "/status"])` gives the flow only these
   members, 1 to 32 of `/status`, `/content_type`, `/text`, `/omitted`, `/json` and what is below
   `/json`. Read one that may be missing with `.get`. `capture_fields` can then name them
@@ -727,7 +762,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
 | `fakes.ok(operation, **fields)` | Answer an effect as the platform does when it worked, such as `fakes.ok("cases.create@1", case_number=7)`. Every effect has one; `help(Fakes.ok)` lists the fields. Returns the fakes |
 | `later.tables = fakes.tables` | Give a later run the records of this one |
-| `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case, and `Fault("failed", "http_refused", response={...})` what a service answered |
+| `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case, and `Fault("failed", "http_refused", response={...})` what a service answered. `Fault("failed", "unknown", response={"status": 500})` is an error of the service that `http.get@1` asked |
 | `fakes.effects[op] = Applied({"json": {"id": "7"}})` | Nobody knew the outcome until a person said that it was applied. The step's answer has only the fields that they entered, and the run refuses the fake when the flow reads another one |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
 | `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run |
@@ -832,19 +867,21 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 `branch` too.
 
 `observations` are in the order of `offset_ms`. This flow has the read step
-`host` of a `sensor.get@1` alias, then `disable`, the `w.effect` of a
-`w.intent("change", "adapter.disable@1", ...)`:
+`host` of an `adapter.get@1` alias, then `disable`, the `w.effect` of a
+`w.intent("change", "adapter.disable@3", ...)`:
 
 ```json
 {"observations": [
-   {"kind": "read", "at": {"step_id": "host", "path": [], "attempt": 1}, "offset_ms": 0, "op": "sensor.get@1",
-    "request": {"sid": "s1"}, "result": {"status": "ok", "value": {"sid": "s1", "hostname": "ws1"}}},
-   {"kind": "effect", "at": {"step_id": "disable", "path": [], "attempt": 1}, "offset_ms": 0, "op": "adapter.disable@1",
-    "request": {"operation": "adapter.disable@1", "connection": "lc", "target": "a1", "args": {"name": "a1"}, "operation_key": "d1"},
+   {"kind": "read", "at": {"step_id": "host", "path": [], "attempt": 1}, "offset_ms": 0, "op": "adapter.get@1",
+    "request": {"name": "a1"}, "result": {"status": "ok", "value": {"name": "a1", "found": true, "enabled": true, "version": "v7"}}},
+   {"kind": "effect", "at": {"step_id": "disable", "path": [], "attempt": 1}, "offset_ms": 0, "op": "adapter.disable@3",
+    "request": {"operation": "adapter.disable@3", "connection": "lc", "target": "a1",
+                "args": {"name": "a1", "expected_version": "v7"}, "operation_key": "d1"},
     "result": {"status": "ok", "value": {"name": "a1", "enabled": false, "changed": true}}}],
  "expect": {"state": "completed", "assertions": [
    {"kind": "intent", "at": {"step_id": "disable", "path": [], "attempt": 1},
-    "equals": {"operation": "adapter.disable@1", "connection": "lc", "target": "a1", "args": {"name": "a1"}, "operation_key": "d1"}}]}}
+    "equals": {"operation": "adapter.disable@3", "connection": "lc", "target": "a1",
+               "args": {"name": "a1", "expected_version": "v7"}, "operation_key": "d1"}}]}}
 ```
 
 - `op` is the operation, not the alias. `request` is the exact `args` of the
@@ -905,7 +942,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `unanswered_name`, `handler_name` | The step has no value in its handler. Return in every handler to use the name after the `try`. |
 | `invalid_sleep` | `await w.sleep("pause", seconds=30)`, 1 to 2592000. |
 | `invalid_reference`, `invalid_claim` | A literal kind, and a text of 1 to 256 bytes. |
-| `invalid_http_call` | The method, path, headers and the names in `params` and `query` are literals. An activity declares its `paths`. |
+| `invalid_http_call` | The method, path and the names in `params`, `query` and `headers` are literals. An activity declares its `paths`. |
 | `invalid_module` | Only imports and `async def name(w, inputs)` in a flow module. A docstring may come first. No constant, class or plain helper. |
 | `undefined_name` | Use the input, `config`, `trigger` or a name assigned above. Constants go where they are used, or in config. |
 | `branch_name` | Only one side assigns the name. Assign it on both sides, or let the other side return. |
@@ -933,7 +970,6 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
 | `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. The message names the case and the step. |
 | `budget_exceeded` | The suite starts more activities than a build may start. Test some of the code with pytest instead. |
-| `superseded_operation` | A warning: `sensor.list@1` can return empty pages although sensors match. Use `sensor.list@2`. |
 | `not_decided_locally` | The case calls a child workflow. Give its project (`--child`), fake the call, or let the regional build run it. |
 
 ## CLI quick reference
@@ -954,6 +990,8 @@ workflow run list --find TEXT [--find-in case]            # by subject or a word
 workflow run changes --run-id ID [--hosts-isolated] [--all]   # what the run and its child runs changed, or only the hosts it left isolated
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
 workflow run reconcile --run-id ID --outcome applied|not_applied --evidence-ref REF [--answer JSON] [--note TEXT]
+workflow held list [--workflow W] [--group G | --oid O ... | --all-orgs] [--all]   # actions that wait since the service was restored from a backup
+workflow held send|drop --run-id ID [--step S] [--job-id J] [--effect-id E] | --workflow W | --everything --reason R [--group G | --all-orgs] [--dry-run] [--yes]   # send: each may happen a second time
 workflow policy update NAME [--max-start-delay 30m] [--monitor-approvals] [--unset CONTROL]
 workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...
@@ -964,6 +1002,7 @@ workflow fleet attention [--kind failed|waiting|unclear] [--since 24h] [--all]  
 workflow fleet attention --ends-first | --by-workflow [--since 7d]   # the wait that ends first at the top | one row for each workflow that failed
 workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G | --all-orgs [--dry-run] [--yes] [--reconnect-file F]
 workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G | --all-orgs [--all] [--reconnect-file F]   # what a stop leaves behind, isolated hosts first; `limacharlie --output csv` for a file
+workflow fleet stop-status --stop-id ID [--group G | --oid O ...] [--all]   # where a stop holds or was lifted, by whom and why
 workflow fleet lift --stop-id ID --reason R --group G | --all-orgs [--dry-run] [--yes]
 workflow fleet set-secret --name S --values KEYS.csv | --value-file F --group G [--results DONE.csv] [--yes]
 workflow fleet save-policies --workflow W --group G [--results DONE.csv] [--yes]   # accept a changed shared record

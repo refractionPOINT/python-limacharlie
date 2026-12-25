@@ -321,18 +321,20 @@ def gateway(monkeypatch):
     return org, answer
 
 
-def test_refused_push_from_the_gateway(gateway, tmp_path):
+@pytest.mark.parametrize("before, code", [("", "EXTENSION_ERROR"), ("lc_error_code:EXTENSION_REQUEST_ERROR - ", "EXTENSION_REQUEST_ERROR")])
+def test_refused_push_from_the_gateway(gateway, tmp_path, before, code):
     from limacharlie.errors import ApiError
 
     org, answer = gateway
-    answer.return_value = (400, copy.deepcopy(REFUSED_BODY))
+    body = {"error": before + REFUSED_BODY["error"]}
+    answer.return_value = (400, copy.deepcopy(body))
     config = {"version": 3, "hives": _hives("sample")}
     with pytest.raises(SyncFailedError) as refused:
         Configs(org).push(config, sync_hives={"workflow": True, "workflow_policy": True})
     err = refused.value
     # Still the ApiError a refused push always raised, with its exit code.
     assert isinstance(err, ApiError) and err.status_code == 400 and err.exit_code == 1
-    assert err.response_body == REFUSED_BODY and err.error_code == "EXTENSION_ERROR"
+    assert err.response_body == body and err.error_code == code
     assert answer.call_count == 1
     assert err.reason == REFUSED_TEXT
     first, second, more = err.errors
@@ -390,6 +392,7 @@ def test_refused_push_fields_and_messages_keep_their_text(gateway):
     (400, {"error": "lc_error_code:EXTENSION_ERROR - other: push refused 1 record(s):"}),
     (500, {"error": "push refused 1 record(s):"}),
     (400, {"error": "lc_error_code:OTHER - push refused 1 record(s):"}),
+    (400, {"error": "lc_error_code:EXTENSION_REQUEST_ERROR - push refused 1 record(s):"}),
     (403, {"error": "lc_error_code:EXTENSION_ERROR - push refused 1 record(s):"}),
 ])
 def test_other_push_failures_are_unchanged(gateway, status, body):
@@ -444,6 +447,68 @@ def test_push_returns_unapplied_records(direct_sync, tmp_path):
     # The CLI exits with the number of errors, as before.
     assert result.exit_code == 4, result.output
     assert "not allowed" in result.output and "held back by workflow/demo" in result.output
+
+
+_CHANNEL = "monitor.channel: Feedback has no channel with the name ops in this organization"
+
+
+def test_a_push_says_what_the_service_warned_about(direct_sync, tmp_path):
+    org, send = direct_sync
+    config = {"version": 3, "hives": _hives("sample")}
+    warning = {"hive": "workflow_policy", "key": "demo", "operation": "add",
+               "code": "channel_not_found", "field": "monitor.channel", "message": _CHANNEL}
+    later = {"hive": "workflow_policy", "key": "other", "operation": "update", "code": "later", "message": "queue: a\x1b\nb"}
+    ops = [{"type": "hives", "name": "workflow_policy/demo", "is_added": True}]
+    path = tmp_path / "push.yaml"
+    path.write_text(yaml.safe_dump(config))
+    push = ["sync", "push", "--config-file", str(path), "--hive-workflow-policy"]
+    plain = None
+    # What cannot be read never makes a push that was done a failure.
+    for sent, kept in (
+        (None, []), ([], []), ("text", []), ([3, {"hive": "x"}], []),
+        ([warning, later], [warning, {**later, "message": "queue: a b"}]),
+    ):
+        send.return_value = {"data": {"ops": ops, "errors": [], "skipped": [], **({} if sent is None else {"warnings": sent})}}
+        said = []
+        results, errors = Configs(org).push(config, sync_hives={"workflow_policy": True}, warnings=said)
+        assert (errors, said) == ([], kept)
+        assert Configs(org).push(config, sync_hives={"workflow_policy": True}) == (results, errors)
+        result = CliRunner(mix_stderr=False).invoke(cli, push)
+        assert result.exit_code == 0, result.stderr
+        plain = plain or (result.stdout, result.stderr)
+        assert result.stdout == plain[0]
+        assert result.stderr == plain[1] + "".join(f"Warning: {w['hive']}/{w['key']}: {w['message']}\n" for w in kept)
+        assert CliRunner(mix_stderr=False).invoke(cli, ["--quiet", *push]).stderr == ""
+
+
+def test_a_push_that_fails_after_a_write_keeps_the_warning_about_it(direct_sync, tmp_path):
+    org, send = direct_sync
+    warning = {"hive": "workflow_policy", "key": "demo", "operation": "add", "code": "channel_not_found", "message": _CHANNEL}
+    ops = [{"type": "hives", "name": "workflow_policy/demo", "is_added": True}]
+    send.return_value = {"error": "it stopped", "data": {"ops": ops, "warnings": [warning]}}
+    said, config = [], {"version": 3, "hives": _hives("sample")}
+    with pytest.raises(SyncFailedError) as failed:
+        Configs(org).push(config, sync_hives={"workflow_policy": True}, warnings=said)
+    assert failed.value.warnings == said == [warning] and failed.value.ops
+    path = tmp_path / "push.yaml"
+    path.write_text(yaml.safe_dump(config))
+    result = CliRunner(mix_stderr=False).invoke(cli, ["sync", "push", "--config-file", str(path), "--hive-workflow-policy"])
+    assert result.exit_code == 1 and f"\nWarning: workflow_policy/demo: {_CHANNEL}" in str(result.exception)
+
+
+@pytest.mark.parametrize("message", [_CHANNEL, "a tab\there", "long " * 400])
+def test_the_warning_of_a_refused_push_is_no_refused_record(gateway, message):
+    (org, answer), said = gateway, []
+    warned = f"warning: workflow_policy/other: {message}".rstrip()
+    text = "push refused 1 record(s):\nacl/team update: INVALID: members must be a list\n" + warned
+    answer.return_value = (400, {"error": "lc_error_code:EXTENSION_ERROR - " + text})
+    with pytest.raises(SyncFailedError) as refused:
+        Configs(org).push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True}, warnings=said)
+    assert [error.details["key"] for error in refused.value.errors] == ["team"]
+    kept = " ".join(message.split())
+    kept = kept if len(kept) <= 1024 else kept[:1024] + "..."
+    assert refused.value.warnings == said == [{"hive": "workflow_policy", "key": "other", "message": kept}]
+    assert warned in str(refused.value) and str(refused.value).lower().count("warning: ") == 1
 
 
 def test_a_draft_and_a_policy_on_two_packages_are_named(direct_sync, tmp_path):

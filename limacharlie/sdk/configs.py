@@ -9,7 +9,7 @@ from typing import Any, TYPE_CHECKING
 
 import yaml
 
-from ..errors import ApiError, ValidationError
+from ..errors import ApiError, ValidationError, policy_warnings
 
 if TYPE_CHECKING:
     from .organization import Organization
@@ -120,17 +120,20 @@ _REFUSED_LINE = re.compile(
     r"(?P<hive>[^/\s]+)/(?P<key>.+?) (?P<operation>add|update|remove): (?P<code>[^\s:()]+)"
     r"(?: \((?P<field>.*?)\))?(?:: (?P<error>.*))?")
 _PUSH_REFUSED = "push refused "
+# A line about a record that the push did write: "warning: hive/key: message".
+_WARNING_LINE = "warning: "
+_WARNED_LINE = re.compile(_WARNING_LINE + r"(?P<hive>[^/\s]+)/(?P<key>.+?): (?P<message>.+)")
 
 
 def _push_refusal(err: ApiError) -> str | None:
     """The extension's text for a push the API refused records of, if err is one."""
     body = err.response_body
     text = body.get("error") if isinstance(body, dict) else None
-    # The extension manager forwards the extension's error behind its code.
-    prefix = "lc_error_code:EXTENSION_ERROR - " + _PUSH_REFUSED
-    if not isinstance(text, str) or not text.startswith(prefix):
+    # The extension manager forwards the extension's error behind its code, and may put its own before it.
+    codes = re.match(r"(?:lc_error_code:EXTENSION_REQUEST_ERROR - )?lc_error_code:EXTENSION_ERROR - ", text) if isinstance(text, str) else None
+    if codes is None or not text.startswith(_PUSH_REFUSED, codes.end()):
         return None
-    return text[len(prefix) - len(_PUSH_REFUSED):]
+    return text[codes.end():]
 
 
 def _refused_records(text: str) -> list[str]:
@@ -138,7 +141,8 @@ def _refused_records(text: str) -> list[str]:
 
     A line in the ``hive/key op: CODE (field): message`` form becomes a
     SyncError that keeps those fields; any other non-empty line is kept as
-    a plain string. Only ``\\n`` separates lines: a message may hold other
+    a plain string. A ``warning:`` line is about a record that was written,
+    so it is left out: the reason has it. Only ``\\n`` separates lines: a message may hold other
     line or paragraph separators.
     """
     out: list[str] = []
@@ -146,9 +150,15 @@ def _refused_records(text: str) -> list[str]:
         match = _REFUSED_LINE.fullmatch(line)
         if match:
             out.append(SyncError({k: v for k, v in match.groupdict().items() if v}))
-        elif line.strip():
+        elif line.strip() and not line.startswith(_WARNING_LINE):
             out.append(line)
     return out
+
+
+def _refusal_warnings(text: str) -> list[dict[str, str]]:
+    """The warnings in a push refusal text about records that were written. It has no code and no field of them"""
+    found = (_WARNED_LINE.fullmatch(line) for line in text.split("\n")[1:])
+    return policy_warnings({"warnings": [match.groupdict() for match in found if match]})
 
 
 class SyncFailedError(ApiError, ValidationError):
@@ -166,6 +176,8 @@ class SyncFailedError(ApiError, ValidationError):
             lists them.
         ops: The operations applied before the stop, as ``(op, type, name)``
             tuples, when the response lists them.
+        warnings: What the server said about a workflow policy that was
+            written before the stop, as in ``Configs.push``.
     """
 
     exit_code = ApiError.exit_code
@@ -173,8 +185,10 @@ class SyncFailedError(ApiError, ValidationError):
     def __init__(self, reason: str, errors: list[str] | None = None,
                  skipped: list[str] | None = None,
                  ops: list[tuple[str, str, str]] | None = None,
-                 status_code: int | None = None, response_body: Any = None) -> None:
+                 status_code: int | None = None, response_body: Any = None,
+                 warnings: list[dict[str, str]] | None = None) -> None:
         self.reason = reason
+        self.warnings = list(warnings or [])
         self.errors = list(errors or [])
         self.skipped = list(skipped or [])
         self.ops = list(ops or [])
@@ -185,6 +199,11 @@ class SyncFailedError(ApiError, ValidationError):
             message += "\nSkipped: " + "; ".join(self.skipped)
         if self.ops:
             message += "\nApplied before the stop: " + "; ".join(f"{op} {t}: {n}" for op, t, n in self.ops)
+        for warning in self.warnings:
+            about = f"{warning.get('hive', '')}/{warning.get('key', '')}: "
+            # The message of a warning is cut and put on one line, so it can differ from the line that the reason has.
+            if f"\n{_WARNING_LINE}{about}" not in reason:
+                message += f"\nWarning: {about}{warning['message']}"
         ApiError.__init__(self, message, status_code=status_code, response_body=response_body,
                           suggestion="Fix the cause above, then run the sync again.")
 
@@ -385,7 +404,7 @@ class Configs:
                 raise SyncFailedError(
                     str(envelope["error"]), _record_errors(data.get("errors")),
                     [_describe_skipped(r) for r in skipped] if isinstance(skipped, list) else [],
-                    cls._push_results(data.get("ops"))[0])
+                    cls._push_results(data.get("ops"))[0], warnings=policy_warnings(data))
             raise SyncFailedError(str(envelope["error"]))
         if (not isinstance(envelope, dict) or envelope.get("retry")
                 or not isinstance(data, dict)):
@@ -514,7 +533,8 @@ class Configs:
              sync_outputs: bool = False, sync_integrity: bool = False, sync_artifact: bool = False,
              sync_exfil: bool = False, sync_resources: bool = False, sync_extensions: bool = False,
              sync_org_values: bool = False, sync_hives: dict[str, bool] | None = None,
-             sync_installation_keys: bool = False, sync_yara: bool = False) -> tuple[list[tuple[str, str, str]], list[str]]:
+             sync_installation_keys: bool = False, sync_yara: bool = False,
+             warnings: list[dict[str, str]] | None = None) -> tuple[list[tuple[str, str, str]], list[str]]:
         """Push configuration to the org in the cloud.
 
         Select opt-in hives individually. Record validation and activation
@@ -535,6 +555,11 @@ class Configs:
             sync_hives: Dict of hive names to sync.
             sync_installation_keys: Push installation keys.
             sync_yara: Push YARA rules and sources.
+            warnings: Optional list that gets what the server said about
+                records that it wrote all the same, such as a workflow policy
+                with a channel that does not exist: ``{"hive", "key",
+                "operation", "code", "field", "message"}`` for each. They are
+                not errors. Only the push that writes a record has them.
 
         Returns:
             tuple: (results, errors) where results is a list of
@@ -591,15 +616,25 @@ class Configs:
             reason = _push_refusal(err)
             if reason is None:
                 raise
-            raise SyncFailedError(reason, _refused_records(reason), status_code=err.status_code,
-                                  response_body=err.response_body) from err
-        data = self._sync_response(data, push=True)
+            failed = SyncFailedError(reason, _refused_records(reason), status_code=err.status_code,
+                                     response_body=err.response_body, warnings=_refusal_warnings(reason))
+            if warnings is not None:
+                warnings.extend(failed.warnings)
+            raise failed from err
+        try:
+            data = self._sync_response(data, push=True)
+        except SyncFailedError as err:
+            if warnings is not None:
+                warnings.extend(err.warnings)
+            raise
 
         results, errors = self._push_results(data.get("ops"))
         errors.extend(_record_errors(data.get("errors")))
         # Every entry counts, so a record the server describes in a form
         # this SDK does not know still marks the push as not fully applied.
         errors.extend(_describe_skipped(r) for r in data.get("skipped") or [])
+        if warnings is not None:
+            warnings.extend(policy_warnings(data))
         return results, errors
 
     def fetch_to_file(self, file_path: str, skipped_hives: list[dict[str, Any]] | None = None,

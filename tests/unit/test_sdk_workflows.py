@@ -102,7 +102,8 @@ def _release():
 def test_surface():
     docs = (Path(__file__).parents[2] / "doc/cli/workflows.md").read_text()
     # A signed answer is for services outside LimaCharlie: the SDK signs and sends it, the CLI does not.
-    assert set(workflow._COMMANDS) == set(ROUTES) - {"answer_webhook"}
+    # A held action is decided with held send and held drop, which look first: tests/unit/test_workflow_held.py.
+    assert set(workflow._COMMANDS) == set(ROUTES) - {"answer_webhook", "decide_held_action"}
     assert len(set(workflow._COMMANDS.values())) == len(workflow._COMMANDS)
     for name, path in workflow._COMMANDS.items():
         route = ROUTES[name]
@@ -216,14 +217,14 @@ def test_explicit_consent_and_observation_echo(sdk, send):
         "release_sha256": ID,
         "artifact_sha256": ARTIFACT,
         "at": AT,
-        "operation": "sensor.get@1",
+        "operation": "sensor.get@2",
         "fields": {"hostname": "sample"},
         "observed_at_ms": 3,
     }
     send.return_value = 200, canonical(sample)
     assert sdk.preview_read(**req, consent=True) == sample
     # A read may answer with lists and objects.
-    nested = dict(sample, operation="sensor.list@1", fields={"items": [{"tags": ["vip"]}], "x": {}})
+    nested = dict(sample, operation="sensor.list@2", fields={"items": [{"tags": ["vip"]}], "x": {}})
     send.return_value = 200, canonical(nested)
     assert sdk.preview_read(**req, consent=True) == nested
     for change in [
@@ -257,7 +258,7 @@ def test_a_reply_that_shows_values_may_be_a_whole_step_input(sdk, gateway, name)
             ),
             {
                 "workflow": "demo", "release_sha256": ID, "artifact_sha256": ARTIFACT, "at": AT,
-                "operation": "sensor.get@1", "observed_at_ms": 3,
+                "operation": "sensor.get@2", "observed_at_ms": 3,
             },
         ),
     }[name]
@@ -696,6 +697,8 @@ def pauses(monkeypatch):
     clock.monotonic.side_effect = lambda: sum(slept)
     clock.sleep.side_effect = slept.append
     monkeypatch.setattr(_workflow_packages, "time", clock)
+    # The shortest of the pauses that chance allows: the most requests.
+    monkeypatch.setattr(_workflow_packages.random, "uniform", lambda least, most: least)
     return slept
 
 
@@ -717,9 +720,67 @@ def test_wait_survives_polls_without_an_answer(sdk, send, pauses):
         (200, canonical(DONE)),
     ]
     assert workflow._wait(sdk, QUEUED, 600, ARTIFACT) == DONE
-    # The backoff starts again after an answer, and is never shorter than the service asks.
-    assert pauses == [1, 1, 2, 4, 8, 15, 1, 1, 20]
+    # The backoff starts again after an answer. No pause is shorter than the service asks, or
+    # than a tenth of the time so far: 31 s before the first of the last three.
+    assert pauses == pytest.approx([1, 1, 2, 4, 8, 15, 3.1, 3.41, 20])
     assert {(call.args[1], call.args[5]) for call in send.call_args_list} == {("GET", 15)}
+
+
+def test_many_long_waits_stay_within_the_hourly_limit_for_reads(sdk, send, pauses):
+    send.return_value = 200, canonical(QUEUED)
+    assert workflow._wait(sdk, QUEUED, 25 * 60)["reason"] == "wait_timeout"
+    assert pauses[:10] == [1] * 10 and pauses == sorted(pauses[:-2]) + pauses[-2:] and max(pauses) == 15
+    # The service allows a caller 7200 reads an hour in one organization, for all its tools.
+    assert 21 * send.call_count < 7200 / 2
+
+
+def test_waits_that_began_together_spread_out(sdk, send, pauses, monkeypatch):
+    monkeypatch.setattr(_workflow_packages.random, "uniform", lambda least, most: most)
+    send.side_effect = [(200, canonical(QUEUED)), (429, canonical(LIMITED)), (200, canonical(DONE))]
+    assert workflow._wait(sdk, QUEUED, 600) == DONE
+    assert pauses == [1.25, 1.25, 75]
+
+
+def test_a_build_that_ends_during_the_last_long_pause_is_seen(sdk, send, pauses):
+    send.side_effect = lambda *args: (200, canonical(DONE if sum(pauses) >= 595 else QUEUED))
+    assert workflow._wait(sdk, QUEUED, 600) == DONE
+    assert sum(pauses) == 598
+
+
+LIMITED = {
+    "error_code": "budget_exceeded",
+    "reason_code": "LIMIT_REACHED",
+    "message": "the limit of 7200 requests of this kind in 60 minutes is reached; send the request again later",
+    "retryable": True,
+    "retry_after_ms": 60000,
+}
+
+
+def test_a_limit_of_requests_does_not_end_a_wait(sdk, send, pauses, monkeypatch):
+    limited = 429, canonical(LIMITED)
+    send.side_effect = [limited, limited, (200, canonical(DONE))]
+    assert workflow._wait(sdk, QUEUED, 600) == DONE
+    assert pauses == [1, 60, 60]
+
+    # When the time is up all the same, the limit is named, and how to look at the build later.
+    pauses.clear()
+    send.side_effect = [(200, canonical(QUEUED))] + [limited] * 10
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    get = ["--output", "json", "workflow", "builds", "get", "--build-id", ID, "--wait", "180"]
+    result = CliRunner(mix_stderr=False).invoke(cli, get)
+    assert result.exit_code == 4
+    expected = {**QUEUED, "ok": False, "reason": "limit_reached", "message": LIMITED["message"]}
+    assert loads(result.stdout) == expected
+    assert sum(pauses) == 180
+    assert (
+        f"too many requests: {LIMITED['message']}. The service accepted the build. The build may still be running, so do "
+        f"not publish it again. Go on with: limacharlie workflow builds get --build-id {ID} --wait 600"
+    ) in result.stderr
+
+    # The service may give no sentence of its own.
+    send.side_effect = None
+    send.return_value = 429, canonical({k: v for k, v in LIMITED.items() if k != "message"})
+    assert workflow._wait(sdk, QUEUED, 180)["message"] == "the limit for requests of this kind is reached"
 
 
 @pytest.mark.parametrize("answers,reason", [(["lost"], "unavailable"), (["lost", "queued"], "wait_timeout")])
@@ -782,7 +843,10 @@ def test_cli_wait_for_a_build_repeats_its_first_read_too(sdk, send, pauses, monk
     result = CliRunner(mix_stderr=False).invoke(cli, get)
     assert result.exit_code == 4
     assert loads(result.stdout) == {"build_id": ID, "ok": False, "reason": "unavailable"}
-    go_on = f"The build may still be running. Go on with: limacharlie workflow builds get --build-id {ID} --wait 600"
+    go_on = (
+        "The build may still be running, so do not publish it again. "
+        f"Go on with: limacharlie workflow builds get --build-id {ID} --wait 600"
+    )
     assert f"did not answer. {go_on}" in result.stderr
     other = CliRunner(mix_stderr=False).invoke(cli, ["--env", "my org", "--oid", OID, *get])
     assert f"limacharlie --env 'my org' --oid {OID} workflow builds get" in other.stderr
@@ -987,6 +1051,7 @@ def test_hive_and_selected_sync_reject_redirects(sdk, gateway):
 def test_hive_get_page_and_refresh(sdk, gateway, monkeypatch):
     calls, replies, _ = gateway
     client = sdk._org.client
+    client._given_credentials = True  # as with Client(jwt=..., api_key=...)
     refresh = Mock(side_effect=lambda timeout: setattr(client, "_jwt", "new"))
     monkeypatch.setattr(client, "refresh_jwt", refresh)
     record = {"data": {"version": 3}, "usr_mtd": {"enabled": False}, "sys_mtd": {"etag": "p1"}}

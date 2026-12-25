@@ -514,6 +514,57 @@ class WorkflowRoutes:
             "run_id": run_id,
         })
 
+    def decide_held_action(self,
+        *,
+        at: m.Occurrence,
+        decision: Literal['send', 'drop'],
+        effect_id: str,
+        expected_revision: str,
+        idempotency_key: str,
+        job_id: str,
+        note: str | None = None,
+        run_id: str,
+    ) -> m.HeldDecision:
+        """Decide held action with workflow.run.get, workflow.approve.
+
+        Most writes of a run from before a restore wait, because they may have been
+        done already: the backup does not say so. fleet_held_actions says which do
+        not wait, and held_action finds what this needs. For many at once see
+        fleet_decide_held. An action whose
+        approval has expired asks for it again before it goes out: the outcome is then
+        asks_approval, with the approval_id. DECIDER_NOT_ALLOWED
+        refuses a person who could not decide that approval. STATE_CHANGED also
+        refuses send for an action that a fleet_decide_held dropped and whose step has
+        only not ended yet: a drop is final, so start a new run.
+
+        Args:
+            at: Step ID, ordered scope path and one-based attempt.
+            decision: send lets the action go out, maybe for the second time. drop ends the step without sending it.
+            effect_id: Effect id.
+            expected_revision: Decimal revision observed before this operation. Refresh on conflict.
+            idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
+            job_id: Job id.
+            note: A note for the run's history, 1-512 characters.
+            run_id: Run id.
+
+        Returns:
+            HeldDecision: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("decide_held_action", {
+            "at": at,
+            "decision": decision,
+            "effect_id": effect_id,
+            "expected_revision": expected_revision,
+            "idempotency_key": idempotency_key,
+            "job_id": job_id,
+            **({"note": note} if note is not None else {}),
+            "run_id": run_id,
+        })
+
     def delete_evidence(self,
         *,
         evidence_id: str,

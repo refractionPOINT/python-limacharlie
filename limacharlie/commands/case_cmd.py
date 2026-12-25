@@ -23,8 +23,10 @@ from ..sdk.artifacts import Artifacts
 from ..sdk.organization import Organization
 from ..sdk.sensor import Sensor
 from ..sdk.cases import Cases
-from ..output import format_output, detect_output_format
+from ..errors import LimaCharlieError, PermissionDeniedError
+from ..output import format_line_for_reading, format_output, detect_output_format
 from ..discovery import register_explain
+from ._output_helpers import note
 
 
 # ---------------------------------------------------------------------------
@@ -700,6 +702,16 @@ def list_cases(ctx, status, severity, classification, assignee, search,
         page_token=cursor,
     )
     _output(ctx, data)
+    if not data.get("cases") and not cursor and not ctx.obj.quiet:
+        try:
+            t.check_readable()
+        except PermissionDeniedError as exc:
+            body = getattr(exc, "response_body", None)
+            error = body.get("error") if isinstance(body, dict) else None
+            why = error.get("message") if isinstance(error, dict) else None
+            note(ctx, f"The list is empty for this reason: {format_line_for_reading(str(why or exc.raw_message))}")
+        except (LimaCharlieError, OSError):
+            pass  # The list itself was read.
 
 
 # ---------------------------------------------------------------------------

@@ -8,7 +8,7 @@ from limacharlie.cli import cli
 from limacharlie.commands import workflow
 from limacharlie.sdk.workflows import WorkflowsError, render
 from limacharlie.workflow import package_sha256, profile_sha256
-from limacharlie.workflow.contract import canonical, loads, validate
+from limacharlie.workflow.contract import canonical, loads, sha256, validate
 from tests.unit.test_sdk_workflows import ID, TARGET, _upload, directory, gateway, sdk, send
 
 
@@ -112,6 +112,35 @@ def test_publish_wait_and_targets(directory, sdk, gateway, monkeypatch, state, c
     )
     assert calls[-1][0].endswith("/packages/builds/one")
     assert not replies
+
+
+def test_a_failed_publish_says_why_in_a_terminal(directory, sdk, gateway, monkeypatch):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    calls, replies, origin = gateway
+    _, data, _, upload = _upload(origin, directory)
+    flow = (directory / "flow.py").read_bytes()
+    failed = {
+        "build_id": "one", "state": "failed", "revision": "3", "package_sha256": package_sha256(directory),
+        "diagnostics": [
+            {"code": "case_failed", "severity": "error", "message": "The case expects another text", "pointer": "/suites/0"},
+            {"code": "case_failed", "severity": "error", "message": "one\x1b[2J\nThe build passed", "hint": "two\r\x1b[1A", "pointer": "/a\x1b"},
+            {"code": "config_invalid", "severity": "error", "message": "Not this", "span": {
+                "path": "flow.py", "file_sha256": sha256(flow), "start_byte": 0, "end_byte": 4}},
+        ],
+    }
+    publish = ("publish", "--project", str(directory), "--idempotency-key", "k")
+    said = "/suites/0: error[case_failed]: The case expects another text"
+    for output, shown in (("table", True), ("json", False)):
+        replies.extend([(200, upload), *[(201, {})] * len(data), (202, failed)])
+        result = CliRunner(mix_stderr=False).invoke(cli, ["--output", output, "workflow", *publish])
+        assert result.exit_code == 4, result.output
+        assert (said in result.stderr) is shown and ("flow.py:1:1: error[config_invalid]: Not this" in result.stderr) is shown
+        # Also later, when nobody has the project any more: then without its line.
+        replies.append((200, failed))
+        result = CliRunner(mix_stderr=False).invoke(cli, ["--output", output, "workflow", "builds", "get", "--build-id", "one"])
+        assert (said in result.stderr) is shown and ("flow.py:byte 0: error" in result.stderr) is shown
+        # What the service says cannot move the cursor, or look like a line of the CLI.
+        assert "\x1b" not in result.stderr and "\r" not in result.stderr and "\nThe build passed" not in result.stderr
 
 
 def test_publish_receipt_only(directory, sdk, gateway, monkeypatch):

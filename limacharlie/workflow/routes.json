@@ -201,6 +201,18 @@
     "response": "Receipt",
     "success_status": 202
   },
+  "decide_held_action": {
+    "method": "POST",
+    "mutation": true,
+    "path": "/runs/{run_id}/effects/{effect_id}/held-decision",
+    "permission": [
+      "workflow.run.get",
+      "workflow.approve"
+    ],
+    "request": "DecideHeldActionRequest",
+    "response": "HeldDecision",
+    "success_status": 200
+  },
   "delete_evidence": {
     "method": "POST",
     "mutation": true,
@@ -260,6 +272,29 @@
     "response": "AttentionPage",
     "success_status": 200
   },
+  "fleet_decide_held": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow.run.get",
+      "workflow.approve"
+    ],
+    "request": "FleetDecideHeldRequest",
+    "response": "HeldDecisions",
+    "success_status": 200
+  },
+  "fleet_held_actions": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow.run.get"
+    ],
+    "request": "FleetHeldActionsRequest",
+    "response": "HeldActionPage",
+    "success_status": 200
+  },
   "fleet_stop": {
     "method": "POST",
     "mutation": false,
@@ -280,6 +315,17 @@
     ],
     "request": "FleetStopChangesRequest",
     "response": "StopChangePage",
+    "success_status": 200
+  },
+  "fleet_stop_status": {
+    "method": "POST",
+    "mutation": false,
+    "path": "",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "FleetStopStatusRequest",
+    "response": "StopStatuses",
     "success_status": 200
   },
   "get_activation_status": {

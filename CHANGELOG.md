@@ -31,15 +31,118 @@
 - What is not in a file that you push is still removed: `sync push`, Git Sync and `workflow policy set` make the policy
   what the file says. When somebody set `approvers` in the console, add it to the file.
 
+### Workflows: the CLI says what is wrong and what to do next
+
+- **`workflow publish --target` works with a user API key or a login.** It sent a token of one organization, and the
+  service refused it with a bare 401. It now sends the token of a fleet command, behind which the service looks up the
+  permissions that you have now. So one publication can go to 2,048 organizations. A refusal names the organizations
+  where `workflow.set` is missing. This needs the next version of the service: until then it is refused with a 403 that
+  says so.
+- **`workflow publish` waits when the service has no room for another build.** It sends the same request again until
+  `--wait` is over, for 2 to 12 minutes, and says so once in a terminal. The time to send the files does not count. Before,
+  it ended with an error. The same goes for a refusal because of too many requests (429) that says when to come back. When
+  the service took nothing all the time, it says which idempotency key to use for the next try. In the SDK: `on_busy` of
+  `publish`, and `hint` of the error. A refusal because of the limit of requests says that.
+- **Many `workflow publish --wait` commands at once stay within the hourly limit for reads.** A build is polled every second
+  at first, and less often the longer it takes, up to every 15 to 19 seconds. Before, it was every second all the time. The
+  same goes for `--wait` of the other commands. After a 429, the wait goes on when the service says so. When the time is up
+  then, the `reason` is `limit_reached`, a new value, with the limit in `message`. Before, it was `unavailable`. The exit
+  status is still 4. The text says that the build may still be running, not to publish it again, and how to go on.
+- `case list` says on stderr when the list is empty because you may not read the cases (`investigation.get`), or because the
+  organization has no Cases. The list and the exit status stay as they were. In the SDK: `Cases.check_readable`.
+- The commands about one run take its ID without the option: `workflow run get RUN_ID`. `--run-id` works as before.
+- `workflow run get` says what the run is about: the subject, the sensor, the case, the detection and the event.
+- An error with a code that this version does not know keeps what the service says about asking again (`retryable` and
+  `retry_after_ms`). Before, it said that asking again does not help.
+- When the service refuses a `workflow.lock` as made for another version, `workflow publish` says whether to lock again or to
+  update limacharlie first. `workflow lock` says when it wrote the same lock as before.
+- A wrong command line names the option or argument that is missing or wrong: `Missing option '--idempotency-key'`, not
+  `Missing parameter: idempotency_key`. This is so for every command.
+- `workflow publish` and the commands with `--wait` show in a terminal that the build still runs, and for how long. In the
+  SDK: `on_poll` of `publish`.
+- `workflow run decide` needs only `--run-id`, `--approval-id` and `--decision`. It reads the rest from the run, which
+  needs `workflow.run.get`. In the SDK: `waiting_approval`. With `--intent-sha256` it refuses to decide about another
+  action than the one that you looked at.
+- SDK: a `Client` with a `jwt` and no `api_key` or `environment` uses that JWT for every Workflows call. When it expires,
+  the call fails with `unauthorized`. Before, an API key from the environment or the config file, which can be another
+  person's, replaced it. To renew it, give the client your `api_key` or an `on_refresh_auth`. The same holds for
+  `Extensions.request` with `single_attempt=True`.
+- `workflow run get` of a run that failed, was blocked, ran out of time or has an unclear outcome names the step, its
+  place in your code, the reason and the next command. `run get` and `run approval` print the command for an approval.
+- `workflow publish` and `workflow builds get` show in a terminal why a build failed. Before, they showed only the
+  number of messages.
+- `workflow fleet status --expect` with the organizations named by `--oid` or `--oids` names those that do not have the
+  workflow (`missing`), and exits 4. Before, it said only how many there are and exited 0.
+- `workflow init noisy-host` writes `name = "noisy-host"` in `workflow.toml`. Before, every project had the name of its
+  template, such as `decision`, and `workflow policy draft` did not find the rules that start the workflow.
+- `workflow render` and `workflow validate --policy-file` warn when `monitor` names a channel and the policy has no
+  `identity` or no grant for `ext-feedback/send_notification`: no message goes out then.
+- `sync push` shows the records that were refused, and why, one per line. Before, it showed the raw answer of the API
+  when that had a second error code. In the SDK: `SyncFailedError`.
+- A local test whose fake answer lacks several fields names all of them.
+- `workflow run get` of a run that waits for an approval prints the command that shows the approval's ID.
+- `workflow validate` and `workflow stubs` work in a project whose suite has no case yet.
+- `workflow run list` in a narrow terminal shows the whole run IDs below the table.
+- An error of a `workflow` command is text in a terminal. In a pipe or a script it is the JSON line that it was.
+- `secret set` says when the secret is disabled, and how to enable it.
+
 ### New permissions: Workflows in many organizations, and AI questions
 
 - `workflow fleet attention`, `fleet stop-changes` and `fleet status --health` need `workflow.run.get` in each
   organization, and so does the list of what stays behind in `fleet stop`. The targets in it need `workflow.approve`.
   `fleet stop` and `fleet lift` need `workflow.revoke`, `fleet set-secret` needs `secret.get.mtd` and `secret.set`, and
   `fleet save-policies` needs `workflow.get`, `workflow_policy.get` and `workflow_policy.set`.
+- `workflow fleet stop-status` (SDK `fleet_stop_status`) needs `workflow_policy.get` in each organization.
+- The warnings about channels in `workflow health get` and `health list` need `workflow_policy.get`. Without it the rest of
+  the health is there as before.
+- `workflow held list` needs `workflow.run.get` in each organization, and the targets in it `workflow.approve`.
+  `workflow held send` and `held drop` need both.
 - A workflow that uses `w.ask` needs `ai_agent.exec` on the API key in the `identity` of its policy.
 - `workflow records put`, `merge`, `incr`, `delete`, `get` and `list` (SDK `change_records` and `search_records`) need
   `workflow.evidence.get` as well: a record can hold what a run read.
+
+### Workflows: a change is refused when somebody changed the object since it was read
+
+These need a workflow service of generation 6.
+
+- An approval can stay open for hours. `cases.merge@2` takes the `last_updated_at` that the workflow read of each case
+  (`expected_last_updated_at`, and `sources` instead of `source_case_numbers`), and `adapter.enable@3` and
+  `adapter.disable@3` the `version` that the new read `adapter.get@1` gives (`expected_version`). That read needs the
+  permission `cloudsensor.get.mtd`. When the object has
+  another version by then, nothing is changed and the step fails with `case_changed`, `case_got_detections` or
+  `adapter_changed`. `mail.quarantine_copies@2` fails with `message_changed` when the message that you decided on changed.
+- `http.send@1` can set `If-Match` or `If-Unmodified-Since`, so a service writes only when the object still has the
+  version that you read. A header value of `http.get@1` and `http.send@1` can come from the run, except in a header whose
+  name looks like a credential.
+- **These operations are gone. Use the later version**, then lock and build again: `adapter.enable@1`, `@2`,
+  `adapter.disable@1`, `@2`, `cases.merge@1`, `cases.note@1`, `cases.note_receipt@1`, `cases.receipt@1`,
+  `cases.update@1`, `event.around@1`, `mail.message@1`, `mail.quarantine@1`, `mail.quarantine_copies@1`,
+  `sensor.get@1` and `sensor.list@1`.
+- The review of a release (`http_calls`) names the headers that the run fills (`filled_headers`), and shows an
+  international host name in its own letters as well (`host_readable`, `token_host_readable`).
+
+### Workflows: who stopped a workflow, and what waits or is lost
+
+These need the next workflow service. With an older one the new numbers and sentences are missing.
+
+- `workflow fleet stop-status --stop-id ID` says where a stop holds or was lifted, and who made and lifted it, when and
+  why. In the SDK: `fleet_stop_status` and `fleet_stop_status_pages`. Who and why are known until 90 days after the lift.
+  `status get`, `status list` and `fleet status` name the child workflow when the stop is about that (`via_child`).
+- A region starts only so many runs a minute. `workflow health get` and `health list` say how many starts waited for that
+  in the last hour and how many were dropped, and how many steps waited because the service was slow to send their request.
+  `run get` and `run list` say when a run that was accepted for later begins.
+- A start or another change that is refused with `CAPACITY_BUSY` did nothing. The hint says to send it again with the same
+  idempotency key.
+- `workflow health get` and `health list` print a warning for each channel of the `monitor` that can deliver no message.
+  `workflow monitors` says why nobody got a message, how the wait of an alert ended (`outcome`), when it was raised, and
+  whether the list lacks an alert.
+- `workflow run get` says which failures the flow handled, with the status of the answer that caused the first.
+- `workflow fleet attention` says since when a run waits (`waiting_since_ms`), where it said when the run began, and
+  for what the runs wait (`waiting_for`): an approval, an answer of a person or another signal. `run get` and
+  `run list --state needs_person` have `waiting_since_ms` as well.
+- `workflow run approval` names the headers whose value the run fills (`filled_headers`).
+- `workflow evidence search` says why a run has no recording: the policy records nothing, or the recording is past its
+  retention.
 
 ### Workflows: more Python in a flow, and refusals that say why
 
@@ -53,16 +156,21 @@ These need a workflow service of generation 5.
   before the `if` again, and both sides of an `if` can return.
 - `and`, `or` and `not` take only true and false. A text, a number, an object or a list written there is refused when
   you check, and `True` is no longer equal to 1.
-- `cases.note@2`, `mail.quarantine@2`, `adapter.disable@2` and `adapter.enable@2` name why they refused:
+- `cases.note@2`, `mail.quarantine@2`, `adapter.disable@3` and `adapter.enable@3` name why they refused:
   the reason of the step is for example `case_not_found`, `message_changed` or `access_denied`, also in `except Failed`.
   `cases.note@2` does not write to a merged case: it fails with `case_merged` and names the case that is left. `mail.quarantine@2` also
-  needs `mailsec.get` on the key of the workflow, and `cases.note@2` the extension grant that `cases.note@1` needs.
+  needs `mailsec.get` on the key of the workflow, and `cases.note@2` the extension grant `ext-cases/add_case_note`.
 - A mistake in `workflow.toml` is shown at its line, with what to write instead.
 - **`workflow test` can fail where it passed before**, because it now does what a live run does. An `operation_key`
   belongs to the organization (of `http.send@1`: to the workflow), so the same key for the same operation through
   another connection name is an `operation_conflict`. An action that a person denied stays denied through another
-  connection name of a LimaCharlie service and in another version of the operation. Two connection names of an outside
+  connection name of a LimaCharlie service and with another version of what was read. Two connection names of an outside
   service stay two in a test.
+- A test refuses what the sandbox refuses: an activity that opens a file to write fails with `PermissionError`, also in
+  `/tmp`. Fakes, fixtures and tests can still write files.
+- `Fault("failed", "unknown", response={"status": 500})` in a fake of `http.get@1` is an error of the service. When the
+  last try ends with a 408, 429 or 5xx the step is `failed`, and `failure.status` is that status. Without an answer it is
+  `timed_out`, as before.
 
 ### Workflows: easier to read
 
@@ -117,6 +225,28 @@ Workflows is not open in its region, which is no failure.
   page has `asked`, `not_allowed` (at most 1,000) and `not_allowed_count` (all of them), also in the SDK. An older
   service cannot tell, and the first two commands say so.
 
+### Workflows: decide what waits after the service was restored from a backup
+
+Most writes of a run from before a restore wait for a decision, because they may have been done already in the time that
+the backup does not have. `doc/cli/workflows.md` says which ones do not wait, and what an empty list does not say. An
+organization in a region that cannot tell yet is `unknown` with `NOT_SUPPORTED`.
+
+- `workflow held list` lists the actions that wait, in your organization or in many. The hosts that stay isolated
+  meanwhile come first, in a table of their own.
+- `workflow held send` lets them go out and `workflow held drop` ends their steps, for one action with `--run-id` or for
+  many with `--workflow` or `--everything`. They show first what they would do and ask. An action that is sent may happen
+  a second time. After a drop the command names the hosts that stay isolated, with the command that reconnects each. For
+  more than 50 hosts it needs `--reconnect-file`, a new file that is written before anything is dropped. It drops nothing
+  when it cannot name every host that would stay isolated.
+- A drop is final for every held action that it covered: a later `held send --everything` does not bring it back. With the
+  next workflow service, `held send` says how many stay dropped, in the preview and after the decision (`already_dropped`).
+  With an older one it says nothing about them.
+- With the next workflow service, a second event `workflow_restored` says what the restore means for what you had
+  forbidden, and names what is forbidden once more (`still_forbidden`). See "After a restore" in `doc/cli/workflows.md`.
+- `run get`, `run approval`, `run jobs` and `run changes` say what a restore left open.
+- In the SDK: `held_action`, `decide_held_action`, `fleet_held_actions`, `fleet_held_actions_pages` and
+  `fleet_decide_held`.
+
 ### Workflows: one release for many organizations, and settings that do nothing
 
 - `workflow render --org-values DIR --org-out 'orgs/{oid}/workflow-NAME.yaml'` renders one shared policy and one file for
@@ -126,6 +256,11 @@ Workflows is not open in its region, which is no failure.
   organization has a policy on another package. Use it in CI.
 - `workflow fleet status --workflow W --expect PACKAGE_SHA256` marks the organizations on another package (`behind`) and
   exits 4 when there is one. `sync push` says when the draft and the policy of a workflow name different packages.
+- When the service writes a policy and something in it has no effect, for example a channel that does not exist, it says
+  so. `workflow policy set`, `policy update`, `hive set`, `hive validate` and `sync push` print each warning to stderr,
+  and `fleet save-policies` has it in `detail`. The exit status stays 0. In the SDK the receipt of a policy has
+  `warnings`, and `Configs.push` fills the list that you give it as `warnings`, also when it fails after a write.
+  `SyncFailedError` has them in `warnings` too.
 - `workflow validate` and `render` refuse a name in `monitor.questions` that the workflow never waits for, and warn about
   settings that do nothing: messages without a channel, a reminder or an escalation after the end of the approval, more
   votes than there are approvers, and a run limit that is shorter than a wait. `--strict` makes warnings errors.
@@ -154,13 +289,13 @@ These need a workflow service of generation 4. Run `limacharlie workflow lock` i
 - `w.approval` takes `reason`, the author's words with places for values, and `facts`, the values.
 - In a workflow test, `fakes.asks` answers the questions. `run.subject`, `run.about`, `run.changes` and
   `approval_reason` of a step are what people see of the run. `cause` of `Project.run` is the event that started it.
-- New operations: `mail.message@3`, `mail.copies@1`, `mail.copies_action@1`, `mail.quarantine_copies@1`,
-  `event.around@2`, `cases.list@1`, `cases.find_by_entity@1`, `cases.add_entity@1`, `cases.merge@1`, `notify.fleet@1`,
+- New operations: `mail.message@3`, `mail.copies@1`, `mail.copies_action@1`, `mail.quarantine_copies@2`,
+  `event.around@2`, `cases.list@1`, `cases.find_by_entity@1`, `cases.add_entity@1`, `cases.merge@2`, `notify.fleet@1`,
   and version 2 of `cases.receipt` and `cases.note_receipt`.
-- `mail.quarantine_copies@1` needs `decided_on`, the message whose verdict you read and its `updated_at` then. A run
+- `mail.quarantine_copies@2` needs `decided_on`, the message whose verdict you read and its `updated_at` then. A run
   ends with `decision_outdated` when the list of copies has another version of it: nobody is asked, nothing is sent.
-- `changed` in the answers of `cases.merge@1` and `cases.add_entity@1` is missing when nobody knows who made the change.
-  Read it with `result.get("changed", default)`. In a test, `Fakes().ok("cases.merge@1", changed=None)` leaves it out.
+- `changed` in the answers of `cases.merge@2` and `cases.add_entity@1` is missing when nobody knows who made the change.
+  Read it with `result.get("changed", default)`. In a test, `Fakes().ok("cases.merge@2", changed=None)` leaves it out.
 - `cases.find_by_entity@1` gives the case that is left when a case was merged, once, with the numbers of the merged ones
   in `merged_from`. `merged: true` marks a merged case that no other case is left of.
 - A project can include `.md` and `.txt` files, such as the instructions of a question. They were refused before.
@@ -364,8 +499,7 @@ before you use the new steps.
 - A review target lists for each outside call also its fixed `headers`, its `query` and the
   `token_host`, or in `code_chooses` what the code of an activity chooses.
 - `sensor.list@2` returns pages that hold only sensors that match, and says with `truncated`
-  that more match than it can page. A build warns about `sensor.list@1`, whose pages can be empty
-  although sensors match, and human output shows the warnings of a build that passed.
+  that more match than it can page. Human output shows the warnings of a build that passed.
 - A value of `params` of an HTTP call may not have `/` or `\` in it. Write a fixed slash as `%2F` in
   the path.
 - `workflow test` counts the activities that the whole JSON suite starts. More than the 64
@@ -399,10 +533,10 @@ before you use the new steps.
   version. Before, a half-made project was left.
 - An error with a code that this version does not know keeps the service's
   sentence, reason and field.
-- New operations for flows: sensors (`sensor.get@2`, `sensor.list@1`,
+- New operations for flows: sensors (`sensor.get@2`, `sensor.list@2`,
   `sensor.count@1`, `sensor.isolate@1`, `sensor.rejoin@1`, `sensor.tag@1`), cases
-  (`cases.get@1`, `cases.update@1`, `cases.notes@1`, `cases.note@1`,
-  `cases.note_receipt@1`, `cases.link@1`), `detection.get@1`, `event.around@1`,
+  (`cases.get@1`, `cases.update@2`, `cases.notes@1`, `cases.note@2`,
+  `cases.note_receipt@2`, `cases.link@1`), `detection.get@1`, `event.around@2`,
   `search.query@1`, `lookup.get@1`, `ioc.prevalence@1`, `notify.person@1` and
   `adapter.list@1`. `operations.md` of the authoring skill lists all operations with
   their fields, the permissions of the key and the reasons for which they refuse.

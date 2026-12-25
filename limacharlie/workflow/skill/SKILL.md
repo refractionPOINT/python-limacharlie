@@ -135,6 +135,8 @@ def test_low_priority_waits_then_scores():
   clock: delays, timers, `collect` waits and table TTLs are instant.
 - Activities run in your interpreter, so coverage, fixtures and
   `monkeypatch` work. Fake one with `fakes.activities["alias"] = value_or_fn`.
+  An activity cannot open a file to write, here or in production. Here only
+  the thread of the activity is checked, not one that it starts.
 - Reads, questions, effects and approvals never reach the network. An unfaked one fails
   the test with its step ID (`UnfakedCall`). Fake reads by alias
   (`fakes.reads["sensor"] = lambda args: {...}`), questions to an AI too
@@ -142,7 +144,7 @@ def test_low_priority_waits_then_scores():
   (`fakes.ok("cases.create@1", case_number=7)`, for every effect), approvals by
   step ID. Do not write a receipt by hand. A read or `fakes.effects[operation]`
   fake returns the operation's **full** result and must match its request
-  (`limacharlie workflow schema sensor.get@1` prints it, offline); the error names
+  (`limacharlie workflow schema sensor.get@2` prints it, offline); the error names
   the wrong field. The flow sees only the declared `projection`.
 - A child workflow (`w.subflow`) runs when its project is given:
   `project(".", children=["../enrich"])`, or `workflow test --child ../enrich`
@@ -201,7 +203,7 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),
 `dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
-`cases.create@1` (`ext-cases/create_case`), `cases.note@1` and `cases.note@2` (`ext-cases/add_case_note`),
+`cases.create@1` (`ext-cases/create_case`), `cases.note@2` (`ext-cases/add_case_note`),
 `notify.person@1` and `notify.person@2` (`ext-feedback/send_notification`): without it the policy is refused
 with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1` and `http.send@1`
 may call. `ai_agents` lists the `ai_agent` records that `w.ask` may use, and `limits.ai_tokens` says how
@@ -245,6 +247,11 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   `fleet set-secret` or `fleet save-policies` that the user did not ask for. After a partial failure send the
   same command again with the stop ID, or with the same `--results` file. Never put the value of a Secret
   into a command: it goes into a file.
+- After a restore from a backup, most actions of older runs wait with the reason `restored`, because they may have been
+  done already. `workflow held list` shows them, isolated hosts first. Its help names the writes that do not wait, so an
+  empty list does not say that nothing happened twice. Whether to send or drop them is the user's decision:
+  show the `--dry-run` of `held send` or `held drop`, say that a sent action may happen a second time and that a host
+  stays isolated after a drop (`--reconnect-file F` keeps the command for each), and never add `--yes` yourself.
 - Reviews: `limacharlie workflow review list` lists releases awaiting review.
   A person or an org API key can review or decide, but nobody approves their
   own work: not a release they wrote, nor a run they started or gave input to.

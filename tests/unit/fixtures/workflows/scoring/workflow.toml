@@ -16,14 +16,14 @@ runtime_config = "read"
 
 [connections.lc]
 adapter = "lc@1"
-operations = ["entity.resolve@1", "sensor.get@1"]
+operations = ["entity.resolve@1", "sensor.get@2"]
 
 [connections.cases]
 adapter = "cases@1"
 operations = ["cases.get@1", "cases.notes@1"]
 
 [reads.sensor]
-operation = "sensor.get@1"
+operation = "sensor.get@2"
 binding = "lc"
 projection = ["/hostname"]
 max_calls = 1

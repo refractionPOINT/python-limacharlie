@@ -75,6 +75,11 @@ needs another version.
 A version of limacharlie for which no toolchain was published can only be used
 this way, and says so.
 
+`workflow lock` writes the versions of this toolchain into `workflow.lock`. When the
+service has a newer one, it refuses the lock, and an old limacharlie writes the
+same lock again. So update the package first, then lock again. `publish` says
+which of the two is missing.
+
 #### What is checked
 
 The platform manifest is the canonical (RFC 8785) JSON object with exactly
@@ -216,7 +221,8 @@ def test_low_priority_waits_then_scores():
   fake is refused, because the build runs the real code.
 - `project(".").run(...)` does not read the JSON suite, so it works while the suite
   is still behind the flow. Everything else does: `workflow test`, `build` and
-  `publish` refuse a suite that does not fit the flow.
+  `publish` refuse a suite that does not fit the flow, or that has no case yet.
+  `workflow validate` checks the flow without a case too, and says that one is missing.
 - `fakes.ok("cases.create@1", case_number=7)` answers an effect as the platform
   does when it worked. Each write has such an answer, and `help(Fakes.ok)` lists the
   fields that a test can choose. An effect with a callback has none: set
@@ -413,7 +419,7 @@ echo '{}' > profile.json
 $EDITOR demo/deployment/grants.json
 limacharlie workflow package-sha256 --project demo
 limacharlie workflow profile-sha256 --file profile.json
-limacharlie workflow render decision --project demo --profile default \
+limacharlie workflow render demo --project demo --profile default \
   --profile-file profile.json --policy-file demo/deployment/grants.json --out deploy.yaml
 ```
 
@@ -422,17 +428,17 @@ These commands need no credentials or installed compiler. Provide the same
 Keep deployment files outside the project's source includes. Rendering writes
 one sync YAML document with two enabled version 3 records under `hives`.
 
-- `workflow/decision` contains `package_sha256` and a map of named profiles.
+- `workflow/demo` contains `package_sha256` and a map of named profiles.
   Each profile can include `config`, `connections`, `tables`, `targets` and
   `children`. Use references and provision Secrets separately.
-- `workflow_policy/decision` selects the package, `profile` and
+- `workflow_policy/demo` selects the package, `profile` and
   `profile_sha256`. The profile digest ignores empty top-level maps and
   preserves nested values, including false and zero. The renderer supplies
   these fields and the version. Omit `--policy-file` to grant nothing.
   Add `"require_review": true` to the grants to require a second identity.
   An operation that writes through an extension also needs a grant in `extensions`:
   `ext-cases/create_case` for `cases.create@1`, `ext-cases/add_case_note` for
-  `cases.note@1` and `cases.note@2`, and `ext-feedback/send_notification` for `notify.person@1` and `notify.person@2`. Without
+  `cases.note@2`, and `ext-feedback/send_notification` for `notify.person@1` and `notify.person@2`. Without
   it the policy is refused with `GRANT_EXCEEDED`.
 
 #### Many organizations with values of their own
@@ -446,9 +452,9 @@ what differs, in one file per organization, named by its ID:
 ```
 
 ```bash
-limacharlie workflow render decision --project demo --profile-file profile.json --policy-file grants.json \
-  --out shared/workflow-decision.yaml \
-  --org-values values/ --org-out 'orgs/{oid}/workflow-decision.yaml'
+limacharlie workflow render demo --project demo --profile-file profile.json --policy-file grants.json \
+  --out shared/workflow-demo.yaml \
+  --org-values values/ --org-out 'orgs/{oid}/workflow-demo.yaml'
 ```
 
 - An object is merged with that of the shared policy, a list or a value replaces it, and `null` removes it. `profile` is
@@ -461,7 +467,7 @@ limacharlie workflow render decision --project demo --profile-file profile.json 
 - In CI, run the same command with `--check`. It writes nothing, and fails when a file is not what the command would
   write (`not_rendered`) or such a policy is there.
 
-After the rollout, `fleet status --workflow decision --expect PACKAGE_SHA256` says which organizations run another
+After the rollout, `fleet status --workflow demo --expect PACKAGE_SHA256` says which organizations run another
 package. See [Work in many organizations](#work-in-many-organizations).
 
 In Python, `limacharlie.workflow` exports `package_sha256` and
@@ -471,17 +477,17 @@ In Python, `limacharlie.workflow` exports `package_sha256` and
 from limacharlie.sdk.workflows import Workflows, render
 from limacharlie.sdk.configs import Configs
 
-config = render("demo", "decision", {}, policy={"allow_manual": True})
+config = render("demo", "demo", {}, policy={"allow_manual": True})
 service = Workflows(org)
 build = service.publish("demo", idempotency_key=publication_key)
 if build.get("ok") is False:
     raise RuntimeError(build["build_id"])
-if build["package_sha256"] != config["hives"]["workflow"]["decision"]["data"]["package_sha256"]:
+if build["package_sha256"] != config["hives"]["workflow"]["demo"]["data"]["package_sha256"]:
     raise RuntimeError("project changed after rendering")
 changes, errors = Configs(org).push(config, sync_hives={"workflow": True, "workflow_policy": True})
 if errors:
     raise RuntimeError(errors)
-status = service.get_activation_status(workflow="decision")
+status = service.get_activation_status(workflow="demo")
 ```
 
 ### Publish once and apply
@@ -502,7 +508,7 @@ limacharlie --oid "$OID" --output json workflow publish --project demo \
   --idempotency-key "$KEY" --wait 600
 limacharlie --oid "$OID" sync push --config-file deploy.yaml \
   --hive-workflow --hive-workflow-policy
-limacharlie --oid "$OID" workflow status get --workflow decision
+limacharlie --oid "$OID" workflow status get --workflow demo
 limacharlie --oid "$OID" workflow status list --limit 50
 ```
 
@@ -514,7 +520,10 @@ the rendered file before pushing. Publishing requires `workflow.get` and
 `workflow.set`. Omit `--target` to publish to your organization alone.
 Otherwise repeat `--target OID` for **every** recipient, including your
 organization if it needs the package. Select up to 2,048 distinct targets
-in one region. Each needs `workflow.set`. Upload once per region, including
+in one region. Each needs `workflow.set`, so use a user API key or a login: an
+API key of an organization works in that organization only. When one target is
+refused, nothing is uploaded, and the refusal names the organizations without
+the permission. Upload once per region, including
 all bytes even when the regional build can be reused. For child calls,
 include `workflow.test-children.json` in the project's source with a fixture
 config per child alias. Publish the locked children first to the submitting
@@ -525,13 +534,25 @@ refusal does not say which organization lacks the package.
 Publishing leaves Hive unchanged. The default wait ends on `completed`
 once the regional suite has passed and grants have been delivered. You can
 then write the policy once. With `--wait 0`, publication returns the build
-receipt immediately. A poll that gets no answer, a 408, a 429 or a 5xx is repeated
-with backoff until the wait is over. Then the command exits 4 with the
-`build_id` and a `reason`: `wait_timeout`, or `unavailable` when the last polls
-got no answer. The build goes on: resume polling with
-`builds get --build-id ID --wait 120`. The requests that upload and start the
-build are never repeated for you. To
-resume an interrupted upload, use the identical project, target set and
+receipt immediately. The command polls the build every second at first, and less
+often the longer it takes: every 15 to 19 seconds after two and a half minutes. So
+many builds can wait at the same time within the hourly limit for reads. A poll that
+gets no answer, a 408, a 429 or a 5xx is repeated with backoff, and not before the
+service wants it, until the wait is over. Then the command exits 4 with the
+`build_id` and a `reason`: `wait_timeout`, `unavailable` when the last polls got no
+answer, or `limit_reached` when the service refused them because of too many requests
+(`message` names the limit). The build goes on, so do not publish again: resume
+polling with `builds get --build-id ID --wait 120`.
+
+When the service has no room for another build, or refuses with a 429 that says when
+to come back, `publish` sends the same request again by itself, until `--wait` is over:
+for at least 2 and at most 12 minutes, and for 12 minutes with `--wait 0`. The time to
+send the files does not count. A terminal says so once. When there was no room all the
+time, the command exits 1, or 5 after a 429, and says how to go on. An upload and its key
+are good for 15 minutes. After that, use a new `--idempotency-key`. To publish many
+projects, run at most 8 of these commands at the same time. A request to upload
+or to build that got no clear answer, or any other refusal, is never repeated for
+you. To resume an interrupted upload, use the identical project, target set and
 key while the slots are valid. The service verifies the size and digest of
 each uploaded object. A 202 response acknowledges submission only.
 
@@ -544,24 +565,34 @@ with `workflow_policy.get`. States include `ready`, `awaiting_review`,
 on blocked records. On `PROFILE_MISMATCH`, render the matching profile
 again. Investigate a refused write before submitting another one.
 
-For conditional data writes, `save decision --package-sha256 HASH
+For conditional data writes, `save demo --package-sha256 HASH
 --bindings-file profiles.json --etag 0 --expected-version ''` takes a
-**map** of profiles such as `{"default":{}}`. Use `policy set decision
+**map** of profiles such as `{"default":{}}`. Use `policy set demo
 --file policy.json --etag 0 --expected-version ''` with the full policy
 data object. These create-only examples preserve Hive metadata on edits
 when you supply the observed `sys_mtd.etag` and `sys_mtd.write_version`
-from `get decision` or `policy get decision` in place of the creation values.
+from `get demo` or `policy get demo` in place of the creation values.
+
+A policy can be accepted although something in it has no effect, for example when `monitor.channel` names a channel
+that Feedback does not have. Then the answer has `warnings`, stderr says each one, and the exit status is still 0.
+`hive set` and `hive validate` for `workflow_policy` say them too, and `sync push` says them with the name of the
+record: `Warning: workflow_policy/triage: monitor.channel: ...`. Only the push that writes the policy says them: the
+next one and `--dry-run` write nothing. No warning does not prove that the channel exists, because the service cannot
+always look.
 
 To change one setting of a live policy, use `policy update`. It reads the policy, changes only what
 you name, and writes it conditionally. The release stays the same and needs no new review:
 
 ```bash
 # Messages about failed runs and waiting approvals, in the feedback channel soc.
-limacharlie workflow policy update decision --monitor-channel soc --monitor-failures --monitor-approvals
+limacharlie workflow policy update demo --monitor-channel soc --monitor-failures --monitor-approvals
 # How late a run may still begin after the service was away. 0 is for never late.
-limacharlie workflow policy update decision --max-start-delay 30m
-limacharlie workflow policy update decision --unset max-start-delay   # the default again
+limacharlie workflow policy update demo --max-start-delay 30m
+limacharlie workflow policy update demo --unset max-start-delay   # the default again
 ```
+
+A message to a feedback channel also needs the policy's `identity`, and `ext-feedback/send_notification` in its
+`extensions`. Without them nobody is told, and `render` and `validate --policy-file` warn about it.
 
 It covers all live controls: `paused`, the `max_*` limits, `queue`, `source_orgs` (with `--file`),
 `keep_releases`, `max_start_delay_seconds`, `owner`, `monitor` and `approvers`. `--approver EMAIL` (repeat it) says who may
@@ -612,6 +643,10 @@ an older engine than the one that built the package, for example after a rollbac
 Nothing has to be rebuilt: starts work again when the region is back on the newer
 engine. Until then, runs in progress wait, up to their own deadline.
 
+`CAPACITY_BUSY` (`unavailable` or `conflict`, retryable) means that the service had no room and did nothing. Send the same
+request again after `retry_after_ms`, with the same idempotency key. A start gets it when the run would have to wait longer
+than `max_start_delay_seconds` of the policy, see "Too many starts at once". `workflow publish` sends its request again by itself.
+
 `NEWER_ENGINE` (`unavailable`, retryable) means the same for a run: a newer engine wrote its
 state, so a signal, an answer, an approval or a cancel is refused, and nothing was done. The run can still be read. It
 goes on when the region is back on that engine.
@@ -648,7 +683,9 @@ the release may still deny it, but not approve it. `http_calls` lists each call 
 that the release can make: the connection, host, method and path, and the `token_host` to which
 an OAuth connection sends its refresh token. A call of a step also has its fixed `headers` and its
 `query`, where an entry without a `value` is filled by the run. A call that the code of an activity
-makes has the `activity`, and `code_chooses` names what the code chooses by itself. An empty
+makes has the `activity`, and `code_chooses` names what the code chooses by itself. `filled_headers` names the headers
+whose value the run fills. For an international name, `host` and `token_host` have the `xn--` form that is called, and
+`host_readable` and `token_host_readable` the same name in its own letters: read it beside the first, never instead. An empty
 list says that the release makes no such call. When `http_calls` is absent, they were not recorded.
 
 ```bash
@@ -673,7 +710,7 @@ use `package test` with the artifact digest, an idempotency key and optional
 non-secret `config` and child release IDs. Inspect the results with
 `builds report` and the frozen selection with `release details`.
 
-Start a ready workflow with `run start decision --input-file event.json
+Start a ready workflow with `run start demo --input-file event.json
 --idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
 `run jobs`, `run events`, `run graph` (per-step counts) and `run io`
 (step values, only inside the policy's inspect window). When a run failed
@@ -749,18 +786,29 @@ could not count this time, and the list is good all the same. The counts follow 
 `this region does not support waits_for yet` (or `wait_counts`): it never lists runs that you did not ask for.
 
 `--order wait_oldest` lists the run that waits longest first, and `--order wait_newest` the one that began to wait
-last. Both set `--state needs_person` too. `waiting_since_ms` of a run then says since when. The service sorts a
+last. Both set `--state needs_person` too. `waiting_since_ms` of a run then says since when. `run get` and the list in
+its default order have it as well, for the oldest wait that still goes on. It is missing when the service cannot tell. The service sorts a
 limited number of waits, those of the runs created last. When there are more, the answer has `incomplete: true` and
 stderr says so: narrow the list with `--workflow`, `--from-ms` or `--until-ms`. A cursor belongs to one order.
 
 `run jobs --run-id ID --state approval` shows until when the step waits for an approval and, to a
 caller with `workflow.approve`, whether they voted already (`voted`). `run approval` shows what to
-approve, and `run decide` decides it. When the approval no longer waits, the refusal (`denied`) has the
+approve, and `run decide` decides it:
+
+```bash
+limacharlie workflow run approval --run-id "$RUN_ID" --approval-id "$APPROVAL_ID"
+limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --decision approve
+```
+
+`run decide` reads the job, its revision and what the action would do from the run, which needs `workflow.run.get`. In
+the SDK, `waiting_approval` returns these for `decide`. With `--intent-sha256`, as `run approval` prints the command, a
+decision about another action than the one that you looked at is refused. When the approval no longer waits, the refusal (`denied`) has the
 `reason_code` `APPROVAL_DECIDED`, `APPROVAL_EXPIRED`, `RUN_CANCELLED` or `RUN_ENDED`. Without a `reason_code`
 the service does not say which it is: the approval no longer waits, or you may not see it. In a terminal,
 the values of the action (`fields`) are below the table, and nothing of them is cut. `reason` is why the workflow asks:
 its `text`, and in `parts` which pieces of it are values of the run. `deciders` says who may decide when the policy names
-its `approvers`, and `may_decide` whether you can now. For a signal see `run signal`, and for an action whose outcome
+its `approvers`, and `may_decide` whether you can now. `filled_headers` of an `http.send@1` names the headers whose value
+the run fills. For a signal see `run signal`, and for an action whose outcome
 nobody knows see [below](#say-what-happened-when-nobody-knows).
 
 ### Find a run by what it is about
@@ -775,7 +823,7 @@ A run has a `subject`, such as `Isolate ws-14`, in `about`, with the sensor, det
 key, detection ID, case number, rule or person. Case does not matter, and a part of a word does not match. A child run
 brings up the run that started it. `--find-in` looks in one of them only: `subject`, `key`, `sensor`, `detection`,
 `case`, `rule`, `started_by` or `decided_by`. Both go with `--workflow`, `--release-sha256`, `--source-oid`, `--state`,
-`--from-ms` and `--until-ms`. A `find_from_ms` in the answer says that runs created before it may be missing.
+`--from-ms` and `--until-ms`.
 A search reads the runs in parts: a page with a `cursor` can be short or empty, and the rest may have no run that
 matches. With `--all` it goes to the end.
 
@@ -826,6 +874,13 @@ limacharlie workflow run changes --run-id "$RUN_ID" --hosts-isolated
 `workflow test` ends with the steps whose host stays isolated.
 
 ### Find the step that failed
+
+`run get` says what a run is about: its subject, and the sensor, case, detection and event as far as they are known. It
+names the step of a run that failed, was blocked, ran out of time or has an unclear outcome: its place in
+your code, the reason, and the command to go on with. For more than that, look at the steps yourself.
+
+Every command about one run also takes its ID without the option: `run get "$RUN_ID"` is the same as
+`run get --run-id "$RUN_ID"`.
 
 The step that failed is not always the last one: it can be in a map item or in
 a child run. Ask for each state that means something went wrong: `failed`,
@@ -915,7 +970,8 @@ limacharlie workflow run reconcile --run-id "$RUN_ID" --step send_ticket --outco
 For an `http.send@1`, `address` of the job is the path and query that went out, in parts, and the table shows it on one
 line. `filled` marks what the run filled in, and a credential is `[REDACTED]` (`hidden`). It needs `workflow.approve`:
 without it the job has `address_withheld`. `address_omitted` means that the page was full: add `--all --limit 1`.
-`ended_ms` of a job says when its step ended.
+`ended_ms` of a job says when its step ended. With the `detail_code` `not_checked` nothing checks any more what became of
+the action, because the run or the step was over: look at the destination yourself.
 
 - `--outcome not_applied`: it did not happen. The step ends as `failed` with the reason `not_applied`,
   and an `except Failed` around it takes over. Without one the run fails.
@@ -942,13 +998,107 @@ applied: send `applied`.
 
 When a service answers 429 to an `http.send@1`, nothing was done, and the run sends the same request
 again by itself: as late as `Retry-After` says, or after 10 seconds and then ever longer. The job is
-`ready` with the reason `rate_limited` meanwhile, and `resend` says how often it was sent and when it
+`ready` with the reason `rate_limited` meanwhile, and `resend` says how often it was tried and when it
 goes out again. The step's `timeout_s` is the limit: then it fails with `rate_limited`.
 
 A `w.poll` step asks a read again until its answer is ready. Between two checks its job is `ready` with
 the reason `not_ready`, and `run jobs` shows the number and the time (`next_check_ms`) of the next check.
 When the step's `timeout_s` passes, it ends as `timed_out`: `not_ready` when the service answered, and
 `unknown` when no check got an answer. `detail` names a field that the last answer did not have.
+
+### Decide what waits after a restore
+
+When the service was restored from a backup, nobody knows what the runs did between the backup and the restore. So most
+writes of a run from before the restore wait for a decision: they may have been done already. The job is in
+`needs_resolution` with the reason `restored`, and waits until somebody sends or drops the action, at most until
+`restore_hold.ends_ms`. New runs, waits and reads go on as always.
+
+These go out without a decision:
+
+- `cases.create@1` and `cases.note@2`: Cases takes the same one only once.
+- A write whose approval was given after the restore. The approval says that the run is from before it.
+- What a run undoes of its own changes. It is asked first whether the change is still its own.
+- An `http.send@1` whose outcome was being checked when the backup was made, on a connection with `idempotency_header`.
+
+An empty list does not say that nothing happened in the time that the backup does not have. A run whose time was over at
+the restore ended as `timed_out` and has nothing in the list, although its last action may have gone out. `run get`
+says of every such run that it is from before a restore.
+
+A run that begins after the restore for something new sends its actions at once, and three things of the lost time are not
+there for it. A table is as it was at the backup. An operation key that was used since is free again. And a start that
+somebody sends again, because the first answer got lost, is a new run, also with the same idempotency key: look first
+whether the first one did its work.
+
+When the service is restored once more, what still waits gets a new `ends_ms`, and what was decided about many after the
+first restore does not count any more.
+
+```bash
+limacharlie workflow held list                                   # your organization
+limacharlie workflow held list --group "$GROUP" --all            # or --oid, --oids FILE, --all-orgs
+limacharlie workflow held send --run-id "$RUN_ID"                # one action
+limacharlie workflow held drop --run-id "$RUN_ID" --step reconnect --reason "The host is still infected"
+limacharlie workflow held send --workflow contain-host --group "$GROUP" --reason "Checked with the customers" --dry-run
+limacharlie workflow held drop --everything --all-orgs --reason "All done by hand" --reconnect-file reconnect.sh
+```
+
+- `held list` shows the actions that would reconnect an isolated host first, in a table of their own: the host stays
+  isolated until somebody decides. `totals`, `orgs`, `unknown`, `not_allowed` and the exit status are as for
+  `fleet stop-changes`. `restored` of an organization has the two times. It needs `workflow.run.get`, and the targets
+  need `workflow.approve`.
+- `held send` lets the actions go out. **Each of them may happen a second time.** An action whose approval has expired
+  asks for it again first, and so does one of many whose approval you could not decide, or whose policy names
+  `approvers`. That is why `asks_approval` is "at least". For one action whose approval you could not decide the answer
+  is `DECIDER_NOT_ALLOWED`. When the evidence that a policy requires has expired, one action is refused with
+  `POLICY_CHANGED`, and the step of one among many ends `blocked`.
+- When the service refuses an action that was sent this way, its outcome stays unclear: it may have been done before the
+  restore. Look at its target. The step does not end as `not_applied`, and no `except Failed` takes over.
+- `held drop` ends the steps, and no `except Failed` takes over. The reason is then `restored_unclear`: nobody
+  knows whether the action was done. It can also mean that it was sent again and that this had no effect. The same happens at `ends_ms` without a
+  decision. A host that a dropped action would have reconnected stays isolated until you reconnect it yourself. The
+  command prints how. `--reconnect-file FILE` writes the commands of all hosts to a file, and more than 50 hosts need
+  one. With `--quiet` the commands are only in the file, or on stderr when you name none.
+- Both show first what they would do, the hosts at the top, and ask. `--dry-run` only shows it. With `--yes` they look
+  too, and send nothing when that fails or when the list of what waits cannot be read to its end. They send only to the
+  organizations whose actions they could show. One whose region did not answer is `unknown` with the reason `NOT_SEEN`:
+  nothing was sent there, so send the same again later. `--workflow` is about the runs of a workflow and those that they started. It
+  also counts for what the same runs would send later. `--reason` is in the audit log of each
+  organization. With `audit_missing` in a result the entry may be missing there: send the same again with the
+  `--decision-id`, and what is missing is written. `result` alone says whether the decision was made.
+- **A drop is final** for every held action that it covered. A later `held send --everything` sends nothing of it: it is
+  only about what is held after the drop. When the service tells, the command says how many stay dropped, in the preview
+  and after the decision (`already_dropped` in `results`, at most 1,000 for each organization). When it says nothing about
+  them, nobody counted them. With an older service the list of what waits still has a dropped action until its step has
+  ended.
+  - After a drop of one workflow, a send of everything means everything but that workflow, also what it would send later.
+    Only `held send --workflow NAME` changes that, for what is held from then on.
+  - A drop after a send stops what did not go out yet, also what somebody approved after the restore. The numbers do not
+    have these. A request that is on its way, or leaves within 2 seconds of the drop, is not taken back. When its answer is lost, it does not go out again, and
+    the step waits until somebody says what happened (`needs_resolution`).
+  - An approval that is given more than a minute after the drop lets that one action go out. `held send --run-id` for a
+    dropped action is refused with `STATE_CHANGED`. When you want it after all, start a new run.
+  - After another restore no earlier decision counts: what had not ended by then waits again.
+- `held drop` for many does not begin when it cannot name every host that would stay isolated: nothing lists them
+  afterwards. Look again, or decide about these actions one by one with `--run-id`.
+- After a partial failure send the same command again with the `--decision-id` that it printed: nothing is done twice.
+  The printed command has no `--yes`, because a group or a file can have other organizations by then: it shows them and asks.
+  The exit status is 3 when nobody knows whether it worked somewhere or could look there, and 4 when it was not done
+  somewhere. It is also 4 when the actions are dropped and the command cannot name every host that stays isolated, or
+  cannot write the file again: `results` says what was done. The results are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
+  and `unknown`, whose reasons are those of `fleet stop`. With `KEY_REUSED` the ID belongs to a decision about something
+  else, or to one from before another restore: leave `--decision-id` out to get a new one. Or nobody can read what it was
+  for, and that decision may be in force: look at `held list` first. With `LIMIT_REACHED` too many decisions are in force
+  there: decide about the actions one by one with `--run-id`. Or nobody can read these decisions. Then nothing that waits
+  can be sent, and only `held drop` works, with `--everything` or `--run-id`. A drop of everything is always taken.
+- When nobody knows whether the decision about one action worked, the exit status is 3 and the command prints itself with
+  `--job-id` and `--effect-id`. Send that one again: it is about this action and never about the next one of the run.
+- The file of `--reconnect-file` is written before anything is dropped, so it has the hosts whatever happens afterwards.
+  After the drop it is written again, without the hosts of organizations where it did not work. It names these
+  organizations and says `NOT COMPLETE` then. It must be a new file: nothing lists the hosts of an earlier drop again, so
+  an earlier file is not replaced.
+- When you looked at the destination and know what happened, use `run reconcile` instead, as above.
+
+`run get` and `run approval` say when a run is from before a restore. In the SDK these are `held_action`,
+`decide_held_action`, `fleet_held_actions`, `fleet_held_actions_pages` and `fleet_decide_held`.
 
 ### Keyed starts
 
@@ -977,6 +1127,16 @@ them. `count` is how many there are, and 1000 means that many or more. They stop
 `monitor.channel` that can send messages gets the same as a message, and `workflow monitors` then has an entry with the
 reason `rebuild`.
 
+### After a restore
+
+When the service was restored from a backup, each organization with a workflow gets one event `workflow_restored` without
+a `count` in its `deployment` stream. It says what the restore means for what you had forbidden. A stop, a revocation, a
+denied release or a lower run budget stays in force, also when it was made after the backup. `forbidden_known_until_ms`
+is until when that is known: one that was made later may be missing. What you had **allowed again** after the backup is
+forbidden once more: `still_forbidden` names each one, at most 20, and `allow_again` says how to allow it again.
+`tables_behind` names the tables whose records are not those from before the failure, and `tables_not_compared` those of
+which nobody can say it. An event `workflow_restored` with a `count` is about the actions that wait for a decision.
+
 ### Late starts
 
 When the workflow service of a region is away, the starts of D&R rules wait for it. A run that began
@@ -985,6 +1145,33 @@ A scheduled run has it too: how much later than the time of its schedule it bega
 The policy's `max_start_delay_seconds` says how late a run may still begin: 7200 by default, at most
 21600, and 0 for never late. An older start does not run, and the events `workflow_starts_late`
 (`too_old`) and `workflow_trigger_refused` say so.
+
+#### Too many starts at once
+
+A region starts only so many runs a minute, and shares that between the organizations and between the workflows of each. A
+workflow with at most 60 starts a minute does not wait. Above that, a start of a D&R rule waits like a late start. A start
+of a webhook, a person or an API key is accepted, and `not_before_ms` of its run says when it begins: `run get` and
+`run list` show it. Schedules and child runs do not wait. No start waits longer than `max_start_delay_seconds`: a rule's
+start is dropped then, and the others are refused with `CAPACITY_BUSY`.
+
+The event `workflow_starts_late` with the `reason` `start_pace` says it once for a burst: `count` runs began at least a
+minute late, `late_ms` is the longest of these waits, and `too_old` starts were dropped. `health get` has the numbers of the
+last hour, `starts_held_last_hour` and `starts_dropped_last_hour`, and `slow_handoffs_last_hour`: the steps that waited
+because the service was slow to send their request.
+
+### Messages that nobody gets
+
+`health get` and `health list` print a warning for each channel of the policy's `monitor` that can deliver no message
+(`monitor_warnings`): the organization does not have it, or it is a web channel. Without `workflow_policy.get` you see the
+rest of the health, and not these warnings. `state` is
+then `alerting`. `workflow monitors` lists the alerts, the newest first. `message` says what became of the message, and with
+`not_sent` or `unconfirmed` `detail` says why, where that is known. `outcome` says how the wait of an alert ended: `approved`,
+`denied`, `answered`, `expired`, `run_cancelled`, `run_stopped`, `run_ended`, or `mixed` for several waits. `raised_ms` is
+when the alert was raised, and `changed_ms` when `state` last changed. With `incomplete` the service could not read an alert
+that belongs in the list.
+
+A message that asks somebody to act and is lost for good is also the event `workflow_message_undelivered`, with `reason`,
+`state` and `detail_code`. A D&R rule on it can tell somebody another way.
 
 ### Tables, flags and records
 
@@ -1056,12 +1243,13 @@ An org where you lack `workflow_policy.get` is left out: stderr says how many th
 
 To check a rollout, add `--expect PACKAGE_SHA256` to `--workflow W`. Each row on another package gets `behind: true`, and
 `behind_count` says how many there are. stderr names them, and the exit status is 4. An organization without the
-workflow has no row: stderr says how many of those that were asked these are, when the list is complete. Without
+workflow has no row. When you name the organizations with `--oid` or `--oids`, without `--group`, those without it are
+in `missing` and on stderr, and the exit status is 4 too. Otherwise stderr says how many of those that were asked these
+are. Both need the complete list. Without
 `--expect`, stderr says when the workflow runs from several packages. During a rollout in stages that is as it should be.
 
 With `--health`, each row also has `last_run_ms`, `last_state` and `open_alerts`. That needs `workflow.run.get` in the
-organization: without it the row has `health_withheld`. `health_unsupported` means that the region cannot tell yet, so
-a missing last run does not say that the workflow never ran. A row with a `stop` is a workflow that an emergency stop
+organization: without it the row has `health_withheld`. A row with a `stop` is a workflow that an emergency stop
 holds. stderr says since when, by whom, why and how to lift it. `status get` and `status list` say so too.
 
 ### Work in many organizations
@@ -1088,7 +1276,10 @@ limacharlie workflow fleet attention --by-workflow --since 7d --all
 
 `failed` are the runs that failed in the last 24 hours, or since `--since` (up to 90 days). `waiting` are the runs that
 wait for an approval or an answer, and `unclear` those with a change of which nobody knows whether it happened: both
-are listed however old they are. `subject` says what the run is about: its subject, or else its host. `totals` has the
+are listed however old they are. The table says since when a run waits, and `-` when the service cannot tell: that is
+`waiting_since_ms`, and `at_ms` can be hours earlier. Without an option below, the rows are in the order of `at_ms`. `waiting_for` in `orgs` counts
+what the runs wait for: an `approval`, an `answer` of a person, another `signal`, or `unknown`, which may need a person
+too. A run with two kinds of wait is in both. `subject` says what the run is about: its subject, or else its host. `totals` has the
 number of each kind. `at_least` says that counting stopped, so there may be more, also when a number is 0. When the
 region of an organization does not answer, the command asks again for some seconds. Then it names the organization, lists
 it in `unknown` and exits 3, because its rows and numbers are missing. The `reason` there says why:
@@ -1112,10 +1303,8 @@ Two options put the most urgent rows first:
 
 A region reads a bounded number of runs for such a list. An organization that has more is in `incomplete`: its rows are
 right, but others may be missing, also one that belongs at the top. stderr names it, and the exit status is 4. The same
-list for this organization alone (`--oid`) reads more, and the list without the option has all of its runs. A region
-that does not know the option yet is in `unknown` with `NOT_SUPPORTED` and `option`, and the exit status is 3: ask for
-its organizations without the option. In the SDK the options are `order="ends_first"` with `kinds=["waiting"]`, and
-`by_workflow=True` with `kinds=["failed"]`.
+list for this organization alone (`--oid`) reads more, and the list without the option has all of its runs. In the SDK
+the options are `order="ends_first"` with `kinds=["waiting"]`, and `by_workflow=True` with `kinds=["failed"]`.
 
 In the SDK, `count_kinds` says whose numbers the first page has. A kind that was not counted has no number in `totals` and
 `orgs`: that is not 0.
@@ -1162,12 +1351,15 @@ limacharlie workflow fleet lift --stop-id "$STOP_ID" --group "$GROUP" --reason "
 | `not_stopped` | After `fleet lift`: there was no such stop |
 | `other_stop` | After `fleet lift`: this stop is lifted, and another one is still in force |
 | `not_allowed` | You lack `workflow.revoke` there |
-| `unknown` | Without a `reason`, or with `SITE_UNAVAILABLE`: nobody knows, so send the same again. With another `reason` nothing was done, and sending it again does not help: see below |
+| `unknown` | Nobody knows, so send the same again. Only with a `reason` below is it certain that nothing was done |
 
+- With the reason `CAPACITY_BUSY` or `REGION_PAUSED` nothing was done yet: send the same again in some minutes. With the
+  other reasons here that does not help. With `ORG_NOT_IN_REGION` the region does not have the organization.
 - With the reason `NOT_SUPPORTED` the region cannot do this yet, and what runs there goes on. With `KEY_REUSED` the stop
   ID belongs to a stop of something else, and with `LIMIT_REACHED` too many stops are in force there. With `NOT_OPEN`
   Workflows is not open in the region, so there is nothing to stop.
-- The exit status is 3 when nobody knows whether the request worked somewhere, and 4 when it was not done somewhere.
+- The exit status is 3 when nobody knows whether the request worked somewhere, and 4 when it was not done somewhere. It is
+  also 4 when a stop is made and `--reconnect-file` could not be written: `results` says where the stop holds.
   `NOT_OPEN` does not count as a failure.
 - A lift starts new runs at once, on the same release, without a new review. The runs that ended do not come back.
 
@@ -1210,7 +1402,21 @@ limacharlie workflow fleet stop-changes --stop-id "$STOP_ID" --group "$GROUP" --
 Nothing is reconnected for you. Check each host before you run its command, since somebody may have isolated it for
 another reason too. When hosts may be missing, the file says so in its first lines and names the organizations.
 
-In the SDK these are `fleet_stop`, `fleet_lift`, `fleet_stop_changes` and `fleet_stop_changes_pages`.
+To see where a stop holds, and who made and lifted it:
+
+```bash
+limacharlie workflow fleet stop-status --stop-id "$STOP_ID" --all
+```
+
+It covers every organization that you can read, or those of `--group`, `--oid` and `--oids`, and needs
+`workflow_policy.get`. `items` has only those that have the stop, with the `state` `stopped` or `lifted`, and `not_stopped`
+counts the others that were asked. `by` and `reason` of `stop` and `lifted` are there until 90 days after the lift, and the
+rest for at least 400 days. When `stop` has another `stop_id` than you asked for, an earlier stop of the same target held
+there already, and only that ID lifts it. An organization in `unknown` or `not_allowed` may have the stop too. The exit
+status is then 3 or 4, as above.
+
+In the SDK these are `fleet_stop`, `fleet_lift`, `fleet_stop_changes`, `fleet_stop_changes_pages`, `fleet_stop_status` and
+`fleet_stop_status_pages`.
 
 To change a key, or to accept a changed record, in many organizations:
 
@@ -1315,6 +1521,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   --export-id ID --out FILE` before expiry. The SDK verifies offsets,
   lengths and the whole-content hash. Replay, export and deletion require
   separate permissions. Use the same identity to create and read an export.
+- `evidence search` of a run without a recording has no `items`, and `reason` says why: `not_recorded` (the policy
+  records nothing) or `expired`.
 - Only a recorded run can be replayed: its `workflow_policy` had `capture` when
   the run started and still has it, and the recording has not expired
   (`capture.retention_seconds`). Without a recording `run replay` answers
