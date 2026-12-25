@@ -1041,8 +1041,8 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
 - `held drop` ends the steps, and no `except Failed` takes over. The reason is then `restored_unclear`: nobody
   knows whether the action was done. It can also mean that it was sent again and that this had no effect. The same happens at `ends_ms` without a
   decision. A host that a dropped action would have reconnected stays isolated until you reconnect it yourself. The
-  command prints how, also with `--quiet`, and `--reconnect-file FILE` writes the commands of all hosts to a file. More
-  than 50 hosts need such a file.
+  command prints how. `--reconnect-file FILE` writes the commands of all hosts to a file, and more than 50 hosts need
+  one. With `--quiet` the commands are only in the file, or on stderr when you name none.
 - Both show first what they would do, the hosts at the top, and ask. `--dry-run` only shows it. With `--yes` they look
   too, and send nothing when that fails or when the list of what waits cannot be read. They send only to the organizations
   whose actions they could show. One whose region did not answer is `unknown` with the reason `NOT_SEEN`: nothing was sent
@@ -1053,7 +1053,8 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
   `--decision-id`, and what is missing is written. `result` alone says whether the decision was made.
 - After a partial failure send the same command again with the `--decision-id` that it printed: nothing is done twice.
   The exit status is 3 when nobody knows whether it worked somewhere or could look there, and 4 when it was not done
-  somewhere. The results are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
+  somewhere. It is also 4 when the actions are dropped and the command cannot name every host that stays isolated, or
+  cannot write the file again: `results` says what was done. The results are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
   and `unknown`, whose reasons are those of `fleet stop`. With `KEY_REUSED` the ID belongs to a decision about something
   else, or to one from before another restore: leave `--decision-id` out to get a new one.
 - When nobody knows whether the decision about one action worked, the exit status is 3 and the command prints itself with
@@ -1311,7 +1312,8 @@ limacharlie workflow fleet lift --stop-id "$STOP_ID" --group "$GROUP" --reason "
 - With the reason `NOT_SUPPORTED` the region cannot do this yet, and what runs there goes on. With `KEY_REUSED` the stop
   ID belongs to a stop of something else, and with `LIMIT_REACHED` too many stops are in force there. With `NOT_OPEN`
   Workflows is not open in the region, so there is nothing to stop.
-- The exit status is 3 when nobody knows whether the request worked somewhere, and 4 when it was not done somewhere.
+- The exit status is 3 when nobody knows whether the request worked somewhere, and 4 when it was not done somewhere. It is
+  also 4 when a stop is made and `--reconnect-file` could not be written: `results` says where the stop holds.
   `NOT_OPEN` does not count as a failure.
 - A lift starts new runs at once, on the same release, without a new review. The runs that ended do not come back.
 

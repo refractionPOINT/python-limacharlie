@@ -694,16 +694,19 @@ class Fleet:
                 pages, so one may be missing. Start again.
         """
         whole = query.get("cursor") is None
-        asked, count, seen, twice = 0, 0, set(), False
+        asked, count, total, twice = 0, 0, 0, False
+        had: set[str] = set()
         for page in _followed(self.fleet_stop_status, query, max_pages):
             asked, count = page.get("asked", asked), count + _stop_count(page)
+            total += page.get("asked", 0) + page.get("not_allowed_count", 0)
             # One that comes a second time, or was refused before, takes the place of one that is missing.
             named = {row["oid"] for row in (*page["items"], *page["unknown"])}
-            twice = twice or not seen.isdisjoint(named)
-            seen |= named.union(page.get("not_allowed", ()))
+            twice = twice or not had.isdisjoint(named)
+            had |= named.union(page.get("not_allowed", ()))
             yield page
-        # A walk that goes on from a cursor does not know how many were asked.
-        if twice or whole and count != asked:
+        # A walk that goes on from a cursor does not know how many were asked. In a whole one, those that were named or
+        # have a row are never more than were asked or refused.
+        if twice or whole and (count != asked or len(had.union(query.get("oids") or ())) > total):
             raise WorkflowsError("selection_changed")
 
     def fleet_held_actions(

@@ -51,7 +51,7 @@ class Restored(Gateway):
 
     def __init__(self):
         super().__init__()
-        self.waiting, self.decided, self.jobs = [], {}, []
+        self.waiting, self.decided, self.jobs, self.isolated = [], {}, [], {}
         self.outcome = {"outcome": "sends", "state": "running", "revision": "5"}
 
     def answer(self, path, form):
@@ -77,7 +77,12 @@ class Restored(Gateway):
             return {**row, "result": "not_restored"} if reason == "not_restored" else {**row, "result": "unknown", "reason": reason}
         if self._quiet(oid):
             return {**row, "result": "unknown", "reason": "SITE_UNAVAILABLE"}
-        numbers = {"actions": 3, "hosts_isolated": 1, "asks_approval": 1}
+        if form.get("dry_run"):
+            # The numbers are about what the list is going to say.
+            rows = {row["target_sensor"]["sid"] for _, page in self.waiting for row in page.get("items", ()) if (
+                row["oid"], row["host_isolated"]) == (oid, True)}
+            self.isolated[oid] = len(rows)
+        numbers = {"actions": 3, "hosts_isolated": self.isolated.get(oid, 0), "asks_approval": 1}
         if self.decided.get(oid) == form["decision_id"]:
             return {**row, "result": "already_decided", **numbers}
         if not form.get("dry_run"):
@@ -262,6 +267,14 @@ def test_nothing_is_sent_where_the_list_says_that_nobody_looked(gateway, refused
     kept = {org(1)} if count else {org(1), org(3)}
     assert result.exit_code == 3 and set(gateway.decided) == kept
     assert "Nobody could read what waits in" in result.stderr
+
+
+def test_a_later_page_can_say_that_nobody_looked(gateway):
+    status, first = waiting(held(1), cursor="c1", not_allowed=[3])
+    first["not_allowed_count"] = 2
+    gateway.waiting = [(status, first), waiting(later=True, unknown=[(1, "NOT_OPEN")])]
+    result = run("drop", *ALL, *(word for n in (1, 2, 3) for word in ("--oid", org(n))), "--yes")
+    assert result.exit_code == 3 and not gateway.decided
 
 
 def test_the_list_is_about_the_organizations_of_the_preview(gateway):
@@ -470,6 +483,36 @@ def test_hosts_that_came_after_the_list_are_not_forgotten(gateway, tmp_path):
     result = run("drop", *ALL, "--group", GROUP, "--yes", "--reconnect-file", str(path))
     assert result.exit_code == 4 and "More hosts stay isolated than the list had, in 1 organization: Tenant 3" in result.stderr
     assert "NOT COMPLETE" in path.read_text() and f"# {org(3)}: more hosts stay isolated" in path.read_text()
+
+
+def test_the_hosts_of_a_drop_are_compared_with_the_list(gateway, monkeypatch):
+    # The preview counts two hosts and the list has one.
+    decide = gateway.decide
+    gateway.decide = lambda oid, form: {**decide(oid, form), "hosts_isolated": 2}
+    gateway.waiting = [waiting(held(1))] * 2
+    result = run("drop", *ALL, "--oid", org(1), "--yes")
+    assert result.exit_code == 4 and "More hosts stay isolated than the list had" in result.stderr
+    gateway.decided.clear()
+    monkeypatch.setattr(fleet, "_LINES", 1)
+    result = run("drop", *ALL, "--oid", org(1), "--yes")
+    assert "2 hosts would stay isolated" in result.stderr and not gateway.decided
+
+
+@pytest.mark.parametrize("answer", [{"result": "not_restored"}, {"result": "unknown", "reason": "NOT_OPEN"}])
+def test_the_file_names_each_organization_that_was_not_dropped_after_all(gateway, tmp_path, answer):
+    decide, path = gateway.decide, tmp_path / "reconnect.sh"
+    gateway.decide = lambda oid, form: decide(oid, form) if form.get("dry_run") else {"oid": oid, **answer}
+    gateway.waiting = [waiting(held(1))]
+    run("drop", *ALL, "--oid", org(1), "--yes", "--reconnect-file", str(path))
+    assert "NOT COMPLETE" in path.read_text() and f"# {org(1)}: not dropped here" in path.read_text()
+
+
+def test_one_drop_whose_answers_are_lost_names_its_host(gateway):
+    one(gateway, held(1))
+    gateway.failures = [None, None, *[(502, {"error": "x"})] * 4]
+    result = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--quiet", "workflow", "held", "drop", "--run-id", ID, "--yes"])
+    assert result.exit_code == 3 and "If it was dropped, its host stays isolated." in result.stderr
+    assert f"endpoint-policy rejoin --sid {org(91)}" in result.stderr
 
 
 def test_the_file_of_a_whole_drop_is_complete(gateway, tmp_path):

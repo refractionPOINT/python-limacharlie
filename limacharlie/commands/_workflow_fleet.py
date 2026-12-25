@@ -1259,7 +1259,9 @@ def stop(
     done twice. The exit status is 3 when nobody knows whether the stop holds
     somewhere, and 4 when it was refused somewhere or a region cannot do it yet
     (NOT_SUPPORTED: what runs there goes on). An organization where Workflows
-    is not open (NOT_OPEN) has nothing to stop, so that is no failure.
+    is not open (NOT_OPEN) has nothing to stop, so that is no failure. It is
+    also 4 when the stop is made and --reconnect-file could not be written:
+    results says where the stop holds.
     """
     target = _aim(package_sha256, workflow, everything)
     if everything:
@@ -1389,8 +1391,8 @@ def stop_status(ctx, stop_id, group_id, oids, oids_file, cursor, limit, all_page
     result.failed = moved or _fails(whole, bool(group_id or named))
     if moved:
         problems.append(
-            f"The list may miss organizations: the pages are not about all of the {whole['asked']} that were to be asked, "
-            "because some joined or left meanwhile. Run the command again."
+            "The list may miss organizations: the pages are not about all that were to be asked, because some joined or "
+            f"left meanwhile. Run the command again{' without --cursor' if cursor is not None else ''}."
         )
     if "cursor" in whole:
         go_on = f"repeat the command with --cursor={shlex.quote(whole['cursor'])}"

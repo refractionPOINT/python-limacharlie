@@ -10,6 +10,7 @@ from __future__ import annotations
 import shlex
 import time
 import uuid
+from collections import Counter
 from pathlib import Path
 
 import click
@@ -286,6 +287,9 @@ def _one(ctx, decision, run_id, step, job_id, effect_id, reason, dry_run, yes):
                     "Nobody knows whether this worked. To send it again, for this action and no other. When it was decided, "
                     f"the command says that it does not wait any more: {again}"
                 )
+                if decision == "drop" and row["host_isolated"]:
+                    # Once it is dropped, nothing lists this host again.
+                    exc.hint = "\n".join([exc.hint, "If it was dropped, its host stays isolated.", *_reconnects(ctx, [row])])
             elif passing:
                 exc.hint = f"Nothing was done. Send it again in some minutes: {again}"
             elif exc.reason_code == "DECIDER_NOT_ALLOWED":
@@ -443,7 +447,7 @@ def _unread(found, oids):
     refused = found.get("not_allowed", ())
     if found.get("not_allowed_count", 0) > len(refused):
         # Not all of them are named, so only a row says that somebody looked.
-        return set(oids) - {row["oid"] for row in found["orgs"]}
+        refused = set(oids) - {row["oid"] for row in found["orgs"]}
     return {row["oid"] for row in found.get("unknown", ())}.union(refused)
 
 
@@ -454,14 +458,18 @@ def _looked(row, unread):
     return row
 
 
-def _undecided(results):
-    """The organizations where a drop did not work or may not have, each with the text for the file"""
+def _undecided(results, new):
+    """The organizations where a drop did not work or may not have, each with the text for the file
+
+    new has those that the preview showed as decided. Whatever else came of them, they had something.
+    """
     return [
         (row, f"nobody knows whether it was dropped here ({row.get('reason') or 'no answer'}), its hosts are in this file")
         if fleet._unsure(row) else
         (row, f"not dropped here ({row.get('reason') or row['result']}), hosts may be isolated")
         for row in results
-        if row["result"] in ("unknown", "not_allowed") and row.get("reason") != fleet._NOT_OPEN
+        if row["result"] not in ("decided", "already_decided")
+        and (row["oid"] in new or row["result"] != "not_restored" and row.get("reason") != fleet._NOT_OPEN)
     ]
 
 
@@ -550,7 +558,15 @@ def _many(
         """What the list had of these organizations, in the form that the stop uses"""
         return {**found, **_as_left([row for row in found.get("items", ()) if row["oid"] in oids])}
 
-    stay = len(fleet._isolated(left_in(new))[0]) if decision == "drop" else 0
+    listed = Counter(row["oid"] for row in found.get("items", ()) if row["host_isolated"])
+
+    def unlisted(row):
+        """How many isolated hosts a result counts that the list does not have"""
+        return max(0, row.get("hosts_isolated", 0) - listed[row["oid"]])
+
+    stay = 0
+    if decision == "drop":
+        stay = len(fleet._isolated(left_in(new))[0]) + sum(unlisted(row) for row in planned if row["oid"] in new)
     if stay > fleet._LINES and reconnect_file is None:
         needed = f"{stay} hosts would stay isolated, and nothing lists them after the drop: add --reconnect-file FILE"
         if not dry_run:
@@ -615,8 +631,8 @@ def _many(
             row["result"] in ("decided", "already_decided") or fleet._unsure(row)
         )}
         left = left_in(done)
-        # While somebody read the question, a run can have come to another host.
-        grown = [row for oid, row in done.items() if row.get("hosts_isolated", 0) > seen[oid].get("hosts_isolated", 0)]
+        # Between the list and the decision a run can have come to another host.
+        grown = [row for row in done.values() if unlisted(row)]
         problems = [page.problem] if page.problem else []
         if grown:
             page.failed = True
@@ -627,7 +643,7 @@ def _many(
         if reconnect_file is not None:
             try:
                 write(left, [
-                    *_undecided(results), *((row, "more hosts stay isolated here than the list had") for row in grown),
+                    *_undecided(results, new), *((row, "more hosts stay isolated here than the list had") for row in grown),
                     *((row, "dropped here before, hosts of that time are not in this file") for row in before),
                 ])
             except (OSError, ValueError):
@@ -719,7 +735,7 @@ def held_send(ctx, **options):
     command looked. After a partial failure send it again with the same
     --decision-id: nothing is done twice. The exit status is 3 when nobody knows
     whether it worked somewhere or could look there, and 4 when it was not done
-    somewhere.
+    somewhere. results says what was done.
     """
     return _run(ctx, "send", **options)
 
@@ -743,7 +759,9 @@ def held_drop(ctx, **options):
     --all-orgs, and the decision also counts for what the same runs would send
     later. It also ends actions that held send let go and that did not go out yet.
     The numbers do not have these. Needs workflow.run.get and workflow.approve in
-    each organization. The exit status is as for held send.
+    each organization. The exit status is as for held send. It is also 4 when
+    the actions are dropped and the command cannot name every host that stays
+    isolated, or cannot write the file again.
     """
     return _run(ctx, "drop", **options)
 

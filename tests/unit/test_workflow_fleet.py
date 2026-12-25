@@ -868,7 +868,7 @@ def test_pages_that_miss_an_organization_are_no_all_clear(statuses):
     statuses += [status(not_stopped=2, asked=5, cursor="c1"), status(not_stopped=2, later=True)]
     result = run("stop-status", "--stop-id", STOP, "--all")
     assert result.exit_code == 4 and "None of the" not in result.stderr
-    assert "the pages are not about all of the 5 that were to be asked" in result.stderr
+    assert "the pages are not about all that were to be asked" in result.stderr
 
 
 def test_a_walk_that_misses_an_organization_fails_at_its_end(statuses, sdk):  # noqa: F811
@@ -891,6 +891,21 @@ def test_a_walk_counts_no_organization_for_another(statuses, sdk, first, later):
     statuses += [status(has(1), cursor="c1", **first), status(has(later), later=True)]
     with pytest.raises(WorkflowsError, match="selection_changed"):
         list(sdk.fleet_stop_status_pages(stop_id=STOP))
+
+
+def test_a_later_page_does_not_hide_that_a_named_organization_is_missing(statuses, sdk):  # noqa: F811
+    pages = [status(has(1), asked=2, cursor="c1"), status(has(2), later=True)]
+    statuses += pages * 2
+    with pytest.raises(WorkflowsError, match="selection_changed"):
+        list(sdk.fleet_stop_status_pages(stop_id=STOP, group_id=GROUP, oids=[org(3)]))
+    assert len(list(sdk.fleet_stop_status_pages(stop_id=STOP, group_id=GROUP, oids=[org(2)]))) == 2
+
+
+def test_a_walk_from_a_cursor_says_that_the_selection_changed(statuses):
+    statuses += [status(has(1), later=True, cursor="c2"), status(has(1), later=True)]
+    result = run("stop-status", "--stop-id", STOP, "--cursor", "c1", "--all")
+    assert result.exit_code == 4 and "Run the command again without --cursor." in result.stderr
+    assert len(json.loads(result.stdout)["items"]) == 2
 
 
 def test_a_named_organization_counts_beside_a_group(statuses, sdk):  # noqa: F811
