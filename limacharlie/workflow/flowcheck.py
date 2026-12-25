@@ -149,7 +149,9 @@ def check_settings(doc: Mapping[str, Any], files: Mapping[str, bytes], policy: M
     lacks = [] if policy.get("identity") else ["an identity"]
     if _SEND not in (policy.get("extensions") or []):
         lacks.append(f"{_SEND} in extensions")
-    if lacks and any(at.get("channel") or at.get("approval_channel") for at in (monitor, monitor.get("approval_escalation") or {})):
+    # Only a channel that would get a message: approval_channel is for approvals and questions, an escalation for approvals.
+    escalates = monitor.get("approvals") and (monitor.get("approval_escalation") or {}).get("channel")
+    if lacks and (monitor.get("channel") or asks and monitor.get("approval_channel") or escalates):
         idle(f"monitor names a channel, and no message goes to it without {' and '.join(lacks)}")
 
     # Messages about an approval that has ended.

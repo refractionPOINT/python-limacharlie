@@ -73,7 +73,10 @@ def test_a_question_with_a_computed_name_can_be_any():
      "monitor names a channel, and no message goes to it without ext-feedback/send_notification in extensions"),
     ({"identity": "", "extensions": [], "monitor": {"approvals": True, "approval_channel": "soc"}},
      "without an identity and ext-feedback/send_notification in extensions"),
-    ({"extensions": [], "monitor": {"approval_escalation": {"after_seconds": 59, "channel": "leads"}}}, "monitor names a channel"),
+    ({"extensions": [], "monitor": {"approval_channel": "soc", "questions": ["go"]}}, "monitor names a channel"),
+    # Nothing would go there with the grant either.
+    ({"extensions": [], "monitor": {"approval_channel": "soc"}}, None),
+    ({"extensions": [], "monitor": {"approval_escalation": {"after_seconds": 59, "channel": "leads"}}}, None),
 ])
 def test_a_setting_without_effect_is_a_warning(policy, said):
     found = check_settings(DOC, FILES, {**SENDS, **policy})
