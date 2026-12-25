@@ -862,6 +862,9 @@ def test_where_a_stop_holds_and_who_lifted_it(gateway, statuses):
     assert "holds in at least 1 organization" in one.stderr and "with --cursor='c 1'" in one.stderr
     statuses.append(status(not_stopped=5))
     assert "None of the 5 organizations that were asked has this stop." in run("stop-status", "--stop-id", STOP).stderr
+    statuses.append(status(asked=1, not_stopped=1))
+    alone = run("stop-status", "--stop-id", STOP, "--oid", org(1)).stderr
+    assert "The organization that was asked does not have this stop." in alone
 
 
 def test_pages_that_miss_an_organization_are_no_all_clear(statuses):

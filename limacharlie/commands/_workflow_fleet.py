@@ -1321,7 +1321,9 @@ def _stop_status_lines(page, stop_id, whole):
         )
     elif whole and page["not_stopped"]:
         lines.append(
-            f"None of the {_orgs(page['not_stopped'])} that were asked has this stop. A lift is known for at least 400 days."
+            ("The organization that was asked does not have this stop." if page["not_stopped"] == 1 else
+             f"None of the {_orgs(page['not_stopped'])} that were asked has this stop.")
+            + " A lift is known for at least 400 days."
         )
     if other := [row for row in rows if row["stop"]["stop_id"] != stop_id]:
         ids = sorted({row["stop"]["stop_id"] for row in other})
