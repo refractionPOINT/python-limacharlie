@@ -20,6 +20,12 @@ FLEET_ORGS = 10_000
 # reason, also one that only a later service has, nobody knows.
 NOTHING_DONE = ("NOT_OPEN", "NOT_SUPPORTED", "KEY_REUSED", "LIMIT_REACHED", "ORG_NOT_IN_REGION")
 NOTHING_DONE_YET = ("CAPACITY_BUSY", "REGION_PAUSED")
+# The results that say for certain what became of a request, by what was asked. A later service may have others.
+RESULTS = {
+    "stop": ("stopped", "already_stopped", "lifted", "not_allowed"),
+    "lift": ("lifted", "not_stopped", "other_stop", "not_allowed"),
+    "held": ("decided", "already_decided", "not_restored", "not_allowed"),
+}
 # Seconds before each new request for a page that a region did not answer for.
 _RETRY_WAITS = (1, 2, 4)
 _CREATE_ONLY = "create-only: the record must not exist"
@@ -352,9 +358,10 @@ class Fleet:
         Each organization is one step of its own: read every result.
         ``unknown`` means that nobody knows, also with a reason that is not
         named here, and so does a result that is not named below. Send the
-        same call with the same stop_id again: nothing is done twice. With one of these reasons nothing was done there. With
-        CAPACITY_BUSY and REGION_PAUSED the same call works later. With the
-        others it does not help: NOT_SUPPORTED (the region cannot do this yet,
+        same call with the same stop_id again: nothing is done twice. With one
+        of these reasons nothing was done there. With CAPACITY_BUSY and
+        REGION_PAUSED the same call works later. With the others it does not
+        help: NOT_SUPPORTED (the region cannot do this yet,
         and what runs there goes on), NOT_OPEN (Workflows is not open there),
         KEY_REUSED (the stop_id belongs to a stop of something else),
         LIMIT_REACHED (too many stops are in force there) and ORG_NOT_IN_REGION.
@@ -430,13 +437,19 @@ class Fleet:
         return self._stops({"action": "lift"}, stop_id, reason, group_id, oids, dry_run, cursor, limit)
 
     def _stops(self, body, stop_id, reason, group_id, oids, dry_run, cursor, limit):
+        this, other = ("stop", "lift") if body["action"] == "stop" else ("lift", "stop")
         return self._each_result(
             "fleet_stop", "workflows-fleet/stops", "FleetStopResult", "stop_id", stop_id, body, reason, group_id, oids,
-            dry_run, cursor, limit,
+            dry_run, cursor, limit, other=set(RESULTS[other]) - set(RESULTS[this]),
         )
 
-    def _each_result(self, operation, path, model, key, value, body, reason, group_id, oids, dry_run, cursor, limit):
-        """Send a change to many organizations, under an ID (key, value) that makes it safe to send again"""
+    def _each_result(
+        self, operation, path, model, key, value, body, reason, group_id, oids, dry_run, cursor, limit, other=(),
+    ):
+        """Send a change to many organizations, under an ID (key, value) that makes it safe to send again
+
+        other has the results that only the opposite change can have. They are no answer to this one.
+        """
         validate("oid", value)
         try:
             validate("stop_reason", reason)
@@ -459,6 +472,7 @@ class Fleet:
         try:
             _require(isinstance(out, dict) and out.get(key) == value and isinstance(out.get("results"), list))
             answered = [_named(row, model)["oid"] for row in out["results"]]
+            _require(all(row["result"] not in other for row in out["results"]))
             _require(all(a < b for a, b in zip(answered, answered[1:])) and len(answered) <= (limit or 2048))
             following = _cursor(out, cursor)
             if oids is not None:
@@ -828,9 +842,18 @@ class Fleet:
         Raises:
             ValueError: Invalid filter.
             WorkflowsError: ``page_limit_reached`` or a failed request. The
-                last page's cursor resumes the walk.
+                last page's cursor resumes the walk. ``selection_changed``
+                after the last page: a page is about an organization that the
+                first one did not count or named as refused. Start again.
         """
-        yield from _followed(self.fleet_held_actions, query, max_pages)
+        asked, refused, answered = None, set(), set()
+        for page in _followed(self.fleet_held_actions, query, max_pages):
+            asked = page.get("asked", asked)
+            refused.update(page.get("not_allowed", ()))
+            answered.update(row["oid"] for key in ("items", "unknown", "orgs") for row in page.get(key, ()))
+            yield page
+        if not answered.isdisjoint(refused) or asked is not None and len(answered) > asked:
+            raise WorkflowsError("selection_changed")
 
     def fleet_decide_held(
         self,
@@ -860,9 +883,10 @@ class Fleet:
         Each organization is one step of its own: read every result.
         ``unknown`` means that nobody knows, also with a reason that is not
         named here, and so does a result that is not named below. Send the
-        same call with the same decision_id again: nothing is done twice. With one of these reasons nothing was done there. With
-        CAPACITY_BUSY and REGION_PAUSED the same call works later. With the
-        others it does not help: NOT_SUPPORTED, NOT_OPEN, LIMIT_REACHED,
+        same call with the same decision_id again: nothing is done twice. With
+        one of these reasons nothing was done there. With CAPACITY_BUSY and
+        REGION_PAUSED the same call works later. With the others it does not
+        help: NOT_SUPPORTED, NOT_OPEN, LIMIT_REACHED,
         ORG_NOT_IN_REGION and KEY_REUSED (the ID belongs to a decision about
         something else, or to one from before another restore, so choose a new
         one).

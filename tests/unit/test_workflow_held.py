@@ -31,14 +31,19 @@ def held(n, operation=REJOIN, job=ID, **more):
 
 def waiting(*items, later=False, unknown=(), not_allowed=(), at_least=False, **more):
     """A page of what waits"""
-    counts = {
-        "actions": len(items), "hosts_isolated": sum(row["host_isolated"] for row in items),
-        "asks_approval": sum(row["restore_hold"].get("asks_approval", False) for row in items),
-    }
-    some = {"oid": items[0]["oid"] if items else org(1), "name": "Tenant", **counts, "restored": RESTORED}
+    def counts(rows):
+        return {
+            "actions": len(rows), "hosts_isolated": sum(row["host_isolated"] for row in rows),
+            "asks_approval": sum(row["restore_hold"].get("asks_approval", False) for row in rows),
+        }
+
+    few = {"at_least": True} if at_least else {}
     first = {} if later else {
-        "totals": {**counts, "at_least": at_least},
-        "orgs": [{**some, **({"at_least": True} if at_least else {})}] if items or at_least else [],
+        "totals": {**counts(items), "at_least": at_least},
+        "orgs": [
+            {"oid": oid, "name": "Tenant", **counts([row for row in items if row["oid"] == oid]), "restored": RESTORED, **few}
+            for oid in sorted({row["oid"] for row in items})
+        ],
         **reach(not_allowed=not_allowed),
     }
     return 200, {
@@ -255,9 +260,11 @@ def test_every_page_is_read_before_a_decision(gateway, decision):
     assert result.exit_code == 3 and set(gateway.decided) == {org(1)}
 
 
-def test_a_result_that_is_not_known_here_is_no_success(gateway, tmp_path):
+# One of a later service, and one that answers something else.
+@pytest.mark.parametrize("result", ["postponed", "stopped"])
+def test_a_result_that_is_not_known_here_is_no_success(gateway, tmp_path, result):
     decide, path = gateway.decide, tmp_path / "reconnect.sh"
-    gateway.decide = lambda oid, form: decide(oid, form) if form.get("dry_run") else {"oid": oid, "result": "postponed"}
+    gateway.decide = lambda oid, form: decide(oid, form) if form.get("dry_run") else {"oid": oid, "result": result}
     gateway.waiting = [waiting(held(1))]
     result = run("drop", *ALL, "--oid", org(1), "--yes", "--reconnect-file", str(path))
     assert result.exit_code == 3 and "Nobody knows whether it worked in 1 organization" in result.stderr
@@ -565,20 +572,24 @@ def test_hosts_that_came_after_the_list_are_not_forgotten(gateway, tmp_path):
     assert "NOT COMPLETE" in path.read_text() and f"# {org(3)}: more hosts stay isolated" in path.read_text()
 
 
-@pytest.mark.parametrize("pages", [
-    [waiting(held(1))],
+@pytest.mark.parametrize("counted, pages", [
+    (2, [waiting(held(1))]),
     # The same action on two pages is one host, not two.
-    [waiting(held(1), cursor="c1"), waiting(held(1), later=True)],
+    (2, [waiting(held(1), cursor="c1"), waiting(held(1), later=True)]),
+    # The list counts two and has one.
+    (1, [waiting(held(1), totals={"actions": 2, "hosts_isolated": 2, "asks_approval": 0, "at_least": False}, orgs=[
+        {"oid": org(1), "actions": 2, "hosts_isolated": 2, "asks_approval": 0},
+    ])]),
     # The list has both, and does not say which hosts they are.
-    [waiting(*(held(1, effect_id=effect, target_sensor=None, targets_withheld=True) for effect in (ID, OLD)))],
+    (2, [waiting(*(held(1, effect_id=effect, target_sensor=None, targets_withheld=True) for effect in (ID, OLD)))]),
 ])
-def test_a_drop_does_not_begin_without_the_name_of_every_host(gateway, tmp_path, pages):
+def test_a_drop_does_not_begin_without_the_name_of_every_host(gateway, tmp_path, counted, pages):
     for _, page in pages:
         for row in page["items"]:
             if row["target_sensor"] is None:
                 del row["target_sensor"]
     path = tmp_path / "reconnect.sh"
-    gateway.decide = lambda oid, form: {"oid": oid, "result": "decided", "actions": 2, "hosts_isolated": 2, "asks_approval": 0}
+    gateway.decide = lambda oid, form: {"oid": oid, "result": "decided", "actions": 2, "hosts_isolated": counted, "asks_approval": 0}
     drop = ("drop", *ALL, "--oid", org(1))
     gateway.waiting = [*pages, *pages]
     looked = run(*drop, "--dry-run")
@@ -693,6 +704,19 @@ def test_one_dropped_rejoin_leaves_its_host_isolated(gateway):
     assert f"endpoint-policy rejoin --sid {org(91)}" in result.stderr
 
 
+def test_one_drop_says_first_that_nobody_can_name_its_host(gateway, terminal):  # noqa: F811
+    row = held(1)
+    del row["target_sensor"]
+    one(gateway, row)
+    find = f"To find the host: limacharlie workflow run changes --run-id {OLD} --hosts-isolated"
+    asked = run("drop", "--run-id", ID, input="n\n")
+    assert find in asked.stderr and not gateway.sent("held-decision")
+    one(gateway, row)
+    gateway.outcome = {"outcome": "dropped", "state": "failed", "revision": "5"}
+    done = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--quiet", "workflow", "held", "drop", "--run-id", ID, "--yes"])
+    assert done.exit_code == 0 and find in done.stderr
+
+
 def test_an_answer_that_is_lost_is_asked_for_again_with_the_same_key(gateway):
     one(gateway, held(1))
     gateway.failures = [None, None, (502, {"error": "x"})]
@@ -790,6 +814,7 @@ def test_the_sdk_refuses_an_answer_that_does_not_fit_the_request(gateway, sdk): 
     {"totals": {"actions": 2, "hosts_isolated": 1, "asks_approval": 0, "at_least": True}}, {"orgs": []},
     # An organization that has a row was asked, so more of them have rows than were asked. And who was asked is always said.
     {"asked": 0, "not_allowed": [org(3)], "not_allowed_count": 9}, {"asked": None}, {"not_allowed_count": None},
+    {"asked": None, "not_allowed_count": None},
 ])
 def test_the_totals_are_those_of_the_organizations(gateway, sdk, wrong):  # noqa: F811
     good = waiting(held(1), held(1, TICKET))[1]
@@ -797,6 +822,25 @@ def test_the_totals_are_those_of_the_organizations(gateway, sdk, wrong):  # noqa
     assert sdk.fleet_held_actions()["totals"]["actions"] == 2
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.fleet_held_actions()
+
+
+@pytest.mark.parametrize("asked, refused_one, late", [(1, 2, 2), (1, 9, 2), (2, 9, None)])
+def test_the_pages_are_about_the_organizations_of_the_first(gateway, sdk, asked, refused_one, late):  # noqa: F811
+    status, first = waiting(held(1), cursor="c1", not_allowed=[refused_one])
+    first["asked"] = asked
+    gateway.waiting = [(status, first), waiting(held(2), later=True)] * 2
+    pages = sdk.fleet_held_actions_pages(group_id=GROUP)
+    assert [next(pages)["items"], next(pages)["items"]] == [[held(1)], [held(2)]]
+    if late is None:
+        assert not list(pages)
+    else:
+        with pytest.raises(WorkflowsError, match="selection_changed"):
+            next(pages)
+        result = run("list", "--group", GROUP, "--all")
+        assert result.exit_code == 4 and "The list is incomplete (selection_changed)" in result.stderr
+    # Who goes on from a cursor does not know who was asked.
+    gateway.waiting = [waiting(held(2), later=True)]
+    assert len(list(sdk.fleet_held_actions_pages(group_id=GROUP, cursor="c1"))) == 1
 
 
 def test_parts_are_put_together_with_the_hosts_first(gateway, monkeypatch):

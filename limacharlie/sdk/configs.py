@@ -122,6 +122,7 @@ _REFUSED_LINE = re.compile(
 _PUSH_REFUSED = "push refused "
 # A line about a record that the push did write: "warning: hive/key: message".
 _WARNING_LINE = "warning: "
+_WARNED_LINE = re.compile(_WARNING_LINE + r"(?P<hive>[^/\s]+)/(?P<key>.+?): (?P<message>.+)")
 
 
 def _push_refusal(err: ApiError) -> str | None:
@@ -152,6 +153,12 @@ def _refused_records(text: str) -> list[str]:
         elif line.strip() and not line.startswith(_WARNING_LINE):
             out.append(line)
     return out
+
+
+def _refusal_warnings(text: str) -> list[dict[str, str]]:
+    """The warnings in a push refusal text about records that were written. It has no code and no field of them"""
+    found = (_WARNED_LINE.fullmatch(line) for line in text.split("\n")[1:])
+    return policy_warnings({"warnings": [match.groupdict() for match in found if match]})
 
 
 class SyncFailedError(ApiError, ValidationError):
@@ -193,7 +200,8 @@ class SyncFailedError(ApiError, ValidationError):
         if self.ops:
             message += "\nApplied before the stop: " + "; ".join(f"{op} {t}: {n}" for op, t, n in self.ops)
         for warning in self.warnings:
-            message += f"\nWarning: {warning.get('hive', '')}/{warning.get('key', '')}: {warning['message']}"
+            if warning["message"] not in reason:
+                message += f"\nWarning: {warning.get('hive', '')}/{warning.get('key', '')}: {warning['message']}"
         ApiError.__init__(self, message, status_code=status_code, response_body=response_body,
                           suggestion="Fix the cause above, then run the sync again.")
 
@@ -606,8 +614,11 @@ class Configs:
             reason = _push_refusal(err)
             if reason is None:
                 raise
-            raise SyncFailedError(reason, _refused_records(reason), status_code=err.status_code,
-                                  response_body=err.response_body) from err
+            failed = SyncFailedError(reason, _refused_records(reason), status_code=err.status_code,
+                                     response_body=err.response_body, warnings=_refusal_warnings(reason))
+            if warnings is not None:
+                warnings.extend(failed.warnings)
+            raise failed from err
         try:
             data = self._sync_response(data, push=True)
         except SyncFailedError as err:

@@ -229,8 +229,15 @@ def held_list(ctx, workflow, group_id, oids, oids_file, all_orgs, cursor, limit,
 
 
 def _reconnects(ctx, rows):
-    """How to reconnect the hosts of the rows, as the stop says it"""
-    return fleet._reconnect_lines(ctx, _as_left(rows), None)
+    """How to reconnect the hosts of the rows, as the stop says it, or how to find one that has no name"""
+    return [*fleet._reconnect_lines(ctx, _as_left(rows), None), *(
+        f"To find the host: {cli_words(ctx, 'run', 'changes', '--run-id', row['top_run_id'], '--hosts-isolated')}"
+        for row in rows if row["host_isolated"] and not _sid(row)
+    )]
+
+
+def _sid(row):
+    return row.get("target_sensor", {}).get("sid")
 
 
 def _as_left(rows):
@@ -260,7 +267,8 @@ def _one(ctx, decision, run_id, step, job_id, effect_id, reason, dry_run, yes):
     else:
         lines.append(f"This drops {said}. The step ends, and whether the action was done before the restore stays unknown.")
         if row["host_isolated"]:
-            lines.append(f"{_STAY}: 1")
+            # One of these can only be dropped here, so it is not refused: who decides must know it before.
+            lines += [f"{_STAY}: 1", *(() if _sid(row) else _reconnects(ctx, [row]))]
     for line in lines:
         fleet._before(ctx, yes or dry_run, line)
     if dry_run:
@@ -524,7 +532,7 @@ def _many(
     aim = ["--everything"] if everything else ["--workflow", workflow]
 
     def send(**more):
-        return service.fleet_decide_held(decision_id, decision, reason, **more)
+        return fleet._received(service.fleet_decide_held(decision_id, decision, reason, **more), "held")
 
     seen, failure, _ = fleet._walk_all(send, selections, **target, limit=fleet._PART, dry_run=True)
     # Nothing here is so urgent that it goes out without a whole preview.
@@ -568,8 +576,11 @@ def _many(
         return {**found, **_as_left([row for row in found.get("items", ()) if row["oid"] in oids])}
 
     # Only a host with a name can be reconnected later.
-    listed = Counter(row["oid"] for row in found.get("items", ()) if row["host_isolated"] and row.get("target_sensor", {}).get("sid"))
-    waits = Counter(row["oid"] for row in found.get("items", ()) if row["host_isolated"])
+    listed = Counter(row["oid"] for row in found.get("items", ()) if row["host_isolated"] and _sid(row))
+    # The list counts them as well, at the moment of its first page.
+    waits = Counter({row["oid"]: row["hosts_isolated"] for row in found.get("orgs", ())}) | Counter(
+        row["oid"] for row in found.get("items", ()) if row["host_isolated"]
+    )
 
     def unlisted(row):
         """How many isolated hosts wait or were counted that the list does not name"""

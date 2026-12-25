@@ -27,7 +27,7 @@ from .. import output
 from ..discovery import register_explain
 from ..sdk._workflow_fleet import ATTENTION_KINDS, FLEET_ORGS
 from ..sdk._workflow_wire import _oid
-from ..sdk._workflow_fleet import NOTHING_DONE, NOTHING_DONE_YET
+from ..sdk._workflow_fleet import NOTHING_DONE, NOTHING_DONE_YET, RESULTS
 from ..sdk.workflows import WorkflowsError
 from ..workflow.contract import canonical, sha256, validate
 from ..workflow.toolchain import read_file, write_file
@@ -602,11 +602,19 @@ def _in_time(work):
     return True
 
 
-def _received(row):
-    """A result as the service sent it, without a reason that only this command gives"""
-    if row.get("reason") in (_NOT_SENT, _NOT_SEEN):
-        return {k: v for k, v in row.items() if k != "reason"}
-    return row
+def _received(page, asked):
+    """A page of results of what was asked, by the name in RESULTS. Whatever is no known answer to it is unknown
+
+    That is a result of something else or of a later service, and a reason that only this command gives.
+    """
+    def known(row):
+        if row["result"] in RESULTS[asked]:
+            return row
+        if row["result"] != "unknown" or row.get("reason") in (_NOT_SENT, _NOT_SEEN):
+            return {**{k: v for k, v in row.items() if k in ("oid", "name", "audit_missing")}, "result": "unknown"}
+        return row
+
+    return {**page, "results": [known(row) for row in page["results"]]}
 
 
 def _walk(send, results=None, doubts=None, **query):
@@ -630,16 +638,18 @@ def _walk(send, results=None, doubts=None, **query):
             tries += 1
             continue
         answered, following = [row["oid"] for row in page["results"]], page.get("cursor")
-        if answered and answered[0] <= last or following in cursors or len(cursors) == _WALK_PAGES:
+        if answered and answered[0] <= last or following in cursors:
             return results, WorkflowsError("invalid_response"), True
         cursors.add(following)
         last = answered[-1] if answered else last
         if maybe and doubts is not None:
             doubts.update(row["oid"] for row in page["results"])
         tries, maybe = 0, False
-        results.update({row["oid"]: _received(row) for row in page["results"]})
+        results.update({row["oid"]: row for row in page["results"]})
         if following is None:
             return results, None, False
+        if len(cursors) == _WALK_PAGES:
+            return results, WorkflowsError("page_limit_reached"), False
         query["cursor"] = following
 
 
@@ -663,18 +673,9 @@ def _requests(group_id, oids):
     return [{"group_id": None, "oids": oids[at:at + FLEET_ORGS]} for at in range(0, len(oids), FLEET_ORGS)]
 
 
-# The results that say for certain what became of a request. A later service may have others.
-_CERTAIN = frozenset((
-    "stopped", "already_stopped", "lifted", "not_stopped", "other_stop", "decided", "already_decided", "not_restored",
-    "not_allowed",
-))
-
-
 def _unsure(row):
-    """Whether nobody knows if the request worked in an organization. A result or reason that is not known here is one"""
-    if row["result"] != "unknown":
-        return row["result"] not in _CERTAIN
-    return row.get("reason") not in (*NOTHING_DONE, *NOTHING_DONE_YET, _NOT_SENT, _NOT_SEEN)
+    """Whether nobody knows if the request worked in an organization. A reason that this version does not know is one"""
+    return row["result"] == "unknown" and row.get("reason") not in (*NOTHING_DONE, *NOTHING_DONE_YET, _NOT_SENT, _NOT_SEEN)
 
 
 def _later(row):
@@ -849,7 +850,7 @@ class _Left:
             except WorkflowsError as exc:
                 if self.failure is None or self.failure.error_code == "page_limit_reached":
                     self.failure = exc
-                if exc.error_code not in (*_MAYBE, "page_limit_reached", "invalid_response"):
+                if exc.error_code not in (*_MAYBE, "page_limit_reached", "invalid_response", "selection_changed"):
                     return  # the service refuses the other parts as well
         return
 
@@ -1108,7 +1109,7 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
     selections = _requests(group_id, named)
 
     def send(**more):
-        return call(stop_id, reason, **more)
+        return _received(call(stop_id, reason, **more), action)
 
     seen: dict[str, dict[str, Any]] = {}
     failure: WorkflowsError | None = None
