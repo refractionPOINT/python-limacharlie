@@ -169,6 +169,8 @@ class SyncFailedError(ApiError, ValidationError):
             lists them.
         ops: The operations applied before the stop, as ``(op, type, name)``
             tuples, when the response lists them.
+        warnings: What the server said about a workflow policy that was
+            written before the stop, as in ``Configs.push``.
     """
 
     exit_code = ApiError.exit_code
@@ -176,8 +178,10 @@ class SyncFailedError(ApiError, ValidationError):
     def __init__(self, reason: str, errors: list[str] | None = None,
                  skipped: list[str] | None = None,
                  ops: list[tuple[str, str, str]] | None = None,
-                 status_code: int | None = None, response_body: Any = None) -> None:
+                 status_code: int | None = None, response_body: Any = None,
+                 warnings: list[dict[str, str]] | None = None) -> None:
         self.reason = reason
+        self.warnings = list(warnings or [])
         self.errors = list(errors or [])
         self.skipped = list(skipped or [])
         self.ops = list(ops or [])
@@ -188,6 +192,8 @@ class SyncFailedError(ApiError, ValidationError):
             message += "\nSkipped: " + "; ".join(self.skipped)
         if self.ops:
             message += "\nApplied before the stop: " + "; ".join(f"{op} {t}: {n}" for op, t, n in self.ops)
+        for warning in self.warnings:
+            message += f"\nWarning: {warning.get('hive', '')}/{warning.get('key', '')}: {warning['message']}"
         ApiError.__init__(self, message, status_code=status_code, response_body=response_body,
                           suggestion="Fix the cause above, then run the sync again.")
 
@@ -388,7 +394,7 @@ class Configs:
                 raise SyncFailedError(
                     str(envelope["error"]), _record_errors(data.get("errors")),
                     [_describe_skipped(r) for r in skipped] if isinstance(skipped, list) else [],
-                    cls._push_results(data.get("ops"))[0])
+                    cls._push_results(data.get("ops"))[0], warnings=policy_warnings(data))
             raise SyncFailedError(str(envelope["error"]))
         if (not isinstance(envelope, dict) or envelope.get("retry")
                 or not isinstance(data, dict)):
@@ -602,7 +608,12 @@ class Configs:
                 raise
             raise SyncFailedError(reason, _refused_records(reason), status_code=err.status_code,
                                   response_body=err.response_body) from err
-        data = self._sync_response(data, push=True)
+        try:
+            data = self._sync_response(data, push=True)
+        except SyncFailedError as err:
+            if warnings is not None:
+                warnings.extend(err.warnings)
+            raise
 
         results, errors = self._push_results(data.get("ops"))
         errors.extend(_record_errors(data.get("errors")))

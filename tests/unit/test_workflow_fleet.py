@@ -968,6 +968,15 @@ def test_a_later_page_of_a_stop_that_fails(statuses):
     status(unknown=[(4, "NOT_OPEN")]), status(has(1), has(1)), (200, {"items": [], "unknown": []}),
 ])
 def test_a_page_about_one_stop_is_bound_to_its_request(statuses, sdk, page):  # noqa: F811
+    code, body = page
+    if not body.get("not_allowed"):
+        # Only the first page says who was asked, so a later one that does is refused for that alone.
+        body = {k: v for k, v in body.items() if k not in ("asked", "not_allowed", "not_allowed_count")}
+    statuses += [(code, body), status(has(1)), status(has(1), later=True)]
+    for _ in range(2):
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2)], cursor="c0")
+    assert sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2)], cursor="c0")["items"]
     statuses.append(page)
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2)], cursor="c0")

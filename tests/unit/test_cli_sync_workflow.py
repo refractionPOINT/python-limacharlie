@@ -481,6 +481,21 @@ def test_a_push_says_what_the_service_warned_about(direct_sync, tmp_path):
         assert CliRunner(mix_stderr=False).invoke(cli, ["--quiet", *push]).stderr == ""
 
 
+def test_a_push_that_fails_after_a_write_keeps_the_warning_about_it(direct_sync, tmp_path):
+    org, send = direct_sync
+    warning = {"hive": "workflow_policy", "key": "demo", "operation": "add", "code": "channel_not_found", "message": _CHANNEL}
+    ops = [{"type": "hives", "name": "workflow_policy/demo", "is_added": True}]
+    send.return_value = {"error": "it stopped", "data": {"ops": ops, "warnings": [warning]}}
+    said, config = [], {"version": 3, "hives": _hives("sample")}
+    with pytest.raises(SyncFailedError) as failed:
+        Configs(org).push(config, sync_hives={"workflow_policy": True}, warnings=said)
+    assert failed.value.warnings == said == [warning] and failed.value.ops
+    path = tmp_path / "push.yaml"
+    path.write_text(yaml.safe_dump(config))
+    result = CliRunner(mix_stderr=False).invoke(cli, ["sync", "push", "--config-file", str(path), "--hive-workflow-policy"])
+    assert result.exit_code == 1 and f"\nWarning: workflow_policy/demo: {_CHANNEL}" in str(result.exception)
+
+
 def test_the_warning_of_a_refused_push_is_no_refused_record(gateway):
     org, answer = gateway
     warned = f"warning: workflow_policy/other: {_CHANNEL}"

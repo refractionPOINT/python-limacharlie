@@ -1056,14 +1056,17 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
   command prints how. `--reconnect-file FILE` writes the commands of all hosts to a file, and more than 50 hosts need
   one. With `--quiet` the commands are only in the file, or on stderr when you name none.
 - Both show first what they would do, the hosts at the top, and ask. `--dry-run` only shows it. With `--yes` they look
-  too, and send nothing when that fails or when the list of what waits cannot be read. They send only to the organizations
-  whose actions they could show. One whose region did not answer is `unknown` with the reason `NOT_SEEN`: nothing was sent
-  there, so send the same again later. `--workflow` is about the runs of a workflow and those that they started. It
+  too, and send nothing when that fails or when the list of what waits cannot be read to its end. They send only to the
+  organizations whose actions they could show. One whose region did not answer is `unknown` with the reason `NOT_SEEN`:
+  nothing was sent there, so send the same again later. `--workflow` is about the runs of a workflow and those that they started. It
   also counts for what the same runs would send later. A later `held drop` for many also ends steps that `held send` let
   go and whose action did not go out yet. The numbers do not have these. `--reason` is in the audit log of each
   organization. With `audit_missing` in a result the entry may be missing there: send the same again with the
   `--decision-id`, and what is missing is written. `result` alone says whether the decision was made.
+- `held drop` for many does not begin when it cannot name every host that would stay isolated: nothing lists them
+  afterwards. Look again, or decide about these actions one by one with `--run-id`.
 - After a partial failure send the same command again with the `--decision-id` that it printed: nothing is done twice.
+  The printed command has no `--yes`, because a group or a file can have other organizations by then: it shows them and asks.
   The exit status is 3 when nobody knows whether it worked somewhere or could look there, and 4 when it was not done
   somewhere. It is also 4 when the actions are dropped and the command cannot name every host that stays isolated, or
   cannot write the file again: `results` says what was done. The results are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
@@ -1132,7 +1135,8 @@ because the service was slow to send their request.
 ### Messages that nobody gets
 
 `health get` and `health list` print a warning for each channel of the policy's `monitor` that can deliver no message
-(`monitor_warnings`): the organization does not have it, or it is a web channel. That needs `workflow_policy.get`. `state` is
+(`monitor_warnings`): the organization does not have it, or it is a web channel. Without `workflow_policy.get` you see the
+rest of the health, and not these warnings. `state` is
 then `alerting`. `workflow monitors` lists the alerts, the newest first. `message` says what became of the message, and with
 `not_sent` or `unconfirmed` `detail` says why, where that is known. `outcome` says how the wait of an alert ended: `approved`,
 `denied`, `answered`, `expired`, `run_cancelled`, `run_stopped`, `run_ended`, or `mixed` for several waits. `raised_ms` is

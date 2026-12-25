@@ -693,6 +693,13 @@ def test_a_fault_has_one_answer(code, response, kind, operation):
         Fault("failed", code, response=response, merged_into=9).result(kind, operation)
 
 
+@pytest.mark.parametrize("more", [{"response": {"status": 500}}, {"merged_into": 9}])
+def test_a_child_workflow_answers_with_no_value(more):
+    assert Fault("failed").result("child") == {"status": "failed"}
+    with pytest.raises(ValueError, match="no response and no merged_into"):
+        Fault("failed", **more).result("child")
+
+
 def test_a_refused_effect_names_the_case_it_was_merged_into():
     refused = Fault("failed", "case_merged", merged_into=9)
     result = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}

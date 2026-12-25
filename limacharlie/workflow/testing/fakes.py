@@ -148,6 +148,8 @@ class Fault(Exception):
         faults = failures(kind, *operations)
         codes = faults.get(self.status)
         if codes == () and self.code is None:
+            if self.response is not None or self.merged_into is not None:
+                raise ValueError(f"{self}: the result of this step has no response and no merged_into")
             return {"status": self.status}
         code = self.code or (codes[0] if codes else None)
         if code not in (codes or ()):

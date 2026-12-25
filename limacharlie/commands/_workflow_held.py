@@ -44,6 +44,15 @@ class _Held(fleet._Left):
     def _isolated(row):
         return row["host_isolated"]
 
+    def page(self):
+        """As for a stop, with each action once: every page shows what waits at its own moment"""
+        found = super().page()
+        if found:
+            found["items"] = list({
+                (row["oid"], row["run_id"], row["job_id"], row["effect_id"]): row for row in found["items"]
+            }.values())
+        return found
+
 
 def _which(ctx, service, group_id, oids, oids_file, all_orgs):
     """The organizations of a command: the group, the IDs, and the names where all were listed"""
@@ -243,15 +252,17 @@ def _one(ctx, decision, run_id, step, job_id, effect_id, reason, dry_run, yes):
     except ValueError as exc:
         raise ValueError(f"{exc}. If you decided before, it may have worked: see run events") from None
     said = f"{row['operation']} on {cli._target_shown(row)}, in the step {cli._step(row['at'])}"
-    asks = row["restore_hold"].get("asks_approval")
+    lines = []
     if decision == "send":
-        note(ctx, f"This sends {said}. It {_TWICE}: nobody knows whether it was done before the restore.")
-        if asks:
-            note(ctx, "Its approval has expired, so the run asks for it again first.")
+        lines.append(f"This sends {said}. It {_TWICE}: nobody knows whether it was done before the restore.")
+        if row["restore_hold"].get("asks_approval"):
+            lines.append("Its approval has expired, so the run asks for it again first.")
     else:
-        note(ctx, f"This drops {said}. The step ends, and whether the action was done before the restore stays unknown.")
-    if row["host_isolated"] and decision == "drop":
-        note(ctx, f"{_STAY}: 1")
+        lines.append(f"This drops {said}. The step ends, and whether the action was done before the restore stays unknown.")
+        if row["host_isolated"]:
+            lines.append(f"{_STAY}: 1")
+    for line in lines:
+        fleet._before(ctx, yes or dry_run, line)
     if dry_run:
         page = cli._Page({"dry_run": True, "decision": decision, "action": row})
         page.failed, page.rows = False, [_row(row)]
@@ -411,7 +422,10 @@ def _plan(decision, planned, short):
     if before and not rows:
         return f"{made}. To send it again decides nothing new. It writes what may be missing in the audit logs.", 0
     count, hosts, asks = (sum(row.get(key, 0) for row in rows) for key in ("actions", "hosts_isolated", "asks_approval"))
-    few = "at least " if short or any(row.get("at_least") for row in rows) else ""
+    # A number that is missing is not known, and not 0.
+    few = "at least " if short or any(
+        row.get("at_least") or "actions" not in row or "hosts_isolated" not in row for row in rows
+    ) else ""
     what = f"{few}{fleet._many(count, 'action')} in {fleet._orgs(len(rows))}"
     if decision == "send":
         lines = [
@@ -522,16 +536,10 @@ def _many(
     about = sorted(oid for oid, row in seen.items() if row["result"] == "decided")
     found, wrong = {}, None
     if about:
-        parts = fleet._parts(service, None, about)
-        reading = _Held(parts)
-        reading.read(
-            service, max_pages=1000 if decision == "drop" else max(1, fleet._REPORT_PAGES // len(parts)),
-            hosts_only=True, limit=500, workflow=workflow,
-        )
+        # To the end: any page can say that nobody looked in an organization.
+        reading = _Held(fleet._parts(service, None, about))
+        reading.read(service, max_pages=1000, limit=500, workflow=workflow)
         found, wrong = reading.page(), reading.failure
-        # Nothing lists the hosts of a drop again, so it needs all of them.
-        if wrong is not None and wrong.error_code == "page_limit_reached" and decision == "send":
-            wrong = None
     unread = _unread(found, about)
     for oid in named or ():
         seen.setdefault(oid, {"oid": oid, "result": "unknown"})
@@ -541,6 +549,7 @@ def _many(
     new = {row["oid"] for row in planned if row["result"] == "decided"}
     # Sent again, a decision writes what is missing in an audit log. Only the request itself can tell whether it is.
     before = [row for row in planned if row["result"] == "already_decided"]
+    earlier = {row["oid"] for row in before}
     decides = bool(new or before)
     if wrong is not None and decides and not dry_run:
         wrong.hint = "Nothing was sent, because what waits could not be read. To see it: " + cli_words(ctx, "held", "list", *words)
@@ -558,15 +567,27 @@ def _many(
         """What the list had of these organizations, in the form that the stop uses"""
         return {**found, **_as_left([row for row in found.get("items", ()) if row["oid"] in oids])}
 
-    listed = Counter(row["oid"] for row in found.get("items", ()) if row["host_isolated"])
+    # Only a host with a name can be reconnected later.
+    listed = Counter(row["oid"] for row in found.get("items", ()) if row["host_isolated"] and row.get("target_sensor", {}).get("sid"))
+    waits = Counter(row["oid"] for row in found.get("items", ()) if row["host_isolated"])
 
     def unlisted(row):
-        """How many isolated hosts a result counts that the list does not have"""
-        return max(0, row.get("hosts_isolated", 0) - listed[row["oid"]])
+        """How many isolated hosts wait or were counted that the list does not name"""
+        return max(0, row.get("hosts_isolated", 0), waits[row["oid"]]) - listed[row["oid"]]
 
     stay = 0
     if decision == "drop":
-        stay = len(fleet._isolated(left_in(new))[0]) + sum(unlisted(row) for row in planned if row["oid"] in new)
+        stay = len(fleet._isolated(left_in(new))[0])
+        # Nothing lists them after the drop, so it does not begin without their names.
+        if nameless := [row for row in planned if row["oid"] in new and unlisted(row)]:
+            lacking = (
+                f"{fleet._many(sum(map(unlisted, nameless)), 'host')} would stay isolated that the list does not name, in "
+                f"{fleet._orgs(len(nameless))}: {fleet._names(nameless)}. Nothing lists them after a drop"
+            )
+            way = "Look again, or decide about these actions one by one with --run-id"
+            if not dry_run:
+                raise ValueError(f"{lacking}, so nothing was dropped. {way}")
+            unseen.append(f"{lacking}, so the drop would be refused. {way}.")
     if stay > fleet._LINES and reconnect_file is None:
         needed = f"{stay} hosts would stay isolated, and nothing lists them after the drop: add --reconnect-file FILE"
         if not dry_run:
@@ -574,6 +595,7 @@ def _many(
         more.append(f"{needed}.")
     if dry_run or not decides:
         page = _result_page(planned, decision, decision_id, True, failure=failure)
+        page.failed = page.failed or bool(unseen)
         if wrong is not None:
             page.failed = True
             page.update(ok=False, error_code=wrong.error_code, reason_code=wrong.reason_code)
@@ -581,7 +603,7 @@ def _many(
         page.problem = "\n".join(filter(None, (page.problem, *unseen)))
         return page
     for line in (*more, *unseen, *_result_problems(planned, None, True)):
-        note(ctx, line)
+        fleet._before(ctx, yes, line)
     if not new:
         ask = "Send the same again?"
     elif decision == "send":
@@ -589,12 +611,11 @@ def _many(
     else:
         ask = "Drop them?"
     fleet._approved(yes, ask)
-    again = cli_words(
-        ctx, "held", decision, "--decision-id", decision_id, *aim, "--reason", reason, *words, "--yes"
-    )
+    # Without --yes: a group or a file can have other organizations by then, and those were not shown.
+    again = cli_words(ctx, "held", decision, "--decision-id", decision_id, *aim, "--reason", reason, *words)
     if given is None:
         click.echo(f"The decision ID is {decision_id}. To send this again: {again}", err=True)
-    chosen = {row["oid"]: row for row in planned if row["oid"] in new or row in before}
+    chosen = {row["oid"]: row for row in planned if row["oid"] in new or row["oid"] in earlier}
 
     def write(hosts, missing, **options):
         fleet._write_reconnect(

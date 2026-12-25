@@ -651,6 +651,8 @@ def _verify(op, oid, req, out):
             and int(out["revision"]) == int(req["expected_revision"]) + 1
         )
     elif model == "HeldDecision":
+        # With another outcome nobody knows what became of the action.
+        _require(out["outcome"] in ("sends", "asks_approval", "dropped"))
         _require((out["outcome"] == "dropped") == (req["decision"] == "drop"))
         _require(("approval_id" in out) == (out["outcome"] == "asks_approval"))
     elif model == "Replay":

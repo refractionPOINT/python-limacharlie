@@ -671,7 +671,8 @@ def _say_error(ctx, document, message, details=None):
         after = details.get("retry_after_ms")
         lines.append("  You can try again" + (f" in {-(-after // 1000)} seconds." if after else "."))
     if hint := details.get("hint"):
-        lines.append(f"  {hint}")
+        # It can have a command on each line.
+        lines += [f"  {line}" for line in hint.split("\n")]
     for line in lines:
         # A message can quote what a person or the service sent.
         click.echo(output.format_line_for_reading(line), err=True)

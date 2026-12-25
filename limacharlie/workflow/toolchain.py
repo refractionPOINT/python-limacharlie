@@ -106,6 +106,8 @@ def write_file(path: Path, data: bytes, mode: int = 0o600, *, new: bool = False)
             try:
                 stream.write(data)
                 stream.flush()
+                # What the caller does next may be impossible to repeat.
+                os.fsync(stream.fileno())
             except OSError:
                 path.unlink(missing_ok=True)
                 raise
