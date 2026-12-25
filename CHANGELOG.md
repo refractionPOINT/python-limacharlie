@@ -75,6 +75,11 @@
   workflow (`missing`), and exits 4. Before, it said only how many there are and exited 0.
 - `workflow init noisy-host` writes `name = "noisy-host"` in `workflow.toml`. Before, every project had the name of its
   template, such as `decision`, and `workflow policy draft` did not find the rules that start the workflow.
+- `workflow render` and `workflow validate --policy-file` warn when `monitor` names a channel and the policy has no
+  `identity` or no grant for `ext-feedback/send_notification`: no message goes out then.
+- `sync push` shows the records that were refused, and why, one per line. Before, it showed the raw answer of the API
+  when that had a second error code. In the SDK: `SyncFailedError`.
+- A local test whose fake answer lacks several fields names all of them.
 - `workflow validate` and `workflow stubs` work in a project whose suite has no case yet.
 - `workflow run list` in a narrow terminal shows the whole run IDs below the table.
 - An error of a `workflow` command is text in a terminal. In a pipe or a script it is the JSON line that it was.

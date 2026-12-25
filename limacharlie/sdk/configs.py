@@ -126,11 +126,11 @@ def _push_refusal(err: ApiError) -> str | None:
     """The extension's text for a push the API refused records of, if err is one."""
     body = err.response_body
     text = body.get("error") if isinstance(body, dict) else None
-    # The extension manager forwards the extension's error behind its code.
-    prefix = "lc_error_code:EXTENSION_ERROR - " + _PUSH_REFUSED
-    if not isinstance(text, str) or not text.startswith(prefix):
+    # The extension manager forwards the extension's error behind its code, and may put its own before it.
+    codes = re.match(r"(?:lc_error_code:EXTENSION_REQUEST_ERROR - )?lc_error_code:EXTENSION_ERROR - ", text) if isinstance(text, str) else None
+    if codes is None or not text.startswith(_PUSH_REFUSED, codes.end()):
         return None
-    return text[len(prefix) - len(_PUSH_REFUSED):]
+    return text[codes.end():]
 
 
 def _refused_records(text: str) -> list[str]:

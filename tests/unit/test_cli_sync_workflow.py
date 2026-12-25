@@ -321,18 +321,20 @@ def gateway(monkeypatch):
     return org, answer
 
 
-def test_refused_push_from_the_gateway(gateway, tmp_path):
+@pytest.mark.parametrize("before, code", [("", "EXTENSION_ERROR"), ("lc_error_code:EXTENSION_REQUEST_ERROR - ", "EXTENSION_REQUEST_ERROR")])
+def test_refused_push_from_the_gateway(gateway, tmp_path, before, code):
     from limacharlie.errors import ApiError
 
     org, answer = gateway
-    answer.return_value = (400, copy.deepcopy(REFUSED_BODY))
+    body = {"error": before + REFUSED_BODY["error"]}
+    answer.return_value = (400, copy.deepcopy(body))
     config = {"version": 3, "hives": _hives("sample")}
     with pytest.raises(SyncFailedError) as refused:
         Configs(org).push(config, sync_hives={"workflow": True, "workflow_policy": True})
     err = refused.value
     # Still the ApiError a refused push always raised, with its exit code.
     assert isinstance(err, ApiError) and err.status_code == 400 and err.exit_code == 1
-    assert err.response_body == REFUSED_BODY and err.error_code == "EXTENSION_ERROR"
+    assert err.response_body == body and err.error_code == code
     assert answer.call_count == 1
     assert err.reason == REFUSED_TEXT
     first, second, more = err.errors
@@ -390,6 +392,7 @@ def test_refused_push_fields_and_messages_keep_their_text(gateway):
     (400, {"error": "lc_error_code:EXTENSION_ERROR - other: push refused 1 record(s):"}),
     (500, {"error": "push refused 1 record(s):"}),
     (400, {"error": "lc_error_code:OTHER - push refused 1 record(s):"}),
+    (400, {"error": "lc_error_code:EXTENSION_REQUEST_ERROR - push refused 1 record(s):"}),
     (403, {"error": "lc_error_code:EXTENSION_ERROR - push refused 1 record(s):"}),
 ])
 def test_other_push_failures_are_unchanged(gateway, status, body):

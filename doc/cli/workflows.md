@@ -584,6 +584,9 @@ limacharlie workflow policy update demo --max-start-delay 30m
 limacharlie workflow policy update demo --unset max-start-delay   # the default again
 ```
 
+A message to a feedback channel also needs the policy's `identity`, and `ext-feedback/send_notification` in its
+`extensions`. Without them nobody is told, and `render` and `validate --policy-file` warn about it.
+
 It covers all live controls: `paused`, the `max_*` limits, `queue`, `source_orgs` (with `--file`),
 `keep_releases`, `max_start_delay_seconds`, `owner`, `monitor` and `approvers`. `--approver EMAIL` (repeat it) says who may
 decide the approvals of the workflow. They need `workflow.approve` all the same, and `key:ID` names an API key of the

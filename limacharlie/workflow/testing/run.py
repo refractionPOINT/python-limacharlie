@@ -706,7 +706,10 @@ class _Session:
         try:
             validate(model, value)
         except ValueError as exc:
-            raise WorkflowTestError(f"step {step_id!r}: {what} is not a {model}: {exc}") from None
+            # The service's sentence names one field. Who writes a fake wants all that are missing at once.
+            missing = [k for k in SCHEMA["$defs"][model].get("required", ()) if k not in value] if isinstance(value, dict) else []
+            more = f"\n  = it lacks {', '.join(missing)}" if len(missing) > 1 else ""
+            raise WorkflowTestError(f"step {step_id!r}: {what} is not a {model}: {exc}{more}") from None
 
     def _answers(self, what: str, operation: str, value: Any, request: dict[str, Any], step_id: str) -> None:
         """Refuse a fake that the platform could not answer this request with, naming the field"""

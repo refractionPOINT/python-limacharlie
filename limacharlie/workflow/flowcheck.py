@@ -23,6 +23,7 @@ SEVERITIES = ("critical", "high", "medium", "low", "info")
 _RUN_SECONDS = 86400
 # The steps that wait for somebody or for a time.
 _WAITS = ("approval", "signal", "sleep", "sleep_until", "collect", "subflow", "poll")
+_SEND = "ext-feedback/send_notification"
 _MONITOR_MESSAGES = (
     "failures", "silence_seconds", "slow_seconds", "volume_per_hour", "backlog_runs", "queue_depth", "lag_seconds",
 )
@@ -145,6 +146,11 @@ def check_settings(doc: Mapping[str, Any], files: Mapping[str, bytes], policy: M
     silent = [key for key in _MONITOR_MESSAGES if monitor.get(key)]
     if silent and not monitor.get("channel"):
         idle(f"monitor.{' and monitor.'.join(silent)} ask for messages, and there is no channel for them: set monitor.channel")
+    lacks = [] if policy.get("identity") else ["an identity"]
+    if _SEND not in (policy.get("extensions") or []):
+        lacks.append(f"{_SEND} in extensions")
+    if lacks and any(at.get("channel") or at.get("approval_channel") for at in (monitor, monitor.get("approval_escalation") or {})):
+        idle(f"monitor names a channel, and no message goes to it without {' and '.join(lacks)}")
 
     # Messages about an approval that has ended.
     times = [step.number("timeout_s") for step in approvals]
