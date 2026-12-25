@@ -1061,10 +1061,21 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
   too, and send nothing when that fails or when the list of what waits cannot be read to its end. They send only to the
   organizations whose actions they could show. One whose region did not answer is `unknown` with the reason `NOT_SEEN`:
   nothing was sent there, so send the same again later. `--workflow` is about the runs of a workflow and those that they started. It
-  also counts for what the same runs would send later. A later `held drop` for many also ends steps that `held send` let
-  go and whose action did not go out yet. The numbers do not have these. `--reason` is in the audit log of each
+  also counts for what the same runs would send later. `--reason` is in the audit log of each
   organization. With `audit_missing` in a result the entry may be missing there: send the same again with the
   `--decision-id`, and what is missing is written. `result` alone says whether the decision was made.
+- **A drop is final** for every held action that it covered. A later `held send --everything` sends nothing of it: it is
+  only about what is held after the drop. When the service tells, the command says how many stay dropped, in the preview
+  and after the decision (`already_dropped` in `results`, at most 1,000 for each organization). When it says nothing about
+  them, nobody counted them. The list of what waits still has a dropped action until its step has ended.
+  - After a drop of one workflow, a send of everything means everything but that workflow, also what it would send later.
+    Only `held send --workflow NAME` changes that, for what is held from then on.
+  - A drop after a send stops what did not go out yet, also what somebody approved after the restore. The numbers do not
+    have these. A request that is on its way is not taken back. When its answer is lost, it does not go out again, and
+    the step waits until somebody says what happened (`needs_resolution`).
+  - An approval that is given more than a minute after the drop lets that one action go out. `held send --run-id` for a
+    dropped action is refused with `STATE_CHANGED`. When you want it after all, start a new run.
+  - After another restore no earlier decision counts: what had not ended by then waits again.
 - `held drop` for many does not begin when it cannot name every host that would stay isolated: nothing lists them
   afterwards. Look again, or decide about these actions one by one with `--run-id`.
 - After a partial failure send the same command again with the `--decision-id` that it printed: nothing is done twice.
@@ -1073,7 +1084,10 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
   somewhere. It is also 4 when the actions are dropped and the command cannot name every host that stays isolated, or
   cannot write the file again: `results` says what was done. The results are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
   and `unknown`, whose reasons are those of `fleet stop`. With `KEY_REUSED` the ID belongs to a decision about something
-  else, or to one from before another restore: leave `--decision-id` out to get a new one.
+  else, or to one from before another restore: leave `--decision-id` out to get a new one. Or nobody can read what it was
+  for, and that decision may be in force: look at `held list` first. With `LIMIT_REACHED` too many decisions are in force
+  there, or nobody can read them. Decide about the actions one by one with `--run-id`, or drop everything: that is always
+  taken.
 - When nobody knows whether the decision about one action worked, the exit status is 3 and the command prints itself with
   `--job-id` and `--effect-id`. Send that one again: it is about this action and never about the next one of the run.
 - The file of `--reconnect-file` is written before anything is dropped, so it has the hosts whatever happens afterwards.

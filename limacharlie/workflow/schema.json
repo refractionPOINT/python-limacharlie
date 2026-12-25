@@ -5612,6 +5612,9 @@
         "actions": {
           "$ref": "#/$defs/u"
         },
+        "already_dropped": {
+          "$ref": "#/$defs/u"
+        },
         "asks_approval": {
           "$ref": "#/$defs/u"
         },

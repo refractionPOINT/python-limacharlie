@@ -216,7 +216,7 @@ def test_each_reason_says_what_to_do(gateway):
         org(1): "not_allowed", org(2): "unknown", org(3): "unknown", org(4): "not_restored", org(5): "decided",
     }
     assert "where you lack workflow.run.get or workflow.approve" in result.stderr
-    assert "so use a new one: Tenant 2" in result.stderr and "cannot do this yet: Tenant 3" in result.stderr
+    assert "look at what still waits before you use a new one: Tenant 2" in result.stderr and "cannot do this yet: Tenant 3" in result.stderr
 
 
 def test_a_decision_that_is_not_in_the_audit_log_can_be_sent_again(gateway):
@@ -316,6 +316,58 @@ def test_a_number_that_is_missing_is_not_zero(gateway):
     gateway.waiting = [waiting(held(1))]
     result = run("send", *ALL, "--oid", org(1), "--dry-run")
     assert "This sends at least 0 actions" in result.stderr and "ws-1" in result.stderr
+
+
+def dropped_before(gateway, **by_org):
+    """A service that counts what a send leaves out, in the organizations n1, n2 and so on"""
+    decide = gateway.decide
+
+    def counting(oid, form):
+        row = decide(oid, form)
+        n = by_org.get(f"n{int(oid[-12:], 16)}")
+        if row["result"] != "decided" or n is None:
+            return row
+        return {**row, **({"actions": 0, "asks_approval": 0} if n > 9 else {}), "already_dropped": n}
+
+    gateway.decide = counting
+
+
+def test_a_send_says_how_many_stay_dropped_before_and_after(gateway, terminal):  # noqa: F811
+    gateway.waiting = [waiting(held(1), held(1, TICKET))]
+    dropped_before(gateway, n1=2, n2=0, n3=1, n4=0, n5=0)
+    result = run("send", *ALL, "--group", GROUP, input="y\n")
+    assert result.exit_code == 0, result.output
+    said = "3 more actions stay dropped, because an earlier drop covers them. No send brings back what was dropped."
+    before, after = result.stderr.split("The decision ID is ")
+    assert "This sends 15 actions in 5 organizations." in before and f"\n{said}" in before and f"\n{said}" in after
+    # The list has them as well until their steps have ended, so it does not promise that this reconnects each host.
+    assert "can still have actions that stay dropped" in before and "Hosts that this reconnects" not in before
+    assert [row["already_dropped"] for row in document(result)["results"]] == [2, 0, 1, 0, 0]
+
+
+def test_what_nobody_counted_is_not_said_to_be_nothing(gateway):
+    gateway.waiting = [waiting(held(1))]
+    result = run("send", *ALL, "--group", GROUP, "--dry-run", output="table")
+    assert result.exit_code == 0 and "dropped" not in result.stderr + result.stdout
+    # One region has the older service.
+    gateway.waiting = [waiting(held(1))]
+    dropped_before(gateway, n1=1, n2=0)
+    result = run("send", *ALL, "--group", GROUP, "--dry-run", output="table")
+    assert "At least 1 more action stays dropped, because an earlier drop covers it." in result.stderr
+    assert "stay dropped" in result.stdout
+
+
+def test_a_send_of_nothing_but_dropped_actions_says_so(gateway, terminal):  # noqa: F811
+    dropped_before(gateway, n1=10)
+    result = run("send", *ALL, "--oid", org(1), input="n\n")
+    assert "This sends nothing now in 1 organization." in result.stderr and "10 more actions stay dropped" in result.stderr
+    assert "second time" not in result.stderr + result.stdout
+    assert [form.get("dry_run") for form in gateway.sent("held-actions/decide")] == [True]
+
+
+def test_a_drop_says_that_it_is_final(gateway):
+    result = run("drop", *ALL, "--group", GROUP, "--dry-run")
+    assert "This is final: a later send does not bring them back." in result.stderr
 
 
 def test_what_waits_must_be_read_before_anything_is_sent(gateway):
@@ -432,7 +484,7 @@ def test_an_audit_entry_that_may_be_missing_is_not_forgotten(gateway, later):
 def test_each_refusal_is_said_of_its_own_organizations(gateway):
     gateway.reasons = {org(1): "LIMIT_REACHED", org(2): "ORG_NOT_IN_REGION"}
     said = run("send", *ALL, "--group", GROUP, "--yes").stderr
-    assert "(LIMIT_REACHED): Tenant 1" in said and "(ORG_NOT_IN_REGION): Tenant 2" in said
+    assert "decide about the actions one by one with --run-id: Tenant 1" in said and "(ORG_NOT_IN_REGION): Tenant 2" in said
 
 
 def test_an_answer_that_skips_an_organization_is_no_decision(gateway, sdk):  # noqa: F811

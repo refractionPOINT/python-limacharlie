@@ -496,16 +496,19 @@ def test_a_push_that_fails_after_a_write_keeps_the_warning_about_it(direct_sync,
     assert result.exit_code == 1 and f"\nWarning: workflow_policy/demo: {_CHANNEL}" in str(result.exception)
 
 
-def test_the_warning_of_a_refused_push_is_no_refused_record(gateway):
+@pytest.mark.parametrize("message", [_CHANNEL, "a tab\there", "long " * 400])
+def test_the_warning_of_a_refused_push_is_no_refused_record(gateway, message):
     (org, answer), said = gateway, []
-    warned = f"warning: workflow_policy/other: {_CHANNEL}"
+    warned = f"warning: workflow_policy/other: {message}".rstrip()
     text = "push refused 1 record(s):\nacl/team update: INVALID: members must be a list\n" + warned
     answer.return_value = (400, {"error": "lc_error_code:EXTENSION_ERROR - " + text})
     with pytest.raises(SyncFailedError) as refused:
         Configs(org).push({"version": 3, "hives": _hives("sample")}, sync_hives={"workflow": True}, warnings=said)
     assert [error.details["key"] for error in refused.value.errors] == ["team"]
-    assert refused.value.warnings == said == [{"hive": "workflow_policy", "key": "other", "message": _CHANNEL}]
-    assert warned in str(refused.value) and str(refused.value).count(_CHANNEL) == 1
+    kept = " ".join(message.split())
+    kept = kept if len(kept) <= 1024 else kept[:1024] + "..."
+    assert refused.value.warnings == said == [{"hive": "workflow_policy", "key": "other", "message": kept}]
+    assert warned in str(refused.value) and str(refused.value).lower().count("warning: ") == 1
 
 
 def test_a_draft_and_a_policy_on_two_packages_are_named(direct_sync, tmp_path):

@@ -1506,6 +1506,7 @@ HeldDecision = TypedDict("HeldDecision", {
 
 HeldDecisionResult = TypedDict("HeldDecisionResult", {
     'actions': NotRequired['int'],
+    'already_dropped': NotRequired['int'],
     'asks_approval': NotRequired['int'],
     'at_least': NotRequired['bool'],
     'hosts_isolated': NotRequired['int'],

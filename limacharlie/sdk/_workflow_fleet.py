@@ -880,21 +880,30 @@ class Fleet:
         a step would have reconnected stays isolated until somebody reconnects
         it. Both also count for what the same runs would do later.
 
+        A ``drop`` is final for every held action that it covers. A later
+        ``send`` is only about what is held after the drop, and a ``send`` of
+        everything leaves out a workflow that was dropped by its name, until a
+        ``send`` names that workflow.
+
         Each organization is one step of its own: read every result.
         ``unknown`` means that nobody knows, also with a reason that is not
         named here, and so does a result that is not named below. Send the
         same call with the same decision_id again: nothing is done twice. With
         one of these reasons nothing was done there. With CAPACITY_BUSY and
         REGION_PAUSED the same call works later. With the others it does not
-        help: NOT_SUPPORTED, NOT_OPEN, LIMIT_REACHED,
-        ORG_NOT_IN_REGION and KEY_REUSED (the ID belongs to a decision about
-        something else, or to one from before another restore, so choose a new
-        one).
+        help: NOT_SUPPORTED, NOT_OPEN, LIMIT_REACHED (too many decisions are in
+        force there, or nobody can read them), ORG_NOT_IN_REGION and KEY_REUSED
+        (the ID belongs to a decision about something else, or to one from
+        before another restore, so choose a new one. Or nobody can read what it
+        was for, and that decision may be in force: look at what is still held
+        first).
 
         An action that was sent can still be refused by its service. Its outcome
         is unclear then, because it may have been done before the restore. A
-        later ``drop`` also ends steps that an earlier ``send`` let go and whose
-        action did not go out yet. The numbers do not have these.
+        later ``drop`` also ends steps that an earlier ``send`` let go, or that
+        somebody approved after the restore, and whose action did not go out
+        yet. The numbers do not have these. A request that is on its way is not
+        taken back.
 
         Args:
             decision_id: A UUID that you choose for a new decision.
@@ -918,7 +927,10 @@ class Fleet:
                 many waited, and ``hosts_isolated`` how many of those would
                 reconnect a host. ``asks_approval`` is how many ask for their
                 approval again because it has expired: others can ask as well,
-                so it is a lower bound. ``at_least`` says that the numbers
+                so it is a lower bound. ``already_dropped`` is how many more a
+                ``send`` leaves out, because an earlier ``drop`` covers them. It
+                comes with ``decided`` only, and when it is missing nobody
+                counted them: that is not 0. ``at_least`` says that the numbers
                 can be higher. ``audit_missing`` says that the audit log of the
                 organization may not have the entry about this decision: the
                 same call writes what is missing. It says nothing about the

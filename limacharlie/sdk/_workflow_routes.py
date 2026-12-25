@@ -533,7 +533,9 @@ class WorkflowRoutes:
         fleet_decide_held. An action whose
         approval has expired asks for it again before it goes out: the outcome is then
         asks_approval, with the approval_id. DECIDER_NOT_ALLOWED
-        refuses a person who could not decide that approval.
+        refuses a person who could not decide that approval. STATE_CHANGED also
+        refuses send for an action that a fleet_decide_held dropped and whose step has
+        only not ended yet: a drop is final, so start a new run.
 
         Args:
             at: Step ID, ordered scope path and one-based attempt.

@@ -238,6 +238,9 @@ organization in a region that cannot tell yet is `unknown` with `NOT_SUPPORTED`.
   a second time. After a drop the command names the hosts that stay isolated, with the command that reconnects each. For
   more than 50 hosts it needs `--reconnect-file`, a new file that is written before anything is dropped. It drops nothing
   when it cannot name every host that would stay isolated.
+- A drop is final for every held action that it covered: a later `held send --everything` does not bring it back. With the
+  next workflow service, `held send` says how many stay dropped, in the preview and after the decision (`already_dropped`).
+  With an older one it says nothing about them.
 - `run get`, `run approval`, `run jobs` and `run changes` say what a restore left open.
 - In the SDK: `held_action`, `decide_held_action`, `fleet_held_actions`, `fleet_held_actions_pages` and
   `fleet_decide_held`.

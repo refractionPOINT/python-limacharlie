@@ -338,9 +338,29 @@ def cli_words(ctx, *words):
 
 _WHY = {
     "NOT_SUPPORTED": "their region cannot do this yet",
-    "KEY_REUSED": "the decision ID belongs to a decision about something else, or to one from before another restore, so use "
-    "a new one",
+    "KEY_REUSED": "the decision ID belongs to a decision about something else or to one from before another restore, or nobody "
+    "can read what it was for. That decision may be in force, so look at what still waits before you use a new one",
+    "LIMIT_REACHED": "too many decisions are in force there, or nobody can read them, so decide about the actions one by one "
+    "with --run-id",
 }
+
+
+def _stay_dropped(rows, short):
+    """What a send leaves out, because it was dropped before
+
+    A number that is missing is not known, and not 0. So nothing is said when no row has it. short says that there can be
+    more rows.
+    """
+    rows = [row for row in rows if row["result"] in ("decided", "already_decided")]
+    known = [row["already_dropped"] for row in rows if "already_dropped" in row]
+    count = sum(known)
+    if not count:
+        return []
+    few = "At least " if short or len(known) < len(rows) or any(row.get("at_least") for row in rows) else ""
+    return [
+        f"{few}{fleet._many(count, 'more action')} {'stays' if count == 1 else 'stay'} dropped, because an earlier drop covers "
+        f"{'it' if count == 1 else 'them'}. No send brings back what was dropped."
+    ]
 
 
 def _result_row(row):
@@ -350,7 +370,10 @@ def _result_row(row):
         "result": row["result"] + (f" ({row['reason']})" if row.get("reason") else ""),
         **{
             title: f"{few}{row[key]}"
-            for title, key in (("actions", "actions"), ("isolated hosts", "hosts_isolated"), ("ask again", "asks_approval"))
+            for title, key in (
+                ("actions", "actions"), ("isolated hosts", "hosts_isolated"), ("ask again", "asks_approval"),
+                ("stay dropped", "already_dropped"),
+            )
             if key in row
         },
         "oid": row["oid"],
@@ -423,20 +446,24 @@ def _result_page(results, decision, decision_id, dry_run, again=None, failure=No
 
 
 def _plan(decision, planned, short):
-    """What a decision is about, in numbers. short says that not every organization was looked at"""
+    """What a decision is about, in numbers, and what to ask. short says that not every organization was looked at"""
     before = [row for row in planned if row["result"] == "already_decided"]
-    made = f"This decision was made before in {fleet._orgs(len(before))}"
+    made, again = f"This decision was made before in {fleet._orgs(len(before))}", "Send the same again?"
     rows = [row for row in planned if row["result"] == "decided"]
     if before and not rows:
-        return f"{made}. To send it again decides nothing new. It writes what may be missing in the audit logs.", 0
+        return f"{made}. To send it again decides nothing new. It writes what may be missing in the audit logs.", again
     count, hosts, asks = (sum(row.get(key, 0) for row in rows) for key in ("actions", "hosts_isolated", "asks_approval"))
     # A number that is missing is not known, and not 0.
     few = "at least " if short or any(
         row.get("at_least") or "actions" not in row or "hosts_isolated" not in row for row in rows
     ) else ""
     what = f"{few}{fleet._many(count, 'action')} in {fleet._orgs(len(rows))}"
+    ask = "Drop them?"
     if decision == "send":
+        nothing = not (count or few)
+        ask = "Send what they do later?" if nothing else f"{'It' if count == 1 else 'Each of them'} {_TWICE}. Send?"
         lines = [
+            f"This sends nothing now in {fleet._orgs(len(rows))}." if nothing else
             f"This sends {what}. Each of them {_TWICE}: nobody knows whether it was done before the restore."
         ]
         if asks:
@@ -449,10 +476,13 @@ def _plan(decision, planned, short):
             f"This drops {what}. Their steps end, and whether the actions were done before the restore stays unknown."
         ]
         lines.append(f"{_STAY}: {few}{hosts}.")
+        lines.append("This is final: a later send does not bring them back.")
     lines.append("It also counts for what the same runs would do later.")
+    if decision == "send":
+        lines += _stay_dropped(planned, short)
     if before:
         lines.append(f"{made}, so there it only writes what may be missing in the audit log.")
-    return "\n".join(lines), count
+    return "\n".join(lines), ask
 
 
 def _nothing_to_decide(planned):
@@ -495,12 +525,18 @@ def _undecided(results, new):
     ]
 
 
-def _shown_first(decision, found):
-    """The actions themselves, before the question. The hosts come first and in a block of their own"""
+def _shown_first(decision, found, dropped):
+    """The actions themselves, before the question. The hosts come first and in a block of their own
+
+    dropped says that some of them stay dropped. The list has an action until its step ends, and does not say which.
+    """
     hosts, others = _split(found.get("items", ()))
     lines = []
+    if dropped and (hosts or others):
+        lines.append("The list below can still have actions that stay dropped, and does not say which they are.")
     if hosts:
-        lines.append("Hosts that this reconnects:" if decision == "send" else f"{_STAY}:")
+        sends = "Hosts that wait to be reconnected:" if dropped else "Hosts that this reconnects:"
+        lines.append(sends if decision == "send" else f"{_STAY}:")
         lines += map(_line, hosts[:fleet._LINES])
         if len(hosts) > fleet._LINES:
             lines.append(f"  and {len(hosts) - fleet._LINES} more")
@@ -552,7 +588,7 @@ def _many(
     for oid in named or ():
         seen.setdefault(oid, {"oid": oid, "result": "unknown"})
     planned = [_looked(fleet._with_name(seen[oid], everyone), unread) for oid in sorted(seen)]
-    plan, count = _plan(decision, planned, failure is not None)
+    plan, ask = _plan(decision, planned, failure is not None)
     # Exactly what was shown is sent, and to no other organization.
     new = {row["oid"] for row in planned if row["result"] == "decided"}
     # Sent again, a decision writes what is missing in an audit log. Only the request itself can tell whether it is.
@@ -565,7 +601,9 @@ def _many(
     more = [plan] if decides else []
     if new:
         shown = {"items": [row for row in found.get("items", ()) if row["oid"] in new]}
-        more += [*_restored_lines(found.get("orgs", ())), *_shown_first(decision, shown)]
+        more += [*_restored_lines(found.get("orgs", ())), *_shown_first(
+            decision, shown, any(row.get("already_dropped") for row in planned)
+        )]
     if new and (wrong is not None or len(found.get("items", ())) > fleet._LINES or "cursor" in found or "more" in found):
         scope = ["--workflow", workflow] if workflow is not None else []
         more.append(f"To see all of them: {cli_words(ctx, 'held', 'list', *scope, *words, '--all')}")
@@ -615,12 +653,6 @@ def _many(
         return page
     for line in (*more, *unseen, *_result_problems(planned, None, True)):
         fleet._before(ctx, yes, line)
-    if not new:
-        ask = "Send the same again?"
-    elif decision == "send":
-        ask = f"{'It' if count == 1 else 'Each of them'} {_TWICE}. Send?"
-    else:
-        ask = "Drop them?"
     fleet._approved(yes, ask)
     # Without --yes: a group or a file can have other organizations by then, and those were not shown.
     again = cli_words(ctx, "held", decision, "--decision-id", decision_id, *aim, "--reason", reason, *words)
@@ -655,7 +687,10 @@ def _many(
         raise
     results = sorted([*sent, *(row for row in planned if row["oid"] not in chosen)], key=lambda row: row["oid"])
     page = _result_page(results, decision, decision_id, False, again, failure)
-    page.more = "To see what still waits, such as an approval: " + cli_words(ctx, "fleet", "attention", *words)
+    page.more = "\n".join([
+        *(_stay_dropped(results, failure is not None or any(map(fleet._unsure, results))) if decision == "send" else ()),
+        "To see what still waits, such as an approval: " + cli_words(ctx, "fleet", "attention", *words),
+    ])
     if decision == "drop":
         # Where this command dropped something or may have. What waits where the same decision was made earlier is
         # something else.
@@ -763,6 +798,12 @@ def held_send(ctx, **options):
     --all-orgs, and the decision also counts for what the same runs would send
     later. Needs workflow.run.get and workflow.approve in each organization.
 
+    A drop is final for every held action that it covered. A later send of
+    everything does not bring those back, and the command says how many stay
+    dropped when the service tells. After a drop of one workflow, a send of
+    everything leaves that workflow out, also what it would send later. Only a
+    send with --workflow for it changes that, for what waits from then on.
+
     Nothing is sent to an organization whose region did not answer when the
     command looked. After a partial failure send it again with the same
     --decision-id: nothing is done twice. The exit status is 3 when nobody knows
@@ -789,8 +830,10 @@ def held_drop(ctx, **options):
     Name one action with --run-id, or many with --workflow or --everything. Many
     are those of the organization that you use, or of --group, --oid, --oids or
     --all-orgs, and the decision also counts for what the same runs would send
-    later. It also ends actions that held send let go and that did not go out yet.
-    The numbers do not have these. Needs workflow.run.get and workflow.approve in
+    later. A drop is final for every action that it covers: a later send of
+    everything does not bring them back. It also stops what held send let go, or
+    somebody approved after the restore, and that did not go out yet. The numbers
+    do not have these. Needs workflow.run.get and workflow.approve in
     each organization. The exit status is as for held send. It is also 4 when
     the actions are dropped and the command cannot name every host that stays
     isolated, or cannot write the file again.

@@ -200,8 +200,10 @@ class SyncFailedError(ApiError, ValidationError):
         if self.ops:
             message += "\nApplied before the stop: " + "; ".join(f"{op} {t}: {n}" for op, t, n in self.ops)
         for warning in self.warnings:
-            if warning["message"] not in reason:
-                message += f"\nWarning: {warning.get('hive', '')}/{warning.get('key', '')}: {warning['message']}"
+            about = f"{warning.get('hive', '')}/{warning.get('key', '')}: "
+            # The message of a warning is cut and put on one line, so it can differ from the line that the reason has.
+            if f"\n{_WARNING_LINE}{about}" not in reason:
+                message += f"\nWarning: {about}{warning['message']}"
         ApiError.__init__(self, message, status_code=status_code, response_body=response_body,
                           suggestion="Fix the cause above, then run the sync again.")
 
