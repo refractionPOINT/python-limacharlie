@@ -940,6 +940,13 @@ def test_a_fake_wins_over_the_real_child(family):
     assert run.output["owner"] == "team-ops" and not run.ran("go")
 
 
+def test_a_fake_that_lacks_fields_names_all_of_them(family):
+    fakes = family_fakes()
+    fakes.reads["entity"] = lambda args: {k: v for k, v in {**OWNER, "input": args}.items() if k not in ("entity_id", "confidence")}
+    with pytest.raises(WorkflowTestError, match=" is required and must be (?s:.*)it lacks (confidence, entity_id|entity_id, confidence)$"):
+        family.run(inputs=TARGET, fakes=fakes)
+
+
 def test_a_step_of_the_real_child_fails_as_its_own(family):
     fakes = family_fakes()
     fakes.reads["entity"] = lambda args: {**OWNER, "input": args, "entity_id": 7}

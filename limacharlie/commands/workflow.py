@@ -515,6 +515,13 @@ def _decide_lines(result, run_id):
             f"--run-id {run_id} --approval-id {result['approval_id']} --intent-sha256 {result['intent_sha256']} "
             "--decision approve (or deny)"
         ]
+    if "pending_approvals" not in result and "approval" in (result.get("waits_for") or []):
+        # Only the list has the approvals themselves, and it has top-level runs alone.
+        where = (
+            f"jobs --run-id {run_id} --state approval" if "parent_run_id" in result
+            else f"list --waits-for approval --workflow {result['workflow']}"
+        )
+        return [f"To see the ID of what waits for approval (approval_id): limacharlie workflow run {where}"]
     return [
         f"To see what waits for approval: limacharlie workflow run approval --run-id {a.get('run_id', run_id)} "
         f"--approval-id {a['approval_id']}"
