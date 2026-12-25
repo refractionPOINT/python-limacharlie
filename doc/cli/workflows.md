@@ -965,7 +965,8 @@ limacharlie workflow run reconcile --run-id "$RUN_ID" --step send_ticket --outco
 For an `http.send@1`, `address` of the job is the path and query that went out, in parts, and the table shows it on one
 line. `filled` marks what the run filled in, and a credential is `[REDACTED]` (`hidden`). It needs `workflow.approve`:
 without it the job has `address_withheld`. `address_omitted` means that the page was full: add `--all --limit 1`.
-`ended_ms` of a job says when its step ended.
+`ended_ms` of a job says when its step ended. With the `detail_code` `not_checked` nothing checks any more what became of
+the action, because the run or the step was over: look at the destination yourself.
 
 - `--outcome not_applied`: it did not happen. The step ends as `failed` with the reason `not_applied`,
   and an `except Failed` around it takes over. Without one the run fails.
@@ -1017,6 +1018,14 @@ These go out without a decision:
 An empty list does not say that nothing happened in the time that the backup does not have. A run whose time was over at
 the restore ended as `timed_out` and has nothing in the list, although its last action may have gone out. `run get`
 says of every such run that it is from before a restore.
+
+A run that begins after the restore for something new sends its actions at once, and three things of the lost time are not
+there for it. A table is as it was at the backup. An operation key that was used since is free again. And a start that
+somebody sends again, because the first answer got lost, is a new run, also with the same idempotency key: look first
+whether the first one did its work.
+
+When the service is restored once more, what still waits gets a new `ends_ms`, and what was decided about many after the
+first restore does not count any more.
 
 ```bash
 limacharlie workflow held list                                   # your organization
