@@ -10,13 +10,13 @@ import shlex
 import sys
 import textwrap
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
 import click
 
-from .. import output
+from .. import __version__, output
 from ..client import Client
 from ..config import resolve_credentials
 from ..discovery import register_explain
@@ -845,18 +845,27 @@ def _note_starts(ctx, project):
     note(ctx, f"Next starts, in {zone}: {', '.join(shown)}")
 
 
+UPDATE = "update it with pip install --upgrade limacharlie"
+
+
 def _project_command(name, description):
     def run(ctx, project, wheels_dir, locked=True, out=None, profile_file=None, policy_file=None, rules=(), strict=False):
         p = WorkflowProject(project, wheels_dir=wheels_dir)
         if name == "lock":
+            before = None
+            with suppress(OSError):
+                before = (p.root / "workflow.lock").read_bytes()
             lock = p.lock()
+            if canonical(lock) == before:
+                note(ctx, f"workflow.lock did not change: it fits the project and the toolchain of limacharlie {__version__}. "
+                          f"If the service refuses it as made for another version, first {UPDATE}, then lock again.")
             _note_starts(ctx, p)
             return lock
         if name in ("validate", "build"):
             result = p.validate() if name == "validate" else p.build(out)
             if name == "validate":
                 _note_starts(ctx, p)
-                _check_around(p.root, result,profile_file, policy_file, rules, strict)
+                _check_around(p.root, result, profile_file, policy_file, rules, strict)
             _explain_diagnostics(ctx, result, p.root)
             return result
         if name == "vendor":
@@ -1300,15 +1309,47 @@ def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
     """
     service = _get_workflows(ctx)
     with _progress(ctx) as on_poll:
-        build = service.publish(
-            project,
-            idempotency_key=idempotency_key,
-            wheels_dir=wheels_dir,
-            targets=list(target) or None,
-            wait=wait,
-            on_poll=on_poll,
-        )
+        try:
+            build = service.publish(
+                project,
+                idempotency_key=idempotency_key,
+                wheels_dir=wheels_dir,
+                targets=list(target) or None,
+                wait=wait,
+                on_poll=on_poll,
+                on_busy=None if on_poll is None else _say_busy,
+            )
+        except WorkflowsError as exc:
+            if exc.reason_code == "UNSUPPORTED_VERSION" and exc.field in ("runtime_id", "lock_sha256"):
+                exc.hint = _other_toolchain(service, project, wheels_dir)
+            raise
     return _waited(ctx, build, wait, project)
+
+
+def _say_busy():
+    click.echo("The service has no room for this build yet. The command goes on by itself when there is some.", err=True)
+
+
+def _other_toolchain(service, project, wheels_dir):
+    """What to do about a lock that the service refuses as made for another version
+
+    The pins of a lock come with this package, so an old one writes the same
+    lock again. The catalog of the service says whether that is the case.
+    """
+    wheels = [] if wheels_dir is None else ["--wheels-dir", str(wheels_dir)]
+    lock = shlex.join(["limacharlie", "workflow", "lock", "--project", str(project), *wheels])
+    update = f"{UPDATE[0].upper()}{UPDATE[1:]}, run {lock}, then publish again."
+    try:
+        mine, theirs = Toolchain(download=False).pins, service.get_authoring_catalog()
+        same = all(canonical(mine[k]) == canonical(theirs[k]) for k in ("runtime", "compiler", "catalog"))
+    except (LimaCharlieError, ValueError, OSError, KeyError):
+        return f"This is limacharlie {__version__}. {update}"
+    if same:
+        return f"limacharlie {__version__} has the toolchain of the service. Run {lock}, then publish again."
+    return (
+        f"limacharlie {__version__} has another toolchain than the service, so locking again with it changes nothing. {update} "
+        "If you have the latest version, the service of this region is not updated yet."
+    )
 
 
 @_parent("package").command("download")
@@ -1660,7 +1701,8 @@ def _complete(ctx, op, data, step):
             f"Sending to the step {data['at']['step_id']}. To send it again, give this with --file "
             f"in place of {instead}:", err=True,
         )
-        click.echo(canonical(again).decode(), err=True)
+        # ASCII only: the key of an item can hold anything, and this must stay JSON.
+        click.echo(json.dumps(again, separators=(",", ":"), sort_keys=True).replace("\x7f", "\\u007f"), err=True)
 
 
 TOO_OLD = "The list was begun too long ago to go on from there. Read it again from the start, without --cursor"

@@ -18,7 +18,16 @@
 - **`workflow publish --target` works with a user API key or a login.** It sent a token of one organization, and the
   service refused it with a bare 401. It now sends the token of a fleet command, behind which the service looks up the
   permissions that you have now. So one publication can go to 2,048 organizations. A refusal names the organizations
-  where `workflow.set` is missing.
+  where `workflow.set` is missing. This needs the next version of the service: until then it is refused with a 403 that
+  says so.
+- **`workflow publish` waits when the service has no room for another build.** It sends the same request again until
+  `--wait` is over, for 2 to 12 minutes, and says so once in a terminal. Before, it ended with an error. When there was no
+  room all the time, it says which idempotency key to use for the next try. In the SDK: `on_busy` of `publish`, and `hint`
+  of the error. A refusal because of the hourly limit of requests says that.
+- When the service refuses a `workflow.lock` as made for another version, `workflow publish` says whether to lock again or to
+  update limacharlie first. `workflow lock` says when it wrote the same lock as before.
+- A wrong command line names the option or argument that is missing or wrong: `Missing option '--idempotency-key'`, not
+  `Missing parameter: idempotency_key`. This is so for every command.
 - `workflow publish` and the commands with `--wait` show in a terminal that the build still runs, and for how long. In the
   SDK: `on_poll` of `publish`.
 - `workflow run decide` needs only `--run-id`, `--approval-id` and `--decision`. It reads the rest from the run, which
@@ -26,7 +35,8 @@
   action than the one that you looked at.
 - SDK: a `Client` with a `jwt` and no `api_key` or `environment` uses that JWT for every Workflows call. When it expires,
   the call fails with `unauthorized`. Before, an API key from the environment or the config file, which can be another
-  person's, replaced it. To renew it, give the client your `api_key` or an `on_refresh_auth`.
+  person's, replaced it. To renew it, give the client your `api_key` or an `on_refresh_auth`. The same holds for
+  `Extensions.request` with `single_attempt=True`.
 - `workflow run get` of a run that failed, was blocked, ran out of time or has an unclear outcome names the step, its
   place in your code, the reason and the next command. `run get` and `run approval` print the command for an approval.
 - `workflow publish` and `workflow builds get` show in a terminal why a build failed. Before, they showed only the

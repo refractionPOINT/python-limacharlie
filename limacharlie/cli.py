@@ -495,7 +495,8 @@ def main() -> None:
         if isinstance(e, LimaCharlieError):
             click.echo(f"Error: {e}", err=True)
             sys.exit(e.exit_code)
-        click.echo(f"Error: {e}", err=True)
+        # click names the option or argument that is missing or wrong only in this text.
+        click.echo(f"Error: {e.format_message() if isinstance(e, click.ClickException) else e}", err=True)
         if os.environ.get("LC_DEBUG") or "--debug" in sys.argv:
             import traceback
             traceback.print_exc()

@@ -1457,8 +1457,9 @@ def test_a_build_keeps_a_given_token(send, monkeypatch):
     queued = 202, canonical({"build_id": "one", "state": "queued", "revision": "1"})
     targets = 403, canonical({"error_code": "denied", "reason_code": "NOT_ALLOWED", "field": "targets", "retryable": False})
 
-    def used(*replies, **given):
+    def used(*replies, replaced="given-token", **given):
         client = Client(oid=OID, jwt="given-token", **given)
+        client._jwt = replaced
         monkeypatch.setattr(client, "mint_jwt", Mock(side_effect=AssertionError("minted a token")))
         monkeypatch.setattr(client, "refresh_jwt", lambda timeout=None: setattr(client, "_jwt", "new-token"))
         send.reset_mock()
@@ -1473,7 +1474,12 @@ def test_a_build_keeps_a_given_token(send, monkeypatch):
 
     assert used((401, b"{}")) == ("unauthorized", ["given-token"])
     assert used(targets) == ("denied", ["given-token"])
+    # Another call of the client has replaced the JWT, or dropped it.
+    for replaced in ("somebody-else", None):
+        assert used(queued, replaced=replaced) == (None, ["given-token"])
+        assert used((401, b"{}"), replaced=replaced) == ("unauthorized", ["given-token"])
     # The caller named the key too, or renews the JWT.
+    assert used(queued, api_key="own", replaced="new-token") == (None, ["new-token"])
     assert used((401, b"{}"), queued, api_key="own") == (None, ["given-token", "new-token"])
     renew = {"on_refresh_auth": lambda c: setattr(c, "_jwt", "renewed-token")}
     assert used((401, b"{}"), queued, **renew) == (None, ["given-token", "renewed-token"])

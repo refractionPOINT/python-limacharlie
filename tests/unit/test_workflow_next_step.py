@@ -55,6 +55,16 @@ def test_a_decision_reads_the_job_of_the_approval(cli_sdk, send):  # noqa: F811
     assert asked(send) == [request] and send.call_args.args[0] == path
 
 
+def test_what_is_printed_for_a_repeat_is_plain_text(cli_sdk, send):  # noqa: F811
+    """The key of an item can come from an event, and a terminal would act on it"""
+    at = {**AT, "path": [{"scope": "each", "key": "\x9b2J\x7f‮é"}]}
+    send.side_effect = pages({"items": [{**JOB, "at": at}]}) + [(202, canonical({"state": "accepted", "revision": "4"}))]
+    sent = decide("--approval-id", OLD)
+    assert sent.exit_code == 0
+    line = next(line for line in sent.stderr.splitlines() if line.startswith("{"))
+    assert line.isascii() and line.isprintable() and json.loads(line)["at"] == at == asked(send)[-1]["at"]
+
+
 @pytest.mark.parametrize("more, why", [
     # Never whatever happens to wait: a person decides what they looked at.
     ((), "--approval-id is required"),

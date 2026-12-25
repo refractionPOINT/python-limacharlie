@@ -518,7 +518,7 @@ def test_validate_compares_a_project_with_its_surroundings(local_project, tmp_pa
     suite.write_bytes(saved)
     monkeypatch.setattr(WorkflowProject, "validate", lambda self: {"ok": True, "diagnostics": []})
     # A setting that could never have an effect.
-    unheard =tmp_path / "unheard.json"
+    unheard = tmp_path / "unheard.json"
     unheard.write_text(json.dumps({"monitor": {"approvals": True, "approval_escalation": {
         "after_seconds": 60, "channel": "leads", "approvers": ["key:k-1"],
     }}}))

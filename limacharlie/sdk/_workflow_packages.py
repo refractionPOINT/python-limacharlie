@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import random
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -10,7 +11,7 @@ from typing import Any, Callable
 from ..workflow.contract import LIMITS, binary, canonical, loads, sha256, validate
 from ..workflow.project import _source, unpack
 from ..workflow.source import _inventory, _package_id
-from ._workflow_http import WorkflowsError, _put
+from ._workflow_http import WorkflowsError, _put, _upload_expired
 from ._workflow_routes import WorkflowRoutes
 from ._workflow_wire import _require
 
@@ -125,6 +126,68 @@ def _wait(service, receipt, seconds, expected=None, *, package_id=None, on_poll=
             pause = max(min(2 ** (failures - 1), _MAX_PAUSE_SECONDS), (exc.retry_after_ms or 0) / 1000)
 
 
+# How long a publication asks again while the service has no room for it. A place is free when
+# another build ends, which can take minutes. An upload and its key are good for 15 minutes.
+_ROOM_SECONDS = 12 * 60
+_MIN_ROOM_SECONDS = 2 * 60
+_MAX_ROOM_PAUSE_SECONDS = 10
+
+
+def _no_room(error: WorkflowsError) -> bool:
+    """Whether the service took nothing, and may take the same request a little later"""
+    busy = error.error_code == "unavailable" and error.reason_code == "CAPACITY_BUSY" and error.retryable
+    return busy or (error.status_code == 429 and error.retry_after_ms is not None)
+
+
+class _Room:
+    """Send a request again, with its key, while the service has no room for it
+
+    ``on_busy`` is called once, before the first pause. ``paused`` is the time
+    spent in pauses.
+    """
+
+    def __init__(self, wait: int, on_busy: Callable[[], None] | None):
+        self.until = time.monotonic() + (max(_MIN_ROOM_SECONDS, min(wait, _ROOM_SECONDS)) if wait else _ROOM_SECONDS)
+        self.on_busy = on_busy
+        self.paused = 0.0
+
+    def ask(self, request: Callable[[], Any], expires_at_ms: int | None = None) -> Any:
+        """``expires_at_ms`` is the end of the upload that the request is about"""
+        least = 1
+        while True:
+            try:
+                return request()
+            except WorkflowsError as exc:
+                if not _no_room(exc):
+                    raise
+                # Many publications that begin together must not ask together again.
+                pause = max(least, (exc.retry_after_ms or 0) / 1000) * random.uniform(1, 1.5)
+                left = None if expires_at_ms is None else expires_at_ms / 1000 - time.time()
+                if time.monotonic() + pause > self.until:
+                    exc.hint = _publish_later(left)
+                    raise
+                if left is not None and left <= pause:
+                    raise _upload_expired() from None
+            least = min(least * 2, _MAX_ROOM_PAUSE_SECONDS)
+            if self.on_busy is not None and not self.paused:
+                self.on_busy()
+            time.sleep(pause)
+            self.paused += pause
+
+
+def _publish_later(left: float | None) -> str:
+    """What to do when there was no room all the time. ``left`` is how long the upload is still good"""
+    if left is None:
+        return "Nothing was uploaded. Publish again later."
+    minutes = int(left // 60)
+    if minutes < 1:
+        return "Publish again later, with a new idempotency key."
+    return (
+        f"Publish again with the same idempotency key in the next {minutes} minute{'s' if minutes > 1 else ''}, "
+        "or later with a new one."
+    )
+
+
 def _compile_key(idempotency_key: str) -> str:
     """Derive the compile request's key from the publication key, as the Go SDK does."""
     return sha256(b"compile/" + idempotency_key.encode())
@@ -142,21 +205,31 @@ class Packages(WorkflowRoutes):
         wheels_dir: str | Path | None = None,
         wait: int = 600,
         on_poll: Callable[[dict[str, Any]], None] | None = None,
+        on_busy: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Upload a locked project once and wait for verification and grant delivery.
 
         Requires workflow.get and workflow.set here and workflow.set in each target.
         Publication leaves Hive records untouched.
 
+        While the service has no room for another build, the same request is sent
+        again until ``wait`` is over, for at least 2 and at most 12 minutes, and for
+        12 minutes when ``wait`` is zero. To publish many projects, publish at most
+        8 at the same time.
+
         Args:
             directory: Locked project root.
             idempotency_key: Stable key for this exact project and target selection.
+                It is good for 15 minutes from the upload. After that, use a new one.
             targets: Up to 2048 distinct same-region recipients. Omit for this organization
                 alone. An explicit list grants access only to the listed organizations.
             wheels_dir: Local directory with the locked wheels.
-            wait: Seconds to poll for verification, or zero to return the receipt.
+            wait: Seconds to wait for room and verification, or zero to return the
+                receipt.
             on_poll: Called with the last known build before each pause, to show
                 that the build still runs.
+            on_busy: Called once when the service has no room yet and the request
+                is going to be sent again.
 
         Returns:
             dict: Build with build_id and package_sha256. ok=False when the build
@@ -167,18 +240,24 @@ class Packages(WorkflowRoutes):
         Raises:
             ValueError: Invalid project, target list or wait duration.
             WorkflowsError: Refusal, unexpected digest or uncertain upload or build outcome.
+                When there was no room all the time, ``hint`` says how to publish again.
         """
         _require(type(wait) is int and 0 <= wait <= 3600, "invalid wait duration")
         files, data, build, package_id = _upload_data(directory, wheels_dir)
-        upload = self.create_upload(files=files, targets=targets, idempotency_key=idempotency_key)
+        room = _Room(wait, on_busy)
+        upload = room.ask(lambda: self.create_upload(files=files, targets=targets, idempotency_key=idempotency_key))
+        expires = upload["expires_at_ms"]
         for slot in upload["slots"]:
-            _put(slot["url"], data[slot["sha256"]], upload["expires_at_ms"])
-        if upload["expires_at_ms"] <= time.time() * 1000:
-            raise WorkflowsError("upload_expired")
-        receipt = self.compile_project(
-            **build, upload_id=upload["upload_id"], idempotency_key=_compile_key(idempotency_key)
+            _put(slot["url"], data[slot["sha256"]], expires)
+        if expires <= time.time() * 1000:
+            raise _upload_expired()
+        key = _compile_key(idempotency_key)
+        receipt = room.ask(
+            lambda: self.compile_project(**build, upload_id=upload["upload_id"], idempotency_key=key), expires
         )
-        return _wait(self, receipt, wait, package_id=package_id, on_poll=on_poll)
+        # At least one more second, so that the answer names the build.
+        rest = max(wait - room.paused, 1) if wait else 0
+        return _wait(self, receipt, rest, package_id=package_id, on_poll=on_poll)
 
     def download_package(self, artifact_sha256: str) -> dict[str, Any]:
         """Read and verify the complete source bundle with workflow.get.

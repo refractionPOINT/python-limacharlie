@@ -75,6 +75,11 @@ needs another version.
 A version of limacharlie for which no toolchain was published can only be used
 this way, and says so.
 
+`workflow lock` writes the versions of this toolchain into `workflow.lock`. When the
+service has a newer one, it refuses the lock, and an old limacharlie writes the
+same lock again. So update the package first, then lock again. `publish` says
+which of the two is missing.
+
 #### What is checked
 
 The platform manifest is the canonical (RFC 8785) JSON object with exactly
@@ -533,9 +538,16 @@ receipt immediately. A poll that gets no answer, a 408, a 429 or a 5xx is repeat
 with backoff until the wait is over. Then the command exits 4 with the
 `build_id` and a `reason`: `wait_timeout`, or `unavailable` when the last polls
 got no answer. The build goes on: resume polling with
-`builds get --build-id ID --wait 120`. The requests that upload and start the
-build are never repeated for you. To
-resume an interrupted upload, use the identical project, target set and
+`builds get --build-id ID --wait 120`.
+
+When the service has no room for another build, `publish` sends the same request
+again by itself, until `--wait` is over: for at least 2 and at most 12 minutes, and
+for 12 minutes with `--wait 0`. A terminal says so once. When there was no room
+all the time, the command exits 1 and says how to go on. An upload and its key
+are good for 15 minutes. After that, use a new `--idempotency-key`. To publish many
+projects, run at most 8 of these commands at the same time. A request to upload
+or to build that got no clear answer, or any other refusal, is never repeated for
+you. To resume an interrupted upload, use the identical project, target set and
 key while the slots are valid. The service verifies the size and digest of
 each uploaded object. A 202 response acknowledges submission only.
 
