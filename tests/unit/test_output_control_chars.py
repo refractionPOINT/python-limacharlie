@@ -14,7 +14,6 @@ import json
 import pytest
 import yaml
 
-from limacharlie import json_compat
 from limacharlie.output import (
     escape_control_chars,
     format_csv,
@@ -106,7 +105,7 @@ def test_csv_of_a_bare_string_is_escaped():
 
 
 def test_c1_survives_json_encoding_so_dict_cells_need_escaping_too():
-    """orjson emits C1 verbatim; it only escapes C0.
+    """The JSON encoder emits C1 verbatim; it only escapes C0.
 
     A dict or list cell goes through the JSON encoder, so without a second pass it would be
     the documented bypass of the C1 escaping this module adds.
@@ -137,18 +136,24 @@ def test_json_output_parses_back_to_the_same_data():
     assert json.loads(out)[0]["subject"] == HOSTILE_SUBJECT
 
 
-@pytest.mark.parametrize("without_orjson", [False, True])
-def test_json_escapes_what_the_encoders_leave_raw(monkeypatch, without_orjson):
+def test_json_escapes_what_the_encoder_leaves_raw():
     """DEL and C1 come out as JSON escapes, in keys too, and other text stays as it is."""
-    if without_orjson:
-        monkeypatch.setattr(json_compat, "orjson", None)
     raw = "".join(map(chr, range(0x7F, 0xA0)))
     text = "a" + raw + "b\u00a0\u00e9\u4e16 \\x9b \\u009b"
     data = [{"k" + C1_CSI: text}]
     for out, parsed in ((format_json(data), json.loads), (format_jsonl(data), lambda s: [json.loads(s)])):
         assert not set(raw) & set(out)
         assert parsed(out) == data
-        assert without_orjson or "\u00e9\u4e16" in out
+        assert "\u00e9\u4e16" in out
+
+
+@pytest.mark.parametrize("fmt", [format_json, format_jsonl, format_yaml, format_table, format_csv])
+def test_half_a_surrogate_pair_can_be_printed(fmt):
+    r"""A sender can put "\ud800" in a value. It has no UTF-8 form, so raw it would end the command."""
+    data = json.loads(r'[{"a\udfff": "x\ud800y", "b": {"c": "\udc00"}, "d": ["\ud800"]}]')
+    out = fmt(data)
+    out.encode("utf-8")
+    assert "ud800y" in out.lower()
 
 
 def test_ordinary_text_is_untouched():

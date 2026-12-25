@@ -185,11 +185,7 @@ def format_output(
 
 
 def format_json(data: Any) -> str:
-    """Format data as pretty-printed JSON.
-
-    Uses orjson when available (~5-10x faster than stdlib json).
-    Falls back to stdlib json if orjson is not installed.
-    """
+    """Format data as pretty-printed JSON."""
     return _escape_json(_json_dumps_pretty(data))
 
 
@@ -380,10 +376,7 @@ def format_table(data: Any) -> str:
 
 
 def format_jsonl(data: Any) -> str:
-    """Format data as newline-delimited JSON.
-
-    Uses orjson when available for faster serialization.
-    """
+    """Format data as newline-delimited JSON."""
     if isinstance(data, list):
         return "\n".join(json_line(item) for item in data)
     return json_line(data)
@@ -501,6 +494,10 @@ _CONTROL_CHARS[0x7F] = "\\x7f"  # DEL
 # stripping only ESC would leave the same capability behind in a different encoding.
 _CONTROL_CHARS.update({c: "\\x{:02x}".format(c) for c in range(0x80, 0xA0)})
 
+# Half of a surrogate pair, which "\ud800" in a JSON document is after parsing. It has no
+# UTF-8 form, so printing one raw ends the command with an encoding error.
+_CONTROL_CHARS.update({c: "\\u{:04x}".format(c) for c in range(0xD800, 0xE000)})
+
 _CONTROL_TRANSLATION = str.maketrans(_CONTROL_CHARS)
 
 _JSON_RAW_CONTROLS = re.compile("[\x7f-\x9f]")
@@ -509,7 +506,7 @@ _JSON_RAW_CONTROLS = re.compile("[\x7f-\x9f]")
 def _escape_json(document: str) -> str:
     r"""Escape the control characters that an encoder left raw in a JSON document.
 
-    orjson escapes C0 but emits DEL and C1 verbatim. They occur only inside strings, so a
+    ``json_compat`` escapes C0 but emits DEL and C1 verbatim. They occur only inside strings, so a
     ``\uXXXX`` escape is always valid there and parses back to the same data. A pattern,
     because ``str.translate`` is many times slower on text that is not all ASCII.
     """
@@ -545,8 +542,8 @@ def _safe_json(v: Any) -> str:
     r"""JSON-encode a value for a TERMINAL cell.
 
     ``_json_dumps`` is not sufficient on its own.  JSON escapes C0 as ``\uXXXX``,
-    but orjson does not escape **C1** (U+0080-U+009F): it emits them verbatim as
-    UTF-8, and a terminal decodes 0x9B as an 8-bit CSI introducer.  That is the
+    but ``json_compat`` keeps other text as it is, **C1** (U+0080-U+009F)
+    included, and a terminal decodes 0x9B as an 8-bit CSI introducer.  That is the
     same capability ``escape_control_chars`` covers C1 for in the first place, so
     a dict or list cell that skipped this step would be the documented bypass of
     the documented fix.
