@@ -983,7 +983,7 @@ applied: send `applied`.
 
 When a service answers 429 to an `http.send@1`, nothing was done, and the run sends the same request
 again by itself: as late as `Retry-After` says, or after 10 seconds and then ever longer. The job is
-`ready` with the reason `rate_limited` meanwhile, and `resend` says how often it was sent and when it
+`ready` with the reason `rate_limited` meanwhile, and `resend` says how often it was tried and when it
 goes out again. The step's `timeout_s` is the limit: then it fails with `rate_limited`.
 
 A `w.poll` step asks a read again until its answer is ready. Between two checks its job is `ready` with

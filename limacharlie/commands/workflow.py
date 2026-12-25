@@ -152,7 +152,8 @@ def _output_steps(ctx, page):
             for f in item.get("answer_fields", ())
         ]
         if again := item.get("resend"):
-            waits.append((step, f"{_utc(again['again_ms'])} (sent so far: {again['sends']})"))
+            # A try is no request that went out: the service can be too slow to send it at all.
+            waits.append((step, f"{_utc(again['again_ms'])} ({again['reason']}, tries so far: {again['sends']})"))
         if hold := item.get("restore_hold"):
             asks = ", send asks for its approval again" if hold.get("asks_approval") else ""
             held.append((step, f"{_utc(hold['ends_ms'])}{asks}"))
@@ -169,7 +170,7 @@ def _output_steps(ctx, page):
         ("state", "Waits for an approval until", approvals),
         ("state", "Address of the request whose outcome is not known", addresses),
         ("reason", "To enter with run reconcile --outcome applied (--answer or --answer-file)", answers),
-        ("reason", "Refused for now, nothing was done. The service sends it again at", waits),
+        ("reason", "Nothing was done yet. The service tries again at", waits),
         ("reason", "The answer was not ready. The step asks again at", polls),
         ("reason", "May have been done before a restore. Waits for workflow held send or held drop until", held),
         ("reason", "Unclear: not sent again after a restore, and maybe done before it", unclear),
