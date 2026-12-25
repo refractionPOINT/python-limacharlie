@@ -991,7 +991,7 @@ workflow run changes --run-id ID [--hosts-isolated] [--all]   # what the run and
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
 workflow run reconcile --run-id ID --outcome applied|not_applied --evidence-ref REF [--answer JSON] [--note TEXT]
 workflow held list [--workflow W] [--group G | --oid O ... | --all-orgs] [--all]   # actions that wait since the service was restored from a backup
-workflow held send|drop --run-id ID [--step S] | --workflow W | --everything --reason R [--group G | --all-orgs] [--dry-run] [--yes]   # send: each may happen a second time
+workflow held send|drop --run-id ID [--step S] [--job-id J] [--effect-id E] | --workflow W | --everything --reason R [--group G | --all-orgs] [--dry-run] [--yes]   # send: each may happen a second time
 workflow policy update NAME [--max-start-delay 30m] [--monitor-approvals] [--unset CONTROL]
 workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...

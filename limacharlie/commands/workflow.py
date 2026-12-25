@@ -2176,7 +2176,7 @@ def _remote(op, path):
                 lines = _run_lines(result, data.get("wait_counts"))
                 if restored := result.get("restored"):
                     what = "The action may have been done already" if op == "get_approval" else (
-                        "Its actions from then on wait for a decision, because they may have been done already: see "
+                        "Most of its writes from then on wait for a decision, because they may have been done already: see "
                         f"workflow run jobs --run-id {result['run_id']}"
                     )
                     lines.append(

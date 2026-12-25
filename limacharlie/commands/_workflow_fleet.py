@@ -27,6 +27,7 @@ from .. import output
 from ..discovery import register_explain
 from ..sdk._workflow_fleet import ATTENTION_KINDS, FLEET_ORGS
 from ..sdk._workflow_wire import _oid
+from ..sdk._workflow_fleet import NOTHING_DONE, NOTHING_DONE_YET
 from ..sdk.workflows import WorkflowsError
 from ..workflow.contract import canonical, sha256, validate
 from ..workflow.toolchain import read_file, write_file
@@ -637,8 +638,35 @@ def _requests(group_id, oids):
 
 
 def _unsure(row):
-    """Whether an organization may answer when the same request is sent again"""
-    return row["result"] == "unknown" and row.get("reason") in (None, "SITE_UNAVAILABLE")
+    """Whether nobody knows if the request worked in an organization. A reason that this version does not know is one"""
+    return row["result"] == "unknown" and row.get("reason") not in (*NOTHING_DONE, *NOTHING_DONE_YET, _NOT_SENT)
+
+
+def _later(row):
+    """Whether nothing was done in an organization, and the same request works there later"""
+    return row["result"] == "unknown" and row.get("reason") in NOTHING_DONE_YET
+
+
+def _open_problems(results, again, preview):
+    """Where nobody knows whether a request worked, and where it was not done yet. again is the command that repeats it"""
+    lines = []
+    if rows := [row for row in results if _unsure(row)]:
+        lines.append(
+            f"Nothing is known of {_orgs(len(rows))}, whose region did not answer or cannot tell: {_names(rows)}" if preview
+            else f"Nobody knows whether it worked in {_orgs(len(rows))}: {_names(rows)}"
+        )
+        if again:
+            lines.append(f"  Send the same again, nothing is done twice: {again}")
+    if rows := [row for row in results if _later(row)]:
+        what = "Nobody could look in" if preview else "Not done yet in"
+        lines.append(f"{what} {_orgs(len(rows))}, whose region takes no work at the moment: {_names(rows)}")
+        if again:
+            lines.append(f"  Send the same again in some minutes: {again}")
+    return lines
+
+
+def _not_done(preview):
+    return "It cannot be done in" if preview else "Not done in"
 
 
 def _tally(results):
@@ -672,16 +700,12 @@ _WHY = {
 }
 
 
-def _stop_problems(results, action, stop_id, again):
-    """What a person must know of the results, the worst first"""
-    of = {}
+def _stop_problems(results, action, stop_id, again, preview):
+    """What a person must know of the results, the worst first. preview says that nothing was sent yet"""
+    of, no = {}, _not_done(preview)
     for row in results:
-        of.setdefault("unsure" if _unsure(row) else row["result"], []).append(row)
-    lines = []
-    if rows := of.get("unsure"):
-        lines.append(f"Nobody knows whether it worked in {_orgs(len(rows))}: {_names(rows)}")
-        if again:
-            lines.append(f"  Send the same again, nothing is done twice: {again}")
+        of.setdefault("open" if _unsure(row) or _later(row) else row["result"], []).append(row)
+    lines = _open_problems(results, again, preview)
     if rows := [row for row in of.get("unknown", ()) if row.get("reason") == _NOT_SENT]:
         lines.append(f"Not done in {_orgs(len(rows))}, because the request was not taken: {_names(rows)}")
         if again:
@@ -690,11 +714,11 @@ def _stop_problems(results, action, stop_id, again):
         if rows := [row for row in of.get("unknown", ()) if row.get("reason") == reason]:
             if reason == "NOT_SUPPORTED" and action == "stop":
                 why += ", so what runs there goes on"
-            lines.append(f"Not done in {_orgs(len(rows))}, because {why}: {_names(rows)}")
+            lines.append(f"{no} {_orgs(len(rows))}, because {why}: {_names(rows)}")
     if rows := [row for row in of.get("unknown", ()) if row.get("reason") not in (*_WHY, _NOT_SENT, _NOT_OPEN)]:
-        lines.append(f"Not done in {_orgs(len(rows))} ({rows[0]['reason']}): {_names(rows)}")
+        lines.append(f"{no} {_orgs(len(rows))} ({rows[0]['reason']}): {_names(rows)}")
     if rows := of.get("not_allowed"):
-        lines.append(f"Not done in {_orgs(len(rows))}, where you lack workflow.revoke: {_names(rows)}")
+        lines.append(f"{no} {_orgs(len(rows))}, where you lack workflow.revoke: {_names(rows)}")
     if action == "stop":
         if rows := of.get("lifted"):
             lines.append(
@@ -730,7 +754,7 @@ def _stop_page(results, action, stop_id, dry_run, again=None, failure=None):
     page.exit_code = _stop_exit(results, action) or _INCOMPLETE
     page.failed = failure is not None or bool(_stop_exit(results, action))
     page.rows = [_stop_row(row, stop_id) for row in results]
-    problems = _stop_problems(results, action, stop_id, again)
+    problems = _stop_problems(results, action, stop_id, again, dry_run)
     if failure is not None:
         problems.insert(0, f"The command ended early ({failure.reason_code or failure.error_code}).")
     page.problem = "\n".join(problems)
@@ -939,9 +963,12 @@ def _whole(left, failure):
 
 
 def _write_reconnect(
-    ctx, path, left, partial, stop_id, *, by="isolated by", again=", or run fleet stop-changes again"
+    ctx, path, left, partial, stop_id, *, by="isolated by", again=", or run fleet stop-changes again", missing=()
 ):
-    """Write a command for each host that stays isolated, and what the file does not know as comments"""
+    """Write a command for each host that stays isolated, and what the file does not know as comments
+
+    missing has the rows of organizations whose hosts are not in the file, each with the reason as text.
+    """
     hosts, hidden = _isolated(left)
     at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     of = f"the stop {stop_id} left isolated" if stop_id else "stay isolated"
@@ -964,6 +991,7 @@ def _write_reconnect(
     )] if hidden else []
     lines += [f"# {row['oid']}: not read ({output.format_line_for_reading(row['reason'])}), hosts may be isolated" for row in _split(left.get("unknown", ()))[0]]
     lines += [f"# {oid}: not read, because you lack workflow.run.get" for oid in left.get("not_allowed", ())]
+    lines += [f"# {row['oid']}: {output.format_line_for_reading(why)}" for row, why in missing]
     write_file(Path(path), ("\n".join(lines) + "\n").encode())
 
 
@@ -983,7 +1011,7 @@ def _send_all(ctx, service, send, selections, group_id, named, seen, everyone, *
             note(ctx, "The result does not name the organizations of the group that this did not reach.")
     if failure is None:
         for wait in _WAITS:
-            if not (rest := [oid for oid, row in done.items() if _unsure(row)]):
+            if not (rest := [oid for oid, row in done.items() if _unsure(row) or _later(row)]):
                 break
             time.sleep(wait)
             more, *_ = _walk_all(send, _requests(None, sorted(rest)), **target, limit=_PART)
@@ -1039,7 +1067,7 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
         raise failure
     counts = _tally(planned)
     change = counts.get("stopped" if action == "stop" else "lifted", 0)
-    unsure = sum(map(_unsure, planned))
+    unsure = sum(_unsure(row) or _later(row) for row in planned)
     chosen = _selection_words(group_id, oids, oids_file, all_orgs)
     aim = []
     for key, value in target.items():
@@ -1121,7 +1149,7 @@ def _act(ctx, action, stop_id, target, words, reason, group_id, oids, oids_file,
                 note(ctx, line)
     else:
         note(ctx, f"This lifts the stop in {_orgs(change)}. New runs start at once. Ended runs do not come back.")
-    for line in _stop_problems(planned, action, stop_id, None):
+    for line in _stop_problems(planned, action, stop_id, None, True):
         note(ctx, line)
     if not at_once and not short and not change and not unsure:
         page = _stop_page(planned, action, stop_id, True)
@@ -1314,12 +1342,20 @@ def stop_status(ctx, stop_id, group_id, oids, oids_file, cursor, limit, all_page
         if all_pages or exc.error_code != "page_limit_reached":
             failure = exc
     result = cli._Page({**whole, "unknown": [unknown[oid] for oid in sorted(unknown)]})
+    # Between two pages an organization can join or leave a group, and one that nobody asked would look like one without the stop.
+    count = len({row["oid"] for row in result["items"]} | unknown.keys()) + whole["not_stopped"]
+    moved = cursor is None and "cursor" not in whole and count != whole["asked"]
     result.rows = [_stop_status_row(row) for row in result["items"]]
     unread, closed = _split(result["unknown"])
-    complete = cursor is None and "cursor" not in whole and not unread and not whole.get("not_allowed_count")
+    complete = cursor is None and "cursor" not in whole and not moved and not unread and not whole.get("not_allowed_count")
     said = [*_stop_status_lines(result, stop_id, complete), *_closed_lines(closed)]
     problems = list(filter(None, (_left_out(whole, "workflow_policy.get", cursor),)))
-    result.failed = _fails(whole, bool(group_id or named))
+    result.failed = moved or _fails(whole, bool(group_id or named))
+    if moved:
+        problems.append(
+            f"The list may miss organizations: {_orgs(whole['asked'])} were to be asked, and the pages are about {count}. "
+            "They changed meanwhile, so run the command again."
+        )
     if "cursor" in whole:
         go_on = f"repeat the command with --cursor={shlex.quote(whole['cursor'])}"
         if failure is None:

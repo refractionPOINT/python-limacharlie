@@ -1002,10 +1002,21 @@ When the step's `timeout_s` passes, it ends as `timed_out`: `not_ready` when the
 
 ### Decide what waits after a restore
 
-When the service was restored from a backup, nobody knows what the runs did between the backup and the restore. So a run
-from before the restore sends no action outside by itself: it may have been done already. The job is in
+When the service was restored from a backup, nobody knows what the runs did between the backup and the restore. So most
+writes of a run from before the restore wait for a decision: they may have been done already. The job is in
 `needs_resolution` with the reason `restored`, and waits until somebody sends or drops the action, at most until
 `restore_hold.ends_ms`. New runs, waits and reads go on as always.
+
+These go out without a decision:
+
+- `cases.create@1` and `cases.note@2`: Cases takes the same one only once.
+- A write whose approval was given after the restore. The approval says that the run is from before it.
+- What a run undoes of its own changes. It is asked first whether the change is still its own.
+- An `http.send@1` whose outcome was being checked when the backup was made, on a connection with `idempotency_header`.
+
+An empty list does not say that nothing happened in the time that the backup does not have. A run whose time was over at
+the restore ended as `timed_out` and has nothing in the list, although its last action may have gone out. `run get`
+says of every such run that it is from before a restore.
 
 ```bash
 limacharlie workflow held list                                   # your organization
@@ -1032,15 +1043,19 @@ limacharlie workflow held drop --everything --all-orgs --reason "All done by han
   decision. A host that a dropped action would have reconnected stays isolated until you reconnect it yourself. The
   command prints how, and `--reconnect-file FILE` writes the commands of all hosts to a file.
 - Both show first what they would do, the hosts at the top, and ask. `--dry-run` only shows it. With `--yes` they look
-  too, and send nothing when that fails. `--workflow` is about the runs of a workflow and those that they started. It
+  too, and send nothing when that fails or when the list of what waits cannot be read. `--workflow` is about the runs of a workflow and those that they started. It
   also counts for what the same runs would send later. A later `held drop` for many also ends steps that `held send` let
   go and whose action did not go out yet. The numbers do not have these. `--reason` is in the audit log of each
-  organization. A result with `audit_missing` holds, but could not be written there: send the same again to write it.
+  organization. With `audit_missing` in a result the entry may be missing there: send the same again with the
+  `--decision-id`, and what is missing is written. `result` alone says whether the decision was made.
 - After a partial failure send the same command again with the `--decision-id` that it printed: nothing is done twice.
   The exit status is 3 when nobody knows whether it worked somewhere, and 4 when it was not done somewhere. The results
   are `decided`, `already_decided`, `not_restored` (nothing waits, because the region was not restored), `not_allowed`
-  and `unknown`. With the reason `NOT_SUPPORTED` the region cannot do this yet. With `KEY_REUSED` the ID belongs to a
-  decision about something else, or to one from before another restore: leave `--decision-id` out to get a new one.
+  and `unknown`, whose reasons are those of `fleet stop`. With `KEY_REUSED` the ID belongs to a decision about something
+  else, or to one from before another restore: leave `--decision-id` out to get a new one.
+- When nobody knows whether the decision about one action worked, the exit status is 3 and the command prints itself with
+  `--job-id` and `--effect-id`. Send that one again: it is about this action and never about the next one of the run.
+- The file of `--reconnect-file` names the organizations whose hosts it does not have, and says `NOT COMPLETE` then.
 - When you looked at the destination and know what happened, use `run reconcile` instead, as above.
 
 `run get` and `run approval` say when a run is from before a restore. In the SDK these are `held_action`,
@@ -1283,8 +1298,10 @@ limacharlie workflow fleet lift --stop-id "$STOP_ID" --group "$GROUP" --reason "
 | `not_stopped` | After `fleet lift`: there was no such stop |
 | `other_stop` | After `fleet lift`: this stop is lifted, and another one is still in force |
 | `not_allowed` | You lack `workflow.revoke` there |
-| `unknown` | Without a `reason`, or with `SITE_UNAVAILABLE`: nobody knows, so send the same again. With another `reason` nothing was done, and sending it again does not help: see below |
+| `unknown` | Nobody knows, so send the same again. Only with a `reason` below is it certain that nothing was done |
 
+- With the reason `CAPACITY_BUSY` or `REGION_PAUSED` nothing was done yet: send the same again in some minutes. With the
+  other reasons here that does not help. With `ORG_NOT_IN_REGION` the region does not have the organization.
 - With the reason `NOT_SUPPORTED` the region cannot do this yet, and what runs there goes on. With `KEY_REUSED` the stop
   ID belongs to a stop of something else, and with `LIMIT_REACHED` too many stops are in force there. With `NOT_OPEN`
   Workflows is not open in the region, so there is nothing to stop.

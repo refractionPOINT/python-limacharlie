@@ -339,6 +339,25 @@ def test_an_activity_cannot_write_files(scoring, monkeypatch, tmp_path, write):
     kept.write_text("the test writes")
 
 
+@pytest.mark.parametrize("name, allowed", [
+    ("__pycache__/helper.cpython-311.pyc.140211", True), ("__pycache__/notes.txt", False), ("my__pycache__/helper.pyc", False),
+    ("__pycache__/deeper/helper.pyc", False),
+])
+def test_only_what_python_compiles_can_be_kept(scoring, monkeypatch, tmp_path, name, allowed):
+    path = tmp_path / name
+    path.parent.mkdir(parents=True)
+
+    def score(ctx, inputs):
+        path.write_bytes(b"x")
+        raise ValueError("written")
+
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", score)
+    run = scoring.run(inputs=START, fakes=scoring_fakes())
+    assert path.exists() == allowed
+    assert ("An activity cannot write files" in run.failures[0][1]) != allowed
+
+
 def test_an_activity_cannot_catch_a_failed_read(scoring):
     fakes = scoring_fakes("swallow")
     assert scoring.run(inputs=START, fakes=fakes).output["mode"] == "swallow"
@@ -660,6 +679,15 @@ def test_a_run_that_does_not_fit_the_flow_is_not_a_compile_error(tool, monkeypat
     diagnostics = [wrong, {"code": "invalid_plan", "severity": "error", "message": "no"}]
     with pytest.raises(WorkflowTestError, match="workflow does not compile:"):
         project(PROJECTS / "respond").run(inputs={}, fakes=respond_fakes())
+
+
+@pytest.mark.parametrize("code, response, kind, operation", [
+    ("http_refused", {"status": 409}, "effect", "http.send@1"), ("unknown", {"status": 500}, "read", "http.get@1"),
+])
+def test_a_fault_has_one_answer(code, response, kind, operation):
+    assert Fault("failed", code, response=response).result(kind, operation)["value"] == response
+    with pytest.raises(ValueError, match="use response or merged_into, not both"):
+        Fault("failed", code, response=response, merged_into=9).result(kind, operation)
 
 
 def test_a_refused_effect_names_the_case_it_was_merged_into():

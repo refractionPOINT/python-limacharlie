@@ -485,7 +485,7 @@ def test_a_lift_says_where_another_stop_still_holds(gateway):
 
 @pytest.mark.parametrize("reason, said", [
     ("NOT_SUPPORTED", "cannot do this yet, so what runs there goes on"), ("KEY_REUSED", "use a new one"), ("LIMIT_REACHED", "lift some"),
-    ("SOMETHING_NEW", "SOMETHING_NEW"),
+    ("ORG_NOT_IN_REGION", "ORG_NOT_IN_REGION"),
 ])
 def test_what_does_not_go_away_is_not_sent_again(gateway, reason, said):
     gateway.reasons = {org(5): reason}
@@ -494,12 +494,29 @@ def test_what_does_not_go_away_is_not_sent_again(gateway, reason, said):
     assert not gateway.waits
 
 
+@pytest.mark.parametrize("reason, code, said", [
+    # A reason that this version does not know says nothing about what was done.
+    ("SOMETHING_NEW", 3, "Nobody knows whether it worked in 1 organization: Tenant 5"),
+    ("CAPACITY_BUSY", 4, "Not done yet in 1 organization, whose region takes no work at the moment: Tenant 5"),
+    ("REGION_PAUSED", 4, "Not done yet in 1 organization"),
+])
+def test_what_can_still_work_is_sent_again(gateway, reason, code, said):
+    gateway.reasons = {org(5): reason}
+    result = run(*STOP_IT, "--group", GROUP, "--stop-id", STOP, "--yes")
+    assert result.exit_code == code and said in result.stderr and f"--stop-id {STOP}" in result.stderr.split(said)[1]
+    assert "cannot be done" not in result.stderr and len(gateway.sent("fleet/stops")) == 3 + len(fleet._WAITS)
+    looked = run(*STOP_IT, "--group", GROUP, "--dry-run")
+    assert looked.exit_code == code and "Nobody knows whether it worked" not in looked.stderr
+
+
 def test_a_stop_that_no_region_can_do_fails(gateway):
     gateway.reasons = {org(5): "NOT_SUPPORTED"}
     for more in (("--yes",), ("--dry-run",), ()):
         result = run(*STOP_IT, "--oid", org(5), *more)
         assert result.exit_code == 4 and outcomes(result) == {org(5): "unknown"} and not gateway.stops
-        assert "Not done in 1 organization, because their region cannot do this yet, so what runs there goes on" in result.stderr
+        # Without --yes nothing was sent, so nothing can have failed.
+        no = "Not done in" if more == ("--yes",) else "It cannot be done in"
+        assert f"{no} 1 organization, because their region cannot do this yet, so what runs there goes on" in result.stderr
 
 
 def test_a_lift_that_a_region_cannot_do_says_nothing_of_runs(gateway):
@@ -806,8 +823,9 @@ def has(n, lifted=False, **more):
     }
 
 
-def status(*items, not_stopped=0, unknown=(), not_allowed=(), later=False, **more):
-    first = {} if later else reach(not_allowed=not_allowed)
+def status(*items, not_stopped=0, unknown=(), not_allowed=(), later=False, asked=None, **more):
+    asked = len(items) + (not_stopped or 0) + len(unknown) if asked is None else asked
+    first = {} if later else reach(asked, not_allowed)
     return 200, {
         **first, "items": list(items), "not_stopped": not_stopped,
         "unknown": [{"oid": org(n), "reason": reason} for n, reason in unknown], **more,
@@ -822,7 +840,7 @@ def statuses(gateway, monkeypatch):
 
 
 def test_where_a_stop_holds_and_who_lifted_it(gateway, statuses):
-    statuses += [status(has(1), not_stopped=1, cursor="c1"), status(has(2, True), not_stopped=1, later=True)]
+    statuses += [status(has(1), not_stopped=1, asked=4, cursor="c1"), status(has(2, True), not_stopped=1, later=True)]
     result = run("stop-status", "--stop-id", STOP, "--group", GROUP, "--all", output="table")
     assert result.exit_code == 0, result.stderr
     assert gateway.sent("stops/status") == [
@@ -837,6 +855,13 @@ def test_where_a_stop_holds_and_who_lifted_it(gateway, statuses):
     assert "holds in at least 1 organization" in one.stderr and "with --cursor='c 1'" in one.stderr
     statuses.append(status(not_stopped=5))
     assert "None of the 5 organizations that were asked has this stop." in run("stop-status", "--stop-id", STOP).stderr
+
+
+def test_pages_that_miss_an_organization_are_no_all_clear(statuses):
+    statuses += [status(not_stopped=2, asked=5, cursor="c1"), status(not_stopped=2, later=True)]
+    result = run("stop-status", "--stop-id", STOP, "--all")
+    assert result.exit_code == 4 and "None of the" not in result.stderr
+    assert "5 organizations were to be asked, and the pages are about 4" in result.stderr
 
 
 def test_a_stop_whose_maker_is_not_known_any_more(statuses):
@@ -886,6 +911,32 @@ def test_a_page_about_one_stop_is_bound_to_its_request(statuses, sdk, page):  # 
     statuses.append(page)
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2)], cursor="c0")
+
+
+@pytest.mark.parametrize("page", [
+    status(has(1), asked=2), status(has(1), not_stopped=2, asked=2), status(has(1), unknown=[(1, "NOT_OPEN")]),
+    status(unknown=[(1, "NOT_OPEN"), (1, "NOT_OPEN")]), status(has(1), not_stopped=1, asked=1, cursor="c1"),
+    status(has(1), later=True), status(has(1), not_stopped=2, asked=4, cursor="c1"),
+])
+def test_a_first_page_accounts_for_every_organization_that_it_asked(statuses, sdk, page):  # noqa: F811
+    statuses += [page, status(has(1), not_stopped=1, asked=3, cursor="c1")]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2), org(3)], limit=2)
+    assert sdk.fleet_stop_status(stop_id=STOP, oids=[org(1), org(2), org(3)], limit=2)["not_stopped"] == 1
+
+
+@pytest.mark.parametrize("rows, cursor, code", [
+    ([], None, 3), ([1], None, 3), ([2], None, 3), ([1, 3], None, 3), ([2, 3], None, 3), ([1, 2, 3], "c", 3), ([1, 2, 3], None, 0),
+])
+def test_a_stop_that_skips_an_organization_is_not_done(gateway, sdk, monkeypatch, rows, cursor, code):  # noqa: F811
+    page = {"stop_id": STOP, "results": [{"oid": org(n), "result": "stopped"} for n in rows], **({"cursor": cursor} if cursor else {})}
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, page if path.endswith("/stops") else left()[1]))
+    result = run(*STOP_IT, *(word for n in (3, 1, 2) for word in ("--oid", org(n))), "--stop-id", STOP, "--yes")
+    assert result.exit_code == code, result.output
+    if code:
+        for dry, error in ((True, "invalid_response"), (False, "outcome_unknown")):
+            with pytest.raises(WorkflowsError, match=error):
+                sdk.fleet_stop(STOP, "why", everything=True, oids=[org(1), org(2), org(3)], dry_run=dry)
 
 
 # ---- what needs a person ----
@@ -979,7 +1030,7 @@ def test_what_a_page_says_of_its_organizations_is_checked(gateway, sdk, monkeypa
     calls = {
         sdk.fleet_attention: look()[1], sdk.fleet_activations: {"items": []},
         lambda oids: sdk.fleet_stop_changes(stop_id=STOP, oids=oids): left()[1],
-        lambda oids: sdk.fleet_stop_status(stop_id=STOP, oids=oids): status()[1],
+        lambda oids: sdk.fleet_stop_status(stop_id=STOP, oids=oids): status(not_stopped=1)[1],
     }
     for call, page in calls.items():
         monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {**page, **good}))

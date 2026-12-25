@@ -99,7 +99,8 @@ These need a workflow service of generation 6.
 
 - An approval can stay open for hours. `cases.merge@2` takes the `last_updated_at` that the workflow read of each case
   (`expected_last_updated_at`, and `sources` instead of `source_case_numbers`), and `adapter.enable@3` and
-  `adapter.disable@3` the `version` that the new read `adapter.get@1` gives (`expected_version`). When the object has
+  `adapter.disable@3` the `version` that the new read `adapter.get@1` gives (`expected_version`). That read needs the
+  permission `cloudsensor.get.mtd`. When the object has
   another version by then, nothing is changed and the step fails with `case_changed`, `case_got_detections` or
   `adapter_changed`. `mail.quarantine_copies@2` fails with `message_changed` when the message that you decided on changed.
 - `http.send@1` can set `If-Match` or `If-Unmodified-Since`, so a service writes only when the object still has the
@@ -214,8 +215,9 @@ Workflows is not open in its region, which is no failure.
 
 ### Workflows: decide what waits after the service was restored from a backup
 
-A run from before a restore sends no action outside by itself, because it may have been done already in the time that the
-backup does not have. An organization in a region that cannot tell yet is `unknown` with `NOT_SUPPORTED`.
+Most writes of a run from before a restore wait for a decision, because they may have been done already in the time that
+the backup does not have. `doc/cli/workflows.md` says which ones do not wait, and what an empty list does not say. An
+organization in a region that cannot tell yet is `unknown` with `NOT_SUPPORTED`.
 
 - `workflow held list` lists the actions that wait, in your organization or in many. The hosts that stay isolated
   meanwhile come first, in a table of their own.

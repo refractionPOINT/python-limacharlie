@@ -16,6 +16,10 @@ from .organization import Organization
 
 ATTENTION_KINDS = ("failed", "waiting", "unclear")
 FLEET_ORGS = 10_000
+# Why nothing was done in an organization, for certain: the same call does not help, or it works later. With any other
+# reason, also one that only a later service has, nobody knows.
+NOTHING_DONE = ("NOT_OPEN", "NOT_SUPPORTED", "KEY_REUSED", "LIMIT_REACHED", "ORG_NOT_IN_REGION")
+NOTHING_DONE_YET = ("CAPACITY_BUSY", "REGION_PAUSED")
 # Seconds before each new request for a page that a region did not answer for.
 _RETRY_WAITS = (1, 2, 4)
 _CREATE_ONLY = "create-only: the record must not exist"
@@ -155,8 +159,6 @@ class Fleet:
         region, so nothing is missing.
 
         ``order`` and ``by_workflow`` put the most urgent rows first. A region
-        that does not know the option is in ``unknown`` with NOT_SUPPORTED and
-        ``option``: ask for these organizations again without it. A region
         reads a bounded number of runs for such a list. The organizations that
         have more are in ``incomplete``: their rows are right, but others may
         be missing, also one that belongs at the top. Add up ``incomplete``
@@ -331,11 +333,14 @@ class Fleet:
         fleet_stop_changes lists that, before the stop and after it.
 
         Each organization is one step of its own: read every result.
-        ``unknown`` without a reason or with SITE_UNAVAILABLE means that nobody
-        knows. Send the same call with the same stop_id again: nothing is done
-        twice. With another reason nothing was done there, and the same call
-        does not help. With NOT_SUPPORTED the region cannot do this yet, and
-        what runs there goes on. With NOT_OPEN Workflows is not open there.
+        ``unknown`` means that nobody knows, also with a reason that is not
+        named here. Send the same call with the same stop_id again: nothing is
+        done twice. With one of these reasons nothing was done there. With
+        CAPACITY_BUSY and REGION_PAUSED the same call works later. With the
+        others it does not help: NOT_SUPPORTED (the region cannot do this yet,
+        and what runs there goes on), NOT_OPEN (Workflows is not open there),
+        KEY_REUSED (the stop_id belongs to a stop of something else),
+        LIMIT_REACHED (too many stops are in force there) and ORG_NOT_IN_REGION.
 
         Args:
             stop_id: A UUID that you choose for a new stop.
@@ -436,13 +441,15 @@ class Fleet:
         )
         try:
             _require(isinstance(out, dict) and out.get(key) == value and isinstance(out.get("results"), list))
-            requested = set(oids) if oids is not None and group_id is None else None
-            previous = ""
-            for row in out["results"]:
-                _named(row, model)
-                _require(previous < row["oid"] and (requested is None or row["oid"] in requested))
-                previous = row["oid"]
+            answered = [_named(row, model)["oid"] for row in out["results"]]
+            _require(all(a < b for a, b in zip(answered, answered[1:])) and len(answered) <= (limit or 2048))
             following = _cursor(out, cursor)
+            if oids is not None and group_id is None:
+                # Every organization has a result, in this order. One that is missing would look as if it was done.
+                named = sorted(oids)
+                at = named.index(answered[0]) if answered else -1
+                _require(at >= 0 and named[at:at + len(answered)] == answered)
+                _require((at == 0) == (cursor is None) and (at + len(answered) == len(named)) == (following is None))
         except (KeyError, TypeError, ValueError):
             raise WorkflowsError("invalid_response" if dry_run else "outcome_unknown") from None
         page = {k: v for k, v in out.items() if k != "cursor"}
@@ -608,7 +615,9 @@ class Fleet:
                 400 days, and after that its organization can be counted here.
                 Then ``unknown``, and a ``cursor`` when more follow, even after an
                 empty page. The first page also has ``asked``, ``not_allowed``
-                and ``not_allowed_count`` as in fleet_attention.
+                and ``not_allowed_count`` as in fleet_attention. Over all pages
+                the items, ``not_stopped`` and ``unknown`` add up to ``asked``.
+                When they do not, the organizations changed meanwhile: ask again.
 
         Raises:
             ValueError: Invalid selection.
@@ -640,10 +649,14 @@ class Fleet:
                 previous = row["oid"]
             for row in out["unknown"]:
                 _require(isinstance(row, dict) and _code(row.get("reason")) and _oid(row.get("oid")))
-            for row in (*out["items"], *out["unknown"]):
-                _require(requested is None or row["oid"] in requested)
+            answered = [row["oid"] for row in (*out["items"], *out["unknown"])]
+            _require(len(set(answered)) == len(answered) and (requested is None or requested.issuperset(answered)))
+            count = len(answered) + out["not_stopped"]
+            _require(count <= (limit or 2048))
             _reached(out, requested)
             following = _cursor(out, cursor)
+            if cursor is None:
+                _require("asked" in out and (count <= out["asked"] if following else count == out["asked"]))
         except (KeyError, TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None
         page = {k: v for k, v in out.items() if k != "cursor"}
@@ -681,12 +694,20 @@ class Fleet:
     ) -> dict[str, Any]:
         """List the actions that wait since the service was restored from a backup, with workflow.run.get in each organization.
 
-        A run from before a restore sends nothing outside by itself, because it
-        may have done so already in the time that the backup does not have.
-        Each action waits until somebody sends or drops it, with
-        fleet_decide_held or decide_held_action, at most until its
-        ``restore_hold.ends_ms``. The actions that would reconnect an isolated host come
-        first, over all organizations: the host stays isolated meanwhile.
+        Most writes of a run from before a restore wait, because they may have
+        been done already in the time that the backup does not have. Each waits
+        until somebody sends or drops it, with fleet_decide_held or
+        decide_held_action, at most until its ``restore_hold.ends_ms``. The
+        actions that would reconnect an isolated host come first, over all
+        organizations: the host stays isolated meanwhile.
+
+        An empty list does not say that nothing happened in that time, or that
+        nothing goes out again. A run whose time was over at the restore ended
+        without anything here, and its last action may have gone out. These go
+        out without a decision: ``cases.create@1`` and ``cases.note@2``, which
+        Cases takes once, a write whose approval was given after the restore,
+        what a run undoes of its own changes, and an ``http.send@1`` that was
+        being checked, on a connection with ``idempotency_header``.
 
         Every page shows what waits now: what was decided since the first page
         is not on the next one.
@@ -743,6 +764,7 @@ class Fleet:
                 previous = position
             for row in out["unknown"]:
                 _require(isinstance(row, dict) and _code(row.get("reason")) and _oid(row.get("oid")))
+            numbers = ("actions", "hosts_isolated", "asks_approval")
             for row in out.get("orgs", []):
                 _named(row, "HeldActionCounts")
                 if "restored" in row:
@@ -752,8 +774,10 @@ class Fleet:
             _reached(out, requested)
             if cursor is None:
                 _require("orgs" in out and "not_allowed" in out)
-                _require(all(type(out["totals"][k]) is int for k in ("actions", "hosts_isolated", "asks_approval")))
-                _require(type(out["totals"]["at_least"]) is bool)
+                totals, orgs = out["totals"], out["orgs"]
+                _require(all(type(totals[k]) is int and totals[k] == sum(row[k] for row in orgs) for k in numbers))
+                _require(totals["at_least"] is any(row.get("at_least", False) for row in orgs))
+                _require(len({row["oid"] for row in orgs}) == len(orgs))
             following = _cursor(out, cursor)
         except (KeyError, TypeError, ValueError):
             raise WorkflowsError("invalid_response") from None
@@ -807,12 +831,14 @@ class Fleet:
         it. Both also count for what the same runs would do later.
 
         Each organization is one step of its own: read every result.
-        ``unknown`` without a reason or with SITE_UNAVAILABLE means that nobody
-        knows. Send the same call with the same decision_id again: nothing is
-        done twice. With another reason nothing was done there, and the same
-        call does not help. KEY_REUSED: the ID belongs to a decision about
+        ``unknown`` means that nobody knows, also with a reason that is not
+        named here. Send the same call with the same decision_id again: nothing
+        is done twice. With one of these reasons nothing was done there. With
+        CAPACITY_BUSY and REGION_PAUSED the same call works later. With the
+        others it does not help: NOT_SUPPORTED, NOT_OPEN, LIMIT_REACHED,
+        ORG_NOT_IN_REGION and KEY_REUSED (the ID belongs to a decision about
         something else, or to one from before another restore, so choose a new
-        one.
+        one).
 
         An action that was sent can still be refused by its service. Its outcome
         is unclear then, because it may have been done before the restore. A
@@ -842,9 +868,10 @@ class Fleet:
                 reconnect a host. ``asks_approval`` is how many ask for their
                 approval again because it has expired: others can ask as well,
                 so it is a lower bound. ``at_least`` says that the numbers
-                can be higher. ``audit_missing`` says that the decision holds
-                but is not in the audit log of the organization: the same call
-                writes it.
+                can be higher. ``audit_missing`` says that the audit log of the
+                organization may not have the entry about this decision: the
+                same call writes what is missing. It says nothing about the
+                decision itself: that is ``result``.
 
         Raises:
             ValueError: Invalid or missing selection.

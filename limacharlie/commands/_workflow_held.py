@@ -1,8 +1,8 @@
 """The `workflow held` commands: what waits for a person since a restore, and to send or drop it.
 
 After a restore from a backup nobody knows what the runs did in the time that
-the backup does not have. So a run from before sends nothing outside by itself:
-its action waits, because it may have been done already.
+the backup does not have. So most writes of a run from before wait for a
+decision, because they may have been done already.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import uuid
 import click
 
 from ..discovery import register_explain
+from ..sdk._workflow_fleet import NOTHING_DONE, NOTHING_DONE_YET
 from ..sdk.workflows import WorkflowsError
 from ..workflow.contract import validate
 from . import _workflow_fleet as fleet
@@ -165,6 +166,12 @@ def held_list(ctx, workflow, group_id, oids, oids_file, all_orgs, cursor, limit,
     that would reconnect an isolated host come first: the host is isolated
     until then.
 
+    An empty list does not say that nothing was done in that time. A run whose
+    time was over at the restore ended with nothing in this list, although its
+    last action may have gone out. And some writes do not wait: a new case or
+    note, a write whose approval was given after the restore, and what a run
+    undoes of its own changes.
+
     Without --group, --oid, --oids or --all-orgs this is about the organization
     that you use. Needs workflow.run.get in each organization, and
     workflow.approve to see the targets. The exit status is 3 when the region of
@@ -225,11 +232,11 @@ def _as_left(rows):
     ]}
 
 
-def _one(ctx, decision, run_id, step, job_id, reason, dry_run, yes):
+def _one(ctx, decision, run_id, step, job_id, effect_id, reason, dry_run, yes):
     """Look at one action, ask, and decide"""
     service = cli._get_workflows(ctx)
     try:
-        request, row = service._held_one(run_id, step_id=step, job_id=job_id)
+        request, row = service._held_one(run_id, step_id=step, job_id=job_id, effect_id=effect_id)
     except ValueError as exc:
         raise ValueError(f"{exc}. If you decided before, it may have worked: see run events") from None
     said = f"{row['operation']} on {cli._target_shown(row)}, in the step {cli._step(row['at'])}"
@@ -248,22 +255,35 @@ def _one(ctx, decision, run_id, step, job_id, reason, dry_run, yes):
         return page
     fleet._approved(yes, f"This action {_TWICE}. Send it?" if decision == "send" else "Drop it?")
     request.update(decision=decision, idempotency_key=uuid.uuid4().hex, **({"note": reason} if reason else {}))
+    maybe = False
     for wait in (*fleet._WAITS, None):
         try:
             result = service.decide_held_action(run_id=run_id, **request)
             break
         except WorkflowsError as exc:
-            # The same request with the same key again: nothing is done twice.
-            if exc.error_code not in fleet._MAYBE or wait is None:
-                if exc.error_code in fleet._MAYBE:
-                    exc.hint = (
-                        "Nobody knows whether this worked. Send the same command again: an action that was decided is "
-                        "not found any more."
-                    )
-                elif exc.reason_code == "DECIDER_NOT_ALLOWED":
-                    exc.hint = "This action has an approval that you could not decide, so somebody else has to send or drop it."
-                raise
-            time.sleep(wait)
+            passing = exc.error_code in fleet._MAYBE
+            # What a later try answers says nothing about the ones before it.
+            maybe = maybe or passing and exc.reason_code not in NOTHING_DONE_YET
+            if passing and wait is not None:
+                # The same request with the same key again: nothing is done twice.
+                time.sleep(wait)
+                continue
+            # Only this action: when it was decided, another one of the run may be the only one that waits.
+            again = cli_words(
+                ctx, "held", decision, "--run-id", run_id, "--job-id", request["job_id"], "--effect-id", request["effect_id"],
+                *(("--reason", reason) if reason else ()),
+            )
+            if maybe:
+                exc.exit_code = fleet._NOT_SURE
+                exc.hint = (
+                    "Nobody knows whether this worked. To send it again, for this action and no other. When it was decided, "
+                    f"the command says that it does not wait any more: {again}"
+                )
+            elif passing:
+                exc.hint = f"Nothing was done. Send it again in some minutes: {again}"
+            elif exc.reason_code == "DECIDER_NOT_ALLOWED":
+                exc.hint = "This action has an approval that you could not decide, so somebody else has to send or drop it."
+            raise
     page = cli._Page(result)
     # A dropped step has failed, and that is what was asked for.
     page.failed = False
@@ -306,37 +326,33 @@ def _result_row(row):
     }
 
 
-def _result_problems(results, again):
-    lines = []
+def _result_problems(results, again, preview):
+    """What a person must know of the results, the worst first. preview says that nothing was sent yet"""
+    lines, no = fleet._open_problems(results, again, preview), fleet._not_done(preview)
 
     def of(result, *reasons):
         return [
             row for row in results if row["result"] == result and (not reasons or row.get("reason") in reasons)
         ]
 
-    if rows := [row for row in results if fleet._unsure(row)]:
-        lines.append(f"Nobody knows whether it worked in {fleet._orgs(len(rows))}: {fleet._names(rows)}")
-        if again:
-            lines.append(f"  Send the same again, nothing is done twice: {again}")
     if rows := of("unknown", fleet._NOT_SENT):
         lines.append(f"Not done in {fleet._orgs(len(rows))}, because the request was not taken: {fleet._names(rows)}")
         if again:
             lines.append(f"  To send it again: {again}")
     if rows := [row for row in results if row.get("audit_missing")]:
         lines.append(
-            f"The decision holds in {fleet._orgs(len(rows))}, but its audit log has no entry about it: {fleet._names(rows)}"
+            f"The audit log of {fleet._orgs(len(rows))} may not have the entry about this decision: {fleet._names(rows)}"
         )
         if again:
-            lines.append(f"  To write it, send the same again, nothing is decided twice: {again}")
+            lines.append(f"  To write what is missing, send the same again, nothing is decided twice: {again}")
     for reason, why in _WHY.items():
         if rows := of("unknown", reason):
-            lines.append(f"Not done in {fleet._orgs(len(rows))}, because {why}: {fleet._names(rows)}")
-    known = (*_WHY, fleet._NOT_SENT, fleet._NOT_OPEN, "SITE_UNAVAILABLE", None)
-    if rows := [row for row in of("unknown") if row.get("reason") not in known]:
-        lines.append(f"Not done in {fleet._orgs(len(rows))} ({rows[0]['reason']}): {fleet._names(rows)}")
+            lines.append(f"{no} {fleet._orgs(len(rows))}, because {why}: {fleet._names(rows)}")
+    if rows := of("unknown", *(reason for reason in NOTHING_DONE if reason not in (*_WHY, fleet._NOT_OPEN))):
+        lines.append(f"{no} {fleet._orgs(len(rows))} ({rows[0]['reason']}): {fleet._names(rows)}")
     if rows := of("not_allowed"):
         lines.append(
-            f"Not done in {fleet._orgs(len(rows))}, where you lack workflow.run.get or workflow.approve: {fleet._names(rows)}"
+            f"{no} {fleet._orgs(len(rows))}, where you lack workflow.run.get or workflow.approve: {fleet._names(rows)}"
         )
     if rows := of("unknown", fleet._NOT_OPEN):
         lines.append(
@@ -357,7 +373,7 @@ def _result_page(results, decision, decision_id, dry_run, again=None, failure=No
         "decision_id": decision_id, "decision": decision, **({"dry_run": True} if dry_run else {}),
         "counts": fleet._tally(results), "results": results,
     })
-    problems = _result_problems(results, again)
+    problems = _result_problems(results, again, dry_run)
     if failure is not None:
         page.update(ok=False, error_code=failure.error_code, reason_code=failure.reason_code)
         problems.insert(0, f"The command ended early ({failure.reason_code or failure.error_code}).")
@@ -369,6 +385,10 @@ def _result_page(results, decision, decision_id, dry_run, again=None, failure=No
 
 def _plan(decision, planned, short):
     """What a decision is about, in numbers. short says that not every organization was looked at"""
+    before = [row for row in planned if row["result"] == "already_decided"]
+    made = f"This decision was made before in {fleet._orgs(len(before))}"
+    if before and not any(row["result"] == "decided" or fleet._unsure(row) or fleet._later(row) for row in planned):
+        return f"{made}. To send it again decides nothing new. It writes what may be missing in the audit logs.", 0
     missing = len(fleet._split([row for row in planned if row["result"] == "unknown"])[0])
     rows = [row for row in planned if row["result"] == "decided"]
     count, hosts, asks = (sum(row.get(key, 0) for row in rows) for key in ("actions", "hosts_isolated", "asks_approval"))
@@ -391,7 +411,29 @@ def _plan(decision, planned, short):
         ]
         lines.append(f"{_STAY}: {few}{hosts}.")
     lines.append("It also counts for what the same runs would do later.")
+    if before:
+        lines.append(f"{made}, so there it only writes what may be missing in the audit log.")
     return "\n".join(lines), count
+
+
+def _nothing_to_decide(planned):
+    """Why nothing is sent, for a preview after which there is nothing to decide"""
+    if not planned:
+        return "Nothing was sent, because there is no organization to ask."
+    if all(row["result"] == "not_restored" or row.get("reason") == fleet._NOT_OPEN for row in planned):
+        return "Nothing was sent, because no action waits there."
+    return "Nothing was sent, because the decision cannot be made in any of these organizations."
+
+
+def _undecided(results):
+    """The organizations whose hosts are not in a file about a drop, each with the reason as text"""
+    return [
+        (row, f"nobody knows whether it was dropped here ({row.get('reason') or 'no answer'}), hosts may be isolated")
+        if fleet._unsure(row) else
+        (row, f"not dropped here ({row.get('reason') or row['result']}), hosts may be isolated")
+        for row in results
+        if row["result"] in ("unknown", "not_allowed") and row.get("reason") != fleet._NOT_OPEN
+    ]
 
 
 def _shown_first(decision, found):
@@ -442,20 +484,37 @@ def _many(
     if wrong is not None and wrong.error_code == "page_limit_reached":
         wrong = None
     plan, count = _plan(decision, planned, failure is not None)
-    decides = any(row["result"] == "decided" or fleet._unsure(row) for row in planned)
-    more = [plan, *_restored_lines(found.get("orgs", ())), *_shown_first(decision, found)] if decides else []
-    if decides and (wrong is not None or len(found.get("items", ())) > fleet._LINES or "cursor" in found or "more" in found):
+    new = any(row["result"] == "decided" or fleet._unsure(row) or fleet._later(row) for row in planned)
+    # Sent again, a decision writes what is missing in an audit log. Only the request itself can tell whether it is.
+    before = [row for row in planned if row["result"] == "already_decided"]
+    decides = new or bool(before)
+    if wrong is not None and decides and not dry_run:
+        wrong.hint = "Nothing was sent, because what waits could not be read. To see it: " + cli_words(ctx, "held", "list", *words)
+        raise wrong
+    more = [plan] if decides else []
+    if new:
+        more += [*_restored_lines(found.get("orgs", ())), *_shown_first(decision, found)]
+    if new and (wrong is not None or len(found.get("items", ())) > fleet._LINES or "cursor" in found or "more" in found):
         scope = ["--workflow", workflow] if workflow is not None else []
         more.append(f"To see all of them: {cli_words(ctx, 'held', 'list', *scope, *words, '--all')}")
     unseen = _problems(found, wrong)
     if dry_run or not decides:
         page = _result_page(planned, decision, decision_id, True, failure=failure)
-        page.more = "\n".join(more or ["Nothing was sent, because no action waits there."])
+        if wrong is not None:
+            page.failed = True
+            page.update(ok=False, error_code=wrong.error_code, reason_code=wrong.reason_code)
+        page.more = "\n".join(more or [_nothing_to_decide(planned)])
         page.problem = "\n".join(filter(None, (page.problem, *unseen)))
         return page
-    for line in (*more, *unseen, *_result_problems(planned, None)):
+    for line in (*more, *unseen, *_result_problems(planned, None, True)):
         note(ctx, line)
-    fleet._approved(yes, f"{'It' if count == 1 else 'Each of them'} {_TWICE}. Send?" if decision == "send" else "Drop them?")
+    if not new:
+        ask = "Send the same again?"
+    elif decision == "send":
+        ask = f"{'It' if count == 1 else 'Each of them'} {_TWICE}. Send?"
+    else:
+        ask = "Drop them?"
+    fleet._approved(yes, ask)
     again = cli_words(
         ctx, "held", decision, "--decision-id", decision_id, *aim, "--reason", reason, *words, "--yes"
     )
@@ -469,10 +528,23 @@ def _many(
         done = {row["oid"] for row in results if row["result"] in ("decided", "already_decided")}
         left = {**found, **_as_left([row for row in found.get("items", ()) if row["oid"] in done])}
         hosts = sum(row["host_isolated"] for row in left["items"])
-        if hosts:
-            page.more = "\n".join([f"{_STAY}: {hosts}", *fleet._reconnect_lines(ctx, left, reconnect_file)])
+        lines = [f"{_STAY}: {hosts}", *fleet._reconnect_lines(ctx, left, reconnect_file)] if hosts else []
+        if before:
+            # What was dropped then does not wait any more, so the list does not have it.
+            lines.append(
+                f"Not in this list: hosts that the same decision left isolated before, in {fleet._orgs(len(before))}: "
+                f"{fleet._names(before)}"
+            )
+        if lines:
+            page.more = "\n".join(lines)
         if reconnect_file is not None:
-            fleet._write_reconnect(ctx, reconnect_file, left, not fleet._whole(left, wrong), None, by="waited for", again="")
+            missing = [
+                *_undecided(results), *((row, "dropped here before, hosts of that time are not in this file") for row in before),
+            ]
+            fleet._write_reconnect(
+                ctx, reconnect_file, left, bool(missing) or not fleet._whole(left, None), None, by="waited for", again="",
+                missing=missing,
+            )
     return page
 
 
@@ -482,6 +554,7 @@ def _decide(decision):
         click.option("--run-id", help="One action: the run that would send it, from held list or run list."),
         click.option("--step", help="With --run-id, only this step. Needed when several of its actions wait."),
         click.option("--job-id", help="With --run-id, only this job, for one item of a map."),
+        click.option("--effect-id", help="With --run-id, only this action and never one after it, as an earlier try printed it."),
         click.option("--workflow", help="Many: the runs of this workflow and those that they started."),
         click.option("--everything", is_flag=True, help="Many: the runs of every workflow."),
         click.option("--reason", help="Why. Needed for many, and then in the audit log of each organization."),
@@ -491,7 +564,10 @@ def _decide(decision):
     )
 
 
-def _run(ctx, decision, *, run_id, step, job_id, workflow, everything, reason, decision_id, dry_run, yes, reconnect_file=None, **which):
+def _run(
+    ctx, decision, *, run_id, step, job_id, effect_id, workflow, everything, reason, decision_id, dry_run, yes,
+    reconnect_file=None, **which,
+):
     if sum((run_id is not None, workflow is not None, everything)) != 1:
         raise ValueError("say which actions: one of --run-id, --workflow or --everything")
     if run_id is not None:
@@ -501,9 +577,9 @@ def _run(ctx, decision, *, run_id, step, job_id, workflow, everything, reason, d
                 "the organizations"
             )
         validate("hash", run_id)
-        return _one(ctx, decision, run_id, step, job_id, reason, dry_run, yes)
-    if step is not None or job_id is not None:
-        raise ValueError("--step and --job-id go with --run-id")
+        return _one(ctx, decision, run_id, step, job_id, effect_id, reason, dry_run, yes)
+    if any(value is not None for value in (step, job_id, effect_id)):
+        raise ValueError("--step, --job-id and --effect-id go with --run-id")
     if workflow is not None:
         validate("id", workflow)
     if not reason:

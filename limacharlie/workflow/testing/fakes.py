@@ -155,6 +155,8 @@ class Fault(Exception):
             article = "an" if kind[0] in "ae" else "a"
             what = f"{article} {kind} step" + (f" with {', '.join(operations)}" if operations else "")
             raise ValueError(f"{self} is not a fault of {what}; use {allowed}")
+        if self.response is not None and self.merged_into is not None:
+            raise ValueError(f"{self}: use response or merged_into, not both")
         if self.response is not None:
             self._check_response(kind, code, operations)
             return {"status": self.status, "code": code, "value": copy.deepcopy(self.response)}
@@ -178,8 +180,6 @@ class Fault(Exception):
             return
         if kind not in ("read", "poll", "effect") or (self.status, code) != ("failed", "http_refused"):
             raise ValueError(f"{self}: only an HTTP step that fails with http_refused, or an http.get@1 with unknown, has a response")
-        if self.merged_into is not None:
-            raise ValueError(f"{self}: use response or merged_into, not both")
         try:
             validate("HttpResponse", self.response)
             size = len(canonical(self.response))

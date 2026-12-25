@@ -35,9 +35,10 @@ def waiting(*items, later=False, unknown=(), not_allowed=(), at_least=False, **m
         "actions": len(items), "hosts_isolated": sum(row["host_isolated"] for row in items),
         "asks_approval": sum(row["restore_hold"].get("asks_approval", False) for row in items),
     }
+    some = {"oid": items[0]["oid"] if items else org(1), "name": "Tenant", **counts, "restored": RESTORED}
     first = {} if later else {
         "totals": {**counts, "at_least": at_least},
-        "orgs": [{"oid": items[0]["oid"], "name": "Tenant", **counts, "restored": RESTORED}] if items else [],
+        "orgs": [{**some, **({"at_least": True} if at_least else {})}] if items or at_least else [],
         **reach(not_allowed=not_allowed),
     }
     return 200, {
@@ -210,8 +211,51 @@ def test_a_decision_that_is_not_in_the_audit_log_can_be_sent_again(gateway):
     }
     result = run("send", *ALL, "--group", GROUP, "--decision-id", DECISION, "--yes")
     assert result.exit_code == 0 and outcomes(result) == every("decided")
-    assert "holds in 1 organization, but its audit log has no entry about it: Tenant 2" in result.stderr
+    assert "The audit log of 1 organization may not have the entry about this decision: Tenant 2" in result.stderr
     assert f"nothing is decided twice: limacharlie workflow held send --decision-id {DECISION}" in result.stderr
+    # The preview cannot tell what is missing there, so the same command reaches the service again and writes it.
+    gateway.decide, gateway.calls = decide, []
+    gateway.waiting = [waiting(held(1))]
+    again = run("send", *ALL, "--group", GROUP, "--decision-id", DECISION, "--yes")
+    assert again.exit_code == 0 and outcomes(again) == every("already_decided") and "audit log of" not in again.stderr
+    assert [form.get("dry_run", False) for form in gateway.sent("held-actions/decide")] == [True] * 3 + [False] * 3
+    assert "made before in 5 organizations. To send it again decides nothing new." in again.stderr
+    assert "second time" not in again.stderr and "ws-1" not in again.stderr
+
+
+def test_what_waits_must_be_read_before_anything_is_sent(gateway):
+    for decision in ("send", "drop"):
+        gateway.waiting = [refused(403, "denied")] * 2
+        looked = run(decision, *ALL, "--group", GROUP, "--dry-run")
+        assert looked.exit_code == 4 and document(looked)["ok"] is False and "The list is incomplete (denied)" in looked.stderr
+        result = run(decision, *ALL, "--group", GROUP, "--yes")
+        assert result.exit_code == 2 and not gateway.decided
+        assert "Nothing was sent, because what waits could not be read" in result.stderr
+
+
+@pytest.mark.parametrize("reason, code, said", [
+    ("SOMETHING_NEW", 3, "Nobody knows whether it worked in 1 organization: Tenant 2"),
+    ("REGION_PAUSED", 4, "Not done yet in 1 organization, whose region takes no work at the moment: Tenant 2"),
+])
+def test_a_reason_says_whether_anything_was_done(gateway, reason, code, said):
+    gateway.reasons = {org(2): reason}
+    result = run("send", *ALL, "--group", GROUP, "--decision-id", DECISION, "--yes")
+    before, after = result.stderr.split(said)
+    assert result.exit_code == code and f"--decision-id {DECISION}" in after and "Nobody knows whether it worked" not in before
+    assert len(gateway.sent("held-actions/decide")) == 3 + 3 + len(fleet._WAITS)
+
+
+def test_an_answer_that_skips_an_organization_is_no_decision(gateway, sdk):  # noqa: F811
+    decide = gateway.answer
+
+    def short(path, form):
+        status, out = decide(path, form)
+        return (status, {**out, "results": out["results"][1:]}) if path.endswith("/decide") else (status, out)
+
+    gateway.answer = short
+    for dry, error in ((True, "invalid_response"), (False, "outcome_unknown")):
+        with pytest.raises(WorkflowsError, match=error):
+            sdk.fleet_decide_held(DECISION, "send", "why", everything=True, oids=[org(2), org(1)], dry_run=dry)
 
 
 def test_nothing_is_sent_where_nothing_waits(gateway):
@@ -219,6 +263,11 @@ def test_nothing_is_sent_where_nothing_waits(gateway):
     result = run("drop", *ALL, "--group", GROUP, "--yes")
     assert result.exit_code == 0 and "Nothing was sent, because no action waits there." in result.stderr
     assert all(form["dry_run"] for form in gateway.sent("held-actions/decide"))
+    gateway.reasons, gateway.denied = {org(1): "NOT_SUPPORTED", org(2): "not_restored"}, {org(3), org(4), org(5)}
+    result = run("drop", *ALL, "--group", GROUP, "--yes")
+    assert result.exit_code == 4 and "no action waits there" not in result.stderr
+    assert "the decision cannot be made in any of these organizations" in result.stderr
+    assert "It cannot be done in 1 organization, because their region" in result.stderr and "Not done" not in result.stderr
 
 
 def test_a_drop_names_the_hosts_that_stay_isolated(gateway, tmp_path):
@@ -234,6 +283,22 @@ def test_a_drop_names_the_hosts_that_stay_isolated(gateway, tmp_path):
     assert f"--oid {org(1)} endpoint-policy rejoin --sid {org(91)}" in written
     # Nobody knows whether the second one was dropped: its rejoin may still go out.
     assert org(92) not in written and "ticket" not in written
+    assert "# NOT COMPLETE: more hosts may be isolated." in written
+    assert f"# {org(2)}: nobody knows whether it was dropped here (SITE_UNAVAILABLE), hosts may be isolated" in written
+    # Sent again, the first one does not wait any more.
+    gateway.waiting, gateway.silent, gateway.denied = [waiting(held(2))], {}, {org(3)}
+    result = run("drop", *ALL, "--group", GROUP, "--yes", "--decision-id", document(result)["decision_id"], "--reconnect-file", str(path))
+    written = path.read_text()
+    assert result.exit_code == 4 and "Not in this list: hosts that the same decision left isolated before" in result.stderr
+    assert f"--sid {org(92)}" in written and "# NOT COMPLETE" in written
+    assert f"# {org(1)}: dropped here before, hosts of that time are not in this file" in written
+    assert f"# {org(3)}: not dropped here (not_allowed), hosts may be isolated" in written
+
+
+def test_the_file_of_a_whole_drop_is_complete(gateway, tmp_path):
+    gateway.waiting, path = [waiting(held(1), held(2))], tmp_path / "reconnect.sh"
+    assert run("drop", *ALL, "--group", GROUP, "--yes", "--reconnect-file", str(path)).exit_code == 0
+    assert path.read_text().count("endpoint-policy rejoin") == 2 and "NOT COMPLETE" not in path.read_text()
 
 
 # ---- one ----
@@ -244,7 +309,7 @@ def one(gateway, *rows, **hold):
     gateway.jobs = [
         {
             "job_id": row["job_id"], "at": row["at"], "state": "needs_resolution", "reason": "restored", "revision": "4",
-            "effect_id": OLD, "restore_hold": {**row["restore_hold"], **hold},
+            "effect_id": row["effect_id"], "restore_hold": {**row["restore_hold"], **hold},
         }
         for row in rows
     ]
@@ -286,6 +351,34 @@ def test_an_answer_that_is_lost_is_asked_for_again_with_the_same_key(gateway):
     assert len(keys) == 2 and len(set(keys)) == 1
 
 
+def test_an_action_whose_answers_are_lost_can_be_sent_again_and_no_other(gateway):
+    lost = (502, {"error": "x"})
+    one(gateway, held(1), held(1, TICKET, job=OLD))
+    gateway.failures = [None, None, *[lost] * 4]
+    result = run("send", "--run-id", ID, "--job-id", ID, "--reason", "it is clean", "--yes")
+    pinned = f"held send --run-id {ID} --job-id {ID} --effect-id {OLD} --reason 'it is clean'"
+    assert result.exit_code == 3 and "Nobody knows whether this worked" in result.stderr and pinned in result.stderr
+    # It worked, and the next action of the same job waits now.
+    one(gateway, held(1, effect_id=ID))
+    gateway.calls = []
+    result = run("send", "--run-id", ID, "--job-id", ID, "--effect-id", OLD, "--yes")
+    assert result.exit_code == 4 and "this action does not wait any more" in result.stderr
+    assert not gateway.sent("held-decision")
+
+
+@pytest.mark.parametrize("answers, code, said", [
+    # The refusal of a later try says nothing about the first one.
+    ([(502, {"error": "x"}), refused(403, "denied")], 3, "Nobody knows whether this worked"),
+    ([refused(503, "unavailable", reason_code="CAPACITY_BUSY")] * 4, 1, "Nothing was done. Send it again in some minutes"),
+    ([(502, {"error": "x"}), *[refused(503, "unavailable", reason_code="CAPACITY_BUSY")] * 3], 3, "Nobody knows"),
+])
+def test_what_one_decision_says_when_it_was_not_answered(gateway, answers, code, said):
+    one(gateway, held(1))
+    gateway.failures = [None, None, *answers]
+    result = run("drop", "--run-id", ID, "--yes")
+    assert result.exit_code == code and said in result.stderr and "held drop --run-id" in result.stderr
+
+
 def test_who_may_not_decide_is_told_so(gateway):
     one(gateway, held(1))
     gateway.failures = [None, None, refused(403, "denied", reason_code="DECIDER_NOT_ALLOWED")]
@@ -306,7 +399,7 @@ def test_several_actions_of_a_run_need_a_step(gateway):
     (("send",), "say which actions"),
     (("send", "--run-id", ID, "--everything"), "say which actions"),
     (("send", "--workflow", "contain"), "say why with --reason"),
-    (("send", *ALL, "--step", "act"), "go with --run-id"),
+    (("send", *ALL, "--step", "act"), "go with --run-id"), (("send", *ALL, "--effect-id", OLD), "go with --run-id"),
     (("drop", "--run-id", ID, "--group", GROUP), "leave out"),
     (("drop", *ALL, "--decision-id", "x"), "--decision-id is"),
 ])
@@ -329,6 +422,18 @@ def test_the_sdk_refuses_an_answer_that_does_not_fit_the_request(gateway, sdk): 
         gateway.waiting = [waiting(*rows)]
         with pytest.raises(WorkflowsError):
             sdk.fleet_held_actions(oids=[org(1), org(2)])
+
+
+@pytest.mark.parametrize("wrong", [
+    {"totals": {"actions": 3, "hosts_isolated": 1, "asks_approval": 0, "at_least": False}},
+    {"totals": {"actions": 2, "hosts_isolated": 1, "asks_approval": 0, "at_least": True}}, {"orgs": []},
+])
+def test_the_totals_are_those_of_the_organizations(gateway, sdk, wrong):  # noqa: F811
+    good = waiting(held(1), held(1, TICKET))[1]
+    gateway.waiting = [(200, good), (200, {**good, **wrong})]
+    assert sdk.fleet_held_actions()["totals"]["actions"] == 2
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_held_actions()
 
 
 def test_parts_are_put_together_with_the_hosts_first(gateway, monkeypatch):

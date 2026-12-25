@@ -157,6 +157,10 @@ def _log_mismatch(level: Any, message: Any, fields: Any) -> str | None:
     return None
 
 
+# The file of a compiled module, and the one that Python writes first and then renames.
+_BYTECODE = re.compile(r"[/\\]__pycache__[/\\][^/\\]+\.pyc(\.\d+)?\Z")
+
+
 class _Writes(threading.local):
     """Of this thread, the files that the activity it runs could not open to write; None outside an activity"""
 
@@ -176,7 +180,7 @@ def _watch_opens() -> None:
             return
         path, _, flags = args
         # Python keeps the modules that it compiles, and goes on when it cannot.
-        if flags & to_write and "__pycache__" not in str(path):
+        if flags & to_write and not _BYTECODE.search(os.fsdecode(path) if isinstance(path, (str, bytes)) else ""):
             writes.refused.append(str(path))
             raise PermissionError(errno.EPERM, "Operation not permitted", path)
 

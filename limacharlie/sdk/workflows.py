@@ -1202,7 +1202,7 @@ class Workflows(Fleet, Packages):
         return {**_job_ref(found[0]), "approval_id": approval_id, "intent_sha256": found[0]["intent_sha256"]}
 
     def held_action(
-        self, run_id: str, *, step_id: str | None = None, job_id: str | None = None
+        self, run_id: str, *, step_id: str | None = None, job_id: str | None = None, effect_id: str | None = None
     ) -> dict[str, Any]:
         """Find the action of a run that waits since a restore, with workflow.run.get.
 
@@ -1214,12 +1214,15 @@ class Workflows(Fleet, Packages):
             )
 
         Keep the result, and send the same request again after an uncertain
-        outcome. An action of a child run is decided with the ID of that run.
+        outcome. Do not look for the action again then without its effect_id:
+        once it was decided, another action of the run can be the only one that
+        waits. An action of a child run is decided with the ID of that run.
 
         Args:
             run_id: The run that would send the action.
             step_id: Only this step. Needed when several actions wait.
             job_id: Only this job, for one item of a ``w.map``.
+            effect_id: Only this action, and never one that comes after it.
 
         Returns:
             dict: ``job_id``, ``at``, ``expected_revision`` and ``effect_id``.
@@ -1228,24 +1231,27 @@ class Workflows(Fleet, Packages):
             ValueError: No action waits, or more than one does.
             WorkflowsError: Access refused, or an incomplete listing.
         """
-        job = self._held_job(run_id, step_id, job_id)
+        job = self._held_job(run_id, step_id, job_id, effect_id)
         return {**_job_ref(job), "effect_id": job["effect_id"]}
 
-    def _held_one(self, run_id, step_id, job_id):
+    def _held_one(self, run_id, step_id, job_id, effect_id):
         """The request of decide_held_action for one action, and its row in fleet_held_actions"""
-        job = self._held_job(run_id, step_id, job_id)
+        job = self._held_job(run_id, step_id, job_id, effect_id)
         # Only that list says what the action is about and whether its host is isolated.
         for page in self.fleet_held_actions_pages(oids=[self.oid], limit=500):
             for row in page["items"]:
-                if (row["run_id"], row["job_id"]) == (run_id, job["job_id"]):
+                if (row["run_id"], row["job_id"], row["effect_id"]) == (run_id, job["job_id"], job["effect_id"]):
                     return {**_job_ref(job), "effect_id": job["effect_id"]}, row
         raise ValueError(f"the action of the step {job['at']['step_id']} is not in the list of what waits any more")
 
-    def _held_job(self, run_id, step_id, job_id):
+    def _held_job(self, run_id, step_id, job_id, effect_id):
+        if effect_id is not None:
+            validate("hash", effect_id)
         found = [
             job for job in self._jobs_in(run_id, "needs_resolution", step_id, job_id)
-            if "restore_hold" in job and "effect_id" in job
+            if "restore_hold" in job and "effect_id" in job and effect_id in (None, job["effect_id"])
         ]
+        _require(bool(found) or effect_id is None, "this action does not wait any more")
         _require(
             bool(found),
             "no action of this run waits there since a restore: see run jobs --state needs_resolution, and run jobs "

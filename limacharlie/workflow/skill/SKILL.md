@@ -135,7 +135,8 @@ def test_low_priority_waits_then_scores():
   clock: delays, timers, `collect` waits and table TTLs are instant.
 - Activities run in your interpreter, so coverage, fixtures and
   `monkeypatch` work. Fake one with `fakes.activities["alias"] = value_or_fn`.
-  An activity cannot open a file to write, here or in production.
+  An activity cannot open a file to write, here or in production. Here only
+  the thread of the activity is checked, not one that it starts.
 - Reads, questions, effects and approvals never reach the network. An unfaked one fails
   the test with its step ID (`UnfakedCall`). Fake reads by alias
   (`fakes.reads["sensor"] = lambda args: {...}`), questions to an AI too
