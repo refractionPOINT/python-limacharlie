@@ -225,6 +225,7 @@ class TestListCases:
         args, kwargs = _extract_call(mock_org)
         assert args == ("GET", "api/v1/cases")
         assert kwargs["query_params"] == {"oids": "test-oid", "strict": "true", "page_size": "1"}
+        assert kwargs["max_retries"] == 1 and kwargs["retry_quota_errors"] is False
 
     def test_all_filters(self, cases, mock_org):
         mock_org.client.request.return_value = {"cases": []}

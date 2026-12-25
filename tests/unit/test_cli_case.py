@@ -245,6 +245,7 @@ class TestCaseList:
         ([], [], error_from_status_code(403, {"error": {"code": "FORBIDDEN", "message": "may not read its cases (investigation.get)"}}), True),
         ([], [], None, False),
         ([], [], LimaCharlieError("no answer"), False),
+        ([], [], TimeoutError("no answer"), False),
         ([], ["--cursor", "c"], PermissionDeniedError("no"), False),
         ([{"case_id": "t1"}], [], PermissionDeniedError("no"), False),
     ])

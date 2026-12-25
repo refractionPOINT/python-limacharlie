@@ -102,10 +102,12 @@ class Cases:
         path: str,
         query_params: dict[str, str] | None = None,
         body: dict[str, Any] | None = None,
+        **options: Any,
     ) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "alt_root": self._api_root,
             "query_params": query_params,
+            **options,
         }
         if body is not None:
             kwargs["raw_body"] = json.dumps(body).encode()
@@ -173,7 +175,11 @@ class Cases:
                 organization, which needs ``investigation.get``, or it is not
                 subscribed to Cases.
         """
-        self._request("GET", "cases", query_params={"oids": self.oid, "strict": "true", "page_size": "1"})
+        # Only an explanation: not worth a wait.
+        self._request(
+            "GET", "cases", query_params={"oids": self.oid, "strict": "true", "page_size": "1"},
+            max_retries=1, retry_quota_errors=False,
+        )
 
     def get_case(self, case_number: int) -> dict[str, Any]:
         """Get a single case with its full event timeline."""

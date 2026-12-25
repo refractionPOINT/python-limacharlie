@@ -710,7 +710,7 @@ def list_cases(ctx, status, severity, classification, assignee, search,
             error = body.get("error") if isinstance(body, dict) else None
             why = error.get("message") if isinstance(error, dict) else None
             note(ctx, f"The list is empty for this reason: {format_line_for_reading(str(why or exc.raw_message))}")
-        except LimaCharlieError:
+        except (LimaCharlieError, OSError):
             pass  # The list itself was read.
 
 
