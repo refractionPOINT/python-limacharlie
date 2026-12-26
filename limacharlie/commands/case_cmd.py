@@ -114,6 +114,7 @@ Note types:
   general          - General notes (default)
   analysis         - Threat analysis findings
   remediation      - Remediation steps taken or recommended
+  recommendation   - Recommended next steps
   escalation       - Escalation context and reasoning
   handoff          - Shift handoff notes
   to_stakeholder   - Notes to stakeholders
@@ -589,8 +590,8 @@ _VERDICT_CHOICES = click.Choice(
     case_sensitive=False,
 )
 _NOTE_TYPE_CHOICES = click.Choice(
-    ["general", "analysis", "remediation", "escalation", "handoff",
-     "to_stakeholder", "from_stakeholder"],
+    ["general", "analysis", "remediation", "recommendation", "escalation",
+     "handoff", "to_stakeholder", "from_stakeholder"],
     case_sensitive=False,
 )
 _ENTITY_TYPE_CHOICES = click.Choice(

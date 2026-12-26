@@ -8,12 +8,17 @@
   agent kept waiting. In the SDK, the first argument of `SessionAttachment.approve_tool` and `answer_question` is now
   called `request_id`: pass the `request_id` of the message.
 - Answering `session` to an approval approves the later calls like it too. The CLI shows what it approves, such as
-  `Bash(git diff:*)`. A command that no pattern describes, such as one with `$(...)`, can only be approved once. In the
+  `Bash(git diff:*)`. A command that no pattern describes, such as one with `$(...)`, or whose pattern would
+  approve every command, such as `bash -c '...'`, can only be approved once. In the
   SDK, `approve_tool(..., scope="session")` without `pattern` is now a `ValueError`: it approved a single call.
 - What you type after a request is always the answer to it. It could be sent to the agent as a prompt.
 - `/quit` detaches at once, also while an approval waits. `/interrupt` works there too. The command also ends by itself
   when the session ends, and not after one more Enter.
 - Several options of a multiple-choice question can be chosen by number, such as `1,3`.
+
+### Fixed: `case add-note`
+
+- `--type` accepts `recommendation`, as the Cases API does.
 
 ### Fixed: help texts
 

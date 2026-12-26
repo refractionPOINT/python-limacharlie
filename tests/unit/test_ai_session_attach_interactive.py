@@ -9,12 +9,15 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import websockets
 
-from limacharlie.commands._ai_attach import _chosen_answer, _session_approval_pattern
+from limacharlie.commands._ai_attach import (
+    _chosen_answer, _Console, _input_loop, _session_approval_pattern,
+)
 
 # Only stops a hung test. Nothing here waits for time to pass.
 HANG_GUARD_SECONDS = 60
@@ -219,12 +222,25 @@ def test_approval_after_the_input_ended_is_not_answered():
     ("ls\nrm -rf /", "Bash(ls:*)"),
     ("git \\\nstatus", "Bash(git status:*)"),
     ("a b c d e", "Bash(a b c d:*)"),
+    ("make 2>&1 | tee log", "Bash(make:*)"),
+    ("python3 report.py --all", "Bash(python3 report.py:*)"),
+    ("sudo make install", "Bash(sudo make install:*)"),
     # Commands that no prefix describes must not become a pattern, least of
     # all the bare "Bash", which approves everything.
     ("echo $(rm -rf /)", None),
     ("ls && (rm x)", None),
     ("diff <(ls a) <(ls b)", None),
     ("echo `id`", None),
+    ('echo "$(id)"', None),
+    # So must a pattern that approves every command under another name.
+    ("bash -c 'rm -rf ~'", None),
+    ("/bin/sh -c ls", None),
+    ("python3.12 -c 'print(1)'", None),
+    ("sudo -E make", None),
+    ("sudo bash -c ls", None),
+    ("env -i ls", None),
+    ("timeout -s KILL 30 make", None),
+    ("xargs -0 rm", None),
     ("{ ls; rm x; }", None),
     ("echo 'unbalanced", None),
     ("--version", None),
@@ -250,3 +266,23 @@ def test_other_tools_are_approved_by_name():
 ])
 def test_chosen_answer(typed, multiple, answer):
     assert _chosen_answer(typed, [{"label": "us"}, "eu"], multiple) == answer
+
+
+def test_interrupt_leaves_a_request_that_came_in_meanwhile():
+    async def main():
+        console = _Console()
+        asked: list[asyncio.Task] = []
+
+        async def interrupt():
+            # The next request arrives while the interrupt is being sent.
+            asked.append(asyncio.create_task(console.ask("Approve?")))
+            await asyncio.sleep(0)
+
+        writer = asyncio.create_task(
+            _input_loop(SimpleNamespace(interrupt=interrupt), console))
+        for line in ("/interrupt", "y", "/quit"):
+            console._lines.put_nowait(line)
+        assert await writer is True
+        assert await asked[0] == "y"
+
+    asyncio.run(main())

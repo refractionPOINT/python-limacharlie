@@ -262,6 +262,11 @@ class _Console:
         finally:
             self._question = None
 
+    @property
+    def pending(self) -> asyncio.Future[str | None] | None:
+        """The question that waits for an answer, if any."""
+        return self._question
+
     def answer(self, line: str | None) -> bool:
         """Give ``line`` to the pending question; False when there is none."""
         if self._question is None or self._question.done():
@@ -300,13 +305,16 @@ async def _input_loop(att: SessionAttachment, console: _Console) -> bool:
         if stripped == "/quit":
             return True
         if stripped == "/interrupt":
+            question = console.pending
             try:
                 await att.interrupt()
                 _notice("interrupt sent")
             except Exception as e:
                 _err(f"failed to send interrupt: {e}")
-            # The agent does not wait for the answer any more.
-            console.answer(None)
+            # The agent does not wait for that answer any more. A request that
+            # came in since is a new one.
+            if question is not None and question is console.pending:
+                console.answer(None)
             continue
         if console.answer(stripped) or not stripped:
             continue
@@ -325,6 +333,12 @@ _SHELL_PUNCTUATION = frozenset("();<>|&")
 _ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _TIMEOUT_DURATION_RE = re.compile(r"^\d+(\.\d+)?[smhd]?$")
 _MAX_BASH_PREFIX_WORDS = 4
+# Commands that run whatever their options say. A pattern that ends with one,
+# such as Bash(bash:*) for ``bash -c '...'``, approves every command.
+_RUNS_ANYTHING_RE = re.compile(
+    r"^(?:.*/)?(?:(?:ba|z|da|k|c|tc|fi)?sh|pwsh|busybox|env|sudo|doas|su|eval|exec|command"
+    r"|builtin|xargs|parallel|timeout|time|nice|nohup|stdbuf|setsid|watch|ssh"
+    r"|(?:python|pypy|node|nodejs|deno|bun|perl|ruby|php|lua)[\d.]*)$")
 
 
 def _strip_command_wrapper(words: list[str]) -> list[str]:
@@ -367,7 +381,8 @@ def _session_approval_pattern(tool_name: str, tool_input: Any) -> str | None:
     first command counts when there are several, as in ``git status && make``.
 
     Returns ``None`` when no pattern describes the command, such as one with
-    ``$(...)``.  The bare ``Bash`` would approve every command.
+    ``$(...)``, or when the pattern would approve every command, as
+    ``Bash(bash:*)`` and the bare ``Bash`` do.
     """
     if tool_name != "Bash":
         return tool_name or None
@@ -388,9 +403,11 @@ def _session_approval_pattern(tool_name: str, tool_input: Any) -> str | None:
     in_first = True
     for word in words:
         operator = bool(word) and set(word) <= _SHELL_PUNCTUATION
-        if "`" in word or word in ("{", "}") or (operator and set(word) & {"(", ")"}):
+        if "`" in word or "$(" in word or word in ("{", "}") or (operator and set(word) & {"(", ")"}):
             return None
         if operator:
+            if in_first and first and first[-1].isdigit() and word[0] in "<>":
+                first.pop()  # the file descriptor of a redirection: 2>&1
             in_first = False
         elif in_first:
             first.append(word)
@@ -403,7 +420,9 @@ def _session_approval_pattern(tool_name: str, tool_input: Any) -> str | None:
         if not word or word.startswith("-"):
             break
         prefix.append(word)
-    return f"Bash({' '.join(prefix)}:*)" if prefix else None
+    if not prefix or _RUNS_ANYTHING_RE.match(prefix[-1]):
+        return None
+    return f"Bash({' '.join(prefix)}:*)"
 
 
 async def _handle_approval(att: SessionAttachment, payload: dict,
