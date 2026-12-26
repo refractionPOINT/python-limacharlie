@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 5.26.0 - December 26, 2026
+
 ### Workflows: the toolchain can be downloaded
 
 - **The first `workflow` command that needs the compiler and simulator now downloads and installs them.** 5.25.0 has the
@@ -11,6 +13,13 @@
 - On Windows these commands say that the toolchain runs in WSL (Windows Subsystem for Linux).
 - The example of the Workflows skill is locked for this toolchain. Lock a project that you made with an earlier version
   again: `limacharlie workflow lock --project DIR`.
+
+### Fixed: `cloudsec compliance run` on large accounts
+
+- A compliance assessment that takes minutes no longer fails with a gateway timeout, and no longer starts over with each
+  retry. The command asks for the same run until it is finished, for up to 15 minutes. If the run is still not finished,
+  the error gives the run id: run the command again with `--run-id` to get the finished run. SDK:
+  `create_compliance_run(timeout=...)` sets the limit.
 
 ### Host Posture: hosts by scan state
 
