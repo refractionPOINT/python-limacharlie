@@ -1314,7 +1314,7 @@ def test_going_on_with_a_list(gateway, monkeypatch):
     assert f"There is more: add --all, or repeat the command with --since-ms {since} --cursor='c 1'" in result.stderr
     assert gateway.sent("attention") == [{"since_ms": since, "kinds": ["failed"], "workflow": "contain"}]
     for args, said in (
-        (("--since", "91d"), "at most 90 days"), (("--cursor", "c"), "goes with the --since-ms"),
+        (("--since", "31d"), "at most 30 days"), (("--cursor", "c"), "goes with the --since-ms"),
         (("--since", "1h", "--since-ms", "5"), "give --since or --since-ms"),
     ):
         bad = run("attention", *args)

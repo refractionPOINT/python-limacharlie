@@ -341,7 +341,7 @@ def _not_whole(rows, flag, kind):
 @cli._parent("fleet").command("attention")
 @click.option("--kind", "kinds", multiple=True, type=click.Choice(ATTENTION_KINDS), help="Only these. Repeatable.")
 @click.option("--workflow", help="Only this workflow.")
-@click.option("--since", help="Runs that failed in this time: 12h, 7d (up to 90d). Default: 24h.")
+@click.option("--since", help="Runs that failed in this time: 12h, 7d (up to 30d). Default: 24h.")
 @click.option("--since-ms", type=int, help="The same as a time in milliseconds, to go on with a list.")
 @click.option("--ends-first", is_flag=True, help="Only what waits, and the wait that ends first at the top.")
 @click.option("--by-workflow", is_flag=True, help="Only failed runs: one row for each workflow of an organization.")
@@ -388,8 +388,8 @@ def attention(
         if cursor is not None:
             raise ValueError("--cursor goes with the --since-ms of its list")
         seconds = 86400 if since is None else cli.parse_duration(since, None)
-        if not 0 < seconds <= 90 * 86400:
-            raise ValueError("--since is at most 90 days")
+        if not 0 < seconds <= 30 * 86400:
+            raise ValueError("--since is at most 30 days")
         since_ms = int(time.time() * 1000) - seconds * 1000
     named = _selected(oids, oids_file)
     query: dict[str, Any] = {
@@ -1403,7 +1403,7 @@ def stop_status(ctx, stop_id, group_id, oids, oids_file, cursor, limit, all_page
 
     It covers every organization that you can read, or those that you name.
     Only those that have the stop are listed. not_stopped counts the others that
-    were asked. Who and why are known until 90 days after the lift, and what was
+    were asked. Who and why are known until 30 days after the lift, and what was
     stopped and when for at least 400 days. Needs workflow_policy.get in each
     organization. stderr says how many are left out because you lack it. The
     exit status is then 4 if you named organizations or a group, or if nothing is

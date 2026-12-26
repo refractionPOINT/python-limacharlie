@@ -922,7 +922,7 @@ limacharlie workflow run list --parent-run-id "$RUN_ID" --all
 ```
 
 The option goes with no other filter. `not_kept` counts the child runs whose own record is no longer kept: they are not
-in the list. The history of a run is kept for 90 days. For an older run the list is refused with `HISTORY_GONE`
+in the list. An event of a run's history is kept for 60 days. For a run that began earlier the list is refused with `HISTORY_GONE`
 (`not_found`), and `run graph` has `incomplete: true`: every count there is at least what it says.
 In Python use `service.pages("list_runs", parent_run_id=run_id)`: a page can be empty and still have a `cursor`, and
 `not_kept` is about its own page. `HISTORY_GONE` can come after the first page: then the list is not whole.
@@ -1274,7 +1274,7 @@ limacharlie workflow fleet attention --ends-first
 limacharlie workflow fleet attention --by-workflow --since 7d --all
 ```
 
-`failed` are the runs that failed in the last 24 hours, or since `--since` (up to 90 days). `waiting` are the runs that
+`failed` are the runs that failed in the last 24 hours, or since `--since` (up to 30 days). `waiting` are the runs that
 wait for an approval or an answer, and `unclear` those with a change of which nobody knows whether it happened: both
 are listed however old they are. The table says since when a run waits, and `-` when the service cannot tell: that is
 `waiting_since_ms`, and `at_ms` can be hours earlier. Without an option below, the rows are in the order of `at_ms`. `waiting_for` in `orgs` counts
@@ -1410,7 +1410,7 @@ limacharlie workflow fleet stop-status --stop-id "$STOP_ID" --all
 
 It covers every organization that you can read, or those of `--group`, `--oid` and `--oids`, and needs
 `workflow_policy.get`. `items` has only those that have the stop, with the `state` `stopped` or `lifted`, and `not_stopped`
-counts the others that were asked. `by` and `reason` of `stop` and `lifted` are there until 90 days after the lift, and the
+counts the others that were asked. `by` and `reason` of `stop` and `lifted` are there until 30 days after the lift, and the
 rest for at least 400 days. When `stop` has another `stop_id` than you asked for, an earlier stop of the same target held
 there already, and only that ID lifts it. An organization in `unknown` or `not_allowed` may have the stop too. The exit
 status is then 3 or 4, as above.
@@ -1525,7 +1525,7 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   records nothing) or `expired`.
 - Only a recorded run can be replayed: its `workflow_policy` had `capture` when
   the run started and still has it, and the recording has not expired
-  (`capture.retention_seconds`). Without a recording `run replay` answers
+  (`capture.retention_seconds`, at most 2592000, which is 30 days). Without a recording `run replay` answers
   `not_found`, as for an unknown run ID, with a `hint` that says so.
   Submit `run replay --run-id ID --idempotency-key KEY` once. If the state
   is `evaluating`, use `replays get --replay-id ID` with the same identity.
@@ -1594,6 +1594,28 @@ A page limit or repeated cursor raises an error.
 one `Usage` with all the source organizations (`service.usage_by_source` in
 Python). Add `--limit` or `--cursor` to read one page (100 sources without `--limit`). Every page has the
 whole month's totals, so never add the totals of two pages together.
+
+`workflow usage --period 2026-12-25` reads one UTC day. A day has no split by source and is kept for 400 days. A month
+and a day have the same numbers. These are counted by day, and are missing when the service does not count them yet:
+
+| Field | What it counts |
+|---|---|
+| `runs_started`, `started_by_trigger` | runs that something outside started, on the day they began. `run_count` also has the child runs |
+| `python_steps`, `python_ms` | the times that Python code ran, and for how many milliseconds. `python_ms_at_least_10s` counts each as at least 10,000 |
+| `steps_by_kind` | steps of the runs that ended that day: `python`, `call`, `ai`, `approval`, `wait`, `child_run`, `table` and `logic` |
+| `runs_by_python_time`, `runs_by_steps` | the runs of `runs_started` that ended that day, by the Python time and the steps of the run and its child runs |
+| `kept_bytes` | bytes of values that the runs still had when they ended |
+
+A key that is not in one of the objects is 0. The counts of a month begin on the day the service began to count them.
+Test runs, simulations and replays are not in them.
+
+### How long a run is kept
+
+A run can be read for 30 days after its end, with its input, steps, evidence and answers. After that every command
+answers `not_found`. So `--since` and the window of `run observe` go back 30 days at most, and a policy cannot keep a
+recording longer. The history keeps each event for 60 days, so a run that was open for more than 30 days can lose its
+oldest events before the run itself is gone. The report of a build or a test run can be read for 30 days after the
+deadline of the build.
 
 | After `workflow` | SDK method | Request | HTTP response | Required access |
 |---|---|---|---|---|
@@ -1672,7 +1694,7 @@ whole month's totals, so never add the totals of two pages together.
 
 `workflow run observe --file query.json` reads one page for an exact workflow,
 release and half-open creation interval `[from_ms, until_ms)`. The interval is
-limited to the retained health window. Use `Workflows.pages("observe_runs", ...)`
+at most 30 days long, and all of it in the last 30 days. Use `Workflows.pages("observe_runs", ...)`
 to follow the cursor; it checks the snapshot identity and duplicate run IDs.
 Only the final page has `covered_through_ms == until_ms`; an intermediate page
 has zero coverage. Do not use a partial page or a failed request as evidence of

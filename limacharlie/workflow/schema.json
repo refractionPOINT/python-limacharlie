@@ -13871,13 +13871,40 @@
         "egress_bytes": {
           "$ref": "#/$defs/dec"
         },
+        "kept_bytes": {
+          "$ref": "#/$defs/dec"
+        },
         "memory_mib_ms": {
           "$ref": "#/$defs/dec"
         },
         "provider_calls": {
           "$ref": "#/$defs/dec"
         },
+        "python_ms": {
+          "$ref": "#/$defs/dec"
+        },
+        "python_ms_at_least_10s": {
+          "$ref": "#/$defs/dec"
+        },
+        "python_steps": {
+          "$ref": "#/$defs/dec"
+        },
         "run_count": {
+          "$ref": "#/$defs/dec"
+        },
+        "runs_by_python_time": {
+          "additionalProperties": {
+            "$ref": "#/$defs/dec"
+          },
+          "type": "object"
+        },
+        "runs_by_steps": {
+          "additionalProperties": {
+            "$ref": "#/$defs/dec"
+          },
+          "type": "object"
+        },
+        "runs_started": {
           "$ref": "#/$defs/dec"
         },
         "sources": {
@@ -13885,6 +13912,18 @@
             "$ref": "#/$defs/SourceUsage"
           },
           "type": "array"
+        },
+        "started_by_trigger": {
+          "additionalProperties": {
+            "$ref": "#/$defs/dec"
+          },
+          "type": "object"
+        },
+        "steps_by_kind": {
+          "additionalProperties": {
+            "$ref": "#/$defs/dec"
+          },
+          "type": "object"
         },
         "storage_bytes": {
           "$ref": "#/$defs/dec"

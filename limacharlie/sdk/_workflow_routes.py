@@ -1603,11 +1603,11 @@ class WorkflowRoutes:
 
         Args:
             cursor: Opaque next page token for the unchanged query.
-            from_ms: From ms.
+            from_ms: Only runs created at this time or later, in Unix milliseconds. At most 30 days ago.
             limit: Page size up to 100, or a decimal string for a monthly budget.
             release_sha256: Release sha256.
-            until_ms: Until ms.
-            window_ms: Window ms.
+            until_ms: Only runs created before this time, in Unix milliseconds. Not in the future.
+            window_ms: The newest milliseconds, up to 30 days (2592000000). Instead of from_ms and until_ms.
             workflow: Workflow.
 
         Returns:
@@ -1863,7 +1863,7 @@ class WorkflowRoutes:
             by: source also returns the runs and events of each source organization, one page at a time.
             cursor: Opaque next page token for the unchanged query. Needs by.
             limit: Sources per page, 1-100. Needs by. Omitted means 100.
-            period: Calendar month in YYYY-MM form using the service accounting clock.
+            period: A UTC month in YYYY-MM form, or without by one UTC day in YYYY-MM-DD form. A day is kept for 400 days.
             workflow: Workflow.
 
         Returns:
