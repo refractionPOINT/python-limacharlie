@@ -333,19 +333,27 @@ _SHELL_PUNCTUATION = frozenset("();<>|&")
 _ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _TIMEOUT_DURATION_RE = re.compile(r"^\d+(\.\d+)?[smhd]?$")
 _MAX_BASH_PREFIX_WORDS = 4
-# Only these commands get a session pattern: a pattern for one that runs other
-# commands (``bash``, ``sudo``, ``awk``, ``find``...) approves every command.
+# The commands that get a session pattern. A pattern covers every option that
+# can follow, so each of these must have none that runs another command: not
+# ``find``, ``rg`` or ``go test``, for example.
 _PLAIN_COMMANDS = frozenset((
     "basename", "cat", "cd", "cmp", "cut", "date", "df", "diff", "dirname", "du", "echo",
     "egrep", "fgrep", "file", "grep", "head", "id", "jq", "ls", "md5sum", "printf", "ps",
     "pwd", "readlink", "realpath", "sha1sum", "sha256sum", "stat", "tail", "tr", "uname",
     "uniq", "wc", "which", "whoami"))
-# These need a subcommand as well: ``Bash(git:*)`` covers ``git -c alias...``.
-_SUBCOMMAND_TOOLS = frozenset((
-    "aws", "cargo", "gcloud", "gh", "git", "go", "gsutil", "kubectl", "limacharlie",
-    "make", "npm", "pip", "pip3", "pnpm", "terraform", "yarn"))
-# Subcommands of the above that run the command they are given.
-_RUNNER_SUBCOMMANDS = frozenset(("bisect", "dlx", "exec", "foreach", "ssh", "x"))
+_GIT_SUBCOMMANDS = frozenset(("blame", "diff", "log", "ls-files", "rev-parse", "show", "status"))
+_LIMACHARLIE_VERBS = frozenset(("get", "list"))
+
+
+def _can_approve_for_session(prefix: list[str]) -> bool:
+    """Whether every command that starts with ``prefix`` is one of those above."""
+    if not prefix:
+        return False
+    if prefix[0] == "git":
+        return len(prefix) > 1 and prefix[1] in _GIT_SUBCOMMANDS
+    if prefix[0] == "limacharlie":
+        return not _LIMACHARLIE_VERBS.isdisjoint(prefix[2:])
+    return prefix[0] in _PLAIN_COMMANDS
 
 
 def _strip_command_wrapper(words: list[str]) -> list[str]:
@@ -388,8 +396,9 @@ def _session_approval_pattern(tool_name: str, tool_input: Any) -> str | None:
     first command counts when there are several, as in ``git status && make``.
 
     Returns ``None``, so that the call can only be approved once, for a command
-    that is not a known one and for one that no pattern describes, such as one
-    with ``$(...)``.  The bare ``Bash`` would approve every command.
+    that ``_can_approve_for_session`` does not know and for one that no pattern
+    describes, such as one with ``$(...)``.  The bare ``Bash`` would approve
+    every command.
     """
     if tool_name != "Bash":
         return tool_name or None
@@ -424,15 +433,11 @@ def _session_approval_pattern(tool_name: str, tool_input: Any) -> str | None:
 
     prefix: list[str] = []
     for word in first[:_MAX_BASH_PREFIX_WORDS]:
-        if not word or word.startswith("-") or "$" in word:
+        # The service compares the text of the command, quotes included.
+        if word.startswith("-") or shlex.quote(word) != word:
             break
         prefix.append(word)
-    if not prefix:
-        return None
-    if prefix[0] in _SUBCOMMAND_TOOLS:
-        if len(prefix) < 2 or prefix[-1] == "run" or _RUNNER_SUBCOMMANDS.intersection(prefix):
-            return None
-    elif prefix[0] not in _PLAIN_COMMANDS:
+    if not _can_approve_for_session(prefix):
         return None
     return f"Bash({' '.join(prefix)}:*)"
 
