@@ -333,12 +333,19 @@ _SHELL_PUNCTUATION = frozenset("();<>|&")
 _ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _TIMEOUT_DURATION_RE = re.compile(r"^\d+(\.\d+)?[smhd]?$")
 _MAX_BASH_PREFIX_WORDS = 4
-# Commands that run whatever their options say. A pattern that ends with one,
-# such as Bash(bash:*) for ``bash -c '...'``, approves every command.
-_RUNS_ANYTHING_RE = re.compile(
-    r"^(?:.*/)?(?:(?:ba|z|da|k|c|tc|fi)?sh|pwsh|busybox|env|sudo|doas|su|eval|exec|command"
-    r"|builtin|xargs|parallel|timeout|time|nice|nohup|stdbuf|setsid|watch|ssh"
-    r"|(?:python|pypy|node|nodejs|deno|bun|perl|ruby|php|lua)[\d.]*)$")
+# Only these commands get a session pattern: a pattern for one that runs other
+# commands (``bash``, ``sudo``, ``awk``, ``find``...) approves every command.
+_PLAIN_COMMANDS = frozenset((
+    "basename", "cat", "cd", "cmp", "cut", "date", "df", "diff", "dirname", "du", "echo",
+    "egrep", "fgrep", "file", "grep", "head", "id", "jq", "ls", "md5sum", "printf", "ps",
+    "pwd", "readlink", "realpath", "sha1sum", "sha256sum", "stat", "tail", "tr", "uname",
+    "uniq", "wc", "which", "whoami"))
+# These need a subcommand as well: ``Bash(git:*)`` covers ``git -c alias...``.
+_SUBCOMMAND_TOOLS = frozenset((
+    "aws", "cargo", "gcloud", "gh", "git", "go", "gsutil", "kubectl", "limacharlie",
+    "make", "npm", "pip", "pip3", "pnpm", "terraform", "yarn"))
+# Subcommands of the above that run the command they are given.
+_RUNNER_SUBCOMMANDS = frozenset(("bisect", "dlx", "exec", "foreach", "ssh", "x"))
 
 
 def _strip_command_wrapper(words: list[str]) -> list[str]:
@@ -380,9 +387,9 @@ def _session_approval_pattern(tool_name: str, tool_input: Any) -> str | None:
     first option: ``git diff --stat`` gives ``Bash(git diff:*)``.  Only the
     first command counts when there are several, as in ``git status && make``.
 
-    Returns ``None`` when no pattern describes the command, such as one with
-    ``$(...)``, or when the pattern would approve every command, as
-    ``Bash(bash:*)`` and the bare ``Bash`` do.
+    Returns ``None``, so that the call can only be approved once, for a command
+    that is not a known one and for one that no pattern describes, such as one
+    with ``$(...)``.  The bare ``Bash`` would approve every command.
     """
     if tool_name != "Bash":
         return tool_name or None
@@ -417,10 +424,15 @@ def _session_approval_pattern(tool_name: str, tool_input: Any) -> str | None:
 
     prefix: list[str] = []
     for word in first[:_MAX_BASH_PREFIX_WORDS]:
-        if not word or word.startswith("-"):
+        if not word or word.startswith("-") or "$" in word:
             break
         prefix.append(word)
-    if not prefix or _RUNS_ANYTHING_RE.match(prefix[-1]):
+    if not prefix:
+        return None
+    if prefix[0] in _SUBCOMMAND_TOOLS:
+        if len(prefix) < 2 or prefix[-1] == "run" or _RUNNER_SUBCOMMANDS.intersection(prefix):
+            return None
+    elif prefix[0] not in _PLAIN_COMMANDS:
         return None
     return f"Bash({' '.join(prefix)}:*)"
 

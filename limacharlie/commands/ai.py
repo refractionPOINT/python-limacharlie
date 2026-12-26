@@ -754,6 +754,8 @@ When the agent asks to use a tool, answer y (this call), n, or session.
 'session' also approves later calls like it until the session ends: every
 call of that tool, and for Bash the commands that start the same way.  The
 pattern it approves, such as Bash(git diff:*), is shown with the request.
+A Bash command that is not a common one, or that can run other commands,
+can only be approved one call at a time.
 
 Messages are colour-coded by type.  --raw dumps each message as JSON
 instead, which is useful for piping to another tool.
