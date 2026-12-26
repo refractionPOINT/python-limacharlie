@@ -4261,9 +4261,7 @@ def compliance_assignments(ctx) -> None:
               help="Named assignment to assess instead of the whole estate.")
 @click.option("--run-id", default=None,
               help="Idempotency key. WITHOUT one, every invocation performs "
-                   "a full assessment and writes a NEW run (the generated id "
-                   "embeds the current time, so two calls a second apart make "
-                   "two runs). WITH one, a retry replays the stored run "
+                   "a full assessment and writes a NEW run. WITH one, a retry replays the stored run "
                    "instead of re-assessing — and is refused, rather than "
                    "quietly assessing something else, if the scope moved.")
 @pass_context
@@ -4273,6 +4271,10 @@ def compliance_run(ctx, framework, assignment, run_id) -> None:
     This is the expensive verb on this surface: it evaluates every control
     against the estate. 'compliance runs' and 'compliance export' are what
     you read; this is what you schedule.
+
+    A large estate takes minutes to assess. The command waits for it, up to
+    15 minutes. If it is not finished by then, the error gives the run id:
+    run the same command again with --run-id to get the finished run.
 
     In the summary, 'score' covers ASSESSABLE controls only and
     'low_coverage' is true when that is under half the gradeable ones —

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed: `cloudsec compliance run` on large accounts
+
+- A compliance assessment that takes minutes no longer fails with a gateway timeout, and no longer starts over with each
+  retry. The command asks for the same run until it is finished, for up to 15 minutes. If the run is still not finished,
+  the error gives the run id: run the command again with `--run-id` to get the finished run. SDK:
+  `create_compliance_run(timeout=...)` sets the limit.
+
 ### Host Posture: hosts by scan state
 
 - `host-posture results hosts` takes `--state` (`scanned`, `waiting_for_sensor`, `waiting_for_answer`, `update_needed`,
