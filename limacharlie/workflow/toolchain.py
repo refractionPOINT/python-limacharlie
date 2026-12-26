@@ -327,6 +327,14 @@ def _find_python(preferred: str | None = None) -> Path:
     )
 
 
+def _require_posix():
+    if os.name != "posix":
+        raise ValueError(
+            "the Workflows toolchain runs on Linux and macOS, not on Windows. Install limacharlie in WSL (Windows "
+            "Subsystem for Linux) with a CPython 3.13, and run this command there"
+        )
+
+
 def _private_home():
     if not _HOME.is_absolute():
         raise ValueError("absolute toolchain directory required")
@@ -491,8 +499,7 @@ class Toolchain:
         platform manifest. ``python`` is an absolute path chosen by the user;
         it is resolved, checked and pinned in the private receipt.
         """
-        if os.name != "posix":
-            raise ValueError("workflow-tool requires a POSIX host")
+        _require_posix()
         return Toolchain._install(
             read_file(manifest, 1 << 20), digest, lambda document: read_file(executable, MAX_EXECUTABLE), python, _RECEIPT
         )
@@ -545,8 +552,7 @@ class Toolchain:
         It replaces an installation from files. ``python`` is the absolute path
         of a CPython 3.13. Without it the first safe one of this machine is used.
         """
-        if os.name != "posix":
-            raise ValueError("workflow-tool requires a POSIX host")
+        _require_posix()
         _private_home()
         tool = Toolchain.__new__(Toolchain)
         tool._load_release(release.downloads_allowed(), python, probe=True)
@@ -563,8 +569,7 @@ class Toolchain:
         false, or the environment variable LC_NO_TOOLCHAIN_DOWNLOAD set, nothing
         is ever downloaded.
         """
-        if os.name != "posix":
-            raise ValueError("workflow-tool requires a POSIX host")
+        _require_posix()
         _private_home()
         try:
             self._load(_RECEIPT)

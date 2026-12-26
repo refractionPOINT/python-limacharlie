@@ -6,8 +6,10 @@ the release. Review is optional.
 
 ## Build and test offline
 
-Use Linux or macOS with CPython 3.13 installed. The compiler runs in it. The
-CLI itself can run on another Python version.
+Use Linux, or macOS 13 or later, with CPython 3.13 installed. The compiler
+runs in it. The CLI itself can run on another Python version. On Windows, use
+WSL (Windows Subsystem for Linux) with a Python 3.13: the toolchain does not run
+on Windows itself, and `init`, `lock`, `build`, `test` and `publish` need it.
 
 ```bash
 limacharlie workflow init demo
@@ -33,7 +35,9 @@ The package holds the SHA-256 of the toolchain's manifest for each platform,
 and the manifest holds the SHA-256 of the executable. Both are checked before
 anything runs, so the host of the files cannot change what is installed. The
 download is https only, sends no credentials and uses the proxy settings of
-the environment.
+the environment. A firewall has to allow `storage.googleapis.com`, where the
+LimaCharlie sensors and adapters are downloaded from too. The licences of the
+software in the toolchain are in `workflow-tool-licenses.txt` beside its files.
 
 The compiler uses the first safe CPython 3.13 it finds: the Python that runs
 limacharlie, then `python3.13` in the directories of `PATH`, then in the usual
@@ -45,6 +49,11 @@ limacharlie workflow tool install
 limacharlie workflow tool install --python /usr/bin/python3.13
 limacharlie workflow tool verify
 ```
+
+A Python that other users of the machine can change is refused, and the message
+names it. In GitHub Actions that is the Python of `actions/setup-python`. Run
+the job in the container `python:3.13` there, or install another Python with
+`uv python install 3.13`.
 
 After an upgrade of that Python the next command refreshes the installation
 from the local copy. If that Python is gone, it uses the next safe one it
@@ -73,7 +82,7 @@ release until `tool install` runs without files, or an upgrade of limacharlie
 needs another version.
 
 A version of limacharlie for which no toolchain was published can only be used
-this way, and says so.
+this way, and says so. 5.25.0 is one: upgrade it.
 
 `workflow lock` writes the versions of this toolchain into `workflow.lock`. When the
 service has a newer one, it refuses the lock, and an old limacharlie writes the

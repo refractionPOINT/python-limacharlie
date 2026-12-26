@@ -32,6 +32,29 @@ command's current spelling before touching the entry — most rotted entries wer
 renamed or moved, not removed. Drop an entry only when the command is genuinely
 gone or has become a flag on another command.
 
+## Releasing, and the Workflows toolchain
+
+`limacharlie/workflow/toolchain.json` names the compiler and simulator that
+`limacharlie workflow` downloads. A release with an empty or outdated table
+cannot build a project, so the release workflow checks it before it publishes
+(`.github/workflows/workflows-toolchain.yml`). Do not wait for that: before you
+tag, run `python tools/workflow_toolchain.py --check`.
+
+When the compiler or the catalog of the SDK changes, run
+`python tools/workflow_toolchain.py --clear` in the same change. Then, before the
+next release:
+
+1. The maintainers of the Workflows service build and publish the matching files,
+   at names that never change content.
+2. Fill the table from the same files:
+   `python tools/workflow_toolchain.py BUNDLE --version X.Y.Z --base-url URL`.
+   Then lock the example that the skill ships and the test projects for the same
+   files: `python tools/workflow_relock.py BUNDLE`. An example with an old lock is
+   refused by the new toolchain.
+3. In that pull request the workflow `Workflows toolchain` must be green. It
+   installs the package on Linux and macOS, downloads the published files, and
+   builds and tests a project with them.
+
 ## Adding a hive to sync, or anything else that needs a new permission
 
 Customers back up and restore whole orgs with `limacharlie sync pull --all`,

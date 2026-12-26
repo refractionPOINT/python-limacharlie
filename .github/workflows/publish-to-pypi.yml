@@ -37,9 +37,15 @@ jobs:
       - name: Run unit tests and microbenchmarks (correctness only)
         run: pytest tests/unit/ tests/microbenchmarks/ --benchmark-disable -v --reruns 2 --reruns-delay 5
 
+  # A release whose table of the Workflows toolchain is empty or out of date
+  # cannot build a project. 5.25.0 went out like that.
+  toolchain:
+    name: Workflows toolchain
+    uses: ./.github/workflows/workflows-toolchain.yml
+
   build:
     name: Build distribution packages
-    needs: test
+    needs: [test, toolchain]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
