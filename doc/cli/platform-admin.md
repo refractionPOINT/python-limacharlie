@@ -90,8 +90,20 @@ limacharlie user invite --file emails.txt --role Viewer
 limacharlie user remove --email user@example.com
 limacharlie user permissions list
 limacharlie user permissions add --email user@example.com --permission dr.set
+limacharlie user permissions add --email user@example.com --permission workflow.get,workflow.set,workflow.exec
 limacharlie user permissions set-role --email user@example.com --role Administrator
 ```
+
+`user permissions set-role` replaces all the permissions that were granted to
+the user directly. No role, not even `Owner`, includes the opt-in permissions
+such as `workflow.*`, so setting a role removes them, also when the user
+already has that role. The command names the permissions that the user lost in
+a warning on stderr; its exit code and stdout stay the same. Grant them again
+with `user permissions add`.
+
+`user permissions add` takes several permissions, separated by commas or with
+`--permission` repeated. They are granted one by one. If one fails, the ones
+before it stay granted, and stderr says which were granted and which were not.
 
 ## group
 
