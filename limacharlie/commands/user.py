@@ -5,6 +5,7 @@ Commands for listing, inviting, and removing organization users.
 
 from __future__ import annotations
 
+import shlex
 from http.client import HTTPException
 from typing import Any
 
@@ -238,8 +239,9 @@ def permissions() -> None:
     """Manage user permissions.
 
     Grant, revoke, and list fine-grained permissions for organization
-    users.  Use 'set-role' to assign a predefined role that sets
-    multiple permissions at once.
+    users.  Use 'set-role' to replace a user's permissions with those of
+    a predefined role.  No role includes the opt-in permissions (such as
+    'workflow.*'): grant those with 'add'.
     """
 
 
@@ -261,8 +263,16 @@ def perm_list(ctx) -> None:
 # ---------------------------------------------------------------------------
 
 _EXPLAIN_PERM_ADD = """\
-Grant a specific permission to a user.  Permissions use the
-category.action convention.  Common permission strings:
+Grant one or more permissions to a user, on top of the ones they have.
+Separate several with commas or repeat --permission.  They are granted one
+by one: if one fails, the ones before it stay granted and stderr says which
+were granted and which were not.  Granting a permission that the user
+already has changes nothing.
+
+Opt-in permissions, such as workflow.*, are in no role.  This command is
+the way to grant them.
+
+Permissions use the category.action convention.  Common permission strings:
 
   org.get, org.conf.get, org.conf.set, org.del
   sensor.list, sensor.get, sensor.task, sensor.del, sensor.tag
@@ -274,22 +284,38 @@ category.action convention.  Common permission strings:
   apikey.ctrl, user.ctrl, billing.ctrl
   audit.get, hive.get, hive.set, hive.del
 
-Example:
+Examples:
   limacharlie user permissions add --email user@example.com --permission dr.set
+  limacharlie user permissions add --email user@example.com --permission workflow.get,workflow.set,workflow.exec
 """
 register_explain("user.permissions.add", _EXPLAIN_PERM_ADD)
 
 
 @permissions.command()
 @click.option("--email", required=True, help="Email address of the user.")
-@click.option("--permission", required=True, help="Permission string to grant (e.g. 'dr.set').")
+@click.option("--permission", "values", required=True, multiple=True,
+              help="Permission to grant (e.g. 'dr.set'); several can be comma-separated or the option repeated.")
 @pass_context
-def add(ctx, email, permission) -> None:
+def add(ctx, email, values) -> None:
+    # dict.fromkeys drops duplicates and keeps the order.
+    perms = list(dict.fromkeys(p.strip() for value in values for p in value.split(",") if p.strip()))
+    if not perms:
+        raise click.UsageError("Provide at least one permission with --permission.")
     org = _get_org(ctx)
     users = Users(org)
-    data = users.add_permission(email, permission)
-    if not ctx.obj.quiet:
-        click.echo(f"Permission '{permission}' granted to '{email}'.")
+    data: Any = None
+    for i, permission in enumerate(perms):
+        try:
+            data = users.add_permission(email, permission)
+        except (LimaCharlieError, OSError, HTTPException):
+            if len(perms) > 1:
+                click.echo(f"Failed on '{permission}' for '{email}'.", err=True)
+                click.echo(f"Granted: {', '.join(perms[:i]) or 'none'}", err=True)
+                if perms[i + 1:]:
+                    click.echo(f"Not tried: {', '.join(perms[i + 1:])}", err=True)
+            raise
+        if not ctx.obj.quiet:
+            click.echo(f"Permission '{permission}' granted to '{email}'.")
     _output(ctx, data)
 
 
@@ -315,21 +341,51 @@ def perm_remove(ctx, email, permission) -> None:
 # ---------------------------------------------------------------------------
 
 _EXPLAIN_PERM_SET_ROLE = """\
-Set a predefined role for a user, replacing all their current permissions
-with the permissions defined by the role.  This is a convenience
-operation that sets multiple permissions at once.
+Set a predefined role for a user.  This REPLACES all the permissions that
+were granted to the user directly with those of the role.  Permissions that
+the user has through a group are not touched.
+
+No role, not even Owner, includes the opt-in permissions, such as
+workflow.*.  Setting a role removes them, also when the user already has
+that role.  Grant them (again) afterwards with
+'limacharlie user permissions add'.
+
+The permissions that the user lost are named in a warning on stderr.  The
+exit code and stdout are the same with and without a warning.
 
 Valid roles (most to least privileged):
-  - Owner: Full access to all features
-  - Administrator: Owner minus apikey.ctrl and billing.ctrl
+  - Owner: The default permissions of an organization's owner, including
+    apikey.ctrl and billing.ctrl
+  - Administrator: Most of Owner, without apikey.ctrl and billing.ctrl
   - Operator: Operational access, no user/billing/apikey control
   - Viewer: Read-only access
   - Basic: Minimal access (org.get, sensor.list)
 
-Example:
+Examples:
   limacharlie user permissions set-role --email user@example.com --role Operator
+  limacharlie user permissions add --email user@example.com --permission workflow.get,workflow.exec
 """
 register_explain("user.permissions.set-role", _EXPLAIN_PERM_SET_ROLE)
+
+
+def _direct_permissions(users: Users, email: str) -> set[str] | None:
+    """Return the permissions granted directly to a user, or None if they could not be read."""
+    try:
+        listed = users.list_permissions() or {}
+    except (LimaCharlieError, OSError, HTTPException):
+        return None
+    if not isinstance(listed, dict):
+        return None
+    wanted = email.strip().lower()
+    return {p for member, perms in listed.items() if member.lower() == wanted for p in perms or []}
+
+
+def _warn_unknown_result(email: str, before: set[str]) -> None:
+    click.echo(
+        f"Warning: it is not known which permissions '{email}' has now. "
+        f"Before this command: {', '.join(sorted(before))}",
+        err=True,
+    )
 
 
 @permissions.command("set-role")
@@ -337,13 +393,45 @@ register_explain("user.permissions.set-role", _EXPLAIN_PERM_SET_ROLE)
 @click.option(
     "--role", required=True,
     type=click.Choice(["Owner", "Administrator", "Operator", "Viewer", "Basic"], case_sensitive=False),
-    help="Predefined role to assign (replaces all current permissions).",
+    help="Predefined role to assign. Replaces all current permissions, including opt-in ones that no role has.",
 )
 @pass_context
 def set_role(ctx, email, role) -> None:
     org = _get_org(ctx)
     users = Users(org)
-    data = users.set_role(email, role)
+    # The API tells what a role contains only in its answer to the change, so
+    # the permissions are read before it and compared after it.
+    before = _direct_permissions(users, email)
+    try:
+        data = users.set_role(email, role)
+    except BaseException as e:
+        # A 4xx is a refusal: nothing changed.  After anything else the role
+        # may be set, and nothing but this read still knows the old list.
+        refused = isinstance(e, LimaCharlieError) and 400 <= (e.status_code or 0) < 500
+        if before and not refused:
+            _warn_unknown_result(email, before)
+        raise
+    # On stderr and before the output, so it is shown even if stdout is closed.
+    after = data.get("permissions") if isinstance(data, dict) else None
+    if before is None:
+        click.echo(
+            f"Warning: the permissions '{email}' had before could not be read, so the ones "
+            "lost with this change cannot be named. No role includes opt-in permissions such as workflow.*.",
+            err=True,
+        )
+    elif not isinstance(after, list):
+        if before:
+            _warn_unknown_result(email, before)
+    else:
+        lost = sorted(before - set(after))
+        if lost:
+            click.echo(
+                f"Warning: '{email}' lost {len(lost)} permission{'s' if len(lost) > 1 else ''} "
+                f"that the role {role} does not include: {', '.join(lost)}\n"
+                f"To grant them again: limacharlie user permissions add --email {shlex.quote(email)} "
+                f"--permission {','.join(lost)}",
+                err=True,
+            )
     if not ctx.obj.quiet:
         click.echo(f"Role '{role}' set for '{email}'.")
     _output(ctx, data)

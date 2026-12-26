@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`user permissions set-role` names the permissions that the user lost**, in a warning on stderr with the command that
+  grants them again. A role replaces all the permissions that were granted to the user directly, and no role includes
+  opt-in permissions such as `workflow.*`. Stdout and the exit code are the same as before.
+- Fixed the help of `user permissions set-role`: it said that Owner has full access to all features.
+- `user permissions add` takes several permissions: `--permission a,b`, or `--permission` repeated.
+
 ## 5.26.0 - December 26, 2026
 
 ### Breaking: two functions of `SessionAttachment` in the SDK
