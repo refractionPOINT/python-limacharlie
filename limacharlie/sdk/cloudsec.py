@@ -70,15 +70,20 @@ import json
 import random
 import re
 import time
+import uuid
 from typing import Any, Callable, TYPE_CHECKING
 from urllib.parse import quote as _quote
 from urllib.request import urlopen as _urlopen
 
-from ..errors import AuthenticationError, RateLimitError
+from ..errors import ApiError, AuthenticationError, RateLimitError
 
 if TYPE_CHECKING:
     from .organization import Organization
 
+
+# Between two requests for a run that is still being assessed. The API holds each of them for
+# most of a minute, so this only spaces out an answer that came back early.
+_COMPLIANCE_RUN_RETRY_SECONDS = 5
 
 _LINEAGE_STATUSES = frozenset(("verified", "asserted", "inferred", "ambiguous", "unknown"))
 
@@ -976,10 +981,13 @@ class CloudSec:
         raw_response: bool = False,
         raw_body: bytes | None = None,
         retry_quota_errors: bool | None = None,
+        retry_gateway_timeout: bool | None = None,
     ) -> Any:
         kwargs: dict[str, Any] = {}
         if retry_quota_errors is not None:
             kwargs["retry_quota_errors"] = retry_quota_errors
+        if retry_gateway_timeout is not None:
+            kwargs["retry_gateway_timeout"] = retry_gateway_timeout
         return self._org.client.request(
             "POST",
             f"cloudsec/{self.oid}/{path}",
@@ -2131,8 +2139,13 @@ class CloudSec:
         framework: str | None = None,
         assignment: str | None = None,
         run_id: str | None = None,
+        timeout: float = 900,
     ) -> dict[str, Any]:
         """Assess compliance and PERSIST the result as an immutable run.
+
+        A large estate takes minutes to assess, longer than one request can
+        wait. The API then answers 504 while the assessment goes on, and this
+        method asks for the same run again until it is finished.
 
         Args:
             framework: Framework id for an estate-wide run. Defaults to
@@ -2141,17 +2154,15 @@ class CloudSec:
             assignment: A named assignment. Its own framework SUPERSEDES
                 ``framework``, so a ``framework`` passed alongside it is
                 silently discarded. An unknown name is an error.
-            run_id: An idempotency key. Omit and every call performs a
-                FULL assessment and writes a NEW run — the generated id
-                embeds the current time, so two calls a second apart
-                produce two runs. Pass one and a retry replays the stored
+            run_id: An idempotency key. Omit and every call gets a new
+                random id, performs a FULL assessment and writes a NEW
+                run. Pass one and a retry replays the stored
                 run verbatim instead of re-assessing, provided the
                 assignment, framework, scope and assignment revision all
                 still match; if any of them moved, the call is refused
                 rather than quietly assessing something else under an id
-                you already published. (The generated id is a hash over
-                the scope AND the current time, so it is unpredictable
-                and not readable back — it is an identity, not a label.)
+                you already published.
+            timeout: Seconds to keep asking for a run that is not finished.
 
         Returns:
             ``{"run": {...}, "report": {...}, "assignment": {...}}``.
@@ -2161,6 +2172,11 @@ class CloudSec:
             ``result_set_hash``, ``scan_generations``, ``status``,
             ``started_at``, ``completed_at``, ``summary`` — and ``report``
             the framework info plus one ``ControlResult`` per control.
+
+        Raises:
+            ApiError: When the run is not finished after ``timeout``
+                (``status_code`` 504). The message names the run id: the same
+                call with that ``run_id`` returns the run once it is finished.
 
         Note:
             This is the expensive call on this surface: it evaluates every
@@ -2183,15 +2199,31 @@ class CloudSec:
             true, so a false ``low_coverage`` is reassuring only once you
             know something was assessed.
         """
-        body: dict[str, Any] = {}
+        run_id = run_id or uuid.uuid4().hex
+        body: dict[str, Any] = {"run_id": run_id}
         for key, value in (
             ("framework", framework),
             ("assignment", assignment),
-            ("run_id", run_id),
         ):
             if value:
                 body[key] = value
-        return self._post("compliance/v2", body)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                return self._post("compliance/v2", body, retry_gateway_timeout=False)
+            except ApiError as e:
+                if e.status_code != 504:
+                    raise
+                if time.monotonic() + _COMPLIANCE_RUN_RETRY_SECONDS >= deadline:
+                    raise ApiError(
+                        f"The compliance assessment is not finished yet (run id {run_id}).",
+                        status_code=504,
+                        response_body=e.response_body,
+                        suggestion="Ask for the same run again later, with the same framework or "
+                                   f"assignment and this run id (CLI: --run-id {run_id}). "
+                                   "It returns the finished run.",
+                    ) from e
+            time.sleep(_COMPLIANCE_RUN_RETRY_SECONDS)
 
     def list_compliance_runs(
         self,

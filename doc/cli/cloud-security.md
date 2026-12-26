@@ -284,7 +284,7 @@ limacharlie cloudsec compliance schedules
 limacharlie cloudsec compliance schedule-set --input-file schedule.json
 ```
 
-`compliance run` is the expensive verb: it evaluates every control against the estate and, WITHOUT `--run-id`, writes a new run every time (the generated id embeds the current time, so two calls a second apart make two runs). Pass `--run-id` to make a retry idempotent — it replays the stored run, and is refused rather than quietly assessing something else if the scope moved.
+`compliance run` is the expensive verb: it evaluates every control against the estate and, WITHOUT `--run-id`, writes a new run every time. A large estate takes minutes to assess; the command waits up to 15 minutes, and past that the error gives the run id to pass as `--run-id` to get the finished run. Pass `--run-id` to make a retry idempotent — it replays the stored run, and is refused rather than quietly assessing something else if the scope moved.
 
 `compliance runs` does NOT derive the framework from the assignment the way `compliance run` does: pass both or neither, because an assignment without its matching framework returns an empty list rather than an error.
 

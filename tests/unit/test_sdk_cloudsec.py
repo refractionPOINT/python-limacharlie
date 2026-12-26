@@ -2,11 +2,13 @@
 
 import base64
 import json
+import re
 
 from unittest.mock import MagicMock
 
 import pytest
 
+from limacharlie.errors import ApiError
 from limacharlie.sdk.cloudsec import CloudSec
 
 
@@ -1410,7 +1412,33 @@ class TestComplianceV2SDK:
         cs.create_compliance_run(assignment="prod")
         url, body = _post_call(mock_org)
         assert url == f"cloudsec/{OID}/compliance/v2"
+        assert re.fullmatch("[0-9a-f]{32}", body.pop("run_id"))
         assert body == {"assignment": "prod"}
+
+    def test_create_run_asks_for_the_same_run_until_it_is_finished(self, cs, mock_org, monkeypatch):
+        """The assessment outlives a 504. A new run id would start another one."""
+        waits = []
+        monkeypatch.setattr("limacharlie.sdk.cloudsec.time.sleep", waits.append)
+        mock_org.client.request.side_effect = [
+            ApiError("timeout", status_code=504), ApiError("timeout", status_code=504), {"run": {"run_id": "r"}}]
+        assert cs.create_compliance_run(framework="cis-aws") == {"run": {"run_id": "r"}}
+        calls = mock_org.client.request.call_args_list
+        assert len({c.kwargs["raw_body"] for c in calls}) == 1
+        assert [c.kwargs["retry_gateway_timeout"] for c in calls] == [False] * 3
+        assert len(waits) == 2
+
+    def test_create_run_that_is_not_finished_in_time_names_the_run(self, cs, mock_org):
+        mock_org.client.request.side_effect = ApiError("timeout", status_code=504)
+        with pytest.raises(ApiError, match="--run-id audit-q4") as err:
+            cs.create_compliance_run(run_id="audit-q4", timeout=0)
+        assert err.value.status_code == 504
+        assert mock_org.client.request.call_count == 1
+
+    def test_create_run_does_not_repeat_a_refusal(self, cs, mock_org):
+        mock_org.client.request.side_effect = ApiError("unknown compliance assignment", status_code=400)
+        with pytest.raises(ApiError, match="unknown compliance assignment"):
+            cs.create_compliance_run(assignment="nope")
+        assert mock_org.client.request.call_count == 1
 
     def test_list_runs_selectors(self, cs, mock_org):
         mock_org.client.request.return_value = {"runs": []}
