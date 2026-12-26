@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
-import shlex
 import sys
 import threading
 from typing import Any
@@ -328,118 +326,17 @@ async def _input_loop(att: SessionAttachment, console: _Console) -> bool:
 # Interactive approvals / questions
 # ---------------------------------------------------------------------------
 
-# Shell syntax that can hide a command from a check of its first words.
-_SHELL_PUNCTUATION = frozenset("();<>|&")
-_ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-_TIMEOUT_DURATION_RE = re.compile(r"^\d+(\.\d+)?[smhd]?$")
-_MAX_BASH_PREFIX_WORDS = 4
-# The commands that get a session pattern. A pattern covers every option that
-# can follow, so each of these must have none that runs another command: not
-# ``find``, ``rg`` or ``go test``, for example.
-_PLAIN_COMMANDS = frozenset((
-    "basename", "cat", "cd", "cmp", "cut", "date", "df", "diff", "dirname", "du", "echo",
-    "egrep", "fgrep", "file", "grep", "head", "id", "jq", "ls", "md5sum", "printf", "ps",
-    "pwd", "readlink", "realpath", "sha1sum", "sha256sum", "stat", "tail", "tr", "uname",
-    "uniq", "wc", "which", "whoami"))
-_GIT_SUBCOMMANDS = frozenset(("blame", "diff", "log", "ls-files", "rev-parse", "show", "status"))
-_LIMACHARLIE_VERBS = frozenset(("get", "list"))
-
-
-def _can_approve_for_session(prefix: list[str]) -> bool:
-    """Whether every command that starts with ``prefix`` is one of those above."""
-    if not prefix:
-        return False
-    if prefix[0] == "git":
-        return len(prefix) > 1 and prefix[1] in _GIT_SUBCOMMANDS
-    if prefix[0] == "limacharlie":
-        return not _LIMACHARLIE_VERBS.isdisjoint(prefix[2:])
-    return prefix[0] in _PLAIN_COMMANDS
-
-
-def _strip_command_wrapper(words: list[str]) -> list[str]:
-    """Remove one layer of ``VAR=value`` or of a wrapper such as ``timeout 30``."""
-    if not words:
-        return words
-    env = 0
-    while env < len(words) and _ENV_ASSIGNMENT_RE.match(words[env]):
-        env += 1
-    if env:
-        return words[env:]
-
-    head, args = words[0], words[1:]
-    if head == "timeout" and args and _TIMEOUT_DURATION_RE.match(args[0]):
-        return args[1:]
-    if head in ("time", "nohup"):
-        return args
-    if head == "nice":
-        if len(args) >= 2 and args[0] == "-n":
-            return args[2:]
-        if args and re.match(r"^-\d+$", args[0]):
-            return args[1:]
-        return args
-    if head == "stdbuf":
-        while args and re.match(r"^-[ioe]", args[0]):
-            args = args[1:]
-        return args
-    if head == "xargs" and args and not args[0].startswith("-"):
-        return args
-    return words
-
-
-def _session_approval_pattern(tool_name: str, tool_input: Any) -> str | None:
-    """The pattern that approves calls like this one for the whole session.
+def _session_approval_pattern(tool_name: str) -> str | None:
+    """The pattern that approves calls of this tool for the whole session.
 
     The service approves later calls that match ``approval_pattern``, so a
-    session approval without one is an approval of a single call.  The pattern
-    is the tool's name, and for Bash the first words of the command up to its
-    first option: ``git diff --stat`` gives ``Bash(git diff:*)``.  Only the
-    first command counts when there are several, as in ``git status && make``.
+    session approval without one is an approval of a single call.
 
-    Returns ``None``, so that the call can only be approved once, for a command
-    that ``_can_approve_for_session`` does not know and for one that no pattern
-    describes, such as one with ``$(...)``.  The bare ``Bash`` would approve
-    every command.
+    Returns ``None`` for Bash.  The service matches the start of a command, and
+    what follows can always write a file or run another command, as in
+    ``git log --output=...`` and ``echo ... > file``.
     """
-    if tool_name != "Bash":
-        return tool_name or None
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str):
-        return None
-
-    # A new line starts another command, except after a backslash.
-    command = command.replace("\\\n", "").replace("\n", " ; ")
-    try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        words = list(lexer)
-    except ValueError:
-        return None
-
-    first: list[str] = []
-    in_first = True
-    for word in words:
-        operator = bool(word) and set(word) <= _SHELL_PUNCTUATION
-        if "`" in word or "$(" in word or word in ("{", "}") or (operator and set(word) & {"(", ")"}):
-            return None
-        if operator:
-            if in_first and first and first[-1].isdigit() and word[0] in "<>":
-                first.pop()  # the file descriptor of a redirection: 2>&1
-            in_first = False
-        elif in_first:
-            first.append(word)
-
-    while (reduced := _strip_command_wrapper(first)) != first:
-        first = reduced
-
-    prefix: list[str] = []
-    for word in first[:_MAX_BASH_PREFIX_WORDS]:
-        # The service compares the text of the command, quotes included.
-        if word.startswith("-") or shlex.quote(word) != word:
-            break
-        prefix.append(word)
-    if not _can_approve_for_session(prefix):
-        return None
-    return f"Bash({' '.join(prefix)}:*)"
+    return tool_name if tool_name and tool_name != "Bash" else None
 
 
 async def _handle_approval(att: SessionAttachment, payload: dict,
@@ -447,7 +344,7 @@ async def _handle_approval(att: SessionAttachment, payload: dict,
     request_id = payload.get("request_id", "")
     tool_name = payload.get("tool_name", "<unknown>")
     tool_input = payload.get("tool_input")
-    pattern = _session_approval_pattern(tool_name, tool_input)
+    pattern = _session_approval_pattern(tool_name)
     click.echo(click.style(
         f"\nTool approval requested: {tool_name}",
         fg="yellow", bold=True,
@@ -459,8 +356,7 @@ async def _handle_approval(att: SessionAttachment, payload: dict,
         ))
     if pattern:
         click.echo(click.style(
-            f"  'session' approves every call that matches {pattern} "
-            f"until the session ends",
+            f"  'session' approves every call of {pattern} until the session ends",
             fg="yellow",
         ))
 

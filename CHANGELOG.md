@@ -7,9 +7,8 @@
 - An approval or an answer now reaches the agent. The CLI sent it under a name that the service does not read, so the
   agent kept waiting. In the SDK, the first argument of `SessionAttachment.approve_tool` and `answer_question` is now
   called `request_id`: pass the `request_id` of the message.
-- Answering `session` to an approval approves the later calls like it too. The CLI shows what it approves, such as
-  `Bash(git diff:*)`. Only a few Bash commands that read can be approved this way, such as `ls`, `grep`, `git diff` and
-  `limacharlie sensor list`. Any other command can only be approved once, because it could run anything. In the
+- Answering `session` to an approval approves the later calls of that tool too. A Bash command can only be approved
+  once: the service matches the start of a command, and what follows can write a file or run another command. In the
   SDK, `approve_tool(..., scope="session")` without `pattern` is now a `ValueError`: it approved a single call.
 - What you type after a request is always the answer to it. It could be sent to the agent as a prompt.
 - `/quit` detaches at once, also while an approval waits. `/interrupt` works there too. The command also ends by itself

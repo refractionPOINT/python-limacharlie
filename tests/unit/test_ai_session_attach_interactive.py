@@ -15,9 +15,7 @@ from typing import Any
 import pytest
 import websockets
 
-from limacharlie.commands._ai_attach import (
-    _chosen_answer, _Console, _input_loop, _session_approval_pattern,
-)
+from limacharlie.commands._ai_attach import _chosen_answer, _Console, _input_loop
 
 # Only stops a hung test. Nothing here waits for time to pass.
 HANG_GUARD_SECONDS = 60
@@ -37,8 +35,8 @@ sys.exit(run_attach(sdk, "sid-1", read_only=False, interactive=True,
 
 APPROVAL = {
     "type": "tool_approval_request",
-    "payload": {"request_id": "req-1", "tool_name": "Bash",
-                "tool_input": {"command": "git diff --stat HEAD~1"}},
+    "payload": {"request_id": "req-1", "tool_name": "WebFetch",
+                "tool_input": {"url": "https://example.com"}},
 }
 QUESTION = {
     "type": "ask_user_question",
@@ -107,7 +105,7 @@ def attached(scenario) -> Any:
 @pytest.mark.parametrize("typed, payload", [
     ("y", {"request_id": "req-1", "approved": True, "approval_scope": "once"}),
     ("session", {"request_id": "req-1", "approved": True, "approval_scope": "session",
-                 "approval_pattern": "Bash(git diff:*)"}),
+                 "approval_pattern": "WebFetch"}),
     ("n", {"request_id": "req-1", "approved": False, "approval_scope": "once",
            "message": "denied by CLI user"}),
     ("", {"request_id": "req-1", "approved": False, "approval_scope": "once",
@@ -117,7 +115,7 @@ def test_approval_reaches_the_request(typed, payload):
     async def scenario(chat):
         await chat.show(APPROVAL)
         prompt = await chat.shown("Approve? [y/n/session]: ")
-        assert "Bash(git diff:*)" in prompt
+        assert "approves every call of WebFetch" in prompt
         await chat.type(typed)
         assert await chat.received.get() == {
             "type": "tool_approval_response", "payload": payload}
@@ -125,6 +123,19 @@ def test_approval_reaches_the_request(typed, payload):
         await chat.type("thanks")
         assert await chat.received.get() == {
             "type": "prompt", "payload": {"text": "thanks"}}
+
+    attached(scenario)
+
+
+@pytest.mark.parametrize("typed", ["y", "session"])
+def test_bash_is_only_approved_once(typed):
+    async def scenario(chat):
+        await chat.show({"type": "tool_approval_request", "payload": {
+            "request_id": "req-1", "tool_name": "Bash", "tool_input": {"command": "ls"}}})
+        await chat.shown("Approve? [y/n]: ")
+        await chat.type(typed)
+        assert (await chat.received.get())["payload"] == {
+            "request_id": "req-1", "approved": True, "approval_scope": "once"}
 
     attached(scenario)
 
@@ -210,65 +221,6 @@ def test_approval_after_the_input_ended_is_not_answered():
         assert chat.received.empty()
 
     attached(scenario)
-
-
-@pytest.mark.parametrize("command, pattern", [
-    ("git diff --stat HEAD~1", "Bash(git diff:*)"),
-    ("limacharlie sensor list --oid abc", "Bash(limacharlie sensor list:*)"),
-    ("nohup timeout 30 DEBUG=1 git log -p", "Bash(git log:*)"),
-    ("nice -n 5 stdbuf -oL grep foo bar", "Bash(grep foo bar:*)"),
-    ("limacharlie dr list | grep foo", "Bash(limacharlie dr list:*)"),
-    ("ls > out.txt", "Bash(ls:*)"),
-    ("ls\nrm -rf /", "Bash(ls:*)"),
-    ("git \\\nstatus", "Bash(git status:*)"),
-    ("echo a b c d", "Bash(echo a b c:*)"),
-    ("git status 2>&1 | tee log", "Bash(git status:*)"),
-    ("limacharlie cloudsec remediation list", "Bash(limacharlie cloudsec remediation list:*)"),
-    ("ls -la", "Bash(ls:*)"),
-    ("cat $FILE", "Bash(cat:*)"),
-    ("grep 'a b' file", "Bash(grep:*)"),
-    # Commands that no prefix describes must not become a pattern, least of
-    # all the bare "Bash", which approves everything.
-    ("echo $(rm -rf /)", None),
-    ("ls && (rm x)", None),
-    ("diff <(ls a) <(ls b)", None),
-    ("echo `id`", None),
-    ('echo "$(id)"', None),
-    # Neither do commands with an option or an argument that runs another one:
-    # only known commands do.
-    ("bash -c 'rm -rf ~'", None),
-    ("$SHELL -c ls", None),
-    ("ash -c ls", None),
-    ("python3 -c 'print(1)'", None),
-    ("awk -f x", None),
-    ("sudo git status", None),
-    ("env -i ls", None),
-    ("timeout -s KILL 30 git status", None),
-    ("xargs -0 rm", None),
-    ("unknown-tool sub", None),
-    ("find . -name x", None),
-    ("go test ./...", None),
-    ("make all", None),
-    ("npm run build", None),
-    ("git grep foo", None),
-    ("git config a b", None),
-    ("git --no-pager log", None),
-    ("git $SUB", None),
-    ("limacharlie sensor delete abc", None),
-    ("limacharlie", None),
-    ("{ ls; rm x; }", None),
-    ("echo 'unbalanced", None),
-    ("--version", None),
-    ("", None),
-    ("FOO=1", None),
-])
-def test_bash_session_pattern(command, pattern):
-    assert _session_approval_pattern("Bash", {"command": command}) == pattern
-
-
-def test_other_tools_are_approved_by_name():
-    assert _session_approval_pattern("mcp__lc__list_sensors", {"a": 1}) == "mcp__lc__list_sensors"
-    assert _session_approval_pattern("Bash", None) is None
 
 
 @pytest.mark.parametrize("typed, multiple, answer", [

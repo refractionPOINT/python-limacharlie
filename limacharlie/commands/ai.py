@@ -751,12 +751,8 @@ In the interactive input loop:
   * '/quit' detaches; the session itself is not ended
 
 When the agent asks to use a tool, answer y (this call), n, or session.
-'session' also approves later calls like it until the session ends: every
-call of that tool, and for Bash the commands that start the same way.  The
-pattern it approves, such as Bash(git diff:*), is shown with the request.
-Only a few Bash commands that read can be approved this way, such as ls,
-grep, git diff and 'limacharlie sensor list'.  Any other command can only
-be approved one call at a time.
+'session' also approves every later call of that tool until the session
+ends.  It is not offered for Bash: each command needs its own approval.
 
 Messages are colour-coded by type.  --raw dumps each message as JSON
 instead, which is useful for piping to another tool.
