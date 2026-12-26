@@ -50,6 +50,11 @@ limacharlie workflow tool install --python /usr/bin/python3.13
 limacharlie workflow tool verify
 ```
 
+A Python that other users of the machine can change is refused, and the message
+names it. In GitHub Actions that is the Python of `actions/setup-python`. Run
+the job in the container `python:3.13` there, or install another Python with
+`uv python install 3.13`.
+
 After an upgrade of that Python the next command refreshes the installation
 from the local copy. If that Python is gone, it uses the next safe one it
 finds. `tool verify` does the same, and the line on stderr names the Python

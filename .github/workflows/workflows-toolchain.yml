@@ -2,6 +2,9 @@
 # toolchain, and builds and tests a project with the files that are published.
 # It runs before each release to PyPI, and for each change of the table of the
 # published files. It fails until those files are there.
+#
+# Python comes from uv: the compiler refuses a Python in a directory that every
+# user can write, and the one of actions/setup-python is in such a directory.
 name: Workflows toolchain
 
 on:
@@ -30,15 +33,19 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
-      - run: pip install ".[dev]"
+          python-version: "3.12"
+      - run: |
+          pip install uv
+          uv venv --managed-python --python 3.13 "$RUNNER_TEMP/venv"
+          uv pip install --python "$RUNNER_TEMP/venv" ".[dev]"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
       - run: python tools/workflow_toolchain.py --check --save "$RUNNER_TEMP/tool"
       - name: Run the Workflows tests with the published compiler and simulator
         run: |
           export LC_TEST_WORKFLOW_TOOL="$RUNNER_TEMP/tool/workflow-tool-linux-amd64"
           export LC_TEST_WORKFLOW_MANIFEST="$PWD/tests/native/workflow-tool.json"
           LC_TEST_WORKFLOW_SHA256=$(sha256sum "$LC_TEST_WORKFLOW_MANIFEST" | cut -d' ' -f1)
-          LC_TEST_WORKFLOW_PYTHON=$(readlink -f "$(command -v python3.13)")
+          LC_TEST_WORKFLOW_PYTHON=$(readlink -f "$(command -v python)")
           export LC_TEST_WORKFLOW_SHA256 LC_TEST_WORKFLOW_PYTHON
           pytest -q tests/native tests/unit/test_workflow*.py tests/unit/test_sdk_workflows.py
 
@@ -58,5 +65,9 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.12"
+      - run: |
+          pip install uv
+          uv python install 3.13
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: bash tools/workflow_first_use.sh .
