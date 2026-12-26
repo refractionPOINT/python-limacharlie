@@ -342,11 +342,11 @@ def _session_approval_pattern(tool_name: str) -> str | None:
 async def _handle_approval(att: SessionAttachment, payload: dict,
                            console: _Console) -> None:
     request_id = payload.get("request_id", "")
-    tool_name = payload.get("tool_name", "<unknown>")
+    tool_name = payload.get("tool_name") or ""
     tool_input = payload.get("tool_input")
     pattern = _session_approval_pattern(tool_name)
     click.echo(click.style(
-        f"\nTool approval requested: {tool_name}",
+        f"\nTool approval requested: {tool_name or '<unknown>'}",
         fg="yellow", bold=True,
     ))
     if tool_input is not None:

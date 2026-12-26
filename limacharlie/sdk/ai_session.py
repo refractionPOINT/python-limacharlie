@@ -232,8 +232,10 @@ class SessionAttachment:
             scope: ``"once"``, or ``"session"`` to also approve the later calls
                 that match ``pattern``.
             pattern: Calls that a session approval covers: a tool name such as
-                ``"Read"``, or ``"Bash(git diff:*)"``. Required to approve
-                with ``scope="session"``.
+                ``"Read"``. Required to approve with ``scope="session"``. A
+                Bash pattern matches the start of a command only, so
+                ``"Bash(git diff:*)"`` also covers a command that writes a
+                file or runs another command after it.
             updated_input: Input the tool runs with instead of its own.
             message: Note for the agent, typically why it was denied.
 
@@ -242,7 +244,7 @@ class SessionAttachment:
                 would approve the one call only.
         """
         if approved and scope == "session" and not pattern:
-            raise ValueError("scope='session' needs a pattern, such as 'Bash(git diff:*)'")
+            raise ValueError("scope='session' needs a pattern, such as 'Read'")
         payload: dict[str, Any] = {
             "request_id": request_id,
             "approved": approved,

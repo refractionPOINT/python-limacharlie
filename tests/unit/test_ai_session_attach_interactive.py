@@ -128,10 +128,11 @@ def test_approval_reaches_the_request(typed, payload):
 
 
 @pytest.mark.parametrize("typed", ["y", "session"])
-def test_bash_is_only_approved_once(typed):
+@pytest.mark.parametrize("tool", [{"tool_name": "Bash"}, {}])
+def test_bash_or_an_unnamed_tool_is_only_approved_once(tool, typed):
     async def scenario(chat):
         await chat.show({"type": "tool_approval_request", "payload": {
-            "request_id": "req-1", "tool_name": "Bash", "tool_input": {"command": "ls"}}})
+            "request_id": "req-1", "tool_input": {"command": "ls"}, **tool}})
         await chat.shown("Approve? [y/n]: ")
         await chat.type(typed)
         assert (await chat.received.get())["payload"] == {
