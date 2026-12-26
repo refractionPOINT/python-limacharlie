@@ -1006,7 +1006,8 @@ workflow fleet stop-status --stop-id ID [--group G | --oid O ...] [--all]   # wh
 workflow fleet lift --stop-id ID --reason R --group G | --all-orgs [--dry-run] [--yes]
 workflow fleet set-secret --name S --values KEYS.csv | --value-file F --group G [--results DONE.csv] [--yes]
 workflow fleet save-policies --workflow W --group G [--results DONE.csv] [--yes]   # accept a changed shared record
-workflow usage --period YYYY-MM [--workflow W] [--by source]    # --by source returns every source org
+workflow usage --period YYYY-MM | YYYY-MM-DD [--workflow W]    # one UTC month or day
+workflow usage --period YYYY-MM --by source [--workflow W]    # with every source org, a month only
 workflow review list            workflow webhook sign NAME ... [--key K] [--delay S] [--flush]
 workflow skill install [--dir .claude/skills]
 ```

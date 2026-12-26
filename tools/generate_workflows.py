@@ -33,6 +33,13 @@ USAGE_HINTS = {
     "by": "source also returns the runs and events of each source organization, one page at a time.",
     "cursor": "Opaque next page token for the unchanged query. Needs by.",
     "limit": "Sources per page, 1-100. Needs by. Omitted means 100.",
+    "period": "A UTC month in YYYY-MM form, or without by one UTC day in YYYY-MM-DD form. A day is kept for 400 days.",
+}
+
+OBSERVE_HINTS = {
+    "from_ms": "Only runs created at this time or later, in Unix milliseconds. At most 30 days ago.",
+    "until_ms": "Only runs created before this time, in Unix milliseconds. Not in the future.",
+    "window_ms": "The newest milliseconds, up to 30 days (2592000000). Instead of from_ms and until_ms.",
 }
 
 PREVIEW_HINTS = {
@@ -306,6 +313,8 @@ def methods():
                     hint = "Declared child aliases mapped to exact release IDs. Omitted means empty."
                 elif op == "run_usage" and k in USAGE_HINTS:
                     hint = USAGE_HINTS[k]
+                elif op == "observe_runs" and k in OBSERVE_HINTS:
+                    hint = OBSERVE_HINTS[k]
                 elif op == "preview_revocation" and k in PREVIEW_HINTS:
                     hint = PREVIEW_HINTS[k]
                 elif op == "list_revocations" and k in REVOCATION_HINTS:

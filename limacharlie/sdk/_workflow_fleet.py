@@ -194,7 +194,8 @@ class Fleet:
             kinds: Only these of failed, waiting and unclear.
             workflow: Only this workflow name.
             since_ms: Runs that failed since this time, by default in the last
-                24 hours. What waits or is unclear is listed however old it is.
+                24 hours. A run is kept for 30 days after its end. What waits
+                or is unclear is listed however old it is.
             group_id: Add the members of this organization group.
             oids: Explicit organization IDs, at most 10000. Without group_id
                 and oids, every organization that the caller can read.
@@ -639,7 +640,7 @@ class Fleet:
                 lifted, and ``ending`` while it is still ending runs. The
                 ``stop_id`` of ``stop`` is another one than you asked for where
                 an earlier stop of the same target held already: only that ID
-                lifts it. ``by`` and ``reason`` are absent from 90 days after
+                lifts it. ``by`` and ``reason`` are absent from 30 days after
                 the lift on. ``not_stopped`` is how many organizations of the page
                 were asked and do not have the stop: a lift is known for at least
                 400 days, and after that its organization can be counted here.

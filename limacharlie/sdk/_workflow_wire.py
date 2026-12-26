@@ -7,7 +7,7 @@ import time
 import unicodedata
 import uuid
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from urllib.parse import urlencode, urlsplit
 
 from ..workflow.contract import LIMITS, ROUTES, binary, canonical, loads, project, sha256, unknown_fields, validate
@@ -77,6 +77,16 @@ def _oid(value):
         "invalid organization ID",
     )
     return value
+
+
+def _period(value, *, days):
+    """Check a UTC month, or with days also one UTC day, that the calendar has"""
+    said = "expected a month as YYYY-MM" + (" or a day as YYYY-MM-DD" if days else "")
+    _require(re.fullmatch(r"[0-9]{4}-[0-9]{2}(?:-[0-9]{2})?" if days else r"[0-9]{4}-[0-9]{2}", value), said)
+    try:
+        date.fromisoformat(value if len(value) == 10 else value + "-01")
+    except ValueError:
+        raise ValueError(said) from None
 
 
 def _text(value, size=512):
@@ -382,7 +392,7 @@ def _prepare(op, oid, request):
     if "workflow" in request:
         validate("id", request["workflow"])
     if "period" in request:
-        _require(re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", request["period"]), "expected YYYY-MM")
+        _period(request["period"], days=op == "run_usage")
     if "consent" in request:
         _require(request["consent"] is True, "live access requires explicit consent")
     if "files" in request:
@@ -404,6 +414,8 @@ def _prepare(op, oid, request):
         _keyed_start(request)
     if op == "run_usage" and "by" not in request:
         _require(not {"cursor", "limit"} & request.keys(), "cursor and limit need by: source")
+    if op == "run_usage" and "by" in request:
+        _require(len(request["period"]) == 7, "by: source needs a month, YYYY-MM")
     if op == "revoke":
         if request["selector"] == "org":
             _require(request["value"] == oid, "wrong organization")

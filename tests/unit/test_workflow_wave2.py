@@ -872,6 +872,53 @@ def test_run_usage_checks_the_request_and_the_page(sdk, send):
                 sdk.run_usage(period="2026-12", **query)
 
 
+DAY = {
+    **_usage(), "runs_started": "3", "started_by_trigger": {"dr": "2", "manual": "1"}, "python_steps": "4",
+    "python_ms": "900", "python_ms_at_least_10s": "40000", "steps_by_kind": {"python": "4", "later_kind": "1"},
+    "runs_by_python_time": {"up_to_10s": "3"}, "runs_by_steps": {"up_to_10": "3"}, "kept_bytes": "77",
+}
+
+
+def test_run_usage_takes_a_month_or_a_day(sdk, send):
+    send.return_value = 200, canonical(DAY)
+    for period in ("2026-12", "2026-12-25", "2028-02-29"):
+        assert sdk.run_usage(period=period) == DAY
+        assert _requests(send)[-1] == {"period": period}
+    send.reset_mock()
+    for period in ("2026-13", "2026-12-32", "2026-02-29", "2026-12-5", "2026", "20261225", "2026-12-25T00", "2026-12-25\n"):
+        with pytest.raises(ValueError, match="YYYY-MM or a day as YYYY-MM-DD"):
+            sdk.run_usage(period=period)
+    with pytest.raises(ValueError, match="by: source needs a month"):
+        sdk.usage_by_source("2026-12-25")
+    # A budget is for a month.
+    with pytest.raises(ValueError, match="month as YYYY-MM$"):
+        sdk.get_run_budget(period="2026-12-25")
+    send.assert_not_called()
+
+
+def test_usage_by_source_checks_the_numbers_by_day_too(sdk, send):
+    first = {**DAY, **_usage(1, 2, "c1")}
+    send.side_effect = [(200, canonical(first)), (200, canonical({**DAY, **_usage(3, 1)}))]
+    assert sdk.usage_by_source("2026-12") == {**DAY, **_usage(1, 3)}
+    send.side_effect = [(200, canonical(first)), (200, canonical({**DAY, **_usage(3, 1), "python_ms": "901"}))]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.usage_by_source("2026-12")
+
+
+@pytest.mark.parametrize("output", ["json", "table"])
+def test_cli_usage_of_a_day(cli_sdk, send, output):
+    send.return_value = 200, canonical(DAY)
+    result = CliRunner().invoke(cli, ["--output", output, "workflow", "usage", "--period", "2026-12-25"])
+    assert result.exit_code == 0, result.output
+    assert _requests(send) == [{"period": "2026-12-25"}]
+    if output == "json":
+        assert loads(result.output) == DAY
+    else:
+        assert "python_ms_at_least_10s" in result.output and "40000" in result.output
+    assert invoke("usage", "--period", "2026-12-25", "--by", "source").exit_code == 4
+    assert send.call_count == 1
+
+
 def test_cli_usage_by_source(cli_sdk, send):
     query = {"period": "2026-12", "by": "source", "limit": 100}
     args = ("usage", "--period", "2026-12", "--by", "source")

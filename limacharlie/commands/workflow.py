@@ -1689,6 +1689,12 @@ _USAGE_HELP = {
     "cursor": "Read one page from this cursor. Needs --by source.",
     "limit": "Read one page of at most this many sources (1-100, default 100). "
     "Needs --by source.",
+    "period": "Required. A UTC month (2026-12) or one UTC day (2026-12-25). A day does not go with --by source.",
+}
+_OBSERVE_HELP = {
+    "from_ms": "Only runs created at this time or later, in Unix milliseconds. At most 30 days ago.",
+    "until_ms": "Only runs created before this time, in Unix milliseconds. Not in the future.",
+    "window_ms": "The newest milliseconds, up to 30 days (2592000000). Instead of --from-ms and --until-ms.",
 }
 _NEW_KEY = "Default: a new key, printed on stderr before the request is sent."
 _SIGNAL_HELP = {
@@ -2037,6 +2043,8 @@ def _remote(op, path):
         hint = ("Required. " if key in schema["required"] else "Optional. ") + _FIELD_HELP.get(key, "")
         if op == "run_usage":
             hint = _USAGE_HELP.get(key, hint)
+        elif op == "observe_runs":
+            hint = _OBSERVE_HELP.get(key, hint)
         elif op == "preview_revocation":
             hint = _PREVIEW_HELP.get(key, hint)
         elif op == "list_revocations":
@@ -2226,7 +2234,7 @@ def _remote(op, path):
                 result = result if isinstance(result, _Page) else _Page(result)
                 if op == "get_run_graph" and result.get("incomplete"):
                     result.more = (
-                        "The run began more than 90 days ago, and its oldest events may be gone: every count is at "
+                        "The run began more than 60 days ago, and its oldest events may be gone: every count is at "
                         "least what it says."
                     )
                 if result.get("cursor"):

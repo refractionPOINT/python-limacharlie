@@ -1032,6 +1032,8 @@ class Workflows(Fleet, Packages):
     ) -> dict[str, Any]:
         """Return one month's usage with every source organization, with workflow_policy.get.
 
+        For one day, or without the sources, use :meth:`run_usage`.
+
         Follows the cursor to the last page. All pages come from the same
         snapshot, so the totals and the sources always agree. Use
         ``pages("run_usage", by="source", period=...)`` to handle the

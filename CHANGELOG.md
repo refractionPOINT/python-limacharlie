@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Workflows: runs are kept for 30 days
+
+The Workflows service keeps a run for 30 days after its end, and not for 90. This version follows it.
+
+- `workflow fleet attention --since` goes back 30 days at most. A longer time is refused before anything is sent.
+- `workflow run observe` takes a window of at most 30 days (`--window-ms`, or `--from-ms` and `--until-ms`).
+- Who stopped a workflow, who lifted the stop, and why, are known until 30 days after the lift.
+- `workflow run graph` says that oldest events may be gone when the run began more than 60 days ago: the history keeps
+  an event for 60 days.
+- `capture.retention_seconds` of a policy is at most 2592000 (30 days), as before.
+
+### Workflows: usage of one day, and what the runs used
+
+- `workflow usage --period 2026-12-25` reads one UTC day. Before, only a month was accepted. In the SDK:
+  `run_usage(period="2026-12-25")`. A day does not go with `--by source`, and `budget` still takes a month only.
+- `Usage` has new fields: `runs_started`, `started_by_trigger`, `python_steps`, `python_ms`, `python_ms_at_least_10s`,
+  `steps_by_kind`, `runs_by_python_time`, `runs_by_steps` and `kept_bytes`. They are missing when the service does not
+  count them yet.
+
 ## 5.25.0 - December 25, 2026
 
 This release has the new Workflows commands and SDK. They replace the experimental Workflows commands of 5.24.0 and earlier,
