@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 5.26.0 - December 26, 2026
+
+### Breaking: two functions of `SessionAttachment` in the SDK
+
+- The first argument of `approve_tool` and of `answer_question` is now called `request_id`. It was `tool_use_id` and
+  `question_id`. Pass the `request_id` of the message that you answer. Code that passes the argument by its old name
+  gets a `TypeError`. Answers of these two functions never reached the agent before.
+- `approve_tool(..., scope="session")` without `pattern` is now a `ValueError`: it approved a single call.
+
+### Workflows: the toolchain can be downloaded
+
+- **The first `workflow` command that needs the compiler and simulator now downloads and installs them.** 5.25.0 has the
+  code for it, but no files were published for it, so `workflow init`, `lock`, `build`, `test` and `publish --project`
+  failed there with "missing workflow-tool for this version of limacharlie". Upgrade to use them. The toolchain runs on
+  Linux and on macOS 13 or later, on amd64 and arm64, and needs a CPython 3.13 on the machine.
+- On Windows these commands say that the toolchain runs in WSL (Windows Subsystem for Linux).
+- The example of the Workflows skill is locked for this toolchain. Lock a project that you made with an earlier version
+  again: `limacharlie workflow lock --project DIR`.
+
 ### Fixed: `cloudsec compliance run` on large accounts
 
 - A compliance assessment that takes minutes no longer fails with a gateway timeout, and no longer starts over with each
@@ -17,11 +36,9 @@
 ### Fixed: `ai session attach` and `ai chat`
 
 - An approval or an answer now reaches the agent. The CLI sent it under a name that the service does not read, so the
-  agent kept waiting. In the SDK, the first argument of `SessionAttachment.approve_tool` and `answer_question` is now
-  called `request_id`: pass the `request_id` of the message.
+  agent kept waiting. For the SDK see "Breaking" above.
 - Answering `session` to an approval approves the later calls of that tool too. A Bash command can only be approved
-  once: the service matches the start of a command, and what follows can write a file or run another command. In the
-  SDK, `approve_tool(..., scope="session")` without `pattern` is now a `ValueError`: it approved a single call.
+  once: the service matches the start of a command, and what follows can write a file or run another command.
 - What you type after a request is always the answer to it. It could be sent to the agent as a prompt.
 - `/quit` detaches at once, also while an approval waits. `/interrupt` works there too. The command also ends by itself
   when the session ends, and not after one more Enter.

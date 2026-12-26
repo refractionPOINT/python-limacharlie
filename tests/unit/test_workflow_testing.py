@@ -1496,11 +1496,13 @@ def test_a_fault_takes_every_outcome_that_the_catalog_lists():
 
 
 def test_skill_example_is_locked_to_this_sdk():
-    """The shipped example must be re-locked whenever the compiler or catalog pin moves."""
+    """The shipped example must be re-locked whenever a pin of the published toolchain moves."""
     files = skills.skill_files()
     example = "examples/keyed-scoring/"
     lock = json.loads(files[example + "workflow.lock"])
     assert lock["compiler"] == toolchain.COMPILER and lock["catalog"] == toolchain.catalog_blob()
+    published = json.loads((Path(__file__).parents[1] / "native/workflow-tool.json").read_bytes())["pins"]
+    assert lock["runtime"] == published["runtime"] and lock["adapters"].items() <= published["adapters"].items()
     assert lock["pylock"]["sha256"] == sha256(files[example + "pylock.toml"])
     assert lock["dependency_spec_sha256"] == sha256(files[example + "pyproject.toml"])
 

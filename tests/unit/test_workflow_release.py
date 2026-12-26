@@ -520,6 +520,9 @@ def test_shipped_table():
     assert table["compiler_sha256"] == toolchain.COMPILER["blob"]["sha256"], "publish the toolchain, or --clear"
     assert table["catalog_sha256"] == toolchain.catalog_blob()["sha256"], "publish the toolchain, or --clear"
     assert set(table["platforms"]) == set(FILL["PLATFORMS"])
+    # tests/native, and the locks of the examples, are for the tool that users get.
+    native = (ROOT / "tests/native/workflow-tool.json").read_bytes()
+    assert table["platforms"]["linux-amd64"]["manifest"]["sha256"] == sha256(native)
     for files in table["platforms"].values():
         assert all(f["url"].startswith("https://") and f["size"] > 0 for f in files.values())
 
@@ -555,3 +558,38 @@ def test_filling_the_table(tmp_path):
         Path(f"{exe}.json").write_bytes(canonical(manifest_doc(exe, **{"platform": "linux-arm64", **change})))
         with pytest.raises(ValueError, match=error):
             make(bundle, "1.2.3", "https://files.example.test/x")
+
+
+def test_a_release_needs_its_files_published(published, host, tmp_path):
+    """What the publication to PyPI checks first, with the files of every platform on a local server"""
+    files, _, origin = host
+    check, tool = FILL["check"], files["/1/tool"]
+    for name in FILL["PLATFORMS"]:
+        doc = loads(files["/1/tool.json"])
+        doc["platform"] = name
+        raw = files[f"/2/{name}.json"] = canonical(doc)
+        published["platforms"][name] = {
+            "manifest": {"url": f"{origin}/2/{name}.json", "size": len(raw), "sha256": sha256(raw)},
+            "binary": {"url": f"{origin}/1/tool", "size": len(tool)},
+        }
+    assert check(published, tmp_path) == []
+    assert (tmp_path / "workflow-tool-darwin-arm64").read_bytes() == tool
+    assert (tmp_path / "workflow-tool-darwin-arm64.json").read_bytes() == files["/2/darwin-arm64.json"]
+    assert "empty" in check(FILL["EMPTY"])[0]
+    assert "another compiler or catalog" in check({**published, "catalog_sha256": "0" * 64})[0]
+    fewer = {k: v for k, v in published["platforms"].items() if k != "darwin-arm64"}
+    assert check({**published, "platforms": fewer}) == ["the table has no files for darwin-arm64"]
+    # Another manifest under the same name, as when a file was published again.
+    files["/2/linux-arm64.json"] = files["/2/linux-arm64.json"][:-1] + b" "
+    assert [w.split(":")[0] for w in check(published)] == ["linux-arm64"]
+    files["/1/tool"] = tool[:-1] + b"#"
+    assert len(check(published)) == 4 and "other content" in check(published)[0]
+    del files["/1/tool"]
+    assert "HTTP 404" in check(published)[0]
+
+
+def test_windows_is_sent_to_wsl(monkeypatch):
+    monkeypatch.setattr(toolchain.os, "name", "nt")
+    for use in (Toolchain, Toolchain.install_release):
+        with pytest.raises(ValueError, match="not on Windows. Install limacharlie in WSL"):
+            use()

@@ -52,7 +52,7 @@ jobs:
       - name: Say what this run does not cover
         if: matrix.python-version == '3.13'
         run: |
-          echo "::notice title=Workflows native tool::The native Workflows compiler and simulator is not publicly downloadable, so CI does not run tests/native and tests the local loop against tests/unit/workflow_standin.py. Before changing limacharlie/workflow, run them as tests/native/README.md says."
+          echo "::notice title=Workflows native tool::This run tests the local loop against tests/unit/workflow_standin.py, not with the real Workflows compiler and simulator. Before changing limacharlie/workflow, run tests/native as its README.md says. The workflow 'Workflows toolchain' does it before each release."
 
   # One stable check name for branch protection. The matrix job names carry the
   # Python version, so they change whenever a version is added or dropped; a

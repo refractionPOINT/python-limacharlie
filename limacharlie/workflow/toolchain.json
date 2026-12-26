@@ -1,6 +1,51 @@
 {
-  "version": "",
-  "compiler_sha256": "",
-  "catalog_sha256": "",
-  "platforms": {}
+  "version": "1.1.0",
+  "compiler_sha256": "386221d41a2be83c0027d21a4978f312fb12e494293418d3ca34c335b9c4390f",
+  "catalog_sha256": "2764efc13184eb3acf8b6bb7347c723900d9f66289d169347285f30f96d68d47",
+  "platforms": {
+    "darwin-amd64": {
+      "manifest": {
+        "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.1.0/workflow-tool-darwin-amd64.json",
+        "size": 2189,
+        "sha256": "c4861e4e30369bfdf07670d385035c74ef4e3ddc1a87b2b91b24c14f8f9e6607"
+      },
+      "binary": {
+        "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.1.0/workflow-tool-darwin-amd64",
+        "size": 6526896
+      }
+    },
+    "darwin-arm64": {
+      "manifest": {
+        "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.1.0/workflow-tool-darwin-arm64.json",
+        "size": 2189,
+        "sha256": "ff5ab44df8b9234c1d2cc0c1366e2d6e0b6e7d43caf874b9b0c1f4da2f56dc41"
+      },
+      "binary": {
+        "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.1.0/workflow-tool-darwin-arm64",
+        "size": 6103234
+      }
+    },
+    "linux-amd64": {
+      "manifest": {
+        "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.1.0/workflow-tool-linux-amd64.json",
+        "size": 2188,
+        "sha256": "dc1b248000e84068250cca5597841eec15ea5d82b95bc1652b1dc097cdfc715b"
+      },
+      "binary": {
+        "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.1.0/workflow-tool-linux-amd64",
+        "size": 6439072
+      }
+    },
+    "linux-arm64": {
+      "manifest": {
+        "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.1.0/workflow-tool-linux-arm64.json",
+        "size": 2188,
+        "sha256": "34da278187dec6df1e1729b6682f087c458250995ceb099ccfe0b9cf2e043dd3"
+      },
+      "binary": {
+        "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.1.0/workflow-tool-linux-arm64",
+        "size": 6029472
+      }
+    }
+  }
 }
