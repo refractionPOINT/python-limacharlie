@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 5.25.0 - December 25, 2026
+
+This release has the new Workflows commands and SDK. They replace the experimental Workflows commands of 5.24.0 and earlier,
+and projects made with those have to be written again. Workflows is not available in any production region yet, see the
+[documentation](https://docs.limacharlie.io/3-detection-response/workflows/). Where an entry below asks for a later
+Workflows service or a service of a generation up to 6, that is the first official release of the service.
+
 ### Security: orjson is not used any more
 
 - **limacharlie does not install or use `orjson` any more.** Four advisories were published for it: GHSA-x24x-6cph-g679
