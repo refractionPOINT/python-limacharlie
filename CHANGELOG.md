@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Workflows: the toolchain can be downloaded
+
+- **The first `workflow` command that needs the compiler and simulator now downloads and installs them.** 5.25.0 has the
+  code for it, but no files were published for it, so `workflow init`, `lock`, `build`, `test` and `publish --project`
+  failed there with "missing workflow-tool for this version of limacharlie". Upgrade to use them. The toolchain runs on
+  Linux and on macOS 13 or later, on amd64 and arm64, and needs a CPython 3.13 on the machine.
+- On Windows these commands say that the toolchain runs in WSL (Windows Subsystem for Linux).
+- The example of the Workflows skill is locked for this toolchain. Lock a project that you made with an earlier version
+  again: `limacharlie workflow lock --project DIR`.
+
 ### Workflows: runs are kept for 30 days
 
 The Workflows service keeps a run for 30 days after its end, and not for 90. This version follows it.

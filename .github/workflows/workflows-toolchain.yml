@@ -1,0 +1,62 @@
+# Installs the package as a user does, on every platform that has a Workflows
+# toolchain, and builds and tests a project with the files that are published.
+# It runs before each release to PyPI, and for each change of the table of the
+# published files. It fails until those files are there.
+name: Workflows toolchain
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - master
+    paths:
+      - "limacharlie/workflow/toolchain.json"
+      - "tools/workflow_first_use.sh"
+      - ".github/workflows/workflows-toolchain.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  published:
+    name: Files of every platform
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install ".[dev]"
+      - run: python tools/workflow_toolchain.py --check --save "$RUNNER_TEMP/tool"
+      - name: Run the Workflows tests with the published compiler and simulator
+        run: |
+          export LC_TEST_WORKFLOW_TOOL="$RUNNER_TEMP/tool/workflow-tool-linux-amd64"
+          export LC_TEST_WORKFLOW_MANIFEST="$PWD/tests/native/workflow-tool.json"
+          LC_TEST_WORKFLOW_SHA256=$(sha256sum "$LC_TEST_WORKFLOW_MANIFEST" | cut -d' ' -f1)
+          LC_TEST_WORKFLOW_PYTHON=$(readlink -f "$(command -v python3.13)")
+          export LC_TEST_WORKFLOW_SHA256 LC_TEST_WORKFLOW_PYTHON
+          pytest -q tests/native tests/unit/test_workflow*.py tests/unit/test_sdk_workflows.py
+
+  first-use:
+    name: First use (${{ matrix.os }})
+    needs: published
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: bash tools/workflow_first_use.sh .
