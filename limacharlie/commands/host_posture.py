@@ -19,7 +19,8 @@ from ..cli import pass_context
 from ..client import Client
 from ..discovery import register_explain
 from ..sdk.host_posture import (
-    HostPosture, NO_BENCHMARK, OS_STATES, SEVERITIES, STANDARD_FRAMEWORKS, STANDARD_HOST_STATUSES, STANDARD_STATUSES, STATUSES,
+    HostPosture, NO_BENCHMARK, OS_STATES, SCAN_STATES, SEVERITIES, STANDARD_FRAMEWORKS, STANDARD_HOST_STATUSES, STANDARD_STATUSES,
+    STATUSES,
 )
 from ..sdk.organization import Organization
 from ._hive_shortcut import PAGING_HELP, make_hive_group
@@ -277,7 +278,23 @@ why. Another scan is unlikely to change any of them, so never promise one will
 --os-state filters on it; 'unknown' means pending or undetermined. The
 'unknown' list can be longer than the 'hosts_os_unknown' of 'results
 standards': it also holds unidentified hosts that ran no rule of an
-OS-specific benchmark, whose OS changes no count.  """ + _PAGE_HELP)
+OS-specific benchmark, whose OS changes no count.
+
+Each host also has 'scan_state', and --state filters on it:
+  scanned             The host answered at least one scan.
+  waiting_for_sensor  It never answered; the request waits until the sensor is
+                      online.
+  waiting_for_answer  It never answered; the request reached the sensor.
+  update_needed       The sensor is too old to scan: update it, and the next
+                      sweep scans it.
+  access_restricted   The sensor is in an access scope (an 'acl:' tag) that
+                      Host Posture is not a member of, so it is not scanned.
+Hosts in the last two keep their earlier results, which no longer refresh.
+
+Filters combine.  Example:
+  limacharlie host-posture results hosts --state update_needed --platform windows
+
+""" + _PAGE_HELP)
 
 register_explain("host-posture.results.host", """\
 Every rule result of one host with its evidence and first and last seen times,
@@ -603,13 +620,15 @@ def results_summary(ctx) -> None:
 @click.option("--search", default=None, help="Search hostnames.")
 @click.option("--os-state", type=click.Choice(OS_STATES), default=None,
               help="Only hosts whose OS is in this state (unknown = pending + undetermined).")
+@click.option("--state", type=click.Choice(SCAN_STATES), default=None,
+              help="Only hosts whose scan_state is this one.")
 @_page_options
 @pass_context
-def results_hosts(ctx, platform, severity, status_, search, os_state, cursor, limit) -> None:
+def results_hosts(ctx, platform, severity, status_, search, os_state, state, cursor, limit) -> None:
     """List hosts with their failing counts."""
     command_output(ctx, _get_hp(ctx).query_hosts(
         platform=platform, severity=severity, status=status_, search=search, os_state=os_state,
-        cursor=cursor, limit=limit,
+        state=state, cursor=cursor, limit=limit,
     ))
 
 

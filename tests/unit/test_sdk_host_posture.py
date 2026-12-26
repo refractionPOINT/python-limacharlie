@@ -95,6 +95,16 @@ class TestRequests:
             HostPosture(org).query_hosts(os_state="bogus")
         org.client.request.assert_not_called()
 
+    def test_hosts_state_filter_is_sent_and_validated(self, org):
+        # The values the service accepts for the filter.
+        for state in ("scanned", "waiting_for_sensor", "waiting_for_answer", "update_needed", "access_restricted"):
+            HostPosture(org).query_hosts(state=state, os_state="pending")
+            assert _decode(org.client.request.call_args) == ("query_hosts", {"state": state, "os_state": "pending"})
+        org.client.request.reset_mock()
+        with pytest.raises(ValidationError):
+            HostPosture(org).query_hosts(state="waiting")
+        org.client.request.assert_not_called()
+
     def test_standards_filters_and_paging_are_sent(self, org):
         HostPosture(org).query_standards("stig", "rhel-9", "fail", "ssh", cursor="c", limit=1000)
         assert _decode(org.client.request.call_args) == ("query_standards", {
