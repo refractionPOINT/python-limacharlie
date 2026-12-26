@@ -56,7 +56,10 @@ def relock(bundle: Path, work: Path) -> None:
     # The project enrich names its child, owner, by the digest of its package.
     old, new = build(WorkflowProject(FIXTURES / "owner"), "owner")
     child = FIXTURES / "enrich/workflow.toml"
-    child.write_text(child.read_text().replace(old, new))
+    text = child.read_text()
+    if old not in text:
+        raise SystemExit(f"{child} does not name {old}, the digest of the package owner.json: restore both files from git")
+    child.write_text(text.replace(old, new))
     for root in sorted(FIXTURES.iterdir()):
         if root.is_dir() and root.name not in ("owner", "package"):
             build(WorkflowProject(root), root.name)

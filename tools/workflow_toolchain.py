@@ -118,7 +118,10 @@ def main() -> None:
     if args.check:
         table = release.table()
         if args.save:
-            args.save.mkdir(parents=True)
+            try:
+                args.save.mkdir(parents=True)
+            except OSError as exc:
+                parser.error(f"--save takes a new directory: {exc}")
         if wrong := check(table, args.save):
             sys.exit("\n".join(wrong))
         print(f"the files of the Workflows toolchain {table['version']} are published for {', '.join(table['platforms'])}")
