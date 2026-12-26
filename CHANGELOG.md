@@ -12,6 +12,37 @@
 - The example of the Workflows skill is locked for this toolchain. Lock a project that you made with an earlier version
   again: `limacharlie workflow lock --project DIR`.
 
+### Host Posture: hosts by scan state
+
+- `host-posture results hosts` takes `--state` (`scanned`, `waiting_for_sensor`, `waiting_for_answer`, `update_needed`,
+  `access_restricted`), for example to list the hosts whose sensor is too old to scan. SDK: `query_hosts(state=...)`.
+
+### Fixed: `ai session attach` and `ai chat`
+
+- An approval or an answer now reaches the agent. The CLI sent it under a name that the service does not read, so the
+  agent kept waiting. In the SDK, the first argument of `SessionAttachment.approve_tool` and `answer_question` is now
+  called `request_id`: pass the `request_id` of the message.
+- Answering `session` to an approval approves the later calls of that tool too. A Bash command can only be approved
+  once: the service matches the start of a command, and what follows can write a file or run another command. In the
+  SDK, `approve_tool(..., scope="session")` without `pattern` is now a `ValueError`: it approved a single call.
+- What you type after a request is always the answer to it. It could be sent to the agent as a prompt.
+- `/quit` detaches at once, also while an approval waits. `/interrupt` works there too. The command also ends by itself
+  when the session ends, and not after one more Enter.
+- Several options of a multiple-choice question can be chosen by number, such as `1,3`.
+
+### Fixed: `case add-note`
+
+- `--type` accepts `recommendation`, as the Cases API does.
+
+### Fixed: help texts
+
+- `extension config-set --ai-help` has working examples for the Lookup Manager, the YARA Manager and Integrity. The old
+  ones used keys that these extensions ignore, so the configuration was saved and did nothing.
+- `extension request --ai-help` does not offer `list_rules`, `add_rule` and `remove_rule` any more: no extension it
+  named has them. Rules are the extension's configuration.
+- `org config-set --ai-help` says that automatic sensor upgrades (`sensor_auto_upgrade`) are not available yet.
+- `case --help` does not call Cases a closed beta any more.
+
 ### Workflows: runs are kept for 30 days
 
 The Workflows service keeps a run for 30 days after its end, and not for 90. This version follows it.

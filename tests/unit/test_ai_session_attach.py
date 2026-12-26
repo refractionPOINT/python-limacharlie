@@ -173,11 +173,11 @@ class TestSessionAttachmentSend:
     def test_approve_tool_once_minimal(self):
         ws = FakeWebSocket()
         att = _make_attachment(ws)
-        asyncio.run(att.approve_tool("tu-1", True))
+        asyncio.run(att.approve_tool("req-1", True))
         msg = json.loads(ws.sent[0])
         assert msg["type"] == "tool_approval_response"
         assert msg["payload"] == {
-            "tool_use_id": "tu-1",
+            "request_id": "req-1",
             "approved": True,
             "approval_scope": "once",
         }
@@ -186,13 +186,13 @@ class TestSessionAttachmentSend:
         ws = FakeWebSocket()
         att = _make_attachment(ws)
         asyncio.run(att.approve_tool(
-            "tu-1", True, scope="session", pattern="Bash(git:*)",
+            "req-1", True, scope="session", pattern="Bash(git:*)",
             updated_input={"command": "git status"},
             message="auto-approve",
         ))
         msg = json.loads(ws.sent[0])
         assert msg["payload"] == {
-            "tool_use_id": "tu-1",
+            "request_id": "req-1",
             "approved": True,
             "approval_scope": "session",
             "approval_pattern": "Bash(git:*)",
@@ -200,10 +200,18 @@ class TestSessionAttachmentSend:
             "message": "auto-approve",
         }
 
+    def test_approve_tool_session_needs_a_pattern(self):
+        # Without one the service approves this call only.
+        ws = FakeWebSocket()
+        att = _make_attachment(ws)
+        with pytest.raises(ValueError, match="pattern"):
+            asyncio.run(att.approve_tool("req-1", True, scope="session"))
+        assert ws.sent == []
+
     def test_approve_tool_denied(self):
         ws = FakeWebSocket()
         att = _make_attachment(ws)
-        asyncio.run(att.approve_tool("tu-1", False, message="no"))
+        asyncio.run(att.approve_tool("req-1", False, message="no"))
         msg = json.loads(ws.sent[0])
         assert msg["payload"]["approved"] is False
         assert msg["payload"]["message"] == "no"
@@ -211,12 +219,12 @@ class TestSessionAttachmentSend:
     def test_answer_question(self):
         ws = FakeWebSocket()
         att = _make_attachment(ws)
-        asyncio.run(att.answer_question("q-1", {"Which database": "staging"}))
+        asyncio.run(att.answer_question("req-2", {"Which database": "staging"}))
         msg = json.loads(ws.sent[0])
         assert msg == {
             "type": "ask_user_question_response",
             "payload": {
-                "question_id": "q-1",
+                "request_id": "req-2",
                 "answers": {"Which database": "staging"},
             },
         }
@@ -438,7 +446,7 @@ class TestRenderMessage:
         out = self._render({
             "type": "tool_approval_request",
             "payload": {
-                "tool_use_id": "t1",
+                "request_id": "req-1",
                 "tool_name": "Bash",
                 "tool_input": {"command": "rm -rf /"},
             },
@@ -450,7 +458,7 @@ class TestRenderMessage:
         out = self._render({
             "type": "ask_user_question",
             "payload": {
-                "question_id": "q1",
+                "request_id": "req-2",
                 "questions": [{"question": "Which env?", "header": "env"}],
             },
         })

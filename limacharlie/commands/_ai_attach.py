@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import threading
 from typing import Any
 
 import click
@@ -114,26 +115,35 @@ async def _attach(sdk: AISDK, session_id: str, *,
                     _err(f"failed to send initial prompt: {e}")
                     return 1
 
+            console = _Console() if interactive and not read_only else None
             reader = asyncio.create_task(_reader_loop(
                 att,
-                interactive=interactive and not read_only,
+                console=console,
                 show_history=show_history,
                 raw=raw,
                 verbose=verbose,
             ))
-            writer: asyncio.Task | None = None
-            if interactive and not read_only:
-                writer = asyncio.create_task(_input_loop(att))
-
+            tasks = [reader]
             try:
+                if console is not None:
+                    console.start()
+                    writer = asyncio.create_task(_input_loop(att, console))
+                    tasks.append(writer)
+                    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                    if not reader.done() and writer.result():
+                        _notice("Detached.")
+                        return 0
+                    # The input ended without /quit (piped stdin): keep
+                    # showing the stream until the session ends.
                 await reader
             finally:
-                if writer is not None:
-                    writer.cancel()
-                    try:
-                        await writer
-                    except (asyncio.CancelledError, Exception):
-                        pass
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+    except _InputClosed:
+        _err("The agent is waiting for an answer, but the input is closed. "
+             "Attach again to answer it.")
+        return 1
     except Exception as e:
         _err(f"Connection error: {e}")
         return 1
@@ -146,7 +156,7 @@ async def _attach(sdk: AISDK, session_id: str, *,
 # ---------------------------------------------------------------------------
 
 async def _reader_loop(att: SessionAttachment, *,
-                       interactive: bool,
+                       console: _Console | None,
                        show_history: bool,
                        raw: bool,
                        verbose: bool = False) -> None:
@@ -171,12 +181,12 @@ async def _reader_loop(att: SessionAttachment, *,
                 _print_banner("Live stream")
             continue
 
-        if mtype == MSG_TOOL_APPROVAL_REQUEST and interactive:
-            await _handle_approval(att, payload)
+        if mtype == MSG_TOOL_APPROVAL_REQUEST and console is not None:
+            await _handle_approval(att, payload, console)
             continue
 
-        if mtype == MSG_ASK_USER_QUESTION and interactive:
-            await _handle_question(att, payload)
+        if mtype == MSG_ASK_USER_QUESTION and console is not None:
+            await _handle_question(att, payload, console)
             continue
 
         if not _should_skip_message(msg, verbose):
@@ -190,32 +200,121 @@ async def _reader_loop(att: SessionAttachment, *,
 # Writer (terminal -> server)
 # ---------------------------------------------------------------------------
 
-async def _input_loop(att: SessionAttachment) -> None:
+class _InputClosed(Exception):
+    """An answer is needed from the user, but stdin has reached its end."""
+
+
+class _Console:
+    """The only reader of stdin while a session is attached.
+
+    A line typed by the user is either a prompt for the agent or the answer to
+    an approval or a question.  Two readers of stdin would each get some of the
+    lines, so everything goes through here, and :func:`_input_loop` hands a line
+    to the pending question when there is one.
+
+    The lines are read in a daemon thread: a blocked read cannot be cancelled,
+    and must not keep the process alive after ``/quit`` or the session's end.
+    """
+
+    def __init__(self) -> None:
+        self._lines: asyncio.Queue[str | None] = asyncio.Queue()
+        self._question: asyncio.Future[str | None] | None = None
+        self._closed = False
+
+    def start(self) -> None:
+        threading.Thread(
+            target=self._read, args=(asyncio.get_running_loop(),),
+            name="lc-attach-stdin", daemon=True,
+        ).start()
+
+    def _read(self, loop: asyncio.AbstractEventLoop) -> None:
+        try:
+            while True:
+                try:
+                    line = sys.stdin.readline()
+                except (OSError, ValueError):
+                    line = ""
+                loop.call_soon_threadsafe(
+                    self._lines.put_nowait, line.rstrip("\r\n") if line else None)
+                if not line:
+                    return
+        except RuntimeError:  # the event loop is gone: we have detached
+            return
+
+    async def next_line(self) -> str | None:
+        """The next line, or ``None`` at the end of the input."""
+        return await self._lines.get()
+
+    async def ask(self, prompt: str) -> str | None:
+        """Show ``prompt`` and wait for the user's next line.
+
+        Returns ``None`` when the user interrupted the agent instead of
+        answering.  Raises :class:`_InputClosed` when no answer can come.
+        """
+        if self._closed:
+            raise _InputClosed()
+        click.echo(f"{prompt}: ", nl=False)
+        self._question = asyncio.get_running_loop().create_future()
+        try:
+            return await self._question
+        finally:
+            self._question = None
+
+    @property
+    def pending(self) -> asyncio.Future[str | None] | None:
+        """The question that waits for an answer, if any."""
+        return self._question
+
+    def answer(self, line: str | None) -> bool:
+        """Give ``line`` to the pending question; False when there is none."""
+        if self._question is None or self._question.done():
+            return False
+        self._question.set_result(line)
+        return True
+
+    def close(self) -> None:
+        """No more input: nothing can be answered from now on."""
+        self._closed = True
+        if self._question is not None and not self._question.done():
+            self._question.set_exception(_InputClosed())
+
+
+async def _input_loop(att: SessionAttachment, console: _Console) -> bool:
     """Read stdin lines and send them as prompts.
 
-    Each line is sent as a ``prompt`` message.  An empty line is
-    ignored.  ``/interrupt`` is translated to a WebSocket interrupt
-    message; ``/quit`` ends the session loop.
+    A line answers the pending approval or question when there is one, and is
+    sent as a ``prompt`` message otherwise.  An empty line is ignored.
+    ``/interrupt`` is translated to a WebSocket interrupt message.
+
+    Returns True when the user typed ``/quit``, False at the end of the input.
+
+    We intentionally do NOT print a prompt character before reading.  The
+    reader task streams server messages to the terminal concurrently, so any
+    caret we print eagerly ends up on the same line as the next incoming frame
+    (``> [ts] assistant:``) or gets overwritten.  The terminal already echoes
+    keystrokes, so users can see what they're typing without a visible prompt.
     """
-    loop = asyncio.get_running_loop()
     while True:
-        try:
-            line = await loop.run_in_executor(None, _read_line_or_eof)
-        except (EOFError, KeyboardInterrupt):
-            return
-        if line is None:  # EOF
-            return
+        line = await console.next_line()
+        if line is None:
+            console.close()
+            return False
         stripped = line.strip()
-        if not stripped:
-            continue
         if stripped == "/quit":
-            return
+            return True
         if stripped == "/interrupt":
+            question = console.pending
             try:
                 await att.interrupt()
                 _notice("interrupt sent")
             except Exception as e:
                 _err(f"failed to send interrupt: {e}")
+            # The agent does not wait for that answer any more. A request that
+            # came in since is a new one.
+            if question is not None and question is console.pending:
+                console.answer(None)
+            continue
+        if console.answer(stripped) or not stripped:
             continue
         try:
             await att.send_prompt(stripped)
@@ -223,35 +322,31 @@ async def _input_loop(att: SessionAttachment) -> None:
             _err(f"failed to send prompt: {e}")
 
 
-def _read_line_or_eof() -> str | None:
-    """Blocking stdin read returning ``None`` on EOF.
-
-    We intentionally do NOT print a prompt character before reading.
-    The reader task streams server messages to the terminal
-    concurrently, so any caret we print eagerly ends up on the same
-    line as the next incoming frame (``> [ts] assistant:``) or gets
-    overwritten — the result was inconsistent noise rather than a
-    helpful cue.  The terminal already echoes keystrokes, so users
-    can see what they're typing without a visible prompt; getting a
-    true persistent prompt would need a line-editor library such as
-    ``prompt_toolkit``.
-    """
-    line = sys.stdin.readline()
-    if not line:
-        return None
-    return line.rstrip("\n")
-
-
 # ---------------------------------------------------------------------------
 # Interactive approvals / questions
 # ---------------------------------------------------------------------------
 
-async def _handle_approval(att: SessionAttachment, payload: dict) -> None:
-    tool_use_id = payload.get("tool_use_id", "")
-    tool_name = payload.get("tool_name", "<unknown>")
+def _session_approval_pattern(tool_name: str) -> str | None:
+    """The pattern that approves calls of this tool for the whole session.
+
+    The service approves later calls that match ``approval_pattern``, so a
+    session approval without one is an approval of a single call.
+
+    Returns ``None`` for Bash.  The service matches the start of a command, and
+    what follows can always write a file or run another command, as in
+    ``git log --output=...`` and ``echo ... > file``.
+    """
+    return tool_name if tool_name and tool_name != "Bash" else None
+
+
+async def _handle_approval(att: SessionAttachment, payload: dict,
+                           console: _Console) -> None:
+    request_id = payload.get("request_id", "")
+    tool_name = payload.get("tool_name") or ""
     tool_input = payload.get("tool_input")
+    pattern = _session_approval_pattern(tool_name)
     click.echo(click.style(
-        f"\nTool approval requested: {tool_name}",
+        f"\nTool approval requested: {tool_name or '<unknown>'}",
         fg="yellow", bold=True,
     ))
     if tool_input is not None:
@@ -259,64 +354,71 @@ async def _handle_approval(att: SessionAttachment, payload: dict) -> None:
             f"  input: {_oneline(json.dumps(tool_input))}",
             fg="yellow",
         ))
+    if pattern:
+        click.echo(click.style(
+            f"  'session' approves every call of {pattern} until the session ends",
+            fg="yellow",
+        ))
 
-    loop = asyncio.get_running_loop()
-    answer = await loop.run_in_executor(
-        None, lambda: click.prompt(
-            "Approve? [y/n/session]",
-            default="n", show_default=False,
-        ),
-    )
-    answer = answer.strip().lower()
-    if answer in ("y", "yes"):
-        await att.approve_tool(tool_use_id, True, scope="once")
+    answer = await console.ask("Approve? [y/n/session]" if pattern else "Approve? [y/n]")
+    if answer is None:
+        return
+    answer = answer.lower()
+    if answer in ("session", "s") and pattern:
+        await att.approve_tool(request_id, True, scope="session", pattern=pattern)
+        _notice(f"approved (session): {pattern}")
+    elif answer in ("y", "yes", "session", "s"):
+        await att.approve_tool(request_id, True, scope="once")
         _notice("approved (this call)")
-    elif answer in ("session", "s"):
-        await att.approve_tool(tool_use_id, True, scope="session")
-        _notice("approved (session)")
     else:
-        await att.approve_tool(tool_use_id, False, scope="once",
+        await att.approve_tool(request_id, False, scope="once",
                                message="denied by CLI user")
         _notice("denied")
 
 
-async def _handle_question(att: SessionAttachment, payload: dict) -> None:
-    question_id = payload.get("question_id", "")
+async def _handle_question(att: SessionAttachment, payload: dict,
+                           console: _Console) -> None:
+    request_id = payload.get("request_id", "")
     questions = payload.get("questions") or []
     answers: dict[str, str] = {}
 
-    loop = asyncio.get_running_loop()
     for q in questions:
         header = q.get("header") or q.get("question", "question")
         prompt_text = q.get("question", header)
         options = q.get("options") or []
+        multiple = bool(options and q.get("multiSelect"))
 
         click.echo(click.style(f"\nQuestion: {prompt_text}", fg="magenta", bold=True))
-        if options:
-            for i, opt in enumerate(options, 1):
-                label = opt.get("label") if isinstance(opt, dict) else str(opt)
-                desc = opt.get("description") if isinstance(opt, dict) else ""
-                line = f"  {i}. {label}"
-                if desc:
-                    line += f" - {desc}"
-                click.echo(click.style(line, fg="magenta"))
-            choice = await loop.run_in_executor(
-                None, lambda: click.prompt("Choose", type=str),
-            )
-            choice = choice.strip()
-            if choice.isdigit() and 1 <= int(choice) <= len(options):
-                opt = options[int(choice) - 1]
-                answer = opt.get("label") if isinstance(opt, dict) else str(opt)
-            else:
-                answer = choice
-        else:
-            answer = await loop.run_in_executor(
-                None, lambda: click.prompt("Answer", type=str),
-            )
-            answer = answer.strip()
-        answers[header] = answer
+        for i, opt in enumerate(options, 1):
+            line = f"  {i}. {_option_label(opt)}"
+            desc = opt.get("description") if isinstance(opt, dict) else ""
+            if desc:
+                line += f" - {desc}"
+            click.echo(click.style(line, fg="magenta"))
 
-    await att.answer_question(question_id, answers)
+        prompt = "Answer"
+        if options:
+            prompt = "Choose one or more, such as 1,2" if multiple else "Choose"
+        answer: str | None = ""
+        while answer == "":
+            answer = await console.ask(prompt)
+        if answer is None:
+            return
+        answers[header] = _chosen_answer(answer, options, multiple)
+
+    await att.answer_question(request_id, answers)
+
+
+def _option_label(opt: Any) -> str:
+    return str(opt.get("label") or "") if isinstance(opt, dict) else str(opt)
+
+
+def _chosen_answer(answer: str, options: list, multiple: bool) -> str:
+    """Turn option numbers into labels; anything else is the user's own text."""
+    numbers = [n.strip() for n in answer.split(",")] if multiple else [answer]
+    if options and all(n.isdecimal() and 1 <= int(n) <= len(options) for n in numbers):
+        return ", ".join(_option_label(options[int(n) - 1]) for n in numbers)
+    return answer
 
 
 # ---------------------------------------------------------------------------

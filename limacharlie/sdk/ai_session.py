@@ -219,13 +219,34 @@ class SessionAttachment:
     async def interrupt(self) -> None:
         await self._send({"type": MSG_INTERRUPT})
 
-    async def approve_tool(self, tool_use_id: str, approved: bool, *,
+    async def approve_tool(self, request_id: str, approved: bool, *,
                            scope: str = "once",
                            pattern: str | None = None,
                            updated_input: dict | None = None,
                            message: str | None = None) -> None:
+        """Answer a ``tool_approval_request``.
+
+        Args:
+            request_id: ``request_id`` of the request being answered.
+            approved: Whether the tool may run.
+            scope: ``"once"``, or ``"session"`` to also approve the later calls
+                that match ``pattern``.
+            pattern: Calls that a session approval covers: a tool name such as
+                ``"Read"``. Required to approve with ``scope="session"``. A
+                Bash pattern matches the start of a command only, so
+                ``"Bash(git diff:*)"`` also covers a command that writes a
+                file or runs another command after it.
+            updated_input: Input the tool runs with instead of its own.
+            message: Note for the agent, typically why it was denied.
+
+        Raises:
+            ValueError: A session approval has no ``pattern``. The service
+                would approve the one call only.
+        """
+        if approved and scope == "session" and not pattern:
+            raise ValueError("scope='session' needs a pattern, such as 'Read'")
         payload: dict[str, Any] = {
-            "tool_use_id": tool_use_id,
+            "request_id": request_id,
             "approved": approved,
             "approval_scope": scope,
         }
@@ -237,11 +258,18 @@ class SessionAttachment:
             payload["message"] = message
         await self._send({"type": MSG_TOOL_APPROVAL_RESPONSE, "payload": payload})
 
-    async def answer_question(self, question_id: str,
+    async def answer_question(self, request_id: str,
                               answers: dict[str, str]) -> None:
+        """Answer an ``ask_user_question`` message.
+
+        Args:
+            request_id: ``request_id`` of the message being answered.
+            answers: The answer to each question, keyed by the question's
+                ``header``. Several selected options are separated by commas.
+        """
         await self._send({
             "type": MSG_ASK_USER_QUESTION_RESPONSE,
-            "payload": {"question_id": question_id, "answers": answers},
+            "payload": {"request_id": request_id, "answers": answers},
         })
 
     # ------------------------------------------------------------------

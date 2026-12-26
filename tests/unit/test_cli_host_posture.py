@@ -10,6 +10,7 @@ from click.testing import CliRunner
 
 from limacharlie.cli import cli
 from limacharlie.discovery import get_explain
+from limacharlie.sdk.host_posture import SCAN_STATES
 
 
 def _record(data):
@@ -121,7 +122,7 @@ class TestCommands:
         run(["host-posture", "results", "hosts", "--platform", "windows", "--severity", "high",
              "--status", "fail", "--search", "srv", "--limit", "10", "--cursor", "c"])
         sdk.query_hosts.assert_called_with(
-            platform="windows", severity="high", status="fail", search="srv", os_state=None, cursor="c", limit=10)
+            platform="windows", severity="high", status="fail", search="srv", os_state=None, state=None, cursor="c", limit=10)
         sdk.query_rules.return_value = {"rules": []}
         run(["host-posture", "results", "rules", "--severity", "critical"])
         sdk.query_rules.assert_called_with(severity="critical", platform=None, search=None, cursor=None, limit=None)
@@ -149,8 +150,16 @@ class TestCommands:
         sdk.query_hosts.return_value = {"hosts": []}
         assert run(["host-posture", "results", "hosts", "--os-state", "unknown"]).exit_code == 0
         sdk.query_hosts.assert_called_with(
-            platform=None, severity=None, status=None, search=None, os_state="unknown", cursor=None, limit=None)
+            platform=None, severity=None, status=None, search=None, os_state="unknown", state=None, cursor=None, limit=None)
         assert run(["host-posture", "results", "hosts", "--os-state", "bogus"]).exit_code != 0
+
+    def test_hosts_state_filter(self, sdk):
+        sdk.query_hosts.return_value = {"hosts": []}
+        assert run(["host-posture", "results", "hosts", "--state", "update_needed"]).exit_code == 0
+        sdk.query_hosts.assert_called_with(
+            platform=None, severity=None, status=None, search=None, os_state=None, state="update_needed",
+            cursor=None, limit=None)
+        assert run(["host-posture", "results", "hosts", "--state", "bogus"]).exit_code != 0
 
     def test_unspecified_selects_the_controls_with_no_benchmark(self, sdk):
         sdk.query_standards.return_value = {"standards": []}
@@ -256,7 +265,7 @@ class TestHelp:
         assert "ONLY when os_specific is true" in standards
         assert "pass, fail or error" in standards
         hosts = get_explain("host-posture.results.hosts")
-        for term in ("identified", "pending", "undetermined", "--os-state"):
+        for term in ("identified", "pending", "undetermined", "--os-state", "--state", *SCAN_STATES):
             assert term in hosts, term
         rules = get_explain("host-posture.results.rules")
         for term in ("evaluated", "subject_not_found", "pass + fail + subject_not_found"):
