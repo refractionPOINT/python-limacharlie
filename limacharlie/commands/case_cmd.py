@@ -610,14 +610,11 @@ _ORDER_CHOICES = click.Choice(["asc", "desc"], case_sensitive=False)
 
 @click.group("case")
 def group() -> None:
-    """Manage SOC cases (closed beta -- contact LimaCharlie for access).
+    """Manage SOC cases.
 
     Full case lifecycle management including triage, investigation,
     and resolution.  Supports entities (IOCs), telemetry linking,
     forensic artifacts, reporting, and configuration.
-
-    NOTE: Cases is currently in closed beta. Please contact
-    LimaCharlie to request access.
     """
 
 

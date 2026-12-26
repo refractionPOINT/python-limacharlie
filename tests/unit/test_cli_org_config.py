@@ -71,6 +71,8 @@ class TestConfigSetHelp:
         assert "same as stable" in text
         # An API from before channels refuses "stable": the help says what to use.
         assert "accepts only true and false" in text
+        # The setting is accepted where the upgrades are switched off.
+        assert "NOT AVAILABLE YET" in text
 
     def test_ai_help_shows_the_names(self):
         result = CliRunner().invoke(cli, ["org", "config-set", "--ai-help"])

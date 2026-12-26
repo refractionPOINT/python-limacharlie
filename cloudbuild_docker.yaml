@@ -1,0 +1,76 @@
+# Publishes the public Docker image of a CLI release that is already on PyPI:
+#
+#   gcloud builds submit --config cloudbuild_docker.yaml \
+#     --substitutions _VERSION=5.25.0 --project <project> .
+#
+# It is run by hand: no trigger uses it. It pushes the tag of the release
+# (5.25.0) and, when that is the newest release of its major version, the tag of
+# the major version (5).
+#
+# It never pushes `latest`, which is still a 4.x image. Version 5 has other
+# commands and options than version 4, so moving `latest` breaks the scripts of
+# the people who use it.
+substitutions:
+  _VERSION: ''
+  _IMAGE: refractionpoint/limacharlie
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+- id: "Choose tags"
+  name: 'python:3.13-slim'
+  entrypoint: 'python'
+  args:
+    - '-c'
+    - |
+      import json, re, sys, urllib.request
+      version = "${_VERSION}"
+      if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+          sys.exit(f"_VERSION must be a release such as 5.25.0, not {version!r}")
+      with urllib.request.urlopen("https://pypi.org/pypi/limacharlie/json") as r:
+          releases = json.load(r)["releases"]
+      key = lambda v: tuple(map(int, v.split(".")))
+      published = [v for v, files in releases.items()
+                   if re.fullmatch(r"\d+\.\d+\.\d+", v) and any(not f["yanked"] for f in files)]
+      if version not in published:
+          sys.exit(f"limacharlie {version} is not on PyPI")
+      major = version.split(".")[0]
+      if int(major) < 5:
+          sys.exit("This file only publishes version 5 and later")
+      newest = max((v for v in published if v.split(".")[0] == major), key=key)
+      tags = [version] + ([major] if version == newest else [])
+      with open("/workspace/tags.txt", "w") as f:
+          f.write("\n".join(tags) + "\n")
+      print("Tags:", ", ".join(tags))
+
+- id: "Build"
+  name: 'gcr.io/cloud-builders/docker'
+  entrypoint: 'bash'
+  args:
+    - '-c'
+    - |
+      set -euo pipefail
+      docker build --pull --build-arg VERSION=${_VERSION} -t cli - < Dockerfile
+      docker run --rm cli --version
+
+- id: "Push"
+  name: 'gcr.io/cloud-builders/docker'
+  entrypoint: 'bash'
+  args:
+    - '-c'
+    - |
+      set -euo pipefail
+      echo "$$DOCKERHUB_PASSWORD" | docker login --username "$$DOCKERHUB_USERNAME" --password-stdin
+      while read -r tag; do
+        docker tag cli "${_IMAGE}:$$tag"
+        docker push "${_IMAGE}:$$tag"
+      done < /workspace/tags.txt
+  secretEnv: ['DOCKERHUB_USERNAME', 'DOCKERHUB_PASSWORD']
+
+availableSecrets:
+  secretManager:
+  - versionName: projects/${PROJECT_ID}/secrets/DOCKERHUB/versions/latest
+    env: 'DOCKERHUB_PASSWORD'
+  - versionName: projects/${PROJECT_ID}/secrets/DOCKERHUB_USERNAME/versions/latest
+    env: 'DOCKERHUB_USERNAME'

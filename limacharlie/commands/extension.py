@@ -222,12 +222,16 @@ a JSON data payload with --data.  Available actions depend on the
 specific extension.
 
 Common actions for built-in extensions:
-  ext-integrity: list_rules, add_rule, remove_rule
-  ext-yara:      list_rules, add_rule, remove_rule, scan
-  ext-lookup-manager: list_rules, add_rule, remove_rule
+  ext-yara:           scan
+  ext-yara-manager:   sync
+  ext-lookup-manager: sync
+
+The rules of these extensions, and those of ext-integrity, are not managed
+with actions.  They are the extension's configuration: see
+'limacharlie extension config-get' and 'limacharlie extension config-set'.
 
 Example:
-  limacharlie extension request --name ext-zeek --action status
+  limacharlie extension request --name ext-lookup-manager --action sync
   limacharlie extension request --name my-ext --action run --data '{"key": "value"}'
   limacharlie extension request --name my-ext --action run --impersonate
 
@@ -311,24 +315,39 @@ _EXPLAIN_CONFIG_SET = """\
 Create or update an extension configuration in the extension_config
 hive.  Provide data via --input-file (JSON/YAML) or stdin.
 
-The input should be a hive record with a "data" key.  The data
+The input should be a hive record with a "data" key.  It replaces the
+whole configuration of the extension, so start from the output of
+'limacharlie extension config-get' to change one part of it.  The data
 structure depends on the extension.  Examples:
 
-  Lookup manager config (ext-lookup-manager):
+  Lookup manager config (ext-lookup-manager), with a lookup provided by
+  LimaCharlie and one of your own (format: json, yaml, newline or optimized):
     data:
-      lookup_manager_rules:
+      predefined_lookup_manager_rules:
         - name: tor-ips
-          format: json
-          arl: ""
-          predefined: "[https,storage.googleapis.com/lc-lookups-bucket/tor-ips.json]"
+          arl: "[https,storage.googleapis.com/lc-lookups-bucket/tor-ips.json]"
           tags: [tor]
+      lookup_manager_rules:
+        - name: my-lookup
+          format: json
+          arl: "[github,my-org/my-repo/lookup.json]"
+          tags: [my-tag]
 
-  YARA manager config (ext-yara):
+  YARA manager config (ext-yara-manager):
     data:
-      yara_rules:
+      yara_manager_rules:
         - name: my-rules
           arl: "[github,Yara-Rules/rules/email]"
-          tags: [email]
+
+  Integrity config (ext-integrity), where each rule has a name:
+    data:
+      fim_rules:
+        ssh-keys:
+          filters:
+            platforms: [linux]
+            tags: []
+          patterns:
+            - /root/.ssh/authorized_keys
 
 Use 'limacharlie extension schema --name <ext>' to see the full
 config schema for a specific extension.
