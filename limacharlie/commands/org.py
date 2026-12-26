@@ -176,7 +176,11 @@ Integration API keys and settings (require the org.conf.set permission):
 Automatic sensor upgrades (requires the module.update permission in
 addition to org.conf.set):
   sensor_auto_upgrade
-      Where automatic sensor upgrades are available, this keeps the
+      NOT AVAILABLE YET: automatic sensor upgrades are switched off in
+      every production region.  The setting is saved, but no sensor is
+      upgraded because of it.  Use 'limacharlie sensor set-version' to
+      upgrade the sensors.
+      Where automatic upgrades are switched on, this keeps the
       organization's sensors on a sensor release channel: when a new
       version of that channel is published, they are upgraded
       automatically, in batches.  The value names the channel:

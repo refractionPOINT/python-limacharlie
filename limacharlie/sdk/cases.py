@@ -221,7 +221,8 @@ class Cases:
             case_number: Case number.
             content: Note content (max 8192 chars).
             note_type: Note category (general, analysis, remediation,
-                escalation, handoff, to_stakeholder, from_stakeholder).
+                recommendation, escalation, handoff, to_stakeholder,
+                from_stakeholder).
             is_public: Whether the note is visible to stakeholders
                 (default false).
             ai_session_id: Originating AI session id, for cost attribution.

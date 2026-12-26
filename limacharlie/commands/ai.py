@@ -748,7 +748,11 @@ back to the read-only endpoint.
 In the interactive input loop:
   * an empty line is ignored
   * '/interrupt' sends an interrupt message to the agent
-  * '/quit' detaches from the session
+  * '/quit' detaches; the session itself is not ended
+
+When the agent asks to use a tool, answer y (this call), n, or session.
+'session' also approves every later call of that tool until the session
+ends.  It is not offered for Bash: each command needs its own approval.
 
 Messages are colour-coded by type.  --raw dumps each message as JSON
 instead, which is useful for piping to another tool.

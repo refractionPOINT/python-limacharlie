@@ -672,16 +672,17 @@ class TestCaseAddNote:
             assert result.exit_code == 0
             mock_t.add_note.assert_called_once_with(42, "Triage complete", note_type=None, is_public=None)
 
-    def test_add_note_with_type(self):
+    @pytest.mark.parametrize("note_type", ["analysis", "recommendation"])
+    def test_add_note_with_type(self, note_type):
         p1, p2, p3 = _patch_cases()
         with p1, p2, p3 as mock_t_cls:
             result, mock_t = _invoke(
-                ["case", "add-note", "--case-number", "42", "--content", "Analysis", "--type", "analysis"],
+                ["case", "add-note", "--case-number", "42", "--content", "Text", "--type", note_type],
                 mock_t_cls,
                 return_value={},
             )
             assert result.exit_code == 0
-            mock_t.add_note.assert_called_once_with(42, "Analysis", note_type="analysis", is_public=None)
+            mock_t.add_note.assert_called_once_with(42, "Text", note_type=note_type, is_public=None)
 
     def test_add_note_with_is_public(self):
         p1, p2, p3 = _patch_cases()
