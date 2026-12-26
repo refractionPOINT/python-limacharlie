@@ -48,6 +48,8 @@ STANDARD_STATUSES = ("fail", "error", "pass", "not_assessed")
 STANDARD_HOST_STATUSES = ("fail", "error", "pass")
 #: ``os_state`` filter values of ``query_hosts``. ``unknown`` is ``pending`` plus ``undetermined``.
 OS_STATES = ("unknown", "identified", "pending", "undetermined")
+#: ``state`` filter values of ``query_hosts``: the ``scan_state`` of a host.
+SCAN_STATES = ("scanned", "waiting_for_sensor", "waiting_for_answer", "update_needed", "access_restricted")
 #: ``benchmark`` value of ``query_standards`` that selects only the controls with no benchmark.
 NO_BENCHMARK = "-"
 
@@ -124,6 +126,7 @@ class HostPosture:
         status: str | None = None,
         search: str | None = None,
         os_state: str | None = None,
+        state: str | None = None,
         cursor: str | None = None,
         limit: int | None = None,
     ) -> dict[str, Any]:
@@ -131,7 +134,8 @@ class HostPosture:
 
         Each host row has ``sid``, ``hostname``, ``platform``, ``failing``, ``errors``,
         ``worst_severity``, ``last_scan_at``, ``os`` (display name such as
-        ``Ubuntu 22.04``, "" when not known), ``os_state`` and ``os_reason``.
+        ``Ubuntu 22.04``, "" when not known), ``os_state``, ``os_reason``
+        and ``scan_state`` (see ``state``).
         ``os_reason`` is "" unless ``os_state`` is ``undetermined``; then it says why:
         ``ambiguous_build`` (a Windows build shared by a client and a server release,
         the answer did not say which, so ``os`` is just "Windows"),
@@ -155,17 +159,27 @@ class HostPosture:
                 list can be longer than the ``hosts_os_unknown`` of
                 :meth:`query_standards`, because it also holds unidentified hosts that
                 ran no rule of an OS-specific benchmark.
+            state: Only hosts with this ``scan_state``: ``scanned`` (it answered at
+                least one scan), ``waiting_for_sensor`` (never answered; the request
+                waits until the sensor is online), ``waiting_for_answer`` (never
+                answered; the request reached the sensor), ``update_needed`` (the
+                sensor is too old to scan) or ``access_restricted`` (the sensor is
+                in an access scope that Host Posture is not a member of). Hosts in
+                the last two keep their earlier results.
             cursor: ``next_cursor`` of the previous page.
             limit: Page size (the server defaults to 50 and allows at most 200).
 
         Raises:
-            ValidationError: If ``os_state`` is not one of :data:`OS_STATES`.
+            ValidationError: If ``os_state`` is not one of :data:`OS_STATES`, or
+                ``state`` is not one of :data:`SCAN_STATES`.
         """
         if os_state and os_state not in OS_STATES:
             raise ValidationError("os_state must be one of " + ", ".join(OS_STATES))
+        if state and state not in SCAN_STATES:
+            raise ValidationError("state must be one of " + ", ".join(SCAN_STATES))
         data: dict[str, Any] = {}
         for key, value in (("platform", platform), ("severity", severity), ("status", status),
-                           ("search", search), ("os_state", os_state)):
+                           ("search", search), ("os_state", os_state), ("state", state)):
             if value:
                 data[key] = value
         _paging(data, cursor, limit)

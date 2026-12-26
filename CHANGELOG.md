@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Host Posture: hosts by scan state
+
+- `host-posture results hosts` takes `--state` (`scanned`, `waiting_for_sensor`, `waiting_for_answer`, `update_needed`,
+  `access_restricted`), for example to list the hosts whose sensor is too old to scan. SDK: `query_hosts(state=...)`.
+
 ### Fixed: `ai session attach` and `ai chat`
 
 - An approval or an answer now reaches the agent. The CLI sent it under a name that the service does not read, so the
