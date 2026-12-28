@@ -110,7 +110,7 @@ def _fleet_retries(query, page):
 # What an org whose region did not answer never has.
 _FLEET_KNOWN = frozenset({
     "package_sha256", "release_sha256", "profile", "profile_sha256", "policy_sha256", "blocking_child", "waiting_since_ms",
-    "standing",
+    "standing", "connection_problems",
 })
 
 
@@ -1467,8 +1467,9 @@ class Workflows(Fleet, Packages):
             oids: Explicit org IDs (at most 10000).
             cursor: Previous page's opaque cursor, sent with the same filters.
             limit: Orgs per page, up to 2048.
-            health: Add ``last_run_ms``, ``last_state`` and ``open_alerts`` to
-                each item. This also needs workflow.run.get in the org: without
+            health: Add ``last_run_ms``, ``last_state``, ``open_alerts`` and
+                ``connection_problems`` (absent when every connection can
+                sign in) to each item. This also needs workflow.run.get in the org: without
                 it the item has ``health_withheld``.
 
         Returns:

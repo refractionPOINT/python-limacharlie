@@ -75,6 +75,24 @@ def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send): 
     assert not invoke("health", "get", "triage").stderr
 
 
+@pytest.mark.parametrize("count, code, said", [
+    (1, "token_refused", "1 connection cannot sign in: its token service refused the client (token_refused)"),
+    (2, "credential_incomplete", "2 connections cannot sign in. One of them: its secret is not what its kind needs (credential_incomplete)"),
+    (3, "a_later_code", "3 connections cannot sign in. One of them: a_later_code"),
+])
+def test_health_says_that_connections_cannot_sign_in(cli_sdk, send, count, code, said):  # noqa: F811
+    health = {**HEALTH, "connection_problems": {"count": count, "code": code}}
+    send.return_value = 200, canonical(health)
+    result = invoke("health", "get", "triage")
+    assert result.exit_code == 0 and json.loads(result.stdout) == health
+    assert result.stderr == said + "\n"
+    send.return_value = 200, canonical({"items": [HEALTH, {**health, "workflow": "zeta"}]})
+    assert invoke("health", "list").stderr == f"zeta: {said}. workflow health get zeta says which\n"
+    for bad in ({"count": 0, "code": code}, {"count": count}, {"count": count, "code": "Not a code"}):
+        send.return_value = 200, canonical({**HEALTH, "connection_problems": bad})
+        assert "invalid_response" in invoke("health", "get", "triage").stderr
+
+
 def test_an_alert_says_how_it_ended_and_why_nobody_got_it(cli_sdk, send):  # noqa: F811
     alert = {"workflow": "contain", "reason": "approval", "raised_ms": 1000, "changed_ms": 2000}
     lost = {"message": "not_sent", "detail_code": "channel_not_found", "detail": "nobody got the message"}
