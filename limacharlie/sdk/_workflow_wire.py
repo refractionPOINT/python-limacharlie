@@ -490,7 +490,10 @@ def _response_limit(model):
 
 
 def _served(asked, out):
-    """Check that the answer is for the generation that was asked for, and the order of the list"""
+    """Check that the answer is for the generation that was asked for, and the order of the list
+
+    Two generations may have the same epoch, which is only a name for people. The first of the list is the newest.
+    """
     listed = {row["id"]: row for row in out.get("generations", [])}
     epochs = [row["epoch"] for row in listed.values()]
     _require(len(listed) == len(out.get("generations", [])) and epochs == sorted(epochs, reverse=True))

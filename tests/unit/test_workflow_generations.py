@@ -132,6 +132,11 @@ def test_the_pins_are_the_key(two):
         numbered(5)
 
 
+def test_the_id_is_that_of_the_service():
+    """The service computes the same one from the pins. A client asks for a generation with it"""
+    assert numbered(6).id == "23ba118c85849accce4e7dd4df57874e34e15eabb2b300160d37b67449f2d063"
+
+
 def test_a_new_project_gets_the_newest(both, tmp_path):
     root = tmp_path / "fresh"
     assert run("workflow", "init", root).exit_code == 0
