@@ -171,7 +171,10 @@ def test_a_failed_run_says_why(cli_sdk, send):  # noqa: F811
     job = {
         "job_id": "a" * 64, "at": {**AT, "step_id": "each"}, "state": "failed", "revision": "4", "reason": "invalid_fanout",
         "detail": "The key `/name` of item 1 is\x1b[2J taken.",
-        "failure": {"summary": "The items cannot be used.", "step": {"path": "flow.py", "line": 16}},
+        "failure": {
+            "summary": "The items cannot be used.", "step": {"path": "flow.py", "line": 16},
+            "hint": "Give each item\x1b[2J another name.",
+        },
     }
     none = {"complete": True, "items": [], "counts": dict.fromkeys(
         ("applied", "not_applied", "unclear", "in_progress", "already_done", "hosts_isolated"), 0)}
@@ -180,6 +183,7 @@ def test_a_failed_run_says_why(cli_sdk, send):  # noqa: F811
     result = invoke("run", "get", "--run-id", ID)
     assert result.exit_code == 4 and json.loads(result.stdout) == run
     assert "Step each (flow.py:16) failed: invalid_fanout. The items cannot be used. The key `/name` of item 1 is" in result.stderr
+    assert "\n  Give each item" in result.stderr and " another name.\n" in result.stderr
     assert "\x1b" not in result.stderr
     assert f"There can be more: limacharlie workflow run jobs --run-id {ID} --state failed --all" in result.stderr
 

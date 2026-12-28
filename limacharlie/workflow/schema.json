@@ -5782,6 +5782,9 @@
     "HttpEndpoint": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "$ref": "#/$defs/s"
+        },
         "activity": {
           "$ref": "#/$defs/id"
         },
@@ -5838,6 +5841,15 @@
           "maxItems": 32,
           "minItems": 0,
           "type": "array"
+        },
+        "role_arn": {
+          "$ref": "#/$defs/s"
+        },
+        "scope": {
+          "$ref": "#/$defs/s"
+        },
+        "subject": {
+          "$ref": "#/$defs/s"
         },
         "token_host": {
           "$ref": "#/$defs/http_host"
@@ -6320,6 +6332,11 @@
           },
           "maxItems": 8,
           "type": "array"
+        },
+        "hint": {
+          "$ref": "#/$defs/s",
+          "maxLength": 256,
+          "minLength": 1
         },
         "observed_items": {
           "$ref": "#/$defs/u"
@@ -14412,6 +14429,9 @@
             "basic"
           ]
         },
+        "external_id": {
+          "$ref": "#/$defs/s"
+        },
         "header": {
           "$ref": "#/$defs/s"
         },
@@ -14426,14 +14446,28 @@
             "bearer",
             "basic",
             "api_key",
-            "oauth2"
+            "oauth2",
+            "aws",
+            "google_service_account"
           ]
+        },
+        "region": {
+          "$ref": "#/$defs/s"
+        },
+        "role_arn": {
+          "$ref": "#/$defs/s"
         },
         "scope": {
           "$ref": "#/$defs/http_value"
         },
         "secret": {
           "$ref": "#/$defs/s"
+        },
+        "service": {
+          "$ref": "#/$defs/s"
+        },
+        "subject": {
+          "$ref": "#/$defs/http_value"
         },
         "test_secret": {
           "$ref": "#/$defs/s"

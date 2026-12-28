@@ -454,6 +454,33 @@ scope: https://graph.microsoft.com/.default
 the host of `token_url` in the policy's `http_hosts` too. `limacharlie workflow connection check` signs in and says what
 is wrong. A step that cannot sign in ends with nothing sent, and its `detail` says why.
 
+AWS and Google Cloud have kinds of their own. The platform signs each request, and no code of the workflow sees the key:
+
+```yaml
+host: ec2.us-east-1.amazonaws.com
+kind: aws                         # the secret is {"access_key_id": "...", "secret_access_key": "..."}
+secret: hive://secret/aws-reader
+service: ec2                      # the name that AWS signs with
+region: us-east-1
+role_arn: arn:aws:iam::123456789012:role/reader   # optional, with external_id when the role asks for one
+```
+
+```yaml
+host: compute.googleapis.com
+kind: google_service_account      # the secret is the whole key file of the service account
+secret: hive://secret/gcp-reader
+scope: https://www.googleapis.com/auth/cloud-platform
+```
+
+`subject` names the user that a Google service account acts as (domain-wide delegation). With a role, list
+`sts.<region>.amazonaws.com` in the policy's `http_hosts` too, and for Google `oauth2.googleapis.com`.
+
+- Most services of AWS take the action from the request and not from its path. Write it as fixed text, once: `Action` in `query`
+  or `form`, or the header `X-Amz-Target`. `http.get@1` takes only actions that begin with `Describe`, `Get`, `List`, `Lookup`,
+  `Search` or `BatchGet`. The code of an activity can't choose an action: make such a call in a step of the flow.
+- A call whose answer is a credential, such as a new access key or the value of a stored secret, is refused.
+- An answer in XML, as EC2 and IAM give it, arrives as `text`. Read it in an activity with `xml.etree.ElementTree`.
+
 ```python
 i = w.intent("close", "http.send@1", connection="tickets", target=ticket["id"],
              args={"method": "POST", "path": "/tickets/{id}/close", "params": {"id": ticket["id"]},

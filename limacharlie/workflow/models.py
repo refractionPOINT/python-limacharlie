@@ -1552,6 +1552,7 @@ HeldDecisions = TypedDict("HeldDecisions", {
 })
 
 HttpEndpoint = TypedDict("HttpEndpoint", {
+    'action': NotRequired['str'],
     'activity': NotRequired['str'],
     'code_chooses': NotRequired["list[Literal['headers', 'query']]"],
     'connection': 'str',
@@ -1562,6 +1563,9 @@ HttpEndpoint = TypedDict("HttpEndpoint", {
     'method': "Literal['GET', 'POST', 'PUT', 'PATCH', 'DELETE']",
     'path': 'str',
     'query': NotRequired['list[HttpQuery]'],
+    'role_arn': NotRequired['str'],
+    'scope': NotRequired['str'],
+    'subject': NotRequired['str'],
     'token_host': NotRequired['str'],
     'token_host_readable': NotRequired['str'],
 })
@@ -1683,6 +1687,7 @@ JobFailure = TypedDict("JobFailure", {
     'activity': NotRequired['SourceLine'],
     'exception_type': NotRequired['str'],
     'frames': NotRequired['list[FailureFrame]'],
+    'hint': NotRequired['str'],
     'observed_items': NotRequired['int'],
     'step': NotRequired['SourceLine'],
     'summary': 'str',
@@ -3893,12 +3898,17 @@ WaitCounts = TypedDict("WaitCounts", {
 
 WorkflowConnection = TypedDict("WorkflowConnection", {
     'client_auth': NotRequired["Literal['body', 'basic']"],
+    'external_id': NotRequired['str'],
     'header': NotRequired['str'],
     'host': 'str',
     'idempotency_header': NotRequired['str'],
-    'kind': "Literal['bearer', 'basic', 'api_key', 'oauth2']",
+    'kind': "Literal['bearer', 'basic', 'api_key', 'oauth2', 'aws', 'google_service_account']",
+    'region': NotRequired['str'],
+    'role_arn': NotRequired['str'],
     'scope': NotRequired['str'],
     'secret': 'str',
+    'service': NotRequired['str'],
+    'subject': NotRequired['str'],
     'test_secret': NotRequired['str'],
     'token_params': NotRequired['dict[str, str]'],
     'token_url': NotRequired['str'],

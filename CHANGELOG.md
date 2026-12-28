@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Workflows: connections to AWS and Google Cloud.** A `workflow_connection` record takes `kind: aws` (`region`, `service`,
+  and optional `role_arn` and `external_id`) and `kind: google_service_account` (`scope`, and optional `subject`). The
+  platform signs each request. `workflow connection check` signs in, and `review target` shows the `action` of a call to
+  AWS and the role, scope or user of the connection.
+- Workflows: an answer of type `application/xml` arrives as `text`, at every connection.
+- Workflows: when the code of a step fails, `run get` also says what to do about it, if the service knows (`hint` in `failure`
+  of `run jobs`). A step whose code ended its own process says so.
+
 ## 5.27.0 - December 28, 2026
 
 - **A D&R rule can start a workflow of another organization.** `dr set`, `dr import`, `hive set`, `hive validate`,

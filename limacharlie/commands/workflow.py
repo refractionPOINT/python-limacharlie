@@ -411,6 +411,8 @@ def _cause_lines(service, run):
         lines.append(output.format_line_for_reading(
             f"Step {_step(job['at'])}{where} {job['state']}: {'. '.join(s.rstrip('.') for s in said if s) or 'no reason given'}"
         ))
+        if hint := failure.get("hint"):
+            lines.append(f"  {output.format_line_for_reading(hint)}")
     if not lines:
         return [f"The cause is in another state or in a child run. To see all steps: {look} --all"]
     if jobs.get("cursor"):

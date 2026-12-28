@@ -804,7 +804,8 @@ package and `can_review`, then use the exact proof and revision returned.
 `can_deny` says whether you may deny or revoke it: a person who last changed a revocation of
 the release may still deny it, but not approve it. `http_calls` lists each call to an outside service
 that the release can make: the connection, host, method and path, and the `token_host` to which
-an OAuth connection sends its client's secret. A call of a step also has its fixed `headers` and its
+an OAuth connection sends its client's secret, or that gives a connection to AWS or Google its temporary
+credential. A call to AWS has the `action` that it names. `role_arn`, `scope` and `subject` are those of the connection. A call of a step also has its fixed `headers` and its
 `query`, where an entry without a `value` is filled by the run. A call that the code of an activity
 makes has the `activity`, and `code_chooses` names what the code chooses by itself. `filled_headers` names the headers
 whose value the run fills. For an international name, `host` and `token_host` have the `xn--` form that is called, and
