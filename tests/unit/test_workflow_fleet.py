@@ -1572,6 +1572,25 @@ def test_an_organization_whose_update_waits_still_runs_the_package_before(gatewa
     assert "contain runs from 2 packages here" in run("status", "--workflow", "contain").stderr
 
 
+def test_a_changed_record_is_said_for_a_row_of_the_fleet_too(gateway, monkeypatch):
+    row = {"oid": org(1), "workflow": "contain", "package_sha256": ID}
+    refused = {
+        **row, "state": "ready", "stale_reference": {"kind": "connection", "name": "crm"},
+        "change_refusal": {"field": "connections.crm", "message": "The policy does not allow the host b.test."},
+    }
+    record = {"kind": "secret", "name": "crm-key", "fields": [], "by_label": "someone@example.com"}
+    waits = {**row, "state": "awaiting_review", "waiting_since_ms": 7000, "cause": {
+        "replaced_sha256": ID, "since_sha256": ID, "at_ms": 5000, "saved": False, "records": [record],
+    }}
+    for rows, line in (
+        ([refused], "contain cannot go on with the connection crm as it is now: The policy does not allow the host b.test."),
+        ([waits], "Changed since the last approval: the secret crm-key, by someone@example.com"),
+        ([refused, {**waits, "oid": org(2)}], "1 of these cannot go on with a record that changed: see change_refusal"),
+    ):
+        monkeypatch.setattr(gateway, "answer", lambda path, form, rows=rows: (200, {"items": rows}))
+        assert line in run("status", "--workflow", "contain").stderr
+
+
 @pytest.mark.parametrize("known", [{"waiting_since_ms": 7000}, {"standing": {
     "release_sha256": OLD, "package_sha256": OLD, "since_ms": 5000, "state": "ready",
 }}])

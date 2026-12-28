@@ -69,7 +69,7 @@ needs another toolchain: run `tool install --python` again.
 A generation is a runtime, a compiler and a catalog of operations that belong
 together. `workflow.lock` names these three, and the number of the generation is
 only their name. One limacharlie can have several, and each has its own
-toolchain. Now there is one, generation 6.
+toolchain. Now there are two, 6 and 7, and a new project is on 7.
 
 A project keeps the generation of its lock. After an upgrade of limacharlie it
 builds, tests and publishes as before, to the same package. Nothing but `lock`
