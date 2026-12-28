@@ -31,6 +31,7 @@ from ..workflow.contract import CATALOG, DEFS, ROUTES, SCHEMA, canonical, loads,
 from ..workflow.describe import describe_operation, referenced
 from ..workflow.generation import UPDATE, find, newest
 from ..workflow.files import collect, toml
+from ..workflow.clouds import check_clouds
 from ..workflow.flowcheck import check_requests, check_settings
 from ..workflow.project import TEMPLATES, built_in
 from ..workflow.schedule import NoTimeZones, next_starts
@@ -982,7 +983,8 @@ _COUNT_HELP = (
     "which runs the project's code."
 )
 _RULES_HELP = (
-    "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. "
+    "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. With "
+    "--profile-file or --policy-file also workflow_connection records, for what AWS and Google connections refuse. "
     "Repeatable. The project folder is always read."
 )
 
@@ -993,7 +995,7 @@ def _findings(root, profile, policy, rules):
     found = [] if profile is None else check_profile(doc, files, profile)
     if policy is not None:
         found += check_policy(doc, policy, profile) + check_settings(doc, files, policy)
-    found += check_requests(doc, files)
+    found += check_requests(doc, files) + check_clouds(doc, files, [Path(root), *rules], profile, policy)
     return found + check_rules(doc, files, doc.get("name", ""), [Path(root), *rules], policy)
 
 
