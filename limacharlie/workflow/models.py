@@ -834,6 +834,11 @@ Connection = TypedDict("Connection", {
     'operations': 'list[str]',
 })
 
+ConnectionProblems = TypedDict("ConnectionProblems", {
+    'code': 'str',
+    'count': 'int',
+})
+
 CreateReadSessionRequest = TypedDict("CreateReadSessionRequest", {
     'artifact_sha256': 'str',
     'consent': 'bool',
@@ -1108,6 +1113,7 @@ FleetActivation = TypedDict("FleetActivation", {
     'author': NotRequired['str'],
     'author_label': NotRequired['str'],
     'blocking_child': NotRequired['str'],
+    'connection_problems': NotRequired['ConnectionProblems'],
     'disabled_because': NotRequired["Literal['turned_off', 'expired']"],
     'expired_at_ms': NotRequired['int'],
     'health_withheld': NotRequired['bool'],
@@ -1366,6 +1372,7 @@ Health = TypedDict("Health", {
     'alert_details': NotRequired['list[HealthAlert]'],
     'alerts': "list[Literal['backlog', 'lag', 'queue_full', 'max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']]",
     'blocking_child': NotRequired['str'],
+    'connection_problems': NotRequired['ConnectionProblems'],
     'counted_since_ms': NotRequired['int'],
     'day_counted_since_ms': NotRequired['int'],
     'events_last_hour': 'str',

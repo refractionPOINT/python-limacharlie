@@ -3112,6 +3112,22 @@
       ],
       "type": "object"
     },
+    "ConnectionProblems": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/problem_code"
+        },
+        "count": {
+          "$ref": "#/$defs/problem_count"
+        }
+      },
+      "required": [
+        "count",
+        "code"
+      ],
+      "type": "object"
+    },
     "CreateReadSessionRequest": {
       "additionalProperties": false,
       "properties": {
@@ -4100,6 +4116,9 @@
         "blocking_child": {
           "$ref": "#/$defs/id"
         },
+        "connection_problems": {
+          "$ref": "#/$defs/ConnectionProblems"
+        },
         "disabled_because": {
           "enum": [
             "turned_off",
@@ -5052,6 +5071,9 @@
         },
         "blocking_child": {
           "$ref": "#/$defs/id"
+        },
+        "connection_problems": {
+          "$ref": "#/$defs/ConnectionProblems"
         },
         "counted_since_ms": {
           "$ref": "#/$defs/u"
@@ -15139,6 +15161,15 @@
     "pos_dec": {
       "pattern": "^[1-9][0-9]{0,18}$",
       "type": "string"
+    },
+    "problem_code": {
+      "pattern": "^[a-z][a-z_]{0,63}$",
+      "type": "string"
+    },
+    "problem_count": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
     },
     "queue_depth_n": {
       "maximum": 1000000,

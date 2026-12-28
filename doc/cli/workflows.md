@@ -1185,6 +1185,21 @@ minute late, `late_ms` is the longest of these waits, and `too_old` starts were 
 last hour, `starts_held_last_hour` and `starts_dropped_last_hour`, and `slow_handoffs_last_hour`: the steps that waited
 because the service was slow to send their request.
 
+### Connections that cannot sign in
+
+A workflow whose connections cannot sign in stays `ready`, and `state` of its health stays as it is. `connection_problems`
+says it, in `health get`, `health list` and `fleet status --health`, and stderr says it in words. `count` is how many
+connections cannot sign in, and `code` is one of their codes: `credential_incomplete` (the secret is not what the kind of the
+connection needs) or `token_refused` (the token service refused the client). A later service may have more codes: they are
+shown as they are. The field is not there when every connection can sign in, or when the service could not read it.
+In `health get` and `health list` it needs `workflow_policy.get`.
+
+`health get` names up to 4 of the connections in `monitor_warnings`, with what to correct. The field is what the last call
+showed. After you corrected a secret, `health list` and `fleet status` still count the connection until the next call, or
+until `connection check` or `health get` looks at it. After `token_refused` only a call or `connection check` can tell.
+
+While an update waits for its review, this and `rebuild_required` are about the release before it, which new starts use.
+
 ### Messages that nobody gets
 
 `health get` and `health list` print a warning for each channel of the policy's `monitor` that can deliver no message
@@ -1273,13 +1288,15 @@ workflow has no row. When you name the organizations with `--oid` or `--oids`, w
 in `missing` and on stderr, and the exit status is 4 too. Otherwise stderr says how many of those that were asked these
 are. Both need the complete list.
 
-An update to the expected package that nobody has approved yet counts as `behind` too, and the exit status is 4:
-`standing` names the release that runs until then. After the approval the organization is no longer behind.
+An update to the expected package that nobody has approved yet counts as `behind` too, when `standing` is on another
+package, and the exit status is 4: `standing` names the release that runs until then. After the approval the organization
+is no longer behind. An update that changes only the policy keeps the package, so it is not behind.
 
 Without `--expect`, stderr says when the workflow runs from several packages. During a rollout in stages that is as it should be.
 
 With `--health`, each row also has `last_run_ms`, `last_state` and `open_alerts`. That needs `workflow.run.get` in the
-organization: without it the row has `health_withheld`. A row with a `stop` is a workflow that an emergency stop
+organization: without it the row has `health_withheld`. A row also has `connection_problems` when connections of the
+workflow cannot sign in ([Connections that cannot sign in](#connections-that-cannot-sign-in)), and stderr says it. A row with a `stop` is a workflow that an emergency stop
 holds. stderr says since when, by whom, why and how to lift it. `status get` and `status list` say so too.
 
 ### Work in many organizations

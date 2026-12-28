@@ -1489,6 +1489,39 @@ def test_the_last_run_and_the_stop_of_every_organization(gateway, monkeypatch, s
     assert "‮" not in result.output and f"fleet lift --stop-id {STOP}" in result.stderr
 
 
+def test_the_connections_that_cannot_sign_in_of_every_organization(gateway, monkeypatch):
+    ready = {"workflow": "contain", "package_sha256": ID, "state": "ready", "open_alerts": 0}
+    items = [
+        {**ready, "oid": org(1), "name": "Tenant\u202e 1", "connection_problems": {"count": 2, "code": "token_refused"}},
+        {**ready, "oid": org(2)},
+        {**ready, "oid": org(3), "connection_problems": {"count": 1, "code": "a_later_code"}},
+    ]
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": items}))
+    result = run("status", "--health")
+    assert result.exit_code == 0 and json.loads(result.stdout)["items"] == items
+    assert (
+        f"contain in Tenant\\U0000202E 1 ({org(1)}): 2 connections cannot sign in. "
+        "One of them: its token service refused the client (token_refused)\n"
+        f"contain in {org(3)}: 1 connection cannot sign in: a_later_code\n"
+        "limacharlie --oid OID workflow health get NAME says which connections."
+    ) in result.stderr
+    rows = [re.split(r" {2,}", line) for line in run("status", "--health", output="table").stdout.splitlines()]
+    at = rows[0].index("cannot sign in")
+    assert [row[at] for row in rows[2:5]] == ["2 (token_refused)", "-", "1 (a_later_code)"]
+    # Nobody read an unknown organization, so it has none.
+    unread = {"oid": org(1), "workflow": "contain", "state": "unknown", "reason": "SITE_UNAVAILABLE"}
+    items[:] = [{**unread, "connection_problems": {"count": 1, "code": "token_refused"}}]
+    assert "invalid_response" in run("status", "--workflow", "contain", "--health").stderr
+    # The column is not there when no organization has one, and many are counted.
+    items[:] = [{**ready, "oid": org(1)}]
+    result = run("status", "--health", output="table")
+    assert "sign in" not in result.output
+    items[:] = [{**ready, "oid": org(n), "connection_problems": {"count": 1, "code": "token_refused"}} for n in range(1, 8)]
+    result = run("status", "--health")
+    assert result.stderr.count("1 connection cannot sign in") == 5
+    assert "2 more workflows have connections that cannot sign in: see connection_problems" in result.stderr
+
+
 def test_an_organization_on_another_release_is_behind(gateway, monkeypatch):
     rows = [
         {"oid": org(n), "name": f"Tenant {n}", "workflow": "contain", "package_sha256": package, "state": "ready"}

@@ -457,6 +457,25 @@ def attention(
     return result
 
 
+def _signs_in_shown(row):
+    problems = row.get("connection_problems")
+    return f"{problems['count']} ({problems['code']})" if problems else "-"
+
+
+def _sign_in_lines(items):
+    """The workflows with connections that cannot sign in: nothing else in the list says so, as they stay ready"""
+    rows = [row for row in items if "connection_problems" in row]
+    lines = [
+        f"{row['workflow']} in {_names([row])}: {cli._sign_in_shown(row['connection_problems'])}" for row in rows[:_NAMES]
+    ]
+    if len(rows) > _NAMES:
+        more = _many(len(rows) - _NAMES, "more workflow has", "more workflows have")
+        lines.append(f"{more} connections that cannot sign in: see connection_problems")
+    if rows:
+        lines.append("limacharlie --oid OID workflow health get NAME says which connections.")
+    return lines
+
+
 def _status_row(row):
     since = row.get("last_run_ms")
     marks = ["not approved"] * ("standing" in row) + ["behind"] * row.get("behind", False)
@@ -473,6 +492,7 @@ def _status_row(row):
             }
             if "health" in row else {}
         ),
+        **({"cannot sign in": _signs_in_shown(row)} if row.get("health") == "connections" else {}),
         "package_sha256": row.get("package_sha256", "-")[:12] + (f" ({', '.join(marks)})" if marks else ""),
         "oid": row["oid"],
     }
@@ -532,7 +552,7 @@ def _releases(page, workflow, expect, whole, named=None):
     help="The release that every organization should run. One on another is marked as behind. Needs --workflow.",
 )
 @_ORGS
-@click.option("--health", is_flag=True, help="Also the last run and the open alerts. Needs workflow.run.get too.")
+@click.option("--health", is_flag=True, help="Also the last run, the open alerts and connections that cannot sign in. Needs workflow.run.get too.")
 @click.option("--cursor")
 @click.option("--limit", type=click.IntRange(1, 2048), help="Orgs per page.")
 @click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
@@ -553,7 +573,8 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
     After a rollout, use --workflow NAME --expect PACKAGE_SHA256: the rows on
     another package get behind: true, behind_count says how many, and the exit
     status is 4 when there is one. An update that nobody has approved yet
-    counts as behind too: standing names what runs until then. An organization
+    counts as behind too, when standing, which names what runs until then, is
+    on another package. An organization
     without the workflow is not in the list. When you name the organizations with --oid or a file, and no
     group, those without it are in missing and on stderr, and the exit status
     is 4. Otherwise stderr says how many there are when the list is whole.
@@ -589,8 +610,10 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
         page.failed = False
     whole = "cursor" not in page and cursor is None
     said, late = _releases(page, workflow, expect, whole, named if group_id is None else None)
-    page.rows = [_status_row({**row, "health": True} if health else row) for row in page["items"]]
-    lines = cli._stop_lines(page["items"]) + cli._standing_lines(page["items"])
+    # The column is there when a row has something in it.
+    shown = "connections" if any("connection_problems" in row for row in page["items"]) else "runs"
+    page.rows = [_status_row({**row, "health": shown} if health else row) for row in page["items"]]
+    lines = cli._stop_lines(page["items"]) + cli._standing_lines(page["items"]) + _sign_in_lines(page["items"])
     if not all_pages and "cursor" in page:
         lines.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(page['cursor'])}")
     # An organization can be unknown on more than one page.
