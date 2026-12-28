@@ -2804,4 +2804,4 @@ _parent("queue").help = "Key queues and pending keys of keyed (batched) starts."
 _parent("health").help = "Workflow health numbers: backlog, lag, failures and refusals."
 
 # The commands of another file, which use what is defined above.
-from . import _workflow_fleet, _workflow_render  # noqa: E402, F401
+from . import _workflow_deps, _workflow_fleet, _workflow_render  # noqa: E402, F401

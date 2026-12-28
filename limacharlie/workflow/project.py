@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .contract import LIMITS, binary, canonical, loads, sha256, validate
-from .files import MissingAdapter, check_child_configs, check_path, collect, has_no_case, lock_bytes, toml, wheels
+from .files import MissingAdapter, check_child_configs, check_path, collect, has_no_case, lock_bytes, toml, wheels, wheels_folder
 from .generation import PINS, UPDATE, Generation, find, newest, numbered
 from .schedule import check_schedule
 from .toolchain import Toolchain, read_file, write_file
@@ -369,7 +369,7 @@ class WorkflowProject:
 
     Args:
         directory: The folder of the project.
-        wheels_dir: The folder with the wheels of ``pylock.toml``.
+        wheels_dir: The folder with the wheels of ``pylock.toml``. Without it, ``wheels`` in the project.
         tool: Use this toolchain, whatever the generation.
     """
 
@@ -508,7 +508,7 @@ class WorkflowProject:
             raise ValueError(f"{exc}. {generation.advice}" if generation.advice else str(exc)) from None
         if locked and files["workflow.lock"] != lock:
             raise ValueError(f"workflow.lock does not match the project and its toolchain: run {self._relock()}")
-        dependencies = wheels(files["pylock.toml"], files["pyproject.toml"], doc["target"], self.wheels)
+        dependencies = wheels(files["pylock.toml"], files["pyproject.toml"], doc["target"], wheels_folder(self.root, self.wheels))
         files["workflow.lock"] = lock
         return generation, doc, files, dependencies
 

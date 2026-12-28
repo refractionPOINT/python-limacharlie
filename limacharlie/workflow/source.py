@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 from .contract import LIMITS, canonical, loads, sha256, validate
-from .files import collect, wheels
+from .files import collect, wheels, wheels_folder
 
 
 def _package_id(entries: list[dict]) -> str:
@@ -51,7 +51,7 @@ def _inventory(directory, wheels_dir):
         or lock["pylock"]["size"] != len(pylock)
     ):
         raise ValueError("workflow.lock does not match the project")
-    dependencies = wheels(pylock, project, lock["target"], Path(wheels_dir) if wheels_dir else None)
+    dependencies = wheels(pylock, project, lock["target"], wheels_folder(Path(directory), wheels_dir))
     entries, data = [], {}
 
     def add(role, raw, path=""):
@@ -76,7 +76,7 @@ def package_sha256(directory: str | Path, *, wheels_dir: str | Path | None = Non
 
     Args:
         directory: Project directory containing workflow.toml and both locks.
-        wheels_dir: Local directory containing all locked wheels, if any.
+        wheels_dir: Local directory containing all locked wheels, if any. Without it, ``wheels`` in the project.
 
     Returns:
         str: Portable source package SHA-256.

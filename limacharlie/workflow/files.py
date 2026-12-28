@@ -34,6 +34,8 @@ EXCLUDED = {
     "build",
     "wheels",
 }
+# The folder of a project that has its wheels, when nobody names another one.
+WHEELS = "wheels"
 SPECIAL = {"workflow.toml", "pyproject.toml", "workflow.lock", "pylock.toml"}
 CHILD_CONFIGS = "workflow.test-children.json"
 # What a project may have besides its own files. The last two hold instructions to an AI ([asks]).
@@ -248,7 +250,8 @@ def _package_entry(name: str, directory: Path | None) -> str:
         except (ValueError, OSError):
             continue
     return (
-        f'write\n[[packages]]\nname = "{name}"\nversion = "{version}"\n'
+        f"run limacharlie workflow deps add {name}, or write"
+        f'\n[[packages]]\nname = "{name}"\nversion = "{version}"\n'
         f'wheels = [{{name = "{wheel}", size = {size}, hashes = {{sha256 = "{digest}"}}}}]'
     )
 
@@ -325,6 +328,7 @@ def _wheel_specs(pylock, project, target, directory=None):
         if not fits:
             raise ValueError(f"requires-python of {where} is {python!r}, and must allow 3.13")
     versions: dict[str, Version] = {}
+    written = {}
     result = []
     edges = {}
     total = 0
@@ -333,6 +337,7 @@ def _wheel_specs(pylock, project, target, directory=None):
         version, wheel = _locked_package(p, previous, target, directory)
         previous = p["name"]
         versions[previous] = version
+        written[previous] = p["version"]
         edges[previous] = p.get("dependencies", [])
         total += wheel["size"]
         if total > LIMITS["wheel_bytes"]:
@@ -356,6 +361,13 @@ def _wheel_specs(pylock, project, target, directory=None):
             raise ValueError(f"{name}, a dependency in pyproject.toml, is missing: " + _package_entry(name, directory))
         if not req.specifier.contains(versions[name], prereleases=True):
             raise ValueError(f"{name} is {versions[name]} here, and pyproject.toml wants {dependency!r}")
+        locked = f"{req.name}=={written[name]}"
+        if dependency not in (req.name, locked):
+            # The service compares the texts.
+            raise ValueError(
+                f"pyproject.toml has the dependency {dependency!r}, and the service takes only an exact version there: "
+                f"write {locked!r}. limacharlie workflow deps add takes a range and writes the version that it chose"
+            )
         wanted.add(name)
     pending = list(wanted)
     while pending:
@@ -394,20 +406,30 @@ def _compatible(tag, target):
     )
 
 
-def wheels(pylock: bytes, project: bytes, target: str, directory: Path | None) -> dict[str, bytes]:
-    """Verify the complete offline wheel selection against the dependency intent"""
+def wheel_specs(pylock: bytes, project: bytes, target: str, directory: Path | None) -> list[dict]:
+    """The wheels that pylock.toml pins, once it is complete and fits pyproject.toml"""
     try:
-        specs = _wheel_specs(pylock, project, target, directory)
+        return _wheel_specs(pylock, project, target, directory)
     except ValueError as exc:
         raise ValueError(f"pylock.toml: {exc}") from None
     except (TypeError, AttributeError, KeyError):
         raise ValueError("pylock.toml is not a lock file that the service can read") from None
+
+
+def wheels_folder(root: Path, given: str | Path | None) -> Path | None:
+    """Where the wheels of a project are: the folder that somebody named, else ``wheels`` in it"""
+    return Path(given) if given else root / WHEELS if (root / WHEELS).is_dir() else None
+
+
+def wheels(pylock: bytes, project: bytes, target: str, directory: Path | None) -> dict[str, bytes]:
+    """Verify the complete offline wheel selection against the dependency intent"""
+    specs = wheel_specs(pylock, project, target, directory)
     if not specs:
         return {}
     if directory is None:
         raise ValueError(
-            f"pylock.toml has the wheel {specs[0]['name']}: name the folder that holds it with --wheels-dir "
-            "(wheels_dir in Python)"
+            f"pylock.toml has the wheel {specs[0]['name']}, and the project has no folder {WHEELS}: get it with "
+            "limacharlie workflow deps fetch, or name the folder that holds it with --wheels-dir (wheels_dir in Python)"
         )
     result = {}
     with _open_at(None, directory, True) as fd:
@@ -415,7 +437,9 @@ def wheels(pylock: bytes, project: bytes, target: str, directory: Path | None) -
             try:
                 data = _read(fd, spec["name"], spec["name"], LIMITS["wheel_bytes"])
             except FileNotFoundError:
-                raise ValueError(f"the wheel {spec['name']} of pylock.toml is not in {directory}") from None
+                raise ValueError(
+                    f"the wheel {spec['name']} of pylock.toml is not in {directory}: get it with limacharlie workflow deps fetch"
+                ) from None
             if len(data) != spec["size"] or sha256(data) != spec["hashes"]["sha256"]:
                 raise ValueError(
                     f"the wheel {spec['name']} is not the one that pylock.toml pins: it has {len(data)} bytes and the "
