@@ -485,7 +485,19 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
 - `validate` refuses a fixed value in a `cases.create@1` request that Cases refuses: another `severity` than
   `critical`, `high`, `medium`, `low` or `info`, or a `detection` without its `detect_id` (1 to 128 bytes). A local run
   refuses the same.
-- `--strict` makes every warning an error, on `validate` and on `render`. Use it in CI. `validate --strict` also counts
+- `validate` warns about code of your activities that a sandbox stops (`sandbox_limit`), with file and line:
+  - a call that opens a connection, such as `requests.get` or `boto3.client`. A step has no network: use an HTTP step with
+    a connection.
+  - a call that starts a thread or a process, such as `threading.Thread` or `subprocess.run`. Do the work in the step
+    itself, or start one activity for each item with `w.map`.
+  - a search with `search.query@1`. In an activity it waits 2 minutes at most for its turn, and a step `w.read` of the
+    flow waits as long as the run has time.
+
+  An import alone gives no warning, and a file that no activity uses gives none.
+- With the records of its connections beside the project, or in a `--rules PATH`, `validate` also says what the service
+  will refuse about a connection to AWS or Google and about the calls that use it.
+- `--strict` makes every warning an error, on `validate` and on `render`, except `sandbox_limit`, because code can catch
+  what a sandbox stops and go on. Use it in CI. `validate --strict` also counts
   the activities that the test suite starts, because a build refuses a suite that starts more than 64. The suite runs only
   when the flow could start more than that: stderr says so, and the project's code runs then. When the toolchain or pytest
   is missing, a note says that nobody counted.

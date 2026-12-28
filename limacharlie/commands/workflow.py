@@ -34,6 +34,7 @@ from ..workflow.files import collect, toml
 from ..workflow.clouds import check_clouds
 from ..workflow.flowcheck import check_requests, check_settings
 from ..workflow.project import TEMPLATES, built_in
+from ..workflow.sandbox import LIMIT, check_sandbox
 from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note, note_warnings
@@ -995,13 +996,13 @@ def _findings(root, profile, policy, rules):
     found = [] if profile is None else check_profile(doc, files, profile)
     if policy is not None:
         found += check_policy(doc, policy, profile) + check_settings(doc, files, policy)
-    found += check_requests(doc, files) + check_clouds(doc, files, [Path(root), *rules], profile, policy)
+    found += check_sandbox(doc, files) + check_requests(doc, files) + check_clouds(doc, files, [Path(root), *rules], profile, policy)
     return found + check_rules(doc, files, doc.get("name", ""), [Path(root), *rules], policy)
 
 
 def _strictly(found, strict):
-    """With --strict a warning is an error, so that a job in CI stops at it"""
-    return [{**f, "severity": "error"} for f in found] if strict else found
+    """With --strict a warning is an error, so that a job in CI stops at it. Not one that code can have a good reason for"""
+    return [f if f["code"] == LIMIT else {**f, "severity": "error"} for f in found] if strict else found
 
 
 def _check_around(root, result, profile_file, policy_file, rules, strict=False):

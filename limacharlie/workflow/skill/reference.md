@@ -1083,6 +1083,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_package` | A declaration does not match its use (also a `timeout_s` over the activity's `timeout_seconds`), or a schema is not closed. The message names the file, the place and what is missing. |
 | `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |
 | `question_unknown` | `monitor.questions` has a name that no `w.signal` waits for: write the name in the flow. |
+| `sandbox_limit` | A warning: the sandbox stops this call, and the message says why. Use an HTTP step to reach a service, `w.map` to do many things at once, and a step `w.read` for a search. Leave it only when the code catches the error. |
 | `no_effect` | A warning: the setting is valid and does nothing here, such as a reminder after the end of the approval. Correct or remove it. `--strict` makes it an error. |
 | `invalid_request` | Cases refuses this fixed value: `severity` is `critical`, `high`, `medium`, `low` or `info`, and `detection` has its `detect_id`. |
 | `other_package`, `not_rendered` | From `workflow render --check`: render again and commit the files. A policy that was copied for an organization becomes a file in the folder of `--org-values`. |

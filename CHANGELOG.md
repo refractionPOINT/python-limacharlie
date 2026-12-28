@@ -6,6 +6,11 @@
   and optional `role_arn` and `external_id`) and `kind: google_service_account` (`scope`, and optional `subject`). The
   platform signs each request. `workflow connection check` signs in, and `review target` shows the `action` of a call to
   AWS and the role, scope or user of the connection.
+- **Workflows: `validate` warns about code that a sandbox stops**: a call in an activity that opens a connection, starts a
+  thread or a process, or searches where a step of the flow could wait longer. Each warning has the file, the line and what
+  to do instead. `--strict` doesn't count these.
+- Workflows: `validate` checks connections to AWS and Google, and the calls that use them, when their records are beside
+  the project or in a `--rules` path.
 - Workflows: an answer of type `application/xml` arrives as `text`, at every connection.
 - Workflows: when the code of a step fails, `run get` also says what to do about it, if the service knows (`hint` in `failure`
   of `run jobs`). A step whose code ended its own process says so.
