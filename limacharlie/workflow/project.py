@@ -529,14 +529,21 @@ class WorkflowProject:
         Args:
             upgrade: Move the project to the newest generation of this version.
             generation: Move the project to this one, also back.
+
+        Raises:
+            ValueError: The project cannot be locked, or ``tool`` is of another generation.
         """
         if upgrade and generation is not None:
             raise ValueError("give upgrade or a generation, not both")
         if generation is not None:
             chosen = numbered(generation)
+        elif upgrade:
+            chosen = newest()
         else:
-            chosen = None if upgrade else self.generation()
-        _, doc, files, _ = self._files(chosen or newest(), check_suite=False)
+            chosen = self.generation() or self._given and find(self._given.pins) or newest()
+        if self._given is not None and not chosen.has(self._given.pins):
+            raise ValueError(f"the lock would be for generation {chosen.epoch}, and the given tool is of another one")
+        _, doc, files, _ = self._files(chosen, check_suite=False)
         suite = loads(files[doc["suite"]])
         if not has_no_case(suite):
             validate("Suite", suite)

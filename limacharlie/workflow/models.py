@@ -321,6 +321,7 @@ AuthoringCatalog = TypedDict("AuthoringCatalog", {
     'adapters': 'dict[str, Tool]',
     'catalog': 'Blob',
     'compiler': 'Tool',
+    'generations': NotRequired['list[ServedGeneration]'],
     'runtime': 'Runtime',
     'starters': 'list[Starter]',
 })
@@ -1236,6 +1237,7 @@ GetApprovalRequest = TypedDict("GetApprovalRequest", {
 })
 
 GetAuthoringCatalogRequest = TypedDict("GetAuthoringCatalogRequest", {
+    'generation': NotRequired['str'],
 })
 
 GetBlobRequest = TypedDict("GetBlobRequest", {
@@ -3408,6 +3410,14 @@ SensorTags = TypedDict("SensorTags", {
     'sid': 'str',
     'tags': 'list[str]',
     'tags_complete': 'bool',
+})
+
+ServedGeneration = TypedDict("ServedGeneration", {
+    'catalog': 'Blob',
+    'compiler': 'Tool',
+    'epoch': 'int',
+    'id': 'str',
+    'runtime': 'Runtime',
 })
 
 SetRunBudgetRequest = TypedDict("SetRunBudgetRequest", {

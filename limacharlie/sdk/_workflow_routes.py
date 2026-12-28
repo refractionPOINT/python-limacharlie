@@ -719,8 +719,21 @@ class WorkflowRoutes:
             "run_id": run_id,
         })
 
-    def get_authoring_catalog(self) -> m.AuthoringCatalog:
+    def get_authoring_catalog(self,
+        *,
+        generation: str | None = None,
+    ) -> m.AuthoringCatalog:
         """Get authoring catalog with workflow.get.
+
+        The runtime, compiler, catalog and adapters are those of one generation of the
+        toolchain, and the starters are locked for it. With generation, the answer also
+        has generations: all that the region builds with, the newest first. Without it
+        the answer is for the generation that the region has always listed. A generation
+        that the region does not build with is refused with UNSUPPORTED_VERSION. An older
+        service refuses the argument with status 400.
+
+        Args:
+            generation: newest, or the id of a generation in the answer to newest.
 
         Returns:
             AuthoringCatalog: Validated response.
@@ -730,6 +743,7 @@ class WorkflowRoutes:
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
         return self._invoke("get_authoring_catalog", {
+            **({"generation": generation} if generation is not None else {}),
         })
 
     def get_blob(self,

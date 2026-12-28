@@ -51,6 +51,11 @@
 - **Changed output:** `workflow tool install` and `workflow tool verify` answer with a list, `generations`. Each entry has
   the fields that the answer had, and `generation`. `verify` also has `missing`, the generations that are not installed.
   SDK: `Toolchain.install_release` returns a list, and `Toolchain.verify_all` is new.
+- Workflows: `get_authoring_catalog` takes `generation` (`workflow authoring catalog --generation`): `newest`, or an ID. The
+  answer then has `generations`, all that the region builds with. `template list`, `init` and the advice after a refused
+  `publish` use it. This needs a later workflow service: an older one refuses the argument, and these commands go on
+  without it.
+- SDK: `WorkflowProject.lock` refuses a `tool` of another generation than the lock would be for.
 - `workflow tool install` without files gets the toolchains of all generations. An installation from files is for one
   generation: install each one that your projects are locked for.
 

@@ -26,6 +26,7 @@ HINTS = {
     "body": "Exact signed UTF-8 object text including newlines.",
     "etag": "Current record hash, or an empty string for create only.",
     "offset": "Byte offset in the complete object.",
+    "generation": "newest, or the id of a generation in the answer to newest.",
     "targets": "Unique same-region organization IDs. Requires workflow.set in each.",
     "files": "Ordered kind, digest and length declarations. Protect returned upload URLs.",
 }
@@ -295,6 +296,16 @@ def methods():
                 "",
                 "        Upload source, locks and suite without plan or source-map associations.",
                 "        Two isolated compilations produce the artifact. No candidate is saved.",
+            ])
+        if op == "get_authoring_catalog":
+            out.extend([
+                "",
+                "        The runtime, compiler, catalog and adapters are those of one generation of the",
+                "        toolchain, and the starters are locked for it. With generation, the answer also",
+                "        has generations: all that the region builds with, the newest first. Without it",
+                "        the answer is for the generation that the region has always listed. A generation",
+                "        that the region does not build with is refused with UNSUPPORTED_VERSION. An older",
+                "        service refuses the argument with status 400.",
             ])
         if op == "get_release":
             out.extend(

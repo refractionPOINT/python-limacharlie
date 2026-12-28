@@ -489,6 +489,21 @@ def _response_limit(model):
     return 2 << 20
 
 
+def _served(asked, out):
+    """Check that the answer is for the generation that was asked for, and the order of the list
+
+    Two generations may have the same epoch, which is only a name for people. The first of the list is the newest.
+    """
+    listed = {row["id"]: row for row in out.get("generations", [])}
+    epochs = [row["epoch"] for row in listed.values()]
+    _require(len(listed) == len(out.get("generations", [])) and epochs == sorted(epochs, reverse=True))
+    if asked is None:
+        return
+    # The pins are compared, and no id is computed: a later service can have fields in them that were left out here.
+    row = next(iter(listed.values()), None) if asked == "newest" else listed.get(asked)
+    _require(row is not None and all(row[key] == out[key] for key in ("runtime", "compiler", "catalog")))
+
+
 def _authoring(out):
     from ..workflow.files import check_path, toml
 
@@ -622,6 +637,7 @@ def _verify(op, oid, req, out):
         _require(len(sources) <= req.get("limit", 0) and bool(sources) >= ("cursor" in out))
         _require(all(a < b for a, b in zip(sources, sources[1:])))
     elif model == "AuthoringCatalog":
+        _served(req.get("generation"), out)
         _authoring(out)
     elif model == "BuildReport":
         _require(all(not row["passed"] or not row["issues"] for row in rows))
