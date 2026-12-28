@@ -25,7 +25,7 @@ limacharlie workflow simulate --package demo.json --case decision/then
 ### The toolchain
 
 The first command that needs the toolchain (the compiler and simulator)
-downloads the one that belongs to this version of limacharlie, about 7 MB, and
+downloads the one that the project is locked for, about 7 MB, and
 says so in one line on stderr. That line is plain text also with `--output
 json`, and comes before the JSON of an error. Later commands use it from
 `~/.limacharlie.d/workflow-tool` and need no network. There is no account
@@ -58,12 +58,44 @@ the job in the container `python:3.13` there, or install another Python with
 After an upgrade of that Python the next command refreshes the installation
 from the local copy. If that Python is gone, it uses the next safe one it
 finds. `tool verify` does the same, and the line on stderr names the Python
-that is now used.
+that is now used. It checks the toolchain of every generation that is
+installed (`generations`), and `missing` has the generations that are not.
 
-An upgrade of limacharlie downloads the new toolchain when it needs another
-one. It does not remember a Python that you chose: run `tool install --python`
-again. A project that was locked with another version is refused with the
-command to run: `limacharlie workflow lock --project DIR`.
+An upgrade of limacharlie does not remember a Python that you chose when it
+needs another toolchain: run `tool install --python` again.
+
+#### Generations
+
+A generation is a runtime, a compiler and a catalog of operations that belong
+together. `workflow.lock` names these three, and the number of the generation is
+only their name. One limacharlie can have several, and each has its own
+toolchain. Now there is one, generation 6.
+
+A project keeps the generation of its lock. After an upgrade of limacharlie it
+builds, tests and publishes as before, to the same package. Nothing but `lock`
+changes the lock:
+
+```bash
+limacharlie workflow lock --project DIR                 # Follow a change in the project. The generation stays.
+limacharlie workflow lock --project DIR --upgrade       # Move to the newest generation.
+limacharlie workflow lock --project DIR --generation 6  # Move to this one, also back.
+```
+
+A project without a lock gets the newest generation. When `lock` changes the
+generation, it says so on stderr, also with `--quiet`.
+
+`--upgrade` is for a project that wants something newer, such as a new argument
+of a step. When a project of an older generation does not compile, the
+diagnostic `older_generation`, a warning, comes with the errors and says this.
+
+A lock of a generation that this limacharlie does not have is refused: upgrade
+limacharlie. Do not lock such a project again with an old limacharlie. The same
+goes for a package. A damaged lock is refused too, because it does not say which
+generation the project is for: restore it, or run `lock --upgrade`.
+
+A parent and its children can be of different generations. The test then uses the
+toolchain of the newest, which runs the older packages as their own does.
+`schema` shows the operations of the newest generation.
 
 #### Without downloads
 
@@ -77,26 +109,29 @@ limacharlie workflow tool install --binary "$BINARY" --manifest "$MANIFEST" \
   --sha256 "$TRUSTED_SHA256" --python /usr/bin/python3.13
 ```
 
-This never downloads or searches `PATH`. It comes before the toolchain of the
-release until `tool install` runs without files, or an upgrade of limacharlie
-needs another version.
+This never downloads or searches `PATH`. The files are for one generation: run
+it once for each generation that your projects are locked for. It comes before
+the downloaded toolchain of that generation until `tool install` runs without
+files. A machine that can download once can run `tool install` without files
+instead: it gets the toolchains of all generations of this limacharlie, and
+needs no network after that.
 
 A version of limacharlie for which no toolchain was published can only be used
 this way, and says so. 5.25.0 is one: upgrade it.
 
-`workflow lock` writes the versions of this toolchain into `workflow.lock`. When the
-service has a newer one, it refuses the lock, and an old limacharlie writes the
-same lock again. So update the package first, then lock again. `publish` says
-which of the two is missing.
+When the service refuses a lock as made for another version, `publish` says what
+to do: lock again with the generation that the service has, or update
+limacharlie first, when it does not have that one, and then run
+`workflow lock --upgrade`.
 
 #### What is checked
 
 The platform manifest is the canonical (RFC 8785) JSON object with exactly
-`platform` (for example `linux-amd64`), `version` (`1.0.0`), the binary's
+`platform` (for example `linux-amd64`), `version` (that of the compiler), the binary's
 `sha256` and `pins` conforming to `limacharlie --output json workflow schema
 Lock`. Before running anything, the SDK checks the manifest's own digest, the
-platform, the binary digest and that the compiler and catalog pins equal the
-ones embedded in this SDK. The manifest names no paths and nothing in it is
+platform, the binary digest and that the runtime, compiler and catalog pins are
+those of a generation embedded in this SDK. The manifest names no paths and nothing in it is
 executed.
 
 The Python is not covered by the manifest's digest. Use a trusted Python
@@ -116,7 +151,7 @@ accepted, where each child is also checked. The SDK repeats these checks before
 use and rejects a redirected path. It runs the interpreter once with `-I -S`,
 in an empty private directory and with no environment, to confirm CPython 3.13.
 The resolved path, SHA-256 and version are kept in a private receipt next to
-the verified manifest. Every later command rechecks the receipt and the digests
+the verified manifest, one for each generation. Every later command rechecks the receipt and the digests
 of the executable and the interpreter. After an installation from files a
 change is refused: run `tool install` with the files again after upgrading
 Python. A failed install keeps the previous working installation. `tool verify`
@@ -134,7 +169,7 @@ point. With an organization and its credentials the list also has the templates
 of the service (`"source": "service"`), with what each is for and what it needs.
 Reading them needs `workflow.get`. `template list --offline` never contacts the
 service. A template of the service becomes a project like any other: `init`
-leaves its lock out, and `workflow lock` locks it with your toolchain.
+leaves its lock out, and `workflow lock` locks it for the newest generation.
 
 ```bash
 limacharlie workflow template list
@@ -331,8 +366,8 @@ instructions or the answer.
   time zone and inputs that fit the input schema. `lock` and `validate` print the
   next three starts on stderr. Without time zone data on the computer
   (`pip install tzdata`) they say that this part is not checked.
-- `lock` records exact dependency inputs and installed runtime, compiler,
-  catalog and adapter pins in `workflow.lock`. Validation and builds always
+- `lock` records exact dependency inputs and the runtime, compiler, catalog and
+  adapter pins of one [generation](#generations) in `workflow.lock`. Validation and builds always
   enforce the lock. Commit both lock files. Keep source bytes unchanged
   across systems, including line endings.
 - `build` writes a Bundle containing exact source, suite, plan, source map
@@ -1140,7 +1175,7 @@ w.collect(...)`. `queue list NAME` shows queue depths and pending keys and
 failures of the last day, the latest runs (`recent_runs`; for `health list` add
 `--recent-runs N`), what can start the workflow now (`triggers`) and
 `rebuild_required`: the release was built for a version that the region no longer
-supports, or supports only until `rebuild_by_ms`, so build and release it again.
+supports, or supports only until `rebuild_by_ms`, so run `lock --upgrade`, build and release it again.
 With `rebuild_by_ms`, its runs go on as before until that time. `blocking_child` names the child
 workflow that keeps the release from running: `status get NAME` says why. The policy's `queue`,
 `max_events_per_hour` and `max_events_per_source_hour` bound it; a start over

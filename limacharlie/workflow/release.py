@@ -1,12 +1,12 @@
-"""The Workflows toolchain that belongs to this version of limacharlie.
+"""The Workflows toolchains that belong to this version of limacharlie.
 
-``toolchain.json`` is part of the package. For each platform it says where the
-toolchain's manifest and executable are, and gives the SHA-256 of the manifest,
-which itself gives the SHA-256 of the executable. So whoever serves the files
-can refuse to serve them, but cannot change what gets installed: nothing runs
-before both digests match. ``tools/workflow_toolchain.py`` fills the table when
-the toolchain is released. While it is empty nothing can be downloaded, and the
-toolchain is installed from its files.
+``toolchain.json`` is part of the package, with one entry for each generation
+(generation.py). For each platform it says where the toolchain's manifest and
+executable are, and gives the SHA-256 of the manifest, which itself gives the
+SHA-256 of the executable. So whoever serves the files can refuse to serve them,
+but cannot change what gets installed: nothing runs before both digests match.
+``tools/workflow_toolchain.py`` adds an entry when a toolchain is released.
+Without files for a platform, it is installed from its files.
 """
 
 from __future__ import annotations
@@ -44,8 +44,8 @@ _BASE_SECONDS = 60
 _MIN_BYTES_PER_SECOND = 32 << 10
 
 
-def table() -> dict[str, Any]:
-    """The release table of this version"""
+def table() -> list[dict[str, Any]]:
+    """The release table of this version, one entry for each generation"""
     return json.loads(files("limacharlie.workflow").joinpath("toolchain.json").read_bytes())
 
 

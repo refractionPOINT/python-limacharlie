@@ -18,9 +18,12 @@ import pytest
 from click.testing import CliRunner
 
 from limacharlie.cli import cli
-from limacharlie.workflow import Toolchain, WorkflowProject, release, toolchain
-from limacharlie.workflow.contract import canonical, loads, sha256
-from tests.unit.test_workflow_project import LOCK, fake_python, install, manifest_doc  # noqa: F401  (fixture)
+from limacharlie.workflow import Toolchain, WorkflowProject, generation, release, toolchain
+from limacharlie.workflow.contract import CATALOG, canonical, loads, sha256
+from limacharlie.workflow.generation import PINS, Generation
+from tests.unit.test_workflow_project import (  # noqa: F401  (fixture)
+    DOCUMENT, LOCK, RECEIPT, fake_python, install, manifest_doc,
+)
 
 ROOT = Path(__file__).parents[2]
 FILL = runpy.run_path(str(ROOT / "tools/workflow_toolchain.py"))
@@ -80,14 +83,14 @@ def host(certificate, monkeypatch):
 
 @pytest.fixture
 def published(install, host, monkeypatch):  # noqa: F811
-    """A release of the synthetic tool, as the table of this version names it"""
+    """A release of the synthetic tool, as the only entry in the table of this version"""
     exe, manifest, digest, python = install
     files, seen, origin = host
     files["/1/tool.json"], files["/1/tool"] = manifest.read_bytes(), exe.read_bytes()
     table = {
+        "epoch": 6,
         "version": "1.2.3",
-        "compiler_sha256": toolchain.COMPILER["blob"]["sha256"],
-        "catalog_sha256": toolchain.catalog_blob()["sha256"],
+        **{key: LOCK[key] for key in PINS},
         "platforms": {
             HOST: {
                 "manifest": {"url": f"{origin}/1/tool.json", "size": len(files["/1/tool.json"]), "sha256": digest},
@@ -95,7 +98,8 @@ def published(install, host, monkeypatch):  # noqa: F811
             }
         },
     }
-    monkeypatch.setattr(release, "table", lambda: table)
+    monkeypatch.setattr(release, "table", lambda: [table])
+    monkeypatch.setattr(generation, "_document", lambda epoch: DOCUMENT)
     monkeypatch.setattr(release, "python_candidates", lambda preferred=None: [python])
     return table
 
@@ -243,7 +247,7 @@ def test_downloads_can_be_turned_off(published, host, monkeypatch):
         with pytest.raises(ValueError, match="LC_NO_TOOLCHAIN_DOWNLOAD turns downloads off: install it from its files: .*tool install --binary"):
             use()
     monkeypatch.delenv(release.NO_DOWNLOAD)
-    with pytest.raises(ValueError, match="limacharlie: download it with limacharlie workflow tool install, or"):
+    with pytest.raises(ValueError, match="missing workflow-tool of generation 6: download it with limacharlie workflow tool install, or"):
         Toolchain(download=False)
     assert seen == [] and installed() == {".lock"}
 
@@ -272,30 +276,47 @@ def test_installation_from_files_comes_first(published, host, install):  # noqa:
     assert "digest you supplied" in Toolchain().verify()["trust"]["distributor"]
     assert seen == []
     # tool install without files goes back to the release, reusing the same executable.
-    assert "this version of limacharlie" in Toolchain.install_release()["trust"]["distributor"]
-    assert [path for path, _ in seen] == ["/1/tool.json"] and "installed.json" not in installed()
+    assert "this version of limacharlie" in Toolchain.install_release()[0]["trust"]["distributor"]
+    assert [path for path, _ in seen] == ["/1/tool.json"] and RECEIPT not in installed()
 
 
 def test_upgrade_leaves_an_old_installation_behind(published, host, install, monkeypatch):  # noqa: F811
     """A toolchain that an older limacharlie used is not an error: the right one is fetched"""
     Toolchain.install(*install)
+    old = loads((toolchain._HOME / RECEIPT).read_bytes())
+    (toolchain._HOME / RECEIPT).unlink()
     path = toolchain._HOME / "installed.json"
-    old = loads(path.read_bytes())
     old["manifest"]["pins"]["compiler"]["blob"]["sha256"] = "0" * 64
     old["manifest_sha256"] = sha256(canonical(old["manifest"]))
-    path.write_bytes(canonical(old))
+    toolchain.write_file(path, canonical(old))
     assert "this version of limacharlie" in Toolchain().verify()["trust"]["distributor"]
     # The older limacharlie, in another environment, still has its own.
     assert path.read_bytes() == canonical(old)
     published["platforms"] = {}
-    with pytest.raises(ValueError, match="missing workflow-tool for this version of limacharlie"):
+    with pytest.raises(ValueError, match="missing workflow-tool of generation 6, and this version of limacharlie has none"):
         Toolchain()
+
+
+def test_an_installation_from_files_by_an_older_limacharlie_still_works(published, host, install):  # noqa: F811
+    """Its receipt has the same content, under the name that had room for one generation"""
+    done = Toolchain.install(*install)
+    old = toolchain._HOME / "installed.json"
+    (toolchain._HOME / RECEIPT).rename(old)
+    assert Toolchain().verify() == done and Toolchain.verify_all() == ([done], [])
+    # The next installation takes its place, from files or not.
+    raw = old.read_bytes()
+    Toolchain.install(*install)
+    assert RECEIPT in installed() and not old.exists()
+    old.write_bytes(raw)
+    old.chmod(0o600)
+    Toolchain.install_release()
+    assert not {RECEIPT, "installed.json"} & installed()
 
 
 def test_changed_installation_from_files_is_refused(published, host, install):  # noqa: F811
     """Also when the change makes it look like one of another version"""
     Toolchain.install(*install)
-    path = toolchain._HOME / "installed.json"
+    path = toolchain._HOME / RECEIPT
     receipt = loads(path.read_bytes())
     receipt["manifest"]["version"] = "0.9.0"
     path.write_bytes(canonical(receipt))
@@ -347,12 +368,12 @@ def test_install_refreshes_a_launcher_that_starts_another_python(published, host
     version.write_text("cpython 3 13 7")
     launcher = install[3]
     launcher.write_text(f"#!/bin/sh\ncat {version}\n")
-    assert Toolchain.install_release()["python"]["version"] == "3.13.7"
+    assert Toolchain.install_release()[0]["python"]["version"] == "3.13.7"
     version.write_text("cpython 3 13 8")
     with pytest.raises(ValueError, match="version changed, run workflow tool install again"):
         Toolchain().verify()
     capsys.readouterr()
-    assert Toolchain.install_release()["python"]["version"] == "3.13.8"
+    assert Toolchain.install_release()[0]["python"]["version"] == "3.13.8"
     assert "refreshed" in capsys.readouterr().err and len(seen) == 2
 
 
@@ -482,7 +503,7 @@ def test_command_installs_on_first_need(published, host, install, tmp_path):  # 
     # The synthetic tool checks its interpreter, so this one must have the same name.
     other.rename(install[3])
     done = run(cli, ["--output", "json", "workflow", "tool", "install", "--python", str(install[3])])
-    assert done.exit_code == 0 and json.loads(done.stdout)["python"]["path"] == str(install[3])
+    assert done.exit_code == 0 and json.loads(done.stdout)["generations"][0]["python"]["path"] == str(install[3])
     assert len(host[1]) == 2
 
 
@@ -497,11 +518,18 @@ def test_project_of_another_toolchain_says_what_to_run(published, tmp_path):
     done = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "build", "--project", str(root), "--out", "x"])
     command = f"limacharlie workflow lock --project '{root}'"
     message = json.loads(done.stderr)["diagnostics"][0]["message"]
-    assert done.exit_code == 4 and "locked with another version of the toolchain" in message and message.endswith(command)
-    project.lock()
+    # Somebody may have moved it to a newer generation: never only "lock again".
+    assert done.exit_code == 4 and message == (
+        "the project is locked for a generation of the toolchain that this version of limacharlie does not have: update it "
+        "with pip install --upgrade limacharlie. If you have the latest version, the generation is no longer supported: run "
+        f"{command} --upgrade"
+    )
+    with pytest.raises(ValueError, match="update it with pip install --upgrade limacharlie"):
+        project.lock()
+    project.lock(upgrade=True)
     with (root / "pyproject.toml").open("a") as f:
         f.write("# changed\n")
-    with pytest.raises(ValueError, match="does not match the project and installed pins: run limacharlie workflow lock"):
+    with pytest.raises(ValueError, match="does not match the project and its toolchain: run limacharlie workflow lock"):
         project.build()
     toml = (root / "workflow.toml").read_text()
     (root / "workflow.toml").write_text(toml.replace("runtime = ", "runtime = 'other' # "))
@@ -511,59 +539,76 @@ def test_project_of_another_toolchain_says_what_to_run(published, tmp_path):
 
 
 def test_shipped_table():
-    """Empty until the toolchain is published. Once filled it must fit this version."""
-    table = SHIPPED
-    assert set(table) == set(FILL["EMPTY"])
-    if not table["platforms"]:
-        assert table == FILL["EMPTY"]
-        return
-    assert table["compiler_sha256"] == toolchain.COMPILER["blob"]["sha256"], "publish the toolchain, or --clear"
-    assert table["catalog_sha256"] == toolchain.catalog_blob()["sha256"], "publish the toolchain, or --clear"
-    assert set(table["platforms"]) == set(FILL["PLATFORMS"])
-    # tests/native, and the locks of the examples, are for the tool that users get.
-    native = (ROOT / "tests/native/workflow-tool.json").read_bytes()
-    assert table["platforms"]["linux-amd64"]["manifest"]["sha256"] == sha256(native)
-    for files in table["platforms"].values():
-        assert all(f["url"].startswith("https://") and f["size"] > 0 for f in files.values())
+    """What a release needs, as far as it can be seen without a download"""
+    epochs = {int(p.stem) for p in FILL["FOLDER"].glob("*.json")}
+    assert epochs == {e["epoch"] for e in SHIPPED} and FILL["OLDEST"] in epochs
+    assert [e["epoch"] for e in SHIPPED] == sorted(epochs, reverse=True)
+    assert Generation(SHIPPED[0]).catalog == CATALOG
+    assert len({Generation(e).id for e in SHIPPED}) == len(SHIPPED)
+    for entry in SHIPPED:
+        assert set(entry) == {"epoch", "version", *PINS, "platforms"}
+        assert FILL["_fits"](Generation(entry))
+        assert set(entry["platforms"]) == set(FILL["PLATFORMS"])
+        for files in entry["platforms"].values():
+            assert all(f["url"].startswith("https://") and f["size"] > 0 for f in files.values())
 
 
-def test_filling_the_table(tmp_path):
+def test_adding_to_the_table(tmp_path, monkeypatch):
+    monkeypatch.setattr(generation, "_document", lambda epoch: DOCUMENT)
+    table = [{**SHIPPED[0], "epoch": 6}]
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     for name in FILL["PLATFORMS"]:
         exe = bundle / f"workflow-tool-{name}"
         exe.write_text(name)
         Path(f"{exe}.json").write_bytes(canonical(manifest_doc(exe, platform=name)))
-    make = FILL["make"]
-    table = make(bundle, "1.2.3", "https://files.example.test/toolchain/1.2.3/")
+    make, add = FILL["make"], FILL["add"]
+    made = make(bundle, 6, "1.2.3", "https://files.example.test/toolchain/1.2.3/")
     raw = (bundle / "workflow-tool-linux-arm64.json").read_bytes()
-    assert set(table) == set(FILL["EMPTY"]) and table["platforms"]["linux-arm64"] == {
+    assert made["platforms"]["linux-arm64"] == {
         "manifest": {
             "url": "https://files.example.test/toolchain/1.2.3/workflow-tool-linux-arm64.json",
             "size": len(raw), "sha256": sha256(raw),
         },
         "binary": {"url": "https://files.example.test/toolchain/1.2.3/workflow-tool-linux-arm64", "size": 11},
     }
+    # Other files for a generation that is there. A new one comes beside it, never in its place.
+    assert add(table, made) == [made] and made.keys() == SHIPPED[0].keys()
+    later = {**made, "epoch": 7, "catalog": {**made["catalog"], "sha256": "7" * 64}}
+    assert add(table, later) == [later, *table] and add([later], made) == [later, made]
+    for entry, why in (({**later, "epoch": 6}, "other pins, which never change"), ({**made, "epoch": 7}, "the same pins")):
+        with pytest.raises(ValueError, match=f"generation 6 is in the table with {why}"):
+            add(table, entry)
     for url in ("http://files.example.test/x", "https://user@files.example.test/x", "https://files.example.test/x?y"):
         with pytest.raises(ValueError, match="plain https URL"):
-            make(bundle, "1.2.3", url)
+            make(bundle, 6, "1.2.3", url)
     exe = bundle / "workflow-tool-linux-arm64"
     changes = [
         ({"platform": "linux-amd64"}, "another platform"),
         ({"sha256": "0" * 64}, "digest mismatch"),
-        ({"pins": dict(LOCK, compiler=dict(LOCK["compiler"], version="9"))}, "Lock|pin mismatch"),
+        ({"pins": dict(LOCK, compiler=dict(LOCK["compiler"], version="9"))}, "Lock|manifest version"),
         ({"pins": dict(LOCK, runtime=dict(LOCK["runtime"], id="other"))}, "same pins"),
     ]
     for change, error in changes:
         Path(f"{exe}.json").write_bytes(canonical(manifest_doc(exe, **{"platform": "linux-arm64", **change})))
         with pytest.raises(ValueError, match=error):
-            make(bundle, "1.2.3", "https://files.example.test/x")
+            make(bundle, 6, "1.2.3", "https://files.example.test/x")
+    for name in FILL["PLATFORMS"]:
+        exe = bundle / f"workflow-tool-{name}"
+        other = dict(LOCK, catalog=dict(LOCK["catalog"], size=1))
+        Path(f"{exe}.json").write_bytes(canonical(manifest_doc(exe, platform=name, pins=other)))
+    with pytest.raises(ValueError, match=r"generations/6\.json has another catalog than the bundle"):
+        make(bundle, 6, "1.2.3", "https://files.example.test/x")
 
 
 def test_a_release_needs_its_files_published(published, host, tmp_path):
     """What the publication to PyPI checks first, with the files of every platform on a local server"""
     files, _, origin = host
-    check, tool = FILL["check"], files["/1/tool"]
+    tool = files["/1/tool"]
+
+    def check(entry, save=None):
+        return FILL["check"]([entry], {6}, save)
+
     for name in FILL["PLATFORMS"]:
         doc = loads(files["/1/tool.json"])
         doc["platform"] = name
@@ -573,15 +618,20 @@ def test_a_release_needs_its_files_published(published, host, tmp_path):
             "binary": {"url": f"{origin}/1/tool", "size": len(tool)},
         }
     assert check(published, tmp_path) == []
-    assert (tmp_path / "workflow-tool-darwin-arm64").read_bytes() == tool
-    assert (tmp_path / "workflow-tool-darwin-arm64.json").read_bytes() == files["/2/darwin-arm64.json"]
-    assert "empty" in check(FILL["EMPTY"])[0]
-    assert "another compiler or catalog" in check({**published, "catalog_sha256": "0" * 64})[0]
+    assert (tmp_path / "6/workflow-tool-darwin-arm64").read_bytes() == tool
+    assert (tmp_path / "6/workflow-tool-darwin-arm64.json").read_bytes() == files["/2/darwin-arm64.json"]
+    # Never a release that lacks a generation, above all not one with only the newest.
+    needs = ["generation 6 has no entry: publish its toolchain and add it before the release"]
+    assert FILL["check"]([], {6}) == needs and FILL["check"]([], set()) == needs
+    assert FILL["check"]([published], {6, 7}) == [needs[0].replace("6", "7")]
+    assert "generation 6 has no generations/6.json" in FILL["check"]([published], set())
+    other = check({**published, "catalog": {**published["catalog"], "sha256": "0" * 64}})
+    assert other[0] == "generation 6: its catalog is not the one that its entry pins" and len(other) == 5
     fewer = {k: v for k, v in published["platforms"].items() if k != "darwin-arm64"}
-    assert check({**published, "platforms": fewer}) == ["the table has no files for darwin-arm64"]
+    assert check({**published, "platforms": fewer}) == ["generation 6: the table has no files for darwin-arm64"]
     # Another manifest under the same name, as when a file was published again.
     files["/2/linux-arm64.json"] = files["/2/linux-arm64.json"][:-1] + b" "
-    assert [w.split(":")[0] for w in check(published)] == ["linux-arm64"]
+    assert [w.split(":")[1] for w in check(published)] == [" linux-arm64"]
     files["/1/tool"] = tool[:-1] + b"#"
     assert len(check(published)) == 4 and "other content" in check(published)[0]
     del files["/1/tool"]

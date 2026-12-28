@@ -40,6 +40,19 @@
 - **Workflows: `health get`, `health list` and `fleet status --health` say when connections of a workflow cannot sign in.**
   `connection_problems` has how many (`count`) and one of their codes (`code`), and stderr says it in words. The `state` of
   such a workflow stays as it is. This needs a later workflow service.
+- **Workflows: an upgrade of limacharlie no longer makes you lock a project again.** `workflow.lock` names a generation
+  of the toolchain, and one version of limacharlie can have several. A project keeps its own and builds to the same
+  package as before. `workflow lock` keeps it too. `workflow lock --upgrade` moves a project to the newest generation,
+  which it needs only to use something new, and `--generation N` moves it to another one, also back. stderr says so when
+  the generation changes. This version has one generation, 6, the one of 5.26.0.
+- Workflows: a lock or a package of a generation that this version does not have is refused with the advice to update
+  limacharlie. `workflow lock` used to replace such a lock with an older one. It refuses a damaged lock too: restore the
+  file, or run `workflow lock --upgrade`.
+- **Changed output:** `workflow tool install` and `workflow tool verify` answer with a list, `generations`. Each entry has
+  the fields that the answer had, and `generation`. `verify` also has `missing`, the generations that are not installed.
+  SDK: `Toolchain.install_release` returns a list, and `Toolchain.verify_all` is new.
+- `workflow tool install` without files gets the toolchains of all generations. An installation from files is for one
+  generation: install each one that your projects are locked for.
 
 ## 5.26.0 - December 26, 2026
 

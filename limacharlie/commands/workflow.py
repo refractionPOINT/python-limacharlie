@@ -29,6 +29,7 @@ from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha25
 from ..workflow.check import check_policy, check_profile, check_rules, draft_policy, start_rules
 from ..workflow.contract import CATALOG, DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
 from ..workflow.describe import describe_operation, referenced
+from ..workflow.generation import UPDATE, find, newest
 from ..workflow.files import collect, toml
 from ..workflow.flowcheck import check_requests, check_settings
 from ..workflow.project import TEMPLATES, built_in
@@ -855,11 +856,13 @@ def install(ctx, binary, manifest, sha256, python):
 
     You seldom need this: the first command that needs the toolchain installs
     it. Run it to prepare an image or to choose the Python. Without options it
-    downloads the toolchain of this version of limacharlie, whose SHA-256 is in
-    the package, and verifies it before anything runs.
+    downloads the toolchain of every generation that this version of limacharlie
+    has, so any project builds there later. Their SHA-256 are in the package,
+    and each is verified before it runs.
 
     For a machine without internet access, give --binary, --manifest, --sha256
-    and --python. That never downloads or searches PATH. The digest pins the
+    and --python, once for each generation that the locks of your projects are
+    for. That never downloads or searches PATH. The digest pins the
     executable, platform, compiler, catalog and runtime pins. The interpreter
     is pinned in a private receipt.
 
@@ -867,17 +870,23 @@ def install(ctx, binary, manifest, sha256, python):
     """
     given = [binary, manifest, sha256]
     if not any(given):
-        return Toolchain.install_release(python)
+        return {"generations": Toolchain.install_release(python)}
     if not all([*given, python]):
         raise ValueError("installing from files needs --binary, --manifest, --sha256 and --python together")
-    return Toolchain.install(binary, manifest, sha256, python)
+    return {"generations": [Toolchain.install(binary, manifest, sha256, python)]}
 
 
 @_parent("tool").command("verify")
 @_command
 def verify(ctx):
-    """Recheck the distributor pins, the local compiler Python and the catalog."""
-    return Toolchain(download=False).verify()
+    """Recheck the distributor pins, the local compiler Python and the catalog.
+
+    It checks the toolchain of every generation that is installed. missing has
+    the generations of this version of limacharlie that are not: the first
+    command that needs one downloads it.
+    """
+    verified, missing = Toolchain.verify_all()
+    return {"generations": verified, "missing": missing}
 
 
 @group.command("schema")
@@ -885,6 +894,8 @@ def verify(ctx):
 @_command
 def schema(ctx, name):
     """Show a public operation, or the schema of a named type. Offline.
+
+    They are those of the newest generation of the toolchain.
 
     A type comes with the types that it refers to, and no others.
 
@@ -894,7 +905,7 @@ def schema(ctx, name):
     """
     if name in ROUTES:
         name = ROUTES[name]["request"]
-    if name in DEFS:
+    if name in newest().defs:
         return {**SCHEMA, "$ref": "#/$defs/" + name, "$defs": referenced(name)}
     if "@" not in name and "." not in name:
         near = difflib.get_close_matches(name, DEFS, 1, 0.7)
@@ -1014,20 +1025,38 @@ def _note_starts(ctx, project):
     note(ctx, f"Next starts, in {zone}: {', '.join(shown)}")
 
 
-UPDATE = "update it with pip install --upgrade limacharlie"
+def _say_moved(before, lock):
+    """Say on stderr, also with --quiet, that a lock is for another generation than before"""
+    if before is None:
+        return
+    old, new = None, find(lock).epoch
+    with suppress(ValueError):
+        old = find(loads(before))
+    if old is None:
+        was = "a generation that this version of limacharlie does not have"
+    elif old.epoch != new:
+        was = f"generation {old.epoch}"
+    else:
+        return
+    click.echo(f"workflow.lock was for {was}, and is now for generation {new} of the toolchain.", err=True)
 
 
 def _project_command(name, description):
-    def run(ctx, project, wheels_dir, locked=True, out=None, profile_file=None, policy_file=None, rules=(), strict=False):
+    def run(
+        ctx, project, wheels_dir, locked=True, out=None, profile_file=None, policy_file=None, rules=(), strict=False,
+        upgrade=False, generation=None,
+    ):
         p = WorkflowProject(project, wheels_dir=wheels_dir)
         if name == "lock":
             before = None
             with suppress(OSError):
                 before = (p.root / "workflow.lock").read_bytes()
-            lock = p.lock()
+            lock = p.lock(upgrade=upgrade, generation=generation)
             if canonical(lock) == before:
-                note(ctx, f"workflow.lock did not change: it fits the project and the toolchain of limacharlie {__version__}. "
-                          f"If the service refuses it as made for another version, first {UPDATE}, then lock again.")
+                note(ctx, f"workflow.lock did not change: it fits the project and limacharlie {__version__}, for generation "
+                          f"{find(lock).epoch} of the toolchain. If the service refuses it as made for another version, "
+                          f"first {UPDATE}, then lock again with --upgrade.")
+            _say_moved(before, lock)
             _note_starts(ctx, p)
             return lock
         if name in ("validate", "build"):
@@ -1059,12 +1088,26 @@ def _project_command(name, description):
             click.Option(["--rules"], type=Path, multiple=True, help=_RULES_HELP),
             click.Option(["--strict"], is_flag=True, help=_STRICT_HELP),
         ]
+    if name == "lock":
+        params += [
+            click.Option(["--upgrade"], is_flag=True, help="Move the project to the newest generation of the toolchain."),
+            click.Option(["--generation"], type=int, help="Move the project to this generation, also back to an older one."),
+        ]
     if name in {"build", "vendor", "stubs"}:
         params.append(click.Option(["--out"], type=Path, required=True))
     _add(name, run, params, description)
 
 
-_project_command("lock", "Verify the offline pylock and freeze the installed toolchain.")
+_project_command(
+    "lock",
+    """Verify the offline pylock and freeze the toolchain.
+
+    A project keeps the generation of the toolchain that its lock is for, so
+    this only follows what changed in the project. A new project gets the newest.
+    To use what a newer generation adds, run it with --upgrade. --generation N
+    goes back. When the generation changes, stderr says so.
+    """,
+)
 _project_command("validate", "Validate locked source files without importing them.")
 _project_command("build", "Write the verified immutable Bundle to a file.")
 _project_command("vendor", "Copy locked wheels to a new directory.")
@@ -1164,7 +1207,9 @@ def _run_pytest(project, case, junit, no_suite, extra, children=(), wheels_dir=N
         raise ValueError(_NO_PROJECT)
     if not no_suite:
         # Install it here if needed: pytest would hide the line that says so.
-        Toolchain()
+        needed = [WorkflowProject(p).generation() or newest() for p in (root, *children)]
+        for generation in {g.epoch: g for g in needed}.values():
+            Toolchain(generation)
     # The project is the working directory, not an argument: a test path after
     # -- then selects only that path.
     args = [sys.executable, "-m", "pytest", "-p", "limacharlie.workflow.testing.plugin"]
@@ -1502,23 +1547,25 @@ def _say_busy():
 def _other_toolchain(service, project, wheels_dir):
     """What to do about a lock that the service refuses as made for another version
 
-    The pins of a lock come with this package, so an old one writes the same
-    lock again. The catalog of the service says whether that is the case.
+    The generation of the lock and that of the service say whether to lock again, for which one, or to update.
     """
     wheels = [] if wheels_dir is None else ["--wheels-dir", str(wheels_dir)]
     lock = shlex.join(["limacharlie", "workflow", "lock", "--project", str(project), *wheels])
-    update = f"{UPDATE[0].upper()}{UPDATE[1:]}, run {lock}, then publish again."
+    update = f"{UPDATE[0].upper()}{UPDATE[1:]}, run {lock} --upgrade, then publish again."
     try:
-        mine, theirs = Toolchain(download=False).pins, service.get_authoring_catalog()
-        same = all(canonical(mine[k]) == canonical(theirs[k]) for k in ("runtime", "compiler", "catalog"))
-    except (LimaCharlieError, ValueError, OSError, KeyError):
+        mine = WorkflowProject(project, wheels_dir=wheels_dir).generation()
+        theirs = find(service.get_authoring_catalog())
+    except (LimaCharlieError, ValueError, OSError):
         return f"This is limacharlie {__version__}. {update}"
-    if same:
-        return f"limacharlie {__version__} has the toolchain of the service. Run {lock}, then publish again."
-    return (
-        f"limacharlie {__version__} has another toolchain than the service, so locking again with it changes nothing. {update} "
-        "If you have the latest version, the service of this region is not updated yet."
-    )
+    if theirs is None:
+        return (
+            f"limacharlie {__version__} does not have the toolchain of the service, so locking again with it changes "
+            f"nothing. {update} If you have the latest version, the service of this region is not updated yet."
+        )
+    if mine is not None and mine.epoch == theirs.epoch:
+        return f"The lock is for the toolchain of the service. Run {lock}, then publish again."
+    was = f"The lock is for generation {mine.epoch} of the toolchain, and the service" if mine else "The service"
+    return f"{was} of this region has generation {theirs.epoch}. Run {lock} --generation {theirs.epoch}, then publish again."
 
 
 @_parent("package").command("download")

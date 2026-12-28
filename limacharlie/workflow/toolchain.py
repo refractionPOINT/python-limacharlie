@@ -13,9 +13,11 @@ Two separate sources of trust meet here:
   nothing about it, and nothing from a downloaded manifest is ever executed or
   used as a path.
 
-An installation from files has the receipt ``installed.json`` and comes first.
-The toolchain of a release has a receipt named after its manifest, so versions
-of this package that use different toolchains do not replace each other's.
+Each generation has a tool of its own (generation.py), and all of them can be
+installed side by side. An installation from files has a receipt named after its
+generation, ``installed-ID.json``, and comes first. The toolchain of a release
+has a receipt named after its manifest, so versions of this package that use
+different toolchains do not replace each other's.
 """
 
 from __future__ import annotations
@@ -38,19 +40,9 @@ from typing import Any
 
 from ..file_utils import secure_makedirs
 from . import release
-from .contract import CATALOG, canonical, loads, sha256, validate
+from .contract import canonical, loads, sha256, validate
+from .generation import Generation, find, generations, newest
 
-# compiler/lower.py embedded by the pinned engine. The workflow-tool executable
-# is pinned by the distributor manifest; the compiler's host Python is the
-# user's local choice, pinned in the private install receipt.
-COMPILER = {
-    "version": "1.0.0",
-    "blob": {
-        "sha256": "386221d41a2be83c0027d21a4978f312fb12e494293418d3ca34c335b9c4390f",
-        "media_type": "text/x-python",
-        "size": 87539,
-    },
-}
 MAX_REQUEST = 48 << 20
 MAX_RESPONSE = 64 << 20
 MAX_EXECUTABLE = 128 << 20
@@ -59,7 +51,8 @@ RECEIPT_KEYS = frozenset({"manifest", "manifest_sha256", "python", "python_sha25
 PYTHON_TIMEOUT = 10
 _PYTHON_PROBE = "import sys;print(sys.implementation.name,*sys.version_info[:3])"
 _HOME = Path.home() / ".limacharlie.d" / "workflow-tool"
-_RECEIPT = "installed.json"
+# Of an installation from files by limacharlie 5.26.0 or older, which had room for one.
+_OLD_RECEIPT = "installed.json"
 _PINNED = "the manifest pins the executable sha256, platform, compiler, catalog and runtime pins"
 _PYTHON_PINNED = (
     "The private receipt pins only the Python executable. It does not cover libpython or the standard library."
@@ -129,36 +122,33 @@ def host_platform() -> str:
     return f"{platform.system().lower()}-{arch}"
 
 
-def catalog_blob() -> dict:
-    """Identify the exact canonical engine catalog"""
-    data = canonical(CATALOG)
-    return {"sha256": sha256(data), "size": len(data), "media_type": "application/json"}
+def _receipt_name(generation: Generation) -> str:
+    """The receipt of an installation from files"""
+    return f"installed-{generation.id}.json"
 
 
-def _fits(manifest: Any) -> bool:
-    """Whether a manifest is for the compiler and catalog of this SDK"""
-    pins = manifest.get("pins") if isinstance(manifest, dict) else None
-    return (
-        isinstance(pins, dict)
-        and manifest.get("version") == COMPILER["version"]
-        and pins.get("compiler") == COMPILER
-        and pins.get("catalog") == catalog_blob()
-    )
+def _release_name(files: dict) -> str:
+    """The receipt of a published toolchain"""
+    return f"release-{files['manifest']['sha256']}.json"
 
 
-def _check_manifest(manifest: Any, host: str | None = None) -> None:
+def _check_manifest(manifest: Any, host: str | None = None, generation: Generation | None = None) -> Generation:
+    """Return the generation of a manifest, which must be ``generation`` when that is given"""
     # Everything here comes from the distributor and is checked against
     # constants embedded in this SDK before anything is executed.
     if not isinstance(manifest, dict) or set(manifest) != MANIFEST_KEYS:
         raise ValueError("toolchain manifest must have exactly platform, version, sha256 and pins")
     if manifest["platform"] != (host or host_platform()):
         raise ValueError("toolchain manifest is for another platform")
-    if manifest["version"] != COMPILER["version"]:
-        raise ValueError("unsupported toolchain manifest version")
     validate("hash", manifest["sha256"])
     validate("Lock", manifest["pins"])
-    if manifest["pins"]["compiler"] != COMPILER or manifest["pins"]["catalog"] != catalog_blob():
-        raise ValueError("compiler or catalog pin mismatch")
+    if manifest["version"] != manifest["pins"]["compiler"]["version"]:
+        raise ValueError("unsupported toolchain manifest version")
+    if generation is None:
+        generation = find(manifest["pins"])
+    if generation is None or not generation.has(manifest["pins"]):
+        raise ValueError("the runtime, compiler and catalog of the toolchain are of no generation that is expected here")
+    return generation
 
 
 def _check_tool(manifest: dict, executable: Path) -> bytes:
@@ -385,7 +375,7 @@ def _exchange(executable, python, raw, timeout):
         )
 
 
-def _load_receipt(raw: bytes) -> dict:
+def _load_receipt(raw: bytes, generation: Generation) -> dict:
     receipt = loads(raw)
     if (
         not isinstance(receipt, dict)
@@ -398,7 +388,7 @@ def _load_receipt(raw: bytes) -> dict:
     validate("hash", receipt["python_sha256"])
     if sha256(canonical(receipt["manifest"])) != receipt["manifest_sha256"]:
         raise ValueError("workflow-tool receipt was modified, run workflow tool install again")
-    _check_manifest(receipt["manifest"])
+    _check_manifest(receipt["manifest"], generation=generation)
     if not Path(receipt["python"]).is_absolute():
         raise ValueError("workflow-tool receipt was modified, run workflow tool install again")
     return receipt
@@ -488,30 +478,32 @@ def _session(executable, python, request, handler, timeout):
 
 
 class Toolchain:
-    """Use only an installed compiler whose digests were verified"""
+    """Use only an installed compiler whose digests were verified. It is the tool of one generation"""
 
     @staticmethod
     @_explained
     def install(executable: Path, manifest: Path, digest: str, python: str | Path) -> dict:
         """Install a distributor binary and a locally chosen CPython 3.13 compiler host.
 
-        ``digest`` is the independently trusted SHA-256 of the canonical
+        It is the tool of the generation that its manifest names, beside those
+        of the others. ``digest`` is the independently trusted SHA-256 of the canonical
         platform manifest. ``python`` is an absolute path chosen by the user;
         it is resolved, checked and pinned in the private receipt.
         """
         _require_posix()
         return Toolchain._install(
-            read_file(manifest, 1 << 20), digest, lambda document: read_file(executable, MAX_EXECUTABLE), python, _RECEIPT
+            read_file(manifest, 1 << 20), digest, lambda document: read_file(executable, MAX_EXECUTABLE), python
         )
 
     @staticmethod
-    def _install(raw: bytes, digest: str, fetch, python: str | Path, name: str) -> dict:
+    def _install(raw: bytes, digest: str, fetch, python: str | Path, name: str | None = None) -> dict:
+        # ``name`` is the receipt of a release. Without it this is an installation from files.
         if sha256(raw) != digest:
             raise ValueError("toolchain manifest digest mismatch")
         document = loads(raw)
         if canonical(document) != raw:
             raise ValueError("toolchain manifest must be canonical JSON")
-        _check_manifest(document)
+        generation = _check_manifest(document)
         binary = fetch(document)
         if sha256(binary) != document["sha256"]:
             raise ValueError("workflow-tool digest mismatch")
@@ -534,48 +526,100 @@ class Toolchain:
         # failure leaves a previous working installation untouched.
         with tempfile.TemporaryDirectory(dir=_HOME) as stage:
             candidate = Toolchain.__new__(Toolchain)
+            candidate.generation = generation
             candidate._raw = receipt_raw
-            candidate._trust = _TRUST if name == _RECEIPT else _RELEASE_TRUST
+            candidate._trust = _RELEASE_TRUST if name else _TRUST
             candidate._binary = Path(stage) / document["sha256"]
             candidate.pins = document["pins"]
             write_file(candidate._binary, binary, 0o700)
             result = candidate.verify()
         write_file(_HOME / document["sha256"], binary, 0o700)
-        write_file(_HOME / name, receipt_raw)
+        write_file(_HOME / (name or _receipt_name(generation)), receipt_raw)
+        if name is None:
+            Toolchain._forget_old(generation)
+        return result
+
+    @staticmethod
+    def _forget_old(generation: Generation) -> None:
+        """Remove the receipt of an older limacharlie for the same generation, which is replaced"""
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            if generation.has(loads(read_file(_HOME / _OLD_RECEIPT, 2 << 20))["manifest"]["pins"]):
+                (_HOME / _OLD_RECEIPT).unlink()
+
+    @staticmethod
+    @_explained
+    def install_release(python: str | Path | None = None) -> list[dict]:
+        """Install the toolchain of every generation of this version of limacharlie, downloading what is missing.
+
+        So a machine can go offline, whatever the locks of its projects are for.
+        It replaces the installations from files. ``python`` is the absolute path
+        of a CPython 3.13. Without it the first safe one of this machine is used.
+        The answer has the facts of :meth:`verify` for each, newest first.
+        """
+        _require_posix()
+        _private_home()
+        result = []
+        for generation in generations():
+            tool = Toolchain.__new__(Toolchain)
+            tool.generation = generation
+            tool._load_release(release.downloads_allowed(), python, probe=True)
+            result.append(tool.verify())
+            # An installation from files would come first.
+            (_HOME / _receipt_name(generation)).unlink(missing_ok=True)
+            Toolchain._forget_old(generation)
         return result
 
     @staticmethod
     @_explained
-    def install_release(python: str | Path | None = None) -> dict:
-        """Install the toolchain of this version of limacharlie, downloading what is missing.
+    def verify_all() -> tuple[list[dict], list[int]]:
+        """Recheck every installed toolchain, downloading nothing.
 
-        It replaces an installation from files. ``python`` is the absolute path
-        of a CPython 3.13. Without it the first safe one of this machine is used.
+        Returns the facts of :meth:`verify` for each, newest first, and the
+        generations that are not installed.
+
+        Raises:
+            ValueError: One of them is not in order, or none is installed.
         """
         _require_posix()
         _private_home()
-        tool = Toolchain.__new__(Toolchain)
-        tool._load_release(release.downloads_allowed(), python, probe=True)
-        result = tool.verify()
-        (_HOME / _RECEIPT).unlink(missing_ok=True)
-        return result
+        verified, missing = [], []
+        for generation in generations():
+            if Toolchain._is_there(generation):
+                verified.append(Toolchain(generation, download=False).verify())
+            else:
+                missing.append(generation.epoch)
+        if not verified:
+            Toolchain(download=False)
+        return verified, missing
+
+    @staticmethod
+    def _is_there(generation: Generation) -> bool:
+        files = generation.platforms.get(host_platform())
+        if (_HOME / _receipt_name(generation)).exists() or files and (_HOME / _release_name(files)).exists():
+            return True
+        try:
+            old = loads(read_file(_HOME / _OLD_RECEIPT, 2 << 20))
+        except FileNotFoundError:
+            return False
+        try:
+            return generation.has(old["manifest"]["pins"])
+        except (KeyError, TypeError):
+            return True  # Damaged: using it says so.
 
     @_explained
-    def __init__(self, *, download: bool = True):
-        """Use the installed toolchain.
+    def __init__(self, generation: Generation | None = None, *, download: bool = True):
+        """Use the installed toolchain of a generation, or of the newest.
 
-        Without one, the toolchain of this version of limacharlie is downloaded,
-        verified and installed, and one line on stderr says so. With ``download``
-        false, or the environment variable LC_NO_TOOLCHAIN_DOWNLOAD set, nothing
-        is ever downloaded.
+        Without one, that toolchain is downloaded, verified and installed, and
+        one line on stderr says so. With ``download`` false, or the environment
+        variable LC_NO_TOOLCHAIN_DOWNLOAD set, nothing is ever downloaded.
         """
         _require_posix()
         _private_home()
-        try:
-            self._load(_RECEIPT)
-            return
-        except FileNotFoundError:
-            pass
+        self.generation = generation or newest()
+        for name in (_receipt_name(self.generation), _OLD_RECEIPT):
+            with contextlib.suppress(FileNotFoundError):
+                return self._load(name)
         self._load_release(download and release.downloads_allowed())
 
     def _load(self, name: str, digest: str | None = None) -> None:
@@ -589,12 +633,13 @@ class Toolchain:
         if (
             isinstance(document, dict)
             and set(document) == RECEIPT_KEYS
+            and isinstance(document["manifest"], dict)
             and sha256(canonical(document["manifest"])) == document["manifest_sha256"]
-            and not _fits(document["manifest"])
+            and not self.generation.has(document["manifest"].get("pins"))
         ):
-            # An upgrade of limacharlie left it behind. A changed one is refused below.
+            # It is of another generation. A changed one is refused below.
             raise FileNotFoundError(path)
-        receipt = _load_receipt(raw)
+        receipt = _load_receipt(raw, self.generation)
         if digest is not None and receipt["manifest_sha256"] != digest:
             raise ValueError("workflow-tool receipt was modified, run workflow tool install again")
         binary = _HOME / receipt["manifest"]["sha256"]
@@ -604,7 +649,7 @@ class Toolchain:
             raise ValueError("the installed workflow-tool is gone, run workflow tool install again") from None
         _check_python(receipt)
         self._raw, self._binary, self.pins = raw, binary, receipt["manifest"]["pins"]
-        self._trust = _TRUST if name == _RECEIPT else _RELEASE_TRUST
+        self._trust = _RELEASE_TRUST if digest else _TRUST
 
     def _load_probed(self, name: str, digest: str, probe: bool) -> None:
         self._load(name, digest)
@@ -614,21 +659,22 @@ class Toolchain:
             raise ValueError("compiler Python version changed")
 
     def _load_release(self, download: bool, python: str | Path | None = None, *, probe: bool = False) -> None:
-        """Use the toolchain of this version, installing or repairing it when needed
+        """Use the published toolchain, installing or repairing it when needed
 
         ``probe`` also runs the Python to compare its version.
         """
-        table, host = release.table(), host_platform()
-        files = table["platforms"].get(host)
+        platforms, host = self.generation.platforms, host_platform()
+        files = platforms.get(host)
         if files is None:
-            has = ", ".join(sorted(table["platforms"]))
+            has = ", ".join(sorted(platforms))
             raise ValueError(
-                "missing workflow-tool for this version of limacharlie, which has none to download"
+                f"missing workflow-tool of generation {self.generation.epoch}, and this version of limacharlie has none "
+                "to download"
                 + (f" for {host}, only for {has}" if has else "")
                 + f". Install it from its files: {release.FROM_FILES}"
             )
         digest = files["manifest"]["sha256"]
-        name = f"release-{digest}.json"
+        name = _release_name(files)
         if python is None:
             with contextlib.suppress(FileNotFoundError, ValueError):
                 return self._load_probed(name, digest, probe)
@@ -637,11 +683,10 @@ class Toolchain:
                 # Another process may have just installed it.
                 with contextlib.suppress(FileNotFoundError, ValueError):
                     return self._load_probed(name, digest, probe)
-            self._install_files(table["version"], files, name, download, python)
+            self._install_files(files, name, download, python)
             self._load(name, digest)
 
-    @staticmethod
-    def _install_files(version: str, files: dict, name: str, download: bool, python: str | Path | None) -> None:
+    def _install_files(self, files: dict, name: str, download: bool, python: str | Path | None) -> None:
         # What is already here is used when its digest is right: a changed
         # Python needs a new receipt, not a new download.
         digest = files["manifest"]["sha256"]
@@ -657,7 +702,7 @@ class Toolchain:
                 off = "" if release.downloads_allowed() else f", and {release.NO_DOWNLOAD} turns downloads off"
                 fetch = "download it with limacharlie workflow tool install, or " if not off else ""
                 raise ValueError(
-                    f"missing workflow-tool for this version of limacharlie{off}: "
+                    f"missing workflow-tool of generation {self.generation.epoch}{off}: "
                     f"{fetch}install it from its files: {release.FROM_FILES}"
                 )
             data = release.download(file["url"], file["size"])
@@ -675,14 +720,14 @@ class Toolchain:
         source = files["binary"]["url"].split("/")[2]
         did = f"downloaded {fetched / 1e6:.1f} MB from {source}, verified and installed" if fetched else "refreshed"
         print(
-            f"limacharlie: {did} the Workflows toolchain {version} ({host_platform()}) in {_HOME}. "
+            f"limacharlie: {did} the Workflows toolchain {self.generation.version} ({host_platform()}) in {_HOME}. "
             f"Its compiler uses {interpreter}.",
             file=sys.stderr,
             flush=True,
         )
 
     def _receipt(self) -> dict:
-        receipt = _load_receipt(self._raw)
+        receipt = _load_receipt(self._raw, self.generation)
         _check_tool(receipt["manifest"], self._binary)
         _check_python(receipt)
         return receipt
@@ -693,10 +738,11 @@ class Toolchain:
         receipt = self._receipt()
         if probe_python(Path(receipt["python"])) != receipt["python_version"]:
             raise ValueError("compiler Python version changed, run workflow tool install again")
-        if self.run("catalog").get("catalog") != CATALOG:
+        if self.run("catalog").get("catalog") != self.generation.catalog:
             raise ValueError("wrong workflow-tool catalog")
         manifest = receipt["manifest"]
         return {
+            "generation": self.generation.epoch,
             "platform": manifest["platform"],
             "version": manifest["version"],
             "sha256": manifest["sha256"],

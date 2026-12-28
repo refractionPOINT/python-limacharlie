@@ -33,11 +33,11 @@ def _no_real_network(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_toolchain_download(monkeypatch):
-    """Unit tests never download the Workflows toolchain, also once one is published.
+    """Unit tests never download the Workflows toolchain: its generations are known, and none has files.
 
     ``test_workflow_release.py`` serves its own from a local server.
     """
-    monkeypatch.setattr(
-        "limacharlie.workflow.release.table",
-        lambda: {"version": "", "compiler_sha256": "", "catalog_sha256": "", "platforms": {}},
-    )
+    from limacharlie.workflow import release
+
+    table = [{**entry, "platforms": {}} for entry in release.table()]
+    monkeypatch.setattr(release, "table", lambda: table)

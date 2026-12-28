@@ -14,18 +14,24 @@ from click.testing import CliRunner
 from limacharlie.cli import cli
 from limacharlie.commands import workflow
 from limacharlie.sdk.workflows import WorkflowsError
-from limacharlie.workflow import Toolchain, WorkflowProject, toolchain
-from limacharlie.workflow.toolchain import COMPILER
+from limacharlie.workflow import Toolchain, WorkflowProject, generation, release, toolchain
 from limacharlie.workflow.contract import CATALOG, binary, canonical, loads, sha256
+from limacharlie.workflow.generation import find
 from limacharlie.workflow.files import check_path, collect, lock_bytes
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
 ARTIFACT = "9434fda6e3545500feeb941beee463d86b910a36fe3e1d5f4f5ce548a3e8ae10"
 BUNDLE = loads(GOLDEN.read_bytes())
+SHIPPED = release.table()
+# The catalog and types of the newest generation, for which every package here is built. Tests with a table of their
+# own number it 6, so they stay as they are when a generation is added.
+DOCUMENT = generation._document(SHIPPED[0]["epoch"])
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 
 
+# The receipt of an installation from files.
+RECEIPT = toolchain._receipt_name(find(LOCK))
 PROBE_ARGS = "-I -S -c " + toolchain._PYTHON_PROBE
 
 
@@ -104,8 +110,9 @@ def test_install_fail_closed(install, monkeypatch):
         Toolchain()
     with pytest.raises(ValueError, match="manifest digest mismatch"):
         Toolchain.install(exe, path, "a" * 64, python)
-    compiler = dict(COMPILER, version="2.0.0")
-    catalog = dict(toolchain.catalog_blob(), size=1)
+    compiler = dict(LOCK["compiler"], blob=dict(LOCK["compiler"]["blob"], size=1))
+    catalog = dict(LOCK["catalog"], size=1)
+    runtime = dict(LOCK["runtime"], image=dict(LOCK["runtime"]["image"], size=1))
     for doc, error in [
         (manifest_doc(exe, version="latest"), "manifest version"),
         (manifest_doc(exe, platform="plan9-mips"), "another platform"),
@@ -114,9 +121,9 @@ def test_install_fail_closed(install, monkeypatch):
         (manifest_doc(exe, python=str(python)), "exactly platform"),
         (manifest_doc(exe, python_sha256="0" * 64), "exactly platform"),
         ({k: v for k, v in manifest_doc(exe).items() if k != "pins"}, "exactly platform"),
-        (manifest_doc(exe, pins=dict(LOCK, compiler=compiler)), "Lock|compiler or catalog"),
-        (manifest_doc(exe, pins=dict(LOCK, catalog=catalog)), "catalog pin mismatch"),
-        (manifest_doc(exe, pins={"compiler": COMPILER}), "Lock: format is required"),
+        *((manifest_doc(exe, pins={**LOCK, **change}), "of no generation")
+          for change in ({"compiler": compiler}, {"catalog": catalog}, {"runtime": runtime})),
+        (manifest_doc(exe, pins={"compiler": LOCK["compiler"]}), "Lock: format is required"),
         ([manifest_doc(exe)], "exactly platform"),
     ]:
         raw = canonical(doc)
@@ -195,7 +202,7 @@ def test_install_refuses_untrusted_python(install, tmp_path, monkeypatch, case, 
             Toolchain.install(exe, manifest, digest, candidate)
     # The earlier working installation is still active and intact.
     assert Toolchain().verify() == previous
-    assert {p.name for p in toolchain._HOME.iterdir()} == {"installed.json", previous["sha256"]}
+    assert {p.name for p in toolchain._HOME.iterdir()} == {RECEIPT, previous["sha256"]}
 
 
 @pytest.mark.parametrize("mode", [0o777, 0o775])
@@ -253,7 +260,7 @@ def test_install_resolves_and_pins_local_python(install, tmp_path):
     link = tmp_path / "py" / "python3"
     link.symlink_to(python)
     result = Toolchain.install(exe, manifest, digest, link)
-    receipt = loads((toolchain._HOME / "installed.json").read_bytes())
+    receipt = loads((toolchain._HOME / RECEIPT).read_bytes())
     assert receipt["python"] == result["python"]["path"] == str(python)
     assert receipt["manifest"] == loads(manifest.read_bytes())
     assert receipt["manifest_sha256"] == digest
@@ -281,7 +288,7 @@ def test_install_resolves_and_pins_local_python(install, tmp_path):
 )
 def test_tampered_receipt_refused(install, tamper, error):
     Toolchain.install(*install)
-    path = toolchain._HOME / "installed.json"
+    path = toolchain._HOME / RECEIPT
     path.write_bytes(canonical(tamper(loads(path.read_bytes()))))
     with pytest.raises(ValueError, match=error):
         Toolchain().verify()
@@ -289,7 +296,7 @@ def test_tampered_receipt_refused(install, tamper, error):
 
 def test_receipt_permissions_checked(install):
     Toolchain.install(*install)
-    (toolchain._HOME / "installed.json").chmod(0o644)
+    (toolchain._HOME / RECEIPT).chmod(0o644)
     with pytest.raises(ValueError, match="receipt permissions"):
         Toolchain()
 
@@ -303,25 +310,29 @@ def test_cli_install_requires_local_python(install, tmp_path):
     relative = CliRunner().invoke(cli, base + ["--python", "python3.13"])
     assert relative.exit_code == 4
     assert "absolute path" in relative.output
-    assert not (toolchain._HOME / "installed.json").exists()
+    assert not (toolchain._HOME / RECEIPT).exists()
     result = CliRunner().invoke(cli, base + ["--python", str(python)])
     assert result.exit_code == 0, result.output
     installed = json.loads(result.output)
-    assert installed["manifest_sha256"] == digest
-    assert installed["python"]["path"] == str(python)
+    assert [(g["generation"], g["manifest_sha256"], g["python"]["path"]) for g in installed["generations"]] == [
+        (find(LOCK).epoch, digest, str(python))
+    ]
     verified = CliRunner().invoke(cli, ["--output", "json", "workflow", "tool", "verify"])
-    assert verified.exit_code == 0 and json.loads(verified.output) == installed
+    assert verified.exit_code == 0 and json.loads(verified.output) == {
+        **installed, "missing": [entry["epoch"] for entry in SHIPPED[1:]]
+    }
 
 
 def native_install(tmp_path, monkeypatch, home=None):
-    """Install the externally built native tool with an explicit local CPython 3.13."""
+    """Install the native tool of every generation, as published, with an explicit local CPython 3.13."""
     monkeypatch.setattr(toolchain, "_HOME", home or tmp_path / "trusted")
-    return Toolchain.install(
-        Path(os.environ["LC_TEST_WORKFLOW_TOOL"]),
-        Path(os.environ["LC_TEST_WORKFLOW_MANIFEST"]),
-        os.environ["LC_TEST_WORKFLOW_SHA256"],
-        Path(os.environ["LC_TEST_WORKFLOW_PYTHON"]),
-    )
+    host = toolchain.host_platform()
+    for entry in SHIPPED:
+        exe = Path(os.environ["LC_TEST_WORKFLOW_TOOLS"]) / str(entry["epoch"]) / f"workflow-tool-{host}"
+        Toolchain.install(
+            exe, Path(f"{exe}.json"), entry["platforms"][host]["manifest"]["sha256"],
+            Path(os.environ["LC_TEST_WORKFLOW_PYTHON"]),
+        )
 
 
 def test_refusal_output_deadline(project, monkeypatch):
@@ -333,12 +344,12 @@ def test_refusal_output_deadline(project, monkeypatch):
     assert not json.loads(result.output)["ok"]
     monkeypatch.setattr(toolchain, "MAX_RESPONSE", 4096)
     with pytest.raises(ValueError, match="output exceeds"):
-        project.tool.run("digest")
+        Toolchain().run("digest")
     with pytest.raises(ValueError, match="timed out"):
-        project.tool.run("test", timeout=0.1)
+        Toolchain().run("test", timeout=0.1)
     monkeypatch.setattr(toolchain, "MAX_REQUEST", 1)
     with pytest.raises(ValueError, match="input"):
-        project.tool.run("validate")
+        Toolchain().run("validate")
 
 
 def test_template_and_canonical_bundle(project):
@@ -648,7 +659,7 @@ def test_junit_and_partial_report(project, monkeypatch):
         "reports": [{"suite_id": "decision", "case_id": "then", "passed": True}],
         "artifact_sha256": ARTIFACT,
     }
-    monkeypatch.setattr(project.tool, "run", lambda *a, **k: fake)
+    monkeypatch.setattr(Toolchain, "run", lambda *a, **k: fake)
     with pytest.raises(ValueError, match="incomplete"):
         project.test(BUNDLE)
     assert project.test(BUNDLE, case="decision/then") == fake
@@ -671,7 +682,7 @@ STEP = {"step_id": "score", "path": [{"scope": "each", "key": "a" * 64}], "attem
 def test_replay_reads_the_services_export(project, monkeypatch):
     answer = {"version": 1, "ok": True, "diagnostics": [], "comparison": {"state": "matched"}}
     sent = []
-    monkeypatch.setattr(project.tool, "run", lambda command, **fields: sent.append(fields) or dict(answer))
+    monkeypatch.setattr(Toolchain, "run", lambda self, command, **fields: sent.append(fields) or dict(answer))
     assert project.replay(BUNDLE, EXPORT) == answer
     logs = {"b" * 64: {"Frames": [{"Level": "info", "Message": "m", "Fields": {}}], "Truncated": False}}
     with_activity = {
@@ -700,7 +711,7 @@ def test_replay_reads_the_services_export(project, monkeypatch):
     ({"activity_outputs": {"a": 1}}, "invalid evidence export: activity_outputs"),
 ])
 def test_replay_refuses_an_incomplete_export(project, monkeypatch, change, why):
-    monkeypatch.setattr(project.tool, "run", lambda *a, **k: pytest.fail("replayed"))
+    monkeypatch.setattr(Toolchain, "run", lambda *a, **k: pytest.fail("replayed"))
     with pytest.raises(ValueError, match=why):
         project.replay(BUNDLE, {**EXPORT, **change})
 
@@ -774,7 +785,7 @@ def test_rejected_catalog_keeps_active_install(install):
     with pytest.raises(ValueError, match="wrong workflow-tool catalog"):
         Toolchain.install(exe, manifest, sha256(manifest.read_bytes()), python)
     assert Toolchain().verify() == previous
-    assert {p.name for p in toolchain._HOME.iterdir()} == {"installed.json", previous["sha256"]}
+    assert {p.name for p in toolchain._HOME.iterdir()} == {RECEIPT, previous["sha256"]}
 
 
 def test_exchange_cleans_group_after_success(tmp_path, monkeypatch):

@@ -1,7 +1,8 @@
 """Generate data-only project hints. No project identifiers become Python source."""
 
 from . import models
-from .contract import CATALOG, DEFS, loads, validate
+from .contract import loads, validate
+from .generation import newest
 
 
 _SCALARS = {
@@ -9,11 +10,11 @@ _SCALARS = {
 }
 
 
-def _model_hint(schema):
+def _model_hint(schema, defs):
     """The hint of a whole member of an operation's result, from the contract"""
     if "$ref" in schema:
         name = schema["$ref"].split("/")[-1]
-        return f"m.{name}" if hasattr(models, name) else _model_hint(DEFS[name])
+        return f"m.{name}" if hasattr(models, name) else _model_hint(defs[name], defs)
     if not schema:
         return "Any"
     options = schema.get("enum", [schema["const"]] if "const" in schema else None)
@@ -23,7 +24,7 @@ def _model_hint(schema):
     if kind == "object" and "properties" not in schema:
         return "dict[str, Any]"
     if kind == "array":
-        return "list[" + _model_hint(schema["items"]) + "]"
+        return "list[" + _model_hint(schema["items"], defs) + "]"
     if kind in _SCALARS:
         return _SCALARS[kind]
     raise ValueError("unsupported schema type")
@@ -33,7 +34,7 @@ class _Hint(str):
     """A type of the models module, made here. Text from a project is never one."""
 
 
-def _projection(operation, pointers):
+def _projection(operation, pointers, defs):
     # The broker returns the selected members, preserving their object paths.
     def obj():
         return {"type": "object", "additionalProperties": False, "properties": {}, "required": []}
@@ -48,21 +49,25 @@ def _projection(operation, pointers):
         parts = pointer[1:].split("/")
         for i, field in enumerate(parts):
             while "$ref" in source:
-                source = DEFS[source["$ref"].split("/")[-1]]
+                source = defs[source["$ref"].split("/")[-1]]
             if field not in source.get("properties", {}) or not isinstance(dest, dict):
                 raise ValueError(f"unknown read projection {pointer!r}")
             source = source["properties"][field]
             if field not in dest["required"]:
                 dest["required"].append(field)
             if i == len(parts) - 1:
-                dest["properties"][field] = _Hint(_model_hint(source))
+                dest["properties"][field] = _Hint(_model_hint(source, defs))
             else:
                 dest = dest["properties"].setdefault(field, obj())
     return result
 
 
-def generate(doc, files):
-    """Return a standalone .pyi with exact input, output, config and alias types"""
+def generate(doc, files, generation=None):
+    """Return a standalone .pyi with exact input, output, config and alias types
+
+    ``generation`` is that of the project's lock. Default: the newest.
+    """
+    generation = generation or newest()
     out = [
         "from typing import Any, Callable, Literal, Protocol, overload",
         "from typing_extensions import NotRequired, TypedDict",
@@ -127,9 +132,9 @@ def generate(doc, files):
                 returns = hint(schema(definition["outputs"]))
                 params = f"inputs: {inputs}, /, *"
             else:
-                operation = CATALOG["operations"][definition["operation"]]
+                operation = generation.catalog["operations"][definition["operation"]]
                 params = f"/, *, args: m.{operation['inputs']}"
-                returns = hint(_projection(operation, definition["projection"]))
+                returns = hint(_projection(operation, definition["projection"], generation.defs))
             if len(aliases) > 1:
                 methods.append("    @overload")
             methods.append(

@@ -124,7 +124,7 @@ def test_low_priority_waits_then_scores():
 ```
 
 `examples/keyed-scoring/` is the whole project. Copy it, run
-`limacharlie workflow lock --project .` to pin your installed toolchain, then
+`limacharlie workflow lock --project .`, then
 `limacharlie workflow test`.
 
 - `limacharlie workflow test` runs pytest in the project with the plugin and
@@ -180,6 +180,13 @@ def test_low_priority_waits_then_scores():
 It needs CPython 3.13 on the machine. The first command that needs the
 toolchain downloads and verifies it. When that is not possible, the message
 gives the `limacharlie workflow tool install` command to run (see the CLI docs).
+
+A project keeps the generation of the toolchain that its `workflow.lock` is for,
+and only `lock` changes that file. When a project does not compile and the
+diagnostic `older_generation` comes with it, the step may use something that its
+generation does not have: `limacharlie workflow lock --upgrade` moves the project
+to the newest one, `--generation N` moves it back. A lock that this limacharlie
+does not know needs a newer limacharlie, not a new lock.
 
 ## Publish and activate
 
@@ -280,7 +287,8 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   needs_person` lists it, `--state failed_any` and a D&R rule on `workflow_run_failed` do not. Add
   `workflow_run_unclear` to that rule.
 - The event `workflow_rebuild_required` in the `deployment` stream names the workflows (`workflows`, at most 100, and
-  `count`, up to 1000) that stop at `rebuild_by_ms`: `workflow lock`, build and release each of them again before then.
+  `count`, up to 1000) that stop at `rebuild_by_ms`: `workflow lock --upgrade`, build and
+  release each of them again before then.
 - A failed build: `limacharlie workflow builds get --build-id ID` and
   `builds report`; the diagnostic `step_id` names the phase.
 - Reproduce locally: write a pytest test with the same inputs and fakes, or

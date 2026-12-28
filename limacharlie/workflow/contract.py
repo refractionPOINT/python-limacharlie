@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import re
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -94,19 +95,21 @@ def binary(text: str) -> bytes:
     return value
 
 
-def validate(name: str, value: Any, at: str = "") -> None:
+def validate(name: str, value: Any, at: str = "", defs: dict[str, Any] = DEFS) -> None:
     """Check a named wire document including byte limits and strict integer tokens
 
     The ValueError says which field is wrong and what is allowed there, never
-    its value. at is the path of value in the document the caller wrote.
+    its value. at is the path of value in the document the caller wrote. defs has
+    the types: those of one generation for what an operation takes and answers.
     """
-    if name not in DEFS:
+    if name not in defs:
         raise ValueError("unknown Workflows schema")
     _check(value)
     try:
-        _shape(DEFS[name], value, name)
+        _shape(defs[name], value, name, defs=defs)
     except ValueError:
-        raise ValueError(explain(DEFS, name, value, _accepts, at) or f"invalid {name}") from None
+        accepts = partial(_accepts, defs=defs)
+        raise ValueError(explain(defs, name, value, accepts, at) or f"invalid {name}") from None
 
 
 # These codes explain a reply, and no request has one. A later service may send
@@ -237,15 +240,15 @@ def _prune_one_of(variants, value, path, dropped):
     return found[0][0]
 
 
-def _accepts(schema, value):
+def _accepts(schema, value, defs=DEFS):
     try:
-        _shape(schema, value, "")
+        _shape(schema, value, "", defs=defs)
     except ValueError:
         return False
     return True
 
 
-def _shape(s, value, path, later=False):
+def _shape(s, value, path, later=False, defs=DEFS):
     # Only the pinned schema vocabulary is interpreted here. Never resolve remote
     # references or interpret a project schema. Compilation belongs to workflow-tool.
     if "$ref" in s:
@@ -253,13 +256,13 @@ def _shape(s, value, path, later=False):
             return
         name = s["$ref"].split("/")[-1]
         later = later and name not in _NEVER_PROJECTED
-        s = {**DEFS[name], **{k: v for k, v in s.items() if k != "$ref"}}
+        s = {**defs[name], **{k: v for k, v in s.items() if k != "$ref"}}
     kind = s.get("type")
     if "oneOf" in s:
         matches = 0
         for variant in s["oneOf"]:
             try:
-                _shape(variant, value, path)
+                _shape(variant, value, path, defs=defs)
             except ValueError:
                 continue
             matches += 1
@@ -279,17 +282,17 @@ def _shape(s, value, path, later=False):
                 raise ValueError(f"missing {path}/{key}")
         for key, child in value.items():
             if "propertyNames" in s:
-                _shape(s["propertyNames"], key, path, later)
+                _shape(s["propertyNames"], key, path, later, defs)
             props = s.get("properties", {})
             sub = props.get(key, s.get("additionalProperties", {}))
             if sub is False:
                 raise ValueError(f"unexpected field in {path}")
-            _shape(sub, child, path + "/" + (key if key in props else "*"), later)
+            _shape(sub, child, path + "/" + (key if key in props else "*"), later, defs)
         return
     elif kind == "array" and isinstance(value, list):
         if s.get("minItems", 0) <= len(value) <= s.get("maxItems", math.inf):
             for index, item in enumerate(value):
-                _shape(s["items"], item, f"{path}/{index}", later)
+                _shape(s["items"], item, f"{path}/{index}", later, defs)
             if s.get("uniqueItems") and len({canonical(v) for v in value}) != len(value):
                 raise ValueError(f"duplicate item in {path}")
             return

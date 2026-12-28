@@ -15,6 +15,7 @@ on:
       - master
     paths:
       - "limacharlie/workflow/toolchain.json"
+      - "limacharlie/workflow/generations/**"
       - "tools/workflow_first_use.sh"
       - ".github/workflows/workflows-toolchain.yml"
 
@@ -42,11 +43,9 @@ jobs:
       - run: python tools/workflow_toolchain.py --check --save "$RUNNER_TEMP/tool"
       - name: Run the Workflows tests with the published compiler and simulator
         run: |
-          export LC_TEST_WORKFLOW_TOOL="$RUNNER_TEMP/tool/workflow-tool-linux-amd64"
-          export LC_TEST_WORKFLOW_MANIFEST="$PWD/tests/native/workflow-tool.json"
-          LC_TEST_WORKFLOW_SHA256=$(sha256sum "$LC_TEST_WORKFLOW_MANIFEST" | cut -d' ' -f1)
+          export LC_TEST_WORKFLOW_TOOLS="$RUNNER_TEMP/tool"
           LC_TEST_WORKFLOW_PYTHON=$(readlink -f "$(command -v python)")
-          export LC_TEST_WORKFLOW_SHA256 LC_TEST_WORKFLOW_PYTHON
+          export LC_TEST_WORKFLOW_PYTHON
           pytest -q tests/native tests/unit/test_workflow*.py tests/unit/test_sdk_workflows.py
 
   first-use:

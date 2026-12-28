@@ -12,15 +12,14 @@ skipped: without the tool the tests here fail.
 With the published files, on a Linux amd64 machine:
 
 ```bash
-python tools/workflow_toolchain.py --check --save /tmp/workflow-tool
-export LC_TEST_WORKFLOW_TOOL=/tmp/workflow-tool/workflow-tool-linux-amd64
-export LC_TEST_WORKFLOW_MANIFEST=$PWD/tests/native/workflow-tool.json
-export LC_TEST_WORKFLOW_SHA256=$(sha256sum "$LC_TEST_WORKFLOW_MANIFEST" | cut -d' ' -f1)
+python tools/workflow_toolchain.py --check --save /tmp/workflow-tools
+export LC_TEST_WORKFLOW_TOOLS=/tmp/workflow-tools
 export LC_TEST_WORKFLOW_PYTHON=$(command -v python3.13)
 pytest tests/native tests/unit/test_workflow*.py tests/unit/test_sdk_workflows.py
 ```
 
-`workflow-tool.json` is the manifest of the published linux-amd64 tool: its
-SHA-256 and the versions that it pins. A new version of the Workflows contract
-that changes these needs a new file here, in the same change.
-The file is canonical JSON: sorted keys, no spaces, no newline at the end.
+`LC_TEST_WORKFLOW_TOOLS` has a folder for each generation of the toolchain, named
+by its number, with the files `workflow-tool-PLATFORM` and
+`workflow-tool-PLATFORM.json` in it. Every generation of
+`limacharlie/workflow/toolchain.json` must be there, and the manifests must be
+those that the table names.

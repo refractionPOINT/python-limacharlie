@@ -7,7 +7,8 @@ import re
 from typing import Any
 
 from .check import closest_operation, extension_grant
-from .contract import CATALOG, DEFS, LIMITS
+from .contract import CATALOG, LIMITS
+from .generation import newest
 
 
 def operation_name(name: str) -> str | None:
@@ -19,14 +20,15 @@ def operation_name(name: str) -> str | None:
 
 
 def referenced(*models: str) -> dict[str, Any]:
-    """The named types, and every type that they use"""
+    """The named types, and every type that they use, as the newest generation has them"""
+    defs = newest().defs
     found: dict[str, Any] = {}
     pending = list(models)
     while pending:
         model = pending.pop()
         if model not in found:
-            found[model] = DEFS[model]
-            pending.extend(re.findall(r'"#/\$defs/(\w+)"', json.dumps(DEFS[model])))
+            found[model] = defs[model]
+            pending.extend(re.findall(r'"#/\$defs/(\w+)"', json.dumps(defs[model])))
     return dict(sorted(found.items()))
 
 

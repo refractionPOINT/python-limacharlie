@@ -1,7 +1,7 @@
 """A question to an AI, the subject of a run and the reason of an approval, as an author writes and tests them.
 
 The flow is fixtures/workflows/judge. Its scenarios run through workflow_standin.py,
-and through the real tool when LC_TEST_WORKFLOW_TOOL is set.
+and through the real tool when LC_TEST_WORKFLOW_TOOLS is set.
 """
 
 import ast
