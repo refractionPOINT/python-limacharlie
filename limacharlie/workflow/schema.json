@@ -68,6 +68,9 @@
         "stale_reference": {
           "$ref": "#/$defs/StaleReference"
         },
+        "standing": {
+          "$ref": "#/$defs/StandingRelease"
+        },
         "state": {
           "enum": [
             "ready",
@@ -81,6 +84,9 @@
         },
         "stop": {
           "$ref": "#/$defs/Stop"
+        },
+        "waiting_since_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "workflow": {
           "$ref": "#/$defs/s"
@@ -4013,6 +4019,18 @@
       ],
       "type": "object"
     },
+    "FindPackageRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "package_sha256": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "package_sha256"
+      ],
+      "type": "object"
+    },
     "Finding": {
       "additionalProperties": false,
       "properties": {
@@ -4142,6 +4160,9 @@
         "stale_reference": {
           "$ref": "#/$defs/StaleReference"
         },
+        "standing": {
+          "$ref": "#/$defs/StandingRelease"
+        },
         "state": {
           "enum": [
             "ready",
@@ -4156,6 +4177,9 @@
         },
         "stop": {
           "$ref": "#/$defs/Stop"
+        },
+        "waiting_since_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "workflow": {
           "$ref": "#/$defs/id"
@@ -5301,6 +5325,9 @@
         },
         "source_oid": {
           "$ref": "#/$defs/oid"
+        },
+        "standing": {
+          "$ref": "#/$defs/b"
         },
         "state": {
           "$ref": "#/$defs/s"
@@ -12798,6 +12825,55 @@
       "required": [
         "kind",
         "name"
+      ],
+      "type": "object"
+    },
+    "StandingRelease": {
+      "additionalProperties": false,
+      "properties": {
+        "lost_triggers": {
+          "items": {
+            "enum": [
+              "allow_manual",
+              "allow_schedule",
+              "allow_subflow",
+              "webhook_secret",
+              "dr_rules"
+            ]
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "type": "array"
+        },
+        "package_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "since_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "awaiting_review",
+            "paused",
+            "disabled",
+            "denied",
+            "revoked",
+            "blocked"
+          ]
+        }
+      },
+      "required": [
+        "release_sha256",
+        "package_sha256",
+        "since_ms",
+        "state"
       ],
       "type": "object"
     },

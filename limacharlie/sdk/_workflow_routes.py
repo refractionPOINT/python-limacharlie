@@ -652,6 +652,26 @@ class WorkflowRoutes:
             "idempotency_key": idempotency_key,
         })
 
+    def find_package(self,
+        *,
+        package_sha256: str,
+    ) -> m.Artifact:
+        """Find package with workflow.get.
+
+        Args:
+            package_sha256: Package digest, as a workflow and its policy name it.
+
+        Returns:
+            Artifact: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("find_package", {
+            "package_sha256": package_sha256,
+        })
+
     def get_activation_status(self,
         *,
         workflow: str,

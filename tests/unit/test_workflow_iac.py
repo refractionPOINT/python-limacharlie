@@ -253,6 +253,79 @@ def test_approval_only_access(sdk, send, monkeypatch, decision, reviewer):
             )
 
 
+@pytest.mark.parametrize("revision, stops, goes", [("6", 0, 0), ("7", 0, 0), ("8", 1, 1), ("9", 1, 0), ("12", 1, 0)])
+def test_a_stop_with_an_old_revision(sdk, send, revision, stops, goes):
+    """A denial and a revocation take effect whatever revision they name. An approval needs the current one"""
+    target = dict(workflow="demo", release_sha256=ID, package_sha256=ID, proof_sha256=ID, author="apikey:author", can_review=False)
+    review = dict(release_sha256=ID, proof_sha256=ID, expected_revision="7", idempotency_key="one")
+    fence = dict(expected_generation="7", idempotency_key="one", reason="why")
+    for call, answer, ok in (
+        (lambda: sdk.add_review(decision="approve", **review), {**target, "review": "approved", "revision": revision}, goes),
+        (lambda: sdk.add_review(decision="deny", **review), {**target, "review": "denied", "revision": revision}, stops),
+        (lambda: sdk.add_review(decision="revoke", **review), {**target, "review": "revoked", "revision": revision}, stops),
+        (
+            lambda: sdk.revoke(selector="workflow", value="demo", **fence),
+            {"revocation_id": ID, "generation": revision, "denied": True}, stops,
+        ),
+        (
+            lambda: sdk.clear_revocation(revocation_id=ID, **fence),
+            {"revocation_id": ID, "generation": revision, "denied": False}, goes,
+        ),
+    ):
+        send.return_value = 200, canonical(answer)
+        if ok:
+            assert call() == answer
+        else:
+            with pytest.raises(WorkflowsError, match="outcome_unknown"):
+                call()
+
+
+@pytest.mark.parametrize("patch, said", [
+    ({}, f"The update of demo is not approved and waits since 1970-01-01 00:00:07 UTC. New starts use the release before it, release {'b' * 64}"),
+    (
+        {"state": "blocked", "reason": "GRANT_EXCEEDED", "lost_triggers": ["dr_rules", "webhook_secret"]},
+        f"and the release before it cannot start either (GRANT_EXCEEDED): release {'b' * 64}",
+    ),
+])
+def test_what_goes_on_while_an_update_waits(sdk, send, monkeypatch, patch, said):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+
+    def status_of(*args):
+        return CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "status", *args])
+
+    standing = {"release_sha256": "b" * 64, "package_sha256": "c" * 64, "since_ms": 5000, "state": "ready", **patch}
+    status = {
+        "workflow": "demo", "state": "awaiting_review", "release_sha256": ID, "package_sha256": ID,
+        "waiting_since_ms": 7000, "standing": standing,
+    }
+    send.return_value = 200, canonical(status)
+    result = status_of("get", "--workflow", "demo")
+    assert result.exit_code == 0, result.stderr
+    assert loads(result.stdout) == status and said in result.stderr
+    assert ("took these ways to start it away: dr_rules, webhook_secret" in result.stderr) == bool(patch)
+    denied = {k: v for k, v in status.items() if k != "waiting_since_ms"} | {"state": "denied", "workflow": "other"}
+    ready = {"workflow": "third", "state": "ready"}
+    send.return_value = 200, canonical({"items": [status, denied, ready]})
+    result = status_of("list")
+    assert result.exit_code == 0 and "2 of these are updates that nobody approved" in result.stderr
+    assert ("For 2 of them that release cannot start either" in result.stderr) == bool(patch)
+    send.return_value = 200, canonical(ready)
+    assert "approved" not in status_of("get", "--workflow", "third").stderr
+
+
+def test_find_a_package_by_the_digest_that_a_workflow_names(sdk, send, monkeypatch):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    refusal = {
+        "error_code": "unavailable", "reason_code": "NOT_SUPPORTED",
+        "message": "this region does not support find_package yet", "retryable": False,
+    }
+    send.return_value = 503, canonical(refusal)
+    result = invoke("package", "find", "--package-sha256", ID)
+    assert result.exit_code != 0 and "this region does not support find_package yet" in result.output
+    assert send.call_args.args[0].endswith("/packages/find") and loads(send.call_args.args[2]) == {"package_sha256": ID}
+    assert send.call_count == 1
+
+
 def test_activation_status_and_typed_error(sdk, send, monkeypatch):
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
     status = {"workflow": "demo", "state": "blocked", "reason": "PACKAGE_PENDING"}

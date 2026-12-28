@@ -104,6 +104,16 @@ def _key(value):
     _require(valid_key(value), "a key is 1 to 256 bytes of UTF-8 without control characters")
 
 
+def _made(revision, expected, *, stop):
+    """Check the revision that a change made
+
+    A denial and a revocation take effect whatever revision the caller names, so that something can be stopped
+    at the first press. Theirs can be more than one higher. What lets something happen makes the next one.
+    """
+    ahead = int(revision) - int(expected)
+    _require(ahead >= 1 if stop else ahead == 1)
+
+
 def _segment(value):
     _require(
         value not in (".", "..") and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", value),
@@ -658,10 +668,8 @@ def _verify(op, oid, req, out):
         _require(policy["profile"] == out["profile"])
     elif model == "ReviewTarget" and op == "add_review":
         verdict = {"approve": "approved", "deny": "denied", "revoke": "revoked"}
-        _require(
-            out["review"] == verdict[req["decision"]]
-            and int(out["revision"]) == int(req["expected_revision"]) + 1
-        )
+        _require(out["review"] == verdict[req["decision"]])
+        _made(out["revision"], req["expected_revision"], stop=req["decision"] != "approve")
     elif model == "HeldDecision":
         # With another outcome nobody knows what became of the action.
         _require(out["outcome"] in ("sends", "asks_approval", "dropped"))
@@ -711,6 +719,7 @@ def _verify(op, oid, req, out):
             _require(sha256(b) == out["sha256"])
     elif model == "Fence":
         _require(out["denied"] == (op == "revoke"))
+        _made(out["generation"], req["expected_generation"], stop=op == "revoke")
     elif model == "ReadSession" and op != "get_read_session":
         _require(out["state"] == ("open" if op == "create_read_session" else "closed"))
     elif model == "Inspection":

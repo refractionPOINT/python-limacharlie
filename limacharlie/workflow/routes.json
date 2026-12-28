@@ -250,6 +250,17 @@
     "response": "Export",
     "success_status": 202
   },
+  "find_package": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/packages/find",
+    "permission": [
+      "workflow.get"
+    ],
+    "request": "FindPackageRequest",
+    "response": "Artifact",
+    "success_status": 200
+  },
   "fleet_activation_status": {
     "method": "POST",
     "mutation": false,

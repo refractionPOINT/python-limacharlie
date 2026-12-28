@@ -709,6 +709,22 @@ no further Hive write. `review list` (SDK `list_reviews`) is the queue of
 releases awaiting review; it needs `workflow.get` and `workflow_policy.get`.
 Filter by workflow or pass `--state` for another review state.
 
+`review deny`, `review revoke` and `policy revoke` take effect also when somebody changed the release or the
+revocation since you read it. The revision in the answer can then be more than one higher than the one that you gave.
+`review approve` and `policy clear` need the current one.
+
+While an update waits for its review, or after it was denied, new starts go on with the release before it, under what
+both policies allow. So what the update takes away is gone at once, and what it adds waits for the approval.
+`status get`, `status list` and `fleet status` have that release in `standing`: its `release_sha256` and
+`package_sha256`, since when new starts use it (`since_ms`), its own `state` and `reason`, and in `lost_triggers` the ways
+to start it that the update took away. `state` and `release_sha256` beside it are those of the update, and
+`waiting_since_ms` says since when it waits. Without `standing` nothing starts until the approval: for the first release,
+and when the update was saved while the workflow was paused or turned off. A policy that takes something away that the running release needs is written with the warning
+`running_version_loses`, which says what stops.
+
+To look at a version before anybody approved it, `package find --package-sha256 HASH` takes the `package_sha256` of the
+workflow or of its policy. The `artifact_sha256` of the answer is what `package plan`, `package blob` and `package download` take.
+
 ### Diagnostics and runs
 
 `authoring catalog` returns starter files and pins. For low-level publication,
@@ -1254,7 +1270,8 @@ To check a rollout, add `--expect PACKAGE_SHA256` to `--workflow W`. Each row on
 `behind_count` says how many there are. stderr names them, and the exit status is 4. An organization without the
 workflow has no row. When you name the organizations with `--oid` or `--oids`, without `--group`, those without it are
 in `missing` and on stderr, and the exit status is 4 too. Otherwise stderr says how many of those that were asked these
-are. Both need the complete list. Without
+are. Both need the complete list. An organization where nobody approved the update yet is `behind` too, while new starts
+use a release of another package (`standing`). Without
 `--expect`, stderr says when the workflow runs from several packages. During a rollout in stages that is as it should be.
 
 With `--health`, each row also has `last_run_ms`, `last_state` and `open_alerts`. That needs `workflow.run.get` in the
@@ -1442,8 +1459,9 @@ limacharlie workflow fleet save-policies --workflow contain-host --group "$GROUP
   is left alone. It needs `secret.get.mtd` and `secret.set`.
 - `save-policies` writes the policy of a workflow back as it is, then those of the workflows that start it. That
   accepts a change in a record that they use, after which the release was `blocked` with `STALE_REFERENCES`. A policy
-  with `require_review` waits for a review again. When a child waits for its review, its parent fails with
-  `CHILD_NOT_READY`: approve the child, then send the command again. It needs `workflow.get`, `workflow_policy.get` and
+  with `require_review` waits for a review again. When a child waits for its review and no release of it goes on
+  meanwhile, its parent fails with `CHILD_NOT_READY`: approve the child, then send the command again. When one goes on,
+  the parent keeps it, with a warning: send the command again after the approval. It needs `workflow.get`, `workflow_policy.get` and
   `workflow_policy.set`.
 - Both show first what they would write and ask, as `fleet stop` does. `--results` keeps the result of each
   organization in a CSV file. The same command with the same file goes on with those that are not `done`. It refuses
@@ -1650,6 +1668,7 @@ deadline of the build.
 | `monitors` | `list_monitors` | `ListMonitorsRequest` | 200 `Monitors` | `workflow.run.get` |
 | `operations` | `operations` | `OperationsRequest` | 200 `Operations` | `workflow.run.get` |
 | `package blob` | `get_blob` | `GetBlobRequest` | 200 `PackageChunk` | `workflow.get` |
+| `package find` | `find_package` | `FindPackageRequest` | 200 `Artifact` | `workflow.get` |
 | `package get` | `get_package` | `GetPackageRequest` | 200 `Artifact` | `workflow.get` |
 | `package plan` | `get_plan_view` | `GetPlanViewRequest` | 200 `PlanView` | `workflow.get` |
 | `package test` | `test_package` | `TestPackageRequest` | 202 `Build` | `workflow.get`, `workflow.set`, `workflow_policy.get` |

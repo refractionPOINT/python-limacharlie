@@ -25,7 +25,18 @@
   that fails.
 - Workflows: a number past 9007199254740991 in the `json` of a fake for `http.get@1` or `http.send@1` arrives as text with
   the same digits, as it does from a real service. It used to fail the test.
-- SDK: `cancel_run` and `cancel_build` of Workflows no longer need `expected_revision`.
+- SDK: `cancel_run` and `cancel_build` of Workflows no longer need `expected_revision`. An older service refuses the
+  call without it.
+- **Workflows: while an update waits for its review, or after it was denied, new starts go on with the release before
+  it.** `status get`, `status list` and `fleet status` show that release in `standing`, and since when the update waits in
+  `waiting_since_ms`. stderr says it too. `fleet status --expect` counts an organization as behind while new starts there
+  use another package, also when the update to the expected one is saved but not approved: the exit status is then 4.
+  This needs the next workflow service.
+- Workflows: fixed `outcome_unknown` for a denial or a revocation that took effect. The service takes `review deny`,
+  `review revoke` and `policy revoke` also with an old revision, and answers with one that can be more than one higher.
+- Workflows: `workflow package find --package-sha256 HASH` (SDK `find_package`) finds a package by the digest that a
+  workflow or its policy names, also when it was never active. It needs `workflow.get`. An older service answers
+  `NOT_SUPPORTED`.
 
 ## 5.26.0 - December 26, 2026
 
