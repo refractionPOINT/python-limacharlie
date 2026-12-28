@@ -43,7 +43,7 @@
   such a workflow stays as it is. This needs a later workflow service.
 - **Workflows: a project that 5.26.0 or older locked needs `limacharlie workflow lock --upgrade` once, before you publish it
   again.** The regions now build with generation 7 of the toolchain, and those projects are locked for generation 6. A
-  publish says so. What is published already goes on running, until the `rebuild_by_ms` that `workflow health get` shows.
+  publish says so. What is published already goes on running, until the `rebuild_by_ms` that `workflow status get` shows.
   limacharlie 5.26.0 cannot publish any more: update it.
 - **Workflows: one version of limacharlie can have several generations of the toolchain.** `workflow.lock` names one. A
   project keeps its own after an update and builds to the same package as before, and `workflow lock` keeps it too.
