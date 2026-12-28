@@ -318,6 +318,32 @@ hives:
     )
 
 
+@pytest.mark.parametrize("target, action, read", [
+    ("detection", "inputs: {n: {$path: ts}}", ("inputs/n", "ts", "is added when the alert is stored", "gen_time")),
+    ("detection", 'inputs: {n: 4}\n    key: "{{ .namespace }}"', ("key", "namespace", "is added when the alert is stored")),
+    ("detection", "inputs: {n: {$path: event/N}}", ("inputs/n", "event", "detect/event")),
+    ("detection", 'inputs: {n: 4, host: "{{ with .detect }}{{ $.ts }}{{ .ts }}{{ end }}"}', ("inputs/host", "ts")),
+    ("detection", 'inputs: {n: 4, host: "{{ $d := .detect }}{{ $d.ts }} .ts {{ \\".ts\\" }}"}', None),
+    ("detection", 'inputs: {n: {$path: detect/event/N}, host: "{{ .cat }}{{ .routing.hostname }}"}', None),
+    ("detection", 'inputs: {n: {$path: gen_time}, host: "{{ (index .rule_tags 0).ts }}"}', None),
+    ("edr", "inputs: {n: {$path: ts}}", ("inputs/n", "ts", "is added when the event is stored", "routing/event_time")),
+    ("edr", "inputs: {n: {$path: detect/event/N}}", ("inputs/n", "detect", "write event")),
+    ("edr", "inputs: {n: {$path: event/N}}", None),
+    ("schedule", "inputs: {n: {$path: ts}}", None),  # Each kind of these events has its own form.
+])
+def test_a_rule_that_reads_what_no_live_event_has(tmp_path, target, action, read):
+    (tmp_path / "rule.yaml").write_text(
+        f"detect: {{op: exists, path: cat, target: {target}}}\n"
+        f"respond:\n  - action: start workflow\n    workflow: respond\n    {action}\n"
+    )
+    found = [f for f in check_rules(DOC, FILES, "respond", [tmp_path]) if f["code"] == "field_not_live"]
+    assert [f["severity"] for f in found] == (["warning"] if read else [])
+    if read:
+        where, field, *more = read
+        said = f"{found[0]['message']} {found[0]['hint']}"
+        assert f"{where} reads {field}, and a live" in said and all(text in said for text in more), said
+
+
 def test_an_action_outside_a_rule_has_no_rule_name(tmp_path):
     (tmp_path / "odd.yaml").write_text("hives: {action: start workflow, workflow: respond, inputs: {n: 4}}")
     assert check_rules(DOC, FILES, "respond", [tmp_path], {"dr_rules": []}) == []
@@ -502,6 +528,13 @@ def test_validate_compares_a_project_with_its_surroundings(local_project, tmp_pa
     assert "cannot use the file" in invoke("policy", "draft", *where, "--out", draft).output  # Never over a file.
     policy = json.loads(draft.read_text())
     assert policy == answer(invoke("policy", "draft", *where))
+    # A rule in the form of dr set has no name of its own.
+    names = ("--rule-name", "mine", "--rule-name", "managed.theirs")
+    assert "triggers in workflow.toml does not have dr" in invoke("policy", "draft", *where, *names).output
+    manifest = (root / "workflow.toml").read_text()
+    (root / "workflow.toml").write_text(re.sub(r"(?m)^triggers = .*$", 'triggers = ["dr", "manual"]', manifest))
+    assert answer(invoke("policy", "draft", *where, *names))["dr_rules"] == ["general.mine", "managed.theirs"]
+    (root / "workflow.toml").write_text(manifest)
 
     profile = tmp_path / "profile.json"
     profile.write_text("{}")

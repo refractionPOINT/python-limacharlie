@@ -93,6 +93,14 @@ The shortcut commands below, and `dr set`, merge the same way for `--tag`, `--co
 and `--enabled/--disabled`, except that their `--tag` replaces the tag list rather than
 adding to it.
 
+### Conditional writes
+
+`hive get` shows the etag of a record. `hive set --etag ETAG` writes only if the record still has it, and so does a
+field `etag` in the input, which the flag overrides. An update of a `workflow_policy` always needs one. When the write
+is refused with `ETAG_MISMATCH`, read the record again, and check that your change still fits. To go back to an earlier release
+of a workflow, or to change one setting of its policy, `limacharlie workflow rollback` and `limacharlie workflow policy
+update` need no etag.
+
 ### Expiry
 
 A record can expire. `usr_mtd.expiry` is a Unix epoch in **milliseconds** (`0` = never),

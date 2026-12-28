@@ -3,10 +3,13 @@
 Nothing here is skipped: without the tool these tests fail. README.md says how to get it.
 """
 
+from pathlib import Path
+
 import pytest
 
 from limacharlie.workflow import WorkflowProject
 from limacharlie.workflow.contract import canonical, loads, sha256
+from limacharlie.workflow.testing.count import LIMIT, Count, count
 from tests.unit.test_workflow_project import ARTIFACT, BUNDLE, EXPORT, GOLDEN, OPERATIONS, native_install
 
 
@@ -66,6 +69,33 @@ def test_workflow_tool(tmp_path):
     outputs = [{"at": {"step_id": "respond", "path": [], "attempt": 1}, "value": {"flag": True}}]
     report = activity.replay(result["package"], {**EXPORT, "evidence": evidence, "activity_outputs": outputs})
     assert not report["ok"] and report["recorded_activities"] == ["respond"]
+
+
+def test_a_suite_is_counted_before_a_publication(tmp_path, monkeypatch):
+    """In a process of its own, as the command does it"""
+    native_install(tmp_path, monkeypatch, home=tmp_path / ".limacharlie.d" / "workflow-tool")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[2]))
+    activity = WorkflowProject(tmp_path / "activity")
+    activity.init(template=activity.templates()[1]["id"])
+    path = activity.root / "tests/workflow.json"
+    suite = loads(path.read_bytes())
+    only = suite["suites"][0]
+    case = only["cases"][0]
+
+    def counted(cases):
+        # A suite has at most 50 cases.
+        parts = {f"part-{n}": [] for n in range(2)}
+        for n in range(cases):
+            parts[f"part-{n % 2}"].append({**case, "id": f"case-{n}"})
+        suite["suites"] = [{**only, "id": name, "cases": part} for name, part in parts.items()]
+        path.write_bytes(canonical(suite))
+        activity.lock()
+        return count(activity.root)
+
+    assert counted(LIMIT) == Count()  # It cannot start more, so it does not run.
+    over = counted(LIMIT + 1)
+    assert over == Count(LIMIT + 1) and over.error["code"] == "budget_exceeded"
 
 
 def test_adapter_composition(tmp_path):

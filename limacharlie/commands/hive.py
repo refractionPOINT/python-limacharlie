@@ -8,6 +8,7 @@ configuration data such as D&R rules, lookups, secrets, and more.
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from typing import Any
 
@@ -16,6 +17,7 @@ import yaml
 
 from ..cli import pass_context
 from ..client import Client
+from ..errors import ApiError
 from ..sdk.organization import Organization
 from ..sdk.hive import Hive, HiveRecord
 from ..output import format_output, detect_output_format
@@ -302,7 +304,9 @@ Full record format (YAML):
       tags:               # optional
         - my-tag
       comment: "note"     # optional
-    etag: "abc123"        # optional, for compare-and-swap updates
+    etag: "abc123"        # optional, for compare-and-swap updates. The
+                          # --etag flag does the same. An update of a
+                          # workflow_policy needs it.
 
 If the input has no "data" key, the entire input is treated as the
 record data payload.
@@ -369,6 +373,22 @@ def _merge_tags(existing: list[str] | None, add: tuple[str, ...], rm: tuple[str,
     return [t for k, t in seen.items() if k not in to_remove]
 
 
+def _etag_help(hive_name: str, key: str, sent: str | None) -> str:
+    """What to do about a write that the etag of the record stopped"""
+    record = shlex.join(["--hive-name", hive_name, "--key", key])
+    why = "The record has changed since you read that etag." if sent else "A change of this record has to name its current etag."
+    text = (
+        f"{why} Read the record and its etag with: limacharlie hive get {record}. If your change still fits, write it with "
+        "--etag ETAG, or with etag in the input file."
+    )
+    if hive_name == "workflow_policy":
+        text += (
+            f" To go back to an earlier release use limacharlie workflow rollback {shlex.quote(key)}, and for a limit, the "
+            f"monitor or a pause limacharlie workflow policy update {shlex.quote(key)}: these need no etag."
+        )
+    return text
+
+
 @group.command("set")
 @click.option("--hive-name", required=True, help="Hive name.")
 @click.option("--key", required=True, help="Record key.")
@@ -381,8 +401,9 @@ def _merge_tags(existing: list[str] | None, add: tuple[str, ...], rm: tuple[str,
 @click.option("--tag-rm", "tag_rm", multiple=True, help="Tag to remove (repeatable, additive; keeps other existing tags).")
 @click.option("--comment", default=None, help="Set usr_mtd.comment on the record.")
 @click.option("--expiry", default=None, type=int, help="Set usr_mtd.expiry from Unix epoch SECONDS (0 = never); converted to the milliseconds the hive stores.")
+@click.option("--etag", default=None, help="Write only if this is the record's current etag (see hive get). Overrides the etag of the input file.")
 @pass_context
-def set_record(ctx, hive_name, key, input_file, enabled, tag_add, tag_rm, comment, expiry) -> None:
+def set_record(ctx, hive_name, key, input_file, enabled, tag_add, tag_rm, comment, expiry, etag) -> None:
     if expiry is not None:
         # Both directions. The upper guard refuses a value that looks like milliseconds; a
         # negative one is just as unsendable and was reaching the API as a multiplied-by-1000
@@ -442,7 +463,17 @@ def set_record(ctx, hive_name, key, input_file, enabled, tag_add, tag_rm, commen
         if enabled is not None:
             record.enabled = enabled
 
-    result = hive.set(record)
+    if etag is not None:
+        record.etag = etag
+    try:
+        result = hive.set(record)
+    except ApiError as exc:
+        if exc.error_code != "ETAG_MISMATCH" and "ETAG_MISMATCH" not in str(exc):
+            raise
+        raise ApiError(
+            exc.raw_message, status_code=exc.status_code, response_body=exc.response_body,
+            suggestion=_etag_help(hive_name, key, record.etag),
+        ) from exc
     if not ctx.obj.quiet:
         click.echo(f"Record '{key}' set in hive '{hive_name}'.")
         if expiry:

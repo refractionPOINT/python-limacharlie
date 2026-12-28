@@ -175,7 +175,9 @@ def test_low_priority_waits_then_scores():
 - Promote a scenario into the build gate:
   `write_case("tests/workflow.json", run, "suite/case-id")`. The build runs
   your real activity code, so a run that used `fakes.activities` is refused
-  unless the fake only raised a `Fault`.
+  unless the fake only raised a `Fault`. It also runs the code of an attempt that
+  failed by itself, so repair the code first or the case expects that failure. The
+  case checks the output, the intents and the records that the run wrote.
 
 It needs CPython 3.13 on the machine. The first command that needs the
 toolchain downloads and verifies it. When that is not possible, the message
@@ -192,7 +194,9 @@ does not know needs a newer limacharlie, not a new lock.
 
 1. `limacharlie workflow lock --project .` then `limacharlie workflow build --project . --locked --out pkg.json` (offline check).
 2. `limacharlie workflow publish --project . --idempotency-key KEY --wait 600`
-   uploads once; the region builds and runs the JSON suite. Note the
+   uploads once; the region builds and runs the JSON suite. The same command works again after a change of the
+   project. It uploads nothing when the suite starts more than 64 activities: it runs the suite to count them when the
+   flow could start more, and so does `validate --strict`. Note the
    `package_sha256`. With `reason` `wait_timeout` or `unavailable` only the wait
    ended: go on with `limacharlie workflow builds get --build-id ID --wait 600`.
 3. Write two Hive records (Infrastructure as Code: `sync push`, Terraform or
@@ -202,7 +206,9 @@ does not know needs a newer limacharlie, not a new lock.
    writes both offline. Never copy a policy for one organization: put what differs into `values/OID.json` and render
    with `--org-values values --org-out 'orgs/{oid}/workflow-NAME.yaml'`. `limacharlie workflow policy draft --project .` prints the smallest
    policy for the project, and `workflow validate --profile-file F --policy-file F --rules DIR`
-   says what a policy, a profile or a rule's `inputs` lacks. **Writing an enabled policy activates the release.**
+   says what a policy, a profile or a rule's `inputs` lacks. It also warns when a rule reads a field that no live
+   alert has, such as `$path: ts`: that one is added when the alert is stored, so use `gen_time`. For a rule file in
+   the form of `dr set`, which has no name, give `policy draft` `--rule-name NAME`. **Writing an enabled policy activates the release.**
 4. Check: `limacharlie workflow status get NAME`. States: `ready`,
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
    (read `reason`). With `require_review`, `standing` is the release that new

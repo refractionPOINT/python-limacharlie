@@ -6,6 +6,7 @@ from click.testing import CliRunner
 
 from limacharlie.cli import cli
 from limacharlie.commands import workflow
+from limacharlie.commands._workflow_publish import request_key
 from limacharlie.sdk.workflows import WorkflowsError, render
 from limacharlie.workflow import package_sha256, profile_sha256
 from limacharlie.workflow.contract import canonical, loads, sha256, validate
@@ -100,16 +101,17 @@ def test_publish_wait_and_targets(directory, sdk, gateway, monkeypatch, state, c
             (200, terminal),
         ]
     )
-    result = invoke(
-        "publish", "--project", str(directory), "--target", TARGET, "--idempotency-key", "k"
-    )
-    assert result.exit_code == code, result.output
-    assert loads(result.output)["package_sha256"] == package
-    assert loads(calls[0][2]) == {"targets": [TARGET], "files": files, "idempotency_key": "k"}
+    result = CliRunner(mix_stderr=False).invoke(cli, [
+        "--output", "json", "workflow", "publish", "--project", str(directory), "--target", TARGET, "--idempotency-key", "k",
+    ])
+    assert result.exit_code == code, result.stderr
+    assert loads(result.stdout)["package_sha256"] == package
+    assert ("Correct the project, then run the same command again" in result.stderr) is (state == "failed")
+    # The key of the requests is that of the content: see test_workflow_publish_again.py.
+    key = request_key("k", package, (TARGET,))
+    assert loads(calls[0][2]) == {"targets": [TARGET], "files": files, "idempotency_key": key}
     # Both SDKs send compile_project sha256("compile/" + key) and create_upload the key itself.
-    assert loads(calls[-3][2]) == dict(
-        build, upload_id="up", idempotency_key="51947284c8e2886d940507d53afc449de64449a3f0644635cdc0f380e12e2dbc"
-    )
+    assert loads(calls[-3][2]) == dict(build, upload_id="up", idempotency_key=sha256(b"compile/" + key.encode()))
     assert calls[-1][0].endswith("/packages/builds/one")
     assert not replies
 

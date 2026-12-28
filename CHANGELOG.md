@@ -48,6 +48,31 @@
 - Workflows: a lock or a package of a generation that this version does not have is refused with the advice to update
   limacharlie. `workflow lock` used to replace such a lock with an older one. It refuses a damaged lock too: restore the
   file, or run `workflow lock --upgrade`.
+- **Changed output:** `api-key create --store-secret NAME` no longer prints the key. It is in the secret, and the output
+  has `secret`, with its name as `hive://secret/NAME`. A script that reads `api_key` from the output of this command must
+  read the secret, or create the key without `--store-secret`. When the key cannot be stored, the error says which key to
+  delete.
+- **Changed behavior:** `workflow publish` refuses a project whose test suite starts more than 64 activities before
+  anything is uploaded. The region refused it before, after the upload. When the flow could start more, the command runs
+  the suite to count them, which runs the project's code and needs pytest. stderr says so. `workflow validate --strict`
+  does the same.
+- **Changed behavior:** `write_case` and `run.to_case` record a failed attempt of an activity as a `fault` only when a fake
+  ended it. When the code failed by itself, the build runs the code again, so a case can no longer hide a failure. The cases
+  that they write also check the records that the run wrote. Cases that you have stay as they are.
+- **Changed behavior:** in the local tests of workflows, the second run and all later ones with the same `Fakes`, or the same
+  `tables`, have a run ID of their own. They used to replace what the first one saved under its ID.
+- Workflows: `workflow publish` can be repeated with the same `--idempotency-key`. The same content is published once, a
+  changed project is published anew, and after a build that failed because of the service the same command starts another
+  one. The error says when that was the reason. `Workflows.publish` of the SDK still takes the key as it is.
+- Workflows: `validate --rules` and `render` warn when a rule passes a field that no live alert or event has, such as
+  `$path: ts`, which is added when an alert is stored. Such a rule starts nothing. With `--strict` it is an error.
+- `hive set --etag ETAG` writes only if the record still has this etag. A write that is refused with `ETAG_MISMATCH` now
+  says how to go on.
+- Workflows: `policy draft --rule-name NAME` puts a rule in `dr_rules` whose file has no name, as `dr set` reads it.
+- Workflows: a silence alarm, a limit of runs and the other limits of `monitor` need no feedback channel: they send their
+  event without one. `render --strict` no longer refuses them.
+- Workflows: a local run whose inputs or config do not fit their schema names the field and the schema. A local run that
+  takes too long says how to give it more time: `run(..., timeout=SECONDS)`.
 - **Changed output:** `workflow tool install` and `workflow tool verify` answer with a list, `generations`. Each entry has
   the fields that the answer had, and `generation`. `verify` also has `missing`, the generations that are not installed.
   SDK: `Toolchain.install_release` returns a list, and `Toolchain.verify_all` is new.

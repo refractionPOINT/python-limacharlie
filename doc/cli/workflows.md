@@ -417,7 +417,8 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
 - `policy draft` writes the smallest policy with which the package runs: what
   `workflow.toml` declares, and nothing else. On stderr it lists what only you
   know, such as the hosts of an HTTP connection and the permissions of the API key.
-  With `--rules`, `dr_rules` has the rules there that start the workflow.
+  With `--rules`, `dr_rules` has the rules there that start the workflow. A file in the form of `dr set` has no
+  rule name: give it with `--rule-name my-rule`, or `--rule-name managed.my-rule`.
 - `validate` fails for each missing operation, extension, activity class, table,
   connection and target, and for a profile whose config does not fit its schema.
   `render` writes its file and reports the same as warnings, in `diagnostics`.
@@ -428,12 +429,20 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
 - `validate` refuses a fixed value in a `cases.create@1` request that Cases refuses: another `severity` than
   `critical`, `high`, `medium`, `low` or `info`, or a `detection` without its `detect_id` (1 to 128 bytes). A local run
   refuses the same.
-- `--strict` makes every warning an error, on `validate` and on `render`. Use it in CI.
+- `--strict` makes every warning an error, on `validate` and on `render`. Use it in CI. `validate --strict` also counts
+  the activities that the test suite starts, because a build refuses a suite that starts more than 64. The suite runs only
+  when the flow could start more than that: stderr says so, and the project's code runs then. When the toolchain or pytest
+  is missing, a note says that nobody counted.
 - Both read the YAML files of the project, and of each `--rules PATH`, for D&R rules
   with `action: start workflow` and this workflow's name (`validate` takes the `name` of
   `workflow.toml`), and warn when their `inputs` do not fit the input schema. A template
   (`"{{ .event.X }}"`) always gives a text. The value of `{$path: event/X}` is known only
   when an event comes, so it is not compared.
+- `validate --rules` and `render` also warn when `inputs`, `key`, `delay` or `flush` of such a rule read a field at the top
+  that no live alert (`target: detection`) or live event has (`field_not_live`). `ts` and `namespace` are the usual ones:
+  they are added when the alert is stored, so a rule that you test on stored alerts passes, and live it starts nothing.
+  Use `gen_time`, or `routing/event_time`. It is a warning, and an error with `--strict`. Rules with another target are
+  not checked for this.
 - `limacharlie workflow schema cases.create@1` has the permissions and the extension
   that one operation needs, its limits, and why it can fail. Without a version it is the
   newest. `limacharlie workflow catalog --offline` lists every operation. Neither needs an account.
@@ -575,6 +584,20 @@ organization and every recipient. Otherwise the build is refused with
 `CHILD_PACKAGE_MISSING`, and `field` names the child as `children.<alias>`. The
 refusal does not say which organization lacks the package.
 
+**`--idempotency-key` names the publication, and the command adds the content to it.** So the
+same command can stay in a script:
+
+- For the same project and recipients it publishes once, also when it runs twice at the same time.
+- After a change of the project it publishes the new content.
+- When the build failed because of the service, and not because of your project, the error says so, and the
+  same command starts another build. With `--wait 0` the command doesn't wait for the end of the build, so
+  the next one does this.
+
+`Workflows.publish` of the SDK takes the key as it is: use another one for other content, and after a build that failed.
+
+Before the upload, the command counts the activities of the test suite as `validate --strict` does. With more than 64
+it uploads nothing, because the region would refuse the build. `limacharlie workflow test` shows the number for any suite.
+
 Publishing leaves Hive unchanged. The default wait ends on `completed`
 once the regional suite has passed and grants have been delivered. You can
 then write the policy once. With `--wait 0`, publication returns the build
@@ -593,7 +616,7 @@ to come back, `publish` sends the same request again by itself, until `--wait` i
 for at least 2 and at most 12 minutes, and for 12 minutes with `--wait 0`. The time to
 send the files does not count. A terminal says so once. When there was no room all the
 time, the command exits 1, or 5 after a 429, and says how to go on. An upload and its key
-are good for 15 minutes. After that, use a new `--idempotency-key`. To publish many
+are good for 15 minutes. After that, run the same command again. To publish many
 projects, run at most 8 of these commands at the same time. A request to upload
 or to build that got no clear answer, or any other refusal, is never repeated for
 you. To resume an interrupted upload, use the identical project, target set and

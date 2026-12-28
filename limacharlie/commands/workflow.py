@@ -36,6 +36,7 @@ from ..workflow.project import TEMPLATES, built_in
 from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note, note_warnings
+from ._workflow_publish import publish as publish_content
 
 
 def _get_workflows(ctx, *, login=True):
@@ -974,6 +975,10 @@ def init(ctx, directory, template, template_sha256):
 
 
 _STRICT_HELP = "A warning fails the command, for a job in CI: a setting without effect, a grant that is missing."
+_COUNT_HELP = (
+    " When the flow could start more activities than a build may, it also runs the test suite to count them, "
+    "which runs the project's code."
+)
 _RULES_HELP = (
     "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. "
     "Repeatable. The project folder is always read."
@@ -1064,6 +1069,8 @@ def _project_command(name, description):
             if name == "validate":
                 _note_starts(ctx, p)
                 _check_around(p.root, result, profile_file, policy_file, rules, strict)
+                if strict and result["ok"] and (wrong := _count_suite(ctx, p.root, wheels_dir)):
+                    result["diagnostics"], result["ok"] = [*result["diagnostics"], wrong], False
             _explain_diagnostics(ctx, result, p.root)
             return result
         if name == "vendor":
@@ -1086,7 +1093,7 @@ def _project_command(name, description):
             click.Option(["--profile-file"], help="Also check this profile, as JSON, against the project."),
             click.Option(["--policy-file"], help="Also check these grants, as JSON: they must cover what the package uses."),
             click.Option(["--rules"], type=Path, multiple=True, help=_RULES_HELP),
-            click.Option(["--strict"], is_flag=True, help=_STRICT_HELP),
+            click.Option(["--strict"], is_flag=True, help=_STRICT_HELP + _COUNT_HELP),
         ]
     if name == "lock":
         params += [
@@ -1108,7 +1115,7 @@ _project_command(
     goes back. When the generation changes, stderr says so.
     """,
 )
-_project_command("validate", "Validate locked source files without importing them.")
+_project_command("validate", "Validate locked source files without importing them, unless --strict has to count.")
 _project_command("build", "Write the verified immutable Bundle to a file.")
 _project_command("vendor", "Copy locked wheels to a new directory.")
 _project_command("stubs", "Generate project input, config, read and activity editor hints.")
@@ -1295,9 +1302,14 @@ def save(ctx, name, package_sha256, bindings_file, etag, expected_version):
 @click.option("--project", type=Path, default=".", show_default=True)
 @click.option("--profile-file", help="The profile that the policy will select, for the names of its records.")
 @click.option("--rules", type=Path, multiple=True, help="File or folder with the D&R rules that start it, for dr_rules. Repeatable.")
+@click.option(
+    "--rule-name", "rule_names", multiple=True,
+    help="A D&R rule that starts it, such as my-rule or managed.my-rule, for dr_rules. For a file in the form of dr set, "
+    "which has no name. Repeatable.",
+)
 @click.option("--out", type=Path, help="Write the policy to this new file.")
 @_command
-def draft_command(ctx, project, profile_file, rules, out):
+def draft_command(ctx, project, profile_file, rules, rule_names, out):
     """Write the smallest policy that a project needs, for render --policy-file. Offline.
 
     It has only grants: what the package declares and nothing else. What only
@@ -1307,7 +1319,10 @@ def draft_command(ctx, project, profile_file, rules, out):
     doc, files = collect(project, locked=False, check_suite=False)
     profile = _doc(profile_file) if profile_file else None
     started, _ = start_rules(doc.get("name", ""), [project, *rules])
-    policy, todo = draft_policy(doc, profile, [rule for _, rule, _ in started if rule], files)
+    if rule_names and "dr" not in doc.get("triggers", []):
+        raise ValueError("no rule can start this workflow: triggers in workflow.toml does not have dr")
+    named = [rule if rule.startswith(("general.", "managed.", "service.")) else f"general.{rule}" for rule in rule_names]
+    policy, todo = draft_policy(doc, profile, [*named, *(rule for _, rule, *_ in started if rule)], files)
     if out is not None:
         with open(out, "x", encoding="utf-8") as f:
             f.write(json.dumps(policy, indent=2) + "\n")
@@ -1499,9 +1514,25 @@ def sign(ctx, workflow, secret_file, delivery_id, file, key, delay, flush):
     return request
 
 
+def _count_suite(ctx, project, wheels_dir, quiet=False):
+    """The diagnostic of a suite that a build would refuse, if any. Unless ``quiet``, a note says when nobody knows"""
+    from ..workflow.testing.count import LIMIT, count
+
+    quiet = quiet or ctx.obj.quiet
+    counted = count(project, wheels_dir=wheels_dir, quiet=quiet)
+    if counted.why and not counted.error and not quiet:
+        note(ctx, f"The activities that the test suite starts are not counted for sure: {counted.why}. A build refuses a "
+                  f"suite that starts more than {LIMIT}. limacharlie workflow test counts them too.")
+    return counted.error
+
+
 @group.command("publish")
 @click.option("--project", type=Path, default=".")
-@click.option("--idempotency-key", required=True, help="Stable key for this publication.")
+@click.option(
+    "--idempotency-key", required=True,
+    help="Any text that names this publication. A command that is repeated with it publishes once. After a change of "
+    "the project, or a build that the service lost, the same command publishes again.",
+)
 @click.option("--wheels-dir", type=Path)
 @click.option(
     "--target",
@@ -1520,15 +1551,25 @@ def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
     """Upload a locked project and report package_sha256. Wait for grants by default.
 
     Requires workflow.get and workflow.set. Leaves Hive records unchanged.
+
+    A build refuses a test suite that starts more than 64 activities. So when
+    the flow could start more, the suite runs here first, as workflow test runs
+    it, and nothing is uploaded if there are too many.
     """
     service = _get_workflows(ctx)
+    digest = package_sha256(project, wheels_dir=wheels_dir)
+    # Without a terminal stderr has only the error of this command, which a script may read as JSON.
+    if wrong := _count_suite(ctx, project, wheels_dir, quiet=not _at_a_terminal()):
+        raise ValueError(f"{wrong['message']} {wrong['hint']} Nothing was uploaded.")
     with _progress(ctx) as on_poll:
         try:
-            build = service.publish(
+            build, advice = publish_content(
+                service,
                 project,
                 idempotency_key=idempotency_key,
+                package_sha256=digest,
                 wheels_dir=wheels_dir,
-                targets=list(target) or None,
+                targets=target,
                 wait=wait,
                 on_poll=on_poll,
                 on_busy=None if on_poll is None else _say_busy,
@@ -1537,7 +1578,10 @@ def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
             if exc.reason_code == "UNSUPPORTED_VERSION" and exc.field in ("runtime_id", "lock_sha256"):
                 exc.hint = _other_toolchain(service, project, wheels_dir)
             raise
-    return _waited(ctx, build, wait, project)
+    page = _waited(ctx, build, wait, project)
+    if build.get("state") == "failed":
+        page.problem = advice
+    return page
 
 
 def _say_busy():

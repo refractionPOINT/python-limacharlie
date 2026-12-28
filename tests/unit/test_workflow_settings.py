@@ -63,7 +63,10 @@ def test_a_question_with_a_computed_name_can_be_any():
     ({"monitor": {"approval_escalation": {"after_seconds": 60, "channel": "leads"}, "approvals": True, "channel": "soc"}},
      "monitor.approval_escalation.after_seconds is 60"),
     ({"monitor": {"approval_escalation": {"after_seconds": 59, "channel": "leads"}, "approvals": True, "channel": "soc"}}, None),
-    ({"monitor": {"failures": True}}, "monitor.failures ask for messages, and there is no channel for them"),
+    ({"monitor": {"failures": True}}, "monitor.failures asks for messages, and there is no channel for them"),
+    # Each of them sends an event without a channel too.
+    ({"monitor": {"silence_seconds": 3600, "slow_seconds": 60, "volume_per_hour": 9, "backlog_runs": 9, "queue_depth": 9,
+                  "lag_seconds": 60}}, None),
     ({"limits": {"run_seconds": 601}}, None),
     ({"limits": {"run_seconds": 600}}, "limits.run_seconds is 600, and the step wait may wait 600 seconds"),
     ({"limits": {"run_seconds": 30}}, "the step wait may wait 600 seconds, as may ask"),

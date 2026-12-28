@@ -307,6 +307,60 @@ def test_activity_exception_fails_the_run_with_its_traceback(scoring, capsys):
     assert replayed(scoring, run)["passed"]
 
 
+def test_a_case_does_not_hide_a_failure_of_the_code(scoring, monkeypatch):
+    run = scoring.run(inputs=START, fakes=scoring_fakes("explode"))
+    case = run.to_case("loop/promoted")["case"]
+    # The code runs in the build, with the one read that it made. Its failure is not given.
+    assert [o["kind"] for o in case["observations"]] == ["read", "read"]
+    assert [o.get("key") for o in case["observations"]] == [None, "owner"]
+    assert CaseSession(scoring, "loop/promoted", case=case).run()["passed"]
+    with scoring.importable():
+        import workflow_loop_scoring
+    repaired = {"mode": "explode", "owner": "", "score": 1}
+    monkeypatch.setattr(workflow_loop_scoring, "score", lambda ctx, inputs: repaired)
+    report = CaseSession(scoring, "loop/promoted", case=case).run()
+    assert not report["passed"] and report["state"] == "completed"
+
+
+def test_a_case_keeps_the_failure_that_a_fake_made(scoring):
+    fakes = scoring_fakes()
+    fakes.reads["owner"] = raising("denied", "denied")
+    for kind in ("read", "activity"):
+        run = scoring.run(inputs=START, fakes=fakes)
+        faults = [o for o in run.to_case("loop/promoted")["case"]["observations"] if o["kind"] == "fault"]
+        assert run.state == "failed" and {(f["op"], f["result"]["code"]) for f in faults} == {("python", "user_error")}
+        assert replayed(scoring, run)["passed"]
+        fakes = scoring_fakes()
+        fakes.activities["score"] = raising("failed", "user_error")
+
+
+def test_a_case_checks_the_records_that_the_run_wrote(scoring):
+    run = scoring.run(inputs=START, fakes=scoring_fakes())
+    case = run.to_case("loop/promoted")["case"]
+    tables = [a for a in case["expect"]["assertions"] if a["kind"] == "table"]
+    assert tables == [{"kind": "table", "pointer": f"/entity_scores/{SID}", "equals": {"score": 1}}]
+    assert replayed(scoring, run)["passed"]
+    tables[0]["equals"]["score"] = 2
+    assert CaseSession(scoring, "loop/promoted", case=case).run()["issues"] == ["assertion_table"]
+    # What another run saved is not a result of this one.
+    fakes = scoring_fakes()
+    fakes.tables["entity_scores"][SID] = {"score": 9}
+    case = scoring.run(inputs=START, fakes=fakes).to_case("loop/promoted")["case"]
+    assert not [a for a in case["expect"]["assertions"] if a["kind"] == "table"]
+
+
+def test_a_refused_value_names_its_field_and_schema(scoring, respond):
+    with pytest.raises(WorkflowTestError, match=r"(?s)(inputs|event\.json).*sid"):
+        scoring.run(inputs={"id": "d1"}, fakes=scoring_fakes())
+    with pytest.raises(WorkflowTestError, match=r"(?s)config.*/nothing"):
+        respond.run(inputs=TARGET, config={"nothing": 1}, fakes=respond_fakes())
+
+
+def test_a_run_without_enough_time_says_how_to_give_it_more(scoring):
+    with pytest.raises(WorkflowTestError, match=r"timed out.*run\(\.\.\., timeout=SECONDS\), at most 3600"):
+        scoring.run(inputs=START, fakes=scoring_fakes(), timeout=0.001)
+
+
 @pytest.mark.parametrize("write", [
     lambda path: path.write_text("x"),
     lambda path: open(path, "a"),
@@ -638,6 +692,13 @@ def test_a_case_names_the_run_that_the_flow_reads(layout, enrich):
     del case["run"]
     report = CaseSession(layout, "loop/promoted", case=case).run()
     assert report["output"]["run"] == sha256(b"loop/promoted") and report["issues"] == ["assertion_output"]
+    # Each further run with the same fakes is another one, as in the region, and so is its case.
+    fakes = Fakes()
+    with pytest.raises(WorkflowTestError, match="/nothing"):  # One that was refused does not count.
+        layout.run(inputs=TARGET, config={"nothing": 1}, fakes=fakes)
+    ids = [layout.run(inputs=TARGET, fakes=fakes) for _ in range(3)]
+    assert len({r.run_id for r in ids}) == 3 and ids[0].run_id == run.run_id
+    assert all(r.output["run"] == r.run_id and replayed(layout, r)["passed"] for r in ids)
     # A flow that does not read them needs no name.
     fakes = Fakes()
     fakes.children["host-owner"] = {"owner": "x"}
@@ -725,7 +786,7 @@ def test_a_merged_case_goes_through_a_run_and_its_case(respond):
     session = _Session(respond, fakes, fakes.clock_ms)
     fault = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}
     assert session(message) == {"fault": fault}
-    (observed,) = Run._observed(SimpleNamespace(_start_ms=fakes.clock_ms), session.calls[0])
+    (observed,) = Run._observed(SimpleNamespace(_start_ms=fakes.clock_ms), session.calls[0], set())
     assert observed["result"] == fault
     base = CaseSession(respond, "loop/approved").case
     replay = CaseSession(respond, "loop/approved", case={**base, "observations": [observed]})
