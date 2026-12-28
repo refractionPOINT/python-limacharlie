@@ -1189,8 +1189,9 @@ def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, pyt
     on a virtual clock; activities run in this Python, so coverage and fixtures
     work. Reads, effects, tables, signals and events come from in-memory fakes
     (limacharlie.workflow.testing). Nothing is uploaded. Extra arguments go to
-    pytest, for example: workflow test -- -k keyed --cov=. With --wheels-dir,
-    install the same wheels in this Python too: activities run in it. A suite case that
+    pytest, for example: workflow test -- -k keyed --cov=. An activity can open
+    no connection and write no file here, as on the platform. The packages
+    of pylock.toml must be installed in this Python in the same versions. A suite case that
     calls a child workflow without faking it runs the project given with
     --child. Without one it is reported as "not decided locally" and the
     command does not succeed: the regional build runs the real child. A suite
@@ -1229,6 +1230,10 @@ def _run_pytest(project, case, junit, no_suite, extra, children=(), wheels_dir=N
     root = Path(project).resolve()
     if not (root / "workflow.toml").is_file():
         raise ValueError(_NO_PROJECT)
+    from ..workflow.dependencies import wrong_install
+
+    if wrong := wrong_install([root, *(child.resolve() for child in children)]):
+        raise ValueError(wrong)
     if not no_suite:
         # Install it here if needed: pytest would hide the line that says so.
         needed = [WorkflowProject(p).generation() or newest() for p in (root, *children)]

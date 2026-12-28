@@ -18,6 +18,7 @@ import json
 import os
 import random
 import re
+import socket
 import stat
 import sys
 import threading
@@ -161,40 +162,88 @@ def _log_mismatch(level: Any, message: Any, fields: Any) -> str | None:
 _IMPORTER = "<frozen importlib._bootstrap_external>"
 
 
-class _Writes(threading.local):
-    """Of this thread, the files that the activity it runs could not open to write; None outside an activity"""
+class _Refused:
+    """What the sandbox refused an activity: the first file that it opened to write, and the errors of the rest"""
 
-    refused: list[str] | None = None
+    def __init__(self) -> None:
+        self.file: str | None = None
+        self.errors: list[tuple[Exception, str]] = []
+
+    def hint(self, exc: BaseException) -> str:
+        """What to do instead, when this is why the activity failed with exc"""
+        if self.file is not None:
+            return (
+                f"An activity cannot write files, also not in /tmp, and this one opened {self.file!r} to write. "
+                "Keep the data in memory and return it.\n"
+            )
+        # A library often tries something at its import and goes on without it. That is no reason for a later error.
+        chain, left = [], [exc]
+        while left:
+            if (one := left.pop()) is not None and not any(one is seen for seen in chain):
+                chain.append(one)
+                left += [one.__cause__, one.__context__]
+        return next((why for error, why in self.errors if any(error is one for one in chain)), "")
 
 
-_WRITES = _Writes()
+class _Confined(threading.local):
+    """Of this thread, what the activity that it runs was refused; None outside an activity"""
+
+    refused: _Refused | None = None
+
+
+_CONFINED = _Confined()
+_NO_NETWORK = (
+    "An activity has no network, in a local test as on the platform. To call another service, use http.get@1, "
+    "http.query@1 or http.send@1 with a connection in the flow.\n"
+)
+_ONE_THREAD = "An activity runs in one thread, and cannot start another one or another program.\n"
 
 
 @functools.cache
-def _watch_opens() -> None:
-    """Refuse what the sandbox refuses: an activity that opens a file to write. Python cannot remove such a hook."""
-    writes, to_write = _WRITES, os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+def _watch() -> None:
+    """Refuse what the sandbox refuses, with its errors, so that code which catches them goes on as it does there.
+
+    An activity cannot open a file to write, a socket, a thread or a program. Python cannot remove such a hook.
+    """
+    confined, to_write = _CONFINED, os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+    names = {"socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr", "socket.getnameinfo"}
+    threads = {"_thread.start_new_thread", "_thread.start_joinable_thread"}
+    programs = {"subprocess.Popen", "os.fork", "os.forkpty", "os.posix_spawn", "os.system", "os.exec"}
 
     def hook(event: str, args: tuple[Any, ...]) -> None:
-        if event != "open" or writes.refused is None:
+        refused = confined.refused
+        if refused is None:
             return
-        path, _, flags = args
-        # Python keeps the modules that it compiles, and goes on when it cannot. Frame 1 is the code that opens the file.
-        if flags & to_write and sys._getframe(1).f_code.co_filename != _IMPORTER:
-            writes.refused.append(str(path))
-            raise PermissionError(errno.EPERM, "Operation not permitted", path)
+        if event == "open":
+            path, _, flags = args
+            # Python keeps the modules that it compiles, and goes on when it cannot. Frame 1 is the code that opens the file.
+            if flags & to_write and sys._getframe(1).f_code.co_filename != _IMPORTER:
+                refused.file = refused.file or str(path)
+                raise PermissionError(errno.EPERM, "Operation not permitted", path)
+            return
+        error: Exception
+        if event == "socket.__new__" or event in programs:
+            error = PermissionError(errno.EPERM, "Operation not permitted")
+        elif event in names:
+            error = socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+        elif event in threads:
+            error = RuntimeError("can't start new thread")
+        else:
+            return
+        refused.errors.append((error, _NO_NETWORK if event.startswith("socket.") else _ONE_THREAD))
+        raise error
 
     sys.addaudithook(hook)
 
 
 @contextmanager
-def _writes(refused: list[str] | None) -> Iterator[None]:
-    """Refuse to open files to write on this thread and note them in refused, or allow it again with None"""
-    before, _WRITES.refused = _WRITES.refused, refused
+def _confine(refused: _Refused | None) -> Iterator[None]:
+    """Refuse on this thread what the sandbox refuses and note it in refused, or allow it again with None"""
+    before, _CONFINED.refused = _CONFINED.refused, refused
     try:
         yield
     finally:
-        _WRITES.refused = before
+        _CONFINED.refused = before
 
 
 class ActivityContext:
@@ -215,7 +264,7 @@ class ActivityContext:
         try:
             if self._stop is None:
                 # The fakes that answer are the test's own code.
-                with _writes(None):
+                with _confine(None):
                     return call(*args)
         except _Stop as stop:
             self._stop = stop
@@ -1134,8 +1183,8 @@ class _Session:
         # As the sandbox: whatever the code raises fails the attempt, even SystemExit.
         code = "import_error"
         ctx = ActivityContext(self, message)
-        refused: list[str] = []
-        _watch_opens()
+        refused = _Refused()
+        _watch()
 
         def reads():
             return [copy.deepcopy(r) for r in message.get("reads", {}).values()]
@@ -1150,7 +1199,7 @@ class _Session:
             return max([self._offset(message), offset_ms, *(r["offset_ms"] for r in reads())])
 
         try:
-            with project.importable(), _writes(refused):
+            with project.importable(), _confine(refused):
                 fn = getattr(importlib.import_module(module_name), function)
                 code = "user_error"
                 output = fn(ctx, copy.deepcopy(message["input"]))
@@ -1165,13 +1214,7 @@ class _Session:
             if ctx._stop is None:
                 if isinstance(exc, MemoryError):
                     code = "oom"
-                why = traceback.format_exc(limit=-8)
-                if refused:
-                    why += (
-                        f"An activity cannot write files, also not in /tmp, and this one opened {refused[0]!r} to write. "
-                        "Keep the data in memory and return it.\n"
-                    )
-                self.failures.append((message["at"]["step_id"], why))
+                self.failures.append((message["at"]["step_id"], traceback.format_exc(limit=-8) + refused.hint(exc)))
                 return failed({"status": "failed", "code": code})
         if ctx._stop is not None:
             # Also when the code caught it, and then returned or raised something else.
@@ -1292,6 +1335,8 @@ class Project:
         self._given = list(children)
         self._children: dict[str, Project] | None = None
         self._files: dict[str, str] = {}
+        # What is wrong with the packages that are installed here. None before the first run, and empty when nothing is.
+        self._install: str | None = None
         # How many activities each suite case started that ran here.
         self._activities: dict[str, int] = {}
         if package is not None:
@@ -1486,6 +1531,15 @@ class Project:
                 except ValueError:
                     pass
 
+    def _check_install(self) -> None:
+        """Refuse to run activities with other versions of their packages than the lock has"""
+        if self._install is None:
+            from ..dependencies import wrong_install
+
+            self._install = wrong_install(p.root for p in (self, *self.children.values())) or ""
+        if self._install:
+            raise WorkflowTestError(self._install)
+
     def _check_values(self, what: str, value: Any) -> None:
         """Name the field of a run's inputs or config that its schema refuses: the tool only says that one does"""
         path = self.manifest["schemas"][what]
@@ -1494,6 +1548,7 @@ class Project:
 
     def _simulate(self, session: _Session, suite: dict[str, Any], case: str, timeout: float) -> dict[str, Any]:
         """Run one suite case with its callbacks answered by session, to a settled report"""
+        self._check_install()
         validate("Suite", suite)
         raised: list[Exception] = []
 

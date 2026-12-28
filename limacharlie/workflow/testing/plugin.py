@@ -21,6 +21,8 @@ To load it in a plain pytest run, pass ``-p limacharlie.workflow.testing.plugin`
 from __future__ import annotations
 
 import copy
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,7 @@ import pytest
 
 from ..contract import LIMITS, canonical, loads
 from ..diagnostics import render as render_diagnostics
+from .explain import why_failed
 from .fakes import ASK, ASKS_AGAIN, Fakes, Fault
 from .run import (
     _DEFAULT_WHEELS,
@@ -169,8 +172,9 @@ class SuiteCase(pytest.Item):
         report = suite_case(project, self.ref)
         if not report["passed"]:
             issues = ", ".join(report.get("issues", [])) or report["state"]
-            detail = "\n" + report["detail"] if report.get("detail") else ""
-            raise WorkflowTestError(f"suite case {self.ref} failed: {issues}{detail}")
+            lines = [f"suite case {self.ref} failed: {issues}", *([report["detail"]] if report.get("detail") else [])]
+            lines += [f"  {line}" for line in why_failed(_case(project, self.ref), report, _Records(project, self.ref))]
+            raise WorkflowTestError("\n".join(lines))
 
     def reportinfo(self):
         return Path(_project(self.config).root / "workflow.toml"), None, f"suite {self.ref}"
@@ -292,13 +296,29 @@ def suite_case(project: Project, ref: str) -> dict[str, Any]:
     )
 
 
+class _Records:
+    """The records of a case after a step, or at its end: the tool's report has none, so the case runs again for them"""
+
+    def __init__(self, project: Project, ref: str):
+        self._session = CaseSession(project, ref)
+        self._ran = False
+
+    def __call__(self, at: dict[str, Any] | None) -> dict[str, Any]:
+        if not self._ran:
+            # What an activity printed was shown at the first run.
+            with redirect_stdout(StringIO()):
+                self._session.run()
+            self._ran = True
+        # KeyError, so "nothing", for a step that wrote nothing.
+        return self._session.snapshots[canonical(at) if at else b""]
+
+
 class CaseSession(_Session):
     """Answers a suite case from its observations, and activities from this process"""
 
     def __init__(self, project: Project, ref: str, *, case: dict[str, Any] | None = None):
         if case is None:
-            suite_id, _, case_id = ref.partition("/")
-            case = {(s["id"], c["id"]): c for s in _suite(project)["suites"] for c in s["cases"]}[suite_id, case_id]
+            case = _case(project, ref)
         self.case = copy.deepcopy(case)
         super().__init__(project, Fakes(clock_ms=self.case["clock_ms"]), self.case["clock_ms"])
         self.ref = ref
@@ -518,6 +538,11 @@ def _suite(project: Project) -> dict[str, Any]:
 
     data, _, _ = unpack(project.package)
     return loads(data[project.manifest["suite"]["sha256"]])
+
+
+def _case(project: Project, ref: str) -> dict[str, Any]:
+    suite_id, _, case_id = ref.partition("/")
+    return {(s["id"], c["id"]): c for s in _suite(project)["suites"] for c in s["cases"]}[suite_id, case_id]
 
 
 def suite_refs(project: Project) -> list[str]:

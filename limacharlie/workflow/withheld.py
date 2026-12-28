@@ -86,6 +86,20 @@ def _is_credential(name: str, value: Any) -> bool:
     return named and _bare(value) and not (plural and _number(value))
 
 
+def redacted(value: Any, place: str = "") -> Any:
+    """The value with ``[redacted]`` for everything that looks like a credential
+
+    Args:
+        value: What is shown to a person.
+        place: The JSON pointer of the value, whose names count too.
+    """
+    if _bare(value) and any(_is_credential(name, value) for name in _parts(place)):
+        return "[redacted]"
+    if isinstance(value, dict):
+        return {name: "[redacted]" if _is_credential(name, item) else redacted(item) for name, item in value.items()}
+    return [redacted(item) for item in value] if isinstance(value, list) else value
+
+
 def _texts(value: Any) -> Iterable[str]:
     if isinstance(value, str):
         yield value
@@ -134,8 +148,9 @@ def _without(value: Any, at: str, named: Iterable[str], found: set[str], held: l
 def withhold(answer: dict[str, Any], projection: list[str], held: list[str]) -> tuple[dict[str, Any], list[str]]:
     """What a step with this projection gets of the answer of an outside service
 
-    A member that the answer lacks is left out. Of the credentials the step gets
-    those that the projection names, and beside the answer the places of the others
+    A member that the answer lacks is left out, and ``omitted`` is always there
+    when the body is not. Of the credentials the step gets those that the
+    projection names, and beside the answer the places of the others
     (``withheld_fields``).
 
     Args:
@@ -161,6 +176,9 @@ def withhold(answer: dict[str, Any], projection: list[str], held: list[str]) -> 
             for part in parts[:-1]:
                 target = target.setdefault(part, {})
             target[parts[-1]] = value
+    if "omitted" in whole:
+        # Why there is no body, for a step that asked for one too.
+        out["omitted"] = whole["omitted"]
     selected = [at for at in sorted(found) if any(_under(at, pointer) for pointer in projection)]
     fields = [at for at in selected if len(at.encode()) <= MAX_PLACE_BYTES][:MAX_FIELDS]
     if fields:

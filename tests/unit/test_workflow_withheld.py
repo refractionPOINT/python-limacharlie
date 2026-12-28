@@ -32,6 +32,11 @@ def test_answers(case):
     assert bool(held) == ("marker" in json.dumps(got))
 
 
+def test_a_step_always_learns_why_there_is_no_body():
+    answer = {"status": 200, "content_type": "text/csv", "omitted": "too_large"}
+    assert withhold(answer, ["/json", "/status"], [])[0] == {"status": 200, "omitted": "too_large"}
+
+
 def test_no_projection_names_the_items_of_a_list():
     # The place of an item is written like that of a member called "*", which alone a projection can name.
     named = ["/json", "/json/*/token"]
