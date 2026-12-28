@@ -262,12 +262,12 @@ def test_headers_that_the_code_does_not_set(name):
     assert wrong_header(name)
 
 
-def asking(args, *, paths=("/users/{id}",)):
+def asking(args, *, paths=("/users/{id}",), answer=None):
     """What an activity of one attempt gets from ctx.read of an http.get@1"""
     read = {"operation": "http.get@1", "binding": "dir", "projection": ["/status", "/json"], "max_calls": 2, "paths": list(paths)}
     manifest = {"activities": {"look": {"reads": ["user"]}}, "capabilities": {"reads": {"user": read}}}
     fakes = Fakes()
-    fakes.reads["user"] = {"status": 200, "json": {"name": "ann", "auth_token": "x"}}
+    fakes.reads["user"] = answer or {"status": 200, "json": {"name": "ann", "auth_token": "x"}}
     session = _Session(SimpleNamespace(manifest=manifest, steps={}, children={}), fakes, fakes.clock_ms)
     message = {"alias": "look", "at": {"step_id": "look", "path": [], "attempt": 1}, "now_ms": fakes.clock_ms}
     try:
@@ -286,6 +286,28 @@ def test_an_activity_asks_only_the_declared_paths():
     bad, session = asking({"path": "/users/{id}", "params": {"id": ".."}})
     assert bad.fault == {"status": "failed", "code": "invalid_request"} and not session.calls
     assert session.failures == [("look", "ctx.read('user'): the path has a part that is . or ..")]
+
+
+SENT = {"id": 9223372036854775807, "ids": [-(1 << 53), (1 << 53) - 1, 1e300], "ok": True, "note": "a\0b \ud800 😀"}
+GOT = {
+    "id": "9223372036854775807", "ids": ["-9007199254740992", 9007199254740991, "1e+300"], "ok": True,
+    "note": "a\0b � \U0001f600",
+}
+
+
+def test_a_large_number_of_a_service_arrives_as_text(handoff):
+    seen, _ = asking({"path": "/users/{id}", "params": {"id": "ann"}}, answer={"status": 200, "json": SENT})
+    assert seen == {"status": 200, "json": GOT}
+    refused = Fault("failed", "http_refused", response={"status": 409, "json": SENT})
+    assert refused.result("effect", "http.send@1")["value"] == {"status": 409, "json": GOT}
+    fakes = answered()
+    fakes.effects["http.send@1"] = {"status": 202, "json": SENT}
+    run = handoff.run(inputs=TICKET, fakes=fakes)
+    assert run.step("send").output == {"status": 202, "json": GOT}
+    assert replayed(handoff, run)["passed"]
+    # Only the body of a service is read this way.
+    wrong, _ = asking({"path": "/users/{id}", "params": {"id": "ann"}}, answer={"status": 1 << 60, "json": SENT})
+    assert "non-interoperable number" in str(wrong.error)
 
 
 def test_members_named_for_a_secret_are_left_out():

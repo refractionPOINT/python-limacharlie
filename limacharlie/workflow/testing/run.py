@@ -36,7 +36,7 @@ from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
 from .answers import wrong_answer
 from .fakes import ASK, Fakes, Fault
-from .http import wrong_template, wrong_values
+from .http import as_answered, wrong_template, wrong_values
 from .protected import scrubbed
 
 LOCAL_SUITE = "local"
@@ -729,17 +729,22 @@ class _Session:
             reply["offset_ms"] = _LAST_OFFSET_MS
         return reply
 
-    def _fake(self, kind, name, argument, message):
+    def _fake(self, kind, name, argument, message, operation=""):
+        """The answer of a fake. ``operation`` is the one that an adapter answers"""
         found, value = self.fakes.answer(kind, name, argument)
         if not found:
             raise UnfakedCall(kind, name, message["at"]["step_id"])
-        return self._wire(_registry(kind), name, value, message, sandbox=kind == "activity")
+        return self._wire(
+            _registry(kind), name, value, message, sandbox=kind == "activity", service=operation.startswith("http.")
+        )
 
-    def _wire(self, registry, name, value, message, *, sandbox=False):
+    def _wire(self, registry, name, value, message, *, sandbox=False, service=False):
         """A fake's own copy of its value; refuses one that is not JSON, naming the fake"""
         try:
             if sandbox:
                 value = _sandbox_json(value)
+            if service:
+                value = as_answered(value)
             canonical(value)
         except (TypeError, ValueError, RecursionError) as exc:
             raise WorkflowTestError(
@@ -775,7 +780,7 @@ class _Session:
     def _read(self, message):
         alias = message["alias"]
         try:
-            value = self._fake("read", alias, message["request"], message)
+            value = self._fake("read", alias, message["request"], message, message["op"])
         except Fault as fault:
             return self._failed(fault, "poll" if _polls(_node(self.project, message["at"])) else "read", message)
         self._answers(f"fakes.reads[{alias!r}]", message["op"], value, message["request"], message["at"]["step_id"])
@@ -808,11 +813,12 @@ class _Session:
         if op == "cases.create@1" and (wrong := case_request_fault(message["request"]["args"])):
             raise WorkflowTestError(f"step {message['at']['step_id']!r}: Cases refuses this {wrong[0]}: {wrong[1]}")
         try:
-            value = self._fake("effect", op, message["request"], message)
+            # An effect with a callback answers with the workflow's own output schema.
+            callback = message["request"].get("callback")
+            value = self._fake("effect", op, message["request"], message, "" if callback else op)
         except Fault as fault:
             return self._failed(fault, "effect", message)
-        # An effect with a callback answers with the workflow's own output schema.
-        if not message["request"].get("callback"):
+        if not callback:
             self._answers(f"fakes.effects[{op!r}]", op, value, message["request"], message["at"]["step_id"])
         return {"result": value}
 
@@ -933,7 +939,7 @@ class _Session:
 
     def _brokered(self, message, alias, args, key, operation):
         """The raw adapter value for one new ``ctx.read``, and when it arrived"""
-        return self._fake("read", alias, args, message), self._offset(message)
+        return self._fake("read", alias, args, message, operation), self._offset(message)
 
     def activity_read(self, message: dict[str, Any], alias: str, args: dict[str, Any], key: str) -> Any:
         """Answer ``ctx.read`` under the platform's rules: declared, keyed, bounded and projected"""

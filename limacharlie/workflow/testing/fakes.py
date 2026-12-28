@@ -9,6 +9,7 @@ from typing import Any
 from ..contract import CATALOG, LIMITS, canonical, validate
 from ..tables import TableStore
 from .answers import _Ready, ready_answer
+from .http import as_answered
 
 # 2026-01-01T00:00:00Z: a fixed default so runs are reproducible.
 DEFAULT_CLOCK_MS = 1767225600000
@@ -160,8 +161,7 @@ class Fault(Exception):
         if self.response is not None and self.merged_into is not None:
             raise ValueError(f"{self}: use response or merged_into, not both")
         if self.response is not None:
-            self._check_response(kind, code, operations)
-            return {"status": self.status, "code": code, "value": copy.deepcopy(self.response)}
+            return {"status": self.status, "code": code, "value": self._checked_response(kind, code, operations)}
         if self.merged_into is None:
             return {"status": self.status, "code": code}
         if kind != "effect" or (self.status, code) != ("failed", "case_merged"):
@@ -170,8 +170,8 @@ class Fault(Exception):
             raise ValueError(f"{self}: merged_into is the number of a case, not {self.merged_into!r}")
         return {"status": self.status, "code": code, "value": {"merged_into": self.merged_into}}
 
-    def _check_response(self, kind: str, code: str | None, operations: tuple[str, ...]) -> None:
-        """Refuse a response that the platform would not report"""
+    def _checked_response(self, kind: str, code: str | None, operations: tuple[str, ...]) -> dict[str, Any]:
+        """A copy of the response as the run gets it; refuses one that the platform would not report"""
         if (self.status, code) == ("failed", "unknown") and "http.get@1" in operations:
             status = self.response.get("status") if isinstance(self.response, dict) else None
             if type(status) is not int or not (status in (408, 429) or 500 <= status < 600) or len(self.response) > 1:
@@ -179,12 +179,13 @@ class Fault(Exception):
                     f"{self}: the error of a service is response={{\"status\": N}} with 408, 429 or 500 to 599, and nothing "
                     f"else of its answer, not {self.response!r}"
                 )
-            return
+            return dict(self.response)
         if kind not in ("read", "poll", "effect") or (self.status, code) != ("failed", "http_refused"):
             raise ValueError(f"{self}: only an HTTP step that fails with http_refused, or an http.get@1 with unknown, has a response")
         try:
-            validate("HttpResponse", self.response)
-            size = len(canonical(self.response))
+            response = as_answered(self.response)
+            validate("HttpResponse", response)
+            size = len(canonical(response))
         except (TypeError, ValueError, RecursionError) as exc:
             raise ValueError(f"{self}: response is not an HttpResponse: {exc}") from None
         status = self.response["status"]
@@ -196,6 +197,7 @@ class Fault(Exception):
             raise ValueError(f"{self}: a response has one of json, text and omitted")
         if size > LIMITS["http_result_bytes"]:
             raise ValueError(f"{self}: the response is {size} bytes, over the limit of {LIMITS['http_result_bytes']}")
+        return copy.deepcopy(response)
 
 
 class Applied(Fault):

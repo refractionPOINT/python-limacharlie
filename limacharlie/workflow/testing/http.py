@@ -1,10 +1,13 @@
-"""What an ``http.get@1`` or ``http.send@1`` may ask. The rules are the platform's."""
+"""What an ``http.get@1`` or ``http.send@1`` may ask, and how its answer arrives. The rules are the platform's."""
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 from urllib.parse import quote, unquote_to_bytes
+
+from ..contract import MAX_SAFE
 
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,63})\}")
 _ESCAPED = re.compile(r"(?:[^%]|%[0-9A-Fa-f]{2})*")
@@ -24,6 +27,27 @@ _CREDENTIAL_PARTS = (
     "auth", "password", "passwd", "passphrase", "secret", "token", "api-key", "apikey", "cookie", "credential",
     "private-key", "privatekey", "signature", "session", "jwt",
 )
+
+
+def as_answered(response: Any) -> Any:
+    """A service's response as a workflow gets it. A number in its ``json`` that a workflow cannot hold is text"""
+    if type(response) is not dict or "json" not in response:
+        return response
+    return {**response, "json": _held(response["json"])}
+
+
+def _held(value: Any) -> Any:
+    kind = type(value)
+    if kind is dict:
+        return {_held(k) if type(k) is str else k: _held(v) for k, v in value.items()}
+    if kind is list:
+        return [_held(v) for v in value]
+    if kind is str:
+        # Half of a surrogate pair is no character.
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if kind is int and abs(value) > MAX_SAFE or kind is float and MAX_SAFE < abs(value) < float("inf"):
+        return json.dumps(value)
+    return value
 
 
 def _same_name(name: str) -> str:
