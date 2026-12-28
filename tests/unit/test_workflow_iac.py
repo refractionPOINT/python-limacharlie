@@ -322,49 +322,6 @@ def test_what_goes_on_while_an_update_waits(sdk, send, monkeypatch, patch, said)
     assert "approved" not in status_of("get", "--workflow", "third").stderr
 
 
-def test_a_changed_record_is_said(sdk, send, monkeypatch):
-    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
-
-    def said(answer, *args):
-        send.return_value = 200, canonical(answer)
-        result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", *args])
-        assert result.exit_code == 0 and loads(result.stdout) == answer, result.stderr
-        return result.stderr
-
-    cause = {
-        "replaced_sha256": ID, "since_sha256": ID, "at_ms": 5000, "saved": False, "records_more": 1, "records": [
-            {"kind": "connection", "name": "crm", "by": "uid", "by_label": "a@example.test\u202e", "at_ms": 4000,
-             "fields": [{"field": "host", "before": "a.test", "after": "b.test"}]},
-            {"kind": "ai_agent", "name": "triage", "child": "owner", "last_writer": True, "fields": [],
-             "notes": ["Its questions go to another provider now."]},
-        ],
-    }
-    changed = (
-        "Changed since the last approval: the connection crm (host), by a@example.test\\U0000202E\n"
-        "Changed since the last approval: the AI agent triage of the child workflow owner, last written by somebody unknown\n"
-        "  Its questions go to another provider now.\n1 more records changed\n"
-        "Nobody who changed one of these records can approve the release.\n"
-    )
-    status = {"workflow": "demo", "state": "awaiting_review", "release_sha256": ID, "package_sha256": ID, "cause": cause}
-    assert said(status, "status", "get", "--workflow", "demo").endswith(changed)
-    # Nobody has to do anything about a release that is ready.
-    assert said({**status, "state": "ready"}, "status", "get", "--workflow", "demo") == ""
-    target = {
-        "workflow": "demo", "release_sha256": ID, "package_sha256": ID, "proof_sha256": ID, "revision": "1",
-        "author": "someone", "review": "awaiting_review", "can_review": False, "cause": cause,
-    }
-    assert said(target, "review", "target", "--release-sha256", ID) == changed
-    refused = {
-        "workflow": "demo", "state": "blocked", "reason": "STALE_REFERENCES",
-        "stale_reference": {"kind": "connection", "name": "crm"},
-        "change_refusal": {"field": "connections.crm", "message": "The policy does not allow the host b.test."},
-    }
-    line = "demo cannot go on with the connection crm as it is now: The policy does not allow the host b.test.\n"
-    assert said(refused, "status", "get", "--workflow", "demo") == line
-    page = {"items": [refused, {"workflow": "other", "state": "ready"}]}
-    assert said(page, "status", "list") == "1 of these cannot go on with a record that changed: see change_refusal\n"
-
-
 def test_find_a_package_by_the_digest_that_a_workflow_names(sdk, send, monkeypatch):
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
     refusal = {

@@ -515,20 +515,21 @@ sent = await w.effect("send_close", i)
 
 `search.query@2` reads one page of a search: up to `limit` rows (1 to 100, 10 by default) and 48 KiB of them. Pass its
 `cursor` back, with the same query, window and stream, for the next one. It is empty when nothing is left. It needs a
-project of generation 7. Read the pages in an activity, with `max_calls = 8` in `[reads.logons]`:
+project of generation 7. Read the pages in an activity, with `max_calls = 4` in `[reads.logons]`:
 
 ```python
 def activity(ctx, inputs):
-    rows, cursor, missing = [], "", 0
-    for n in range(8):
+    rows, count, cursor, missing = [], 0, "", 0
+    for n in range(4):                       # 4 full pages and their cursors fit in the 256 KiB of a step
         args = {"query": inputs["query"], "start_ms": inputs["start_ms"], "end_ms": inputs["end_ms"], "limit": 50}
         page = ctx.read("logons", args | ({"cursor": cursor} if cursor else {}), key=f"page-{n}")
-        rows += page["rows"]
-        missing += sum(count for name, count in page["missing"].items() if name != "other_reasons")
+        count += len(page["rows"])
+        rows = rows or page["rows"]          # the first page with rows: 48 KiB at most, the output has 128 KiB
+        missing += sum(c for name, c in page["missing"].items() if name != "other_reasons")
         cursor = page["cursor"]
         if not cursor:
             break
-    return {"rows": rows, "complete": page["stopped"] == "end" and not missing}
+    return {"count": count, "rows": rows, "complete": page["stopped"] == "end" and not missing}
 ```
 
 - `stopped` says why the page ends: `end` (the whole window was read), `limit` (the page is full), `time` (the time of
@@ -539,7 +540,11 @@ def activity(ctx, inputs):
 - Only a search that costs nothing runs. One that would be billed fails with `search_not_free`, one that the service cannot
   run with `query_refused`. A cursor lasts an hour, sometimes 15 minutes, and then fails with `cursor_expired`: read
   the search from its beginning.
-- All pages together count for the 256 KiB that an activity may read: name the fields that you need in the query.
+- All pages together, cursors included, count for the 256 KiB that an activity may read. So 4 full pages at most: a fifth
+  ends the step with `read_limit`. Name the fields that you need in the query, so that the rows are small.
+- The output of an activity has at most 128 KiB, which is less than 3 full pages: more ends the step with
+  `output_too_large`. Return a count, a summary or the fields that the flow needs, and not every row. A page can have
+  48 KiB in a few rows, so a limit on the number of rows does not help.
 - A fake is one whole page, with `"count"` as the number of its rows:
 
 ```python

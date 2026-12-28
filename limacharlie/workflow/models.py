@@ -14,8 +14,6 @@ ActivationStatus = TypedDict("ActivationStatus", {
     'author': NotRequired['str'],
     'author_label': NotRequired['str'],
     'blocking_child': NotRequired['str'],
-    'cause': NotRequired['ReleaseCause'],
-    'change_refusal': NotRequired['ChangeRefusal'],
     'disabled_because': NotRequired["Literal['turned_off', 'expired']"],
     'expired_at_ms': NotRequired['int'],
     'intent_sha256': NotRequired['str'],
@@ -760,34 +758,10 @@ ChangeRecordsRequest = TypedDict("ChangeRecordsRequest", {
     'ops': 'list[RecordOp]',
 })
 
-ChangeRefusal = TypedDict("ChangeRefusal", {
-    'field': NotRequired['str'],
-    'message': 'str',
-})
-
 ChangeUndo = TypedDict("ChangeUndo", {
     'due_ms': NotRequired['int'],
     'obligation_id': 'str',
     'state': "Literal['owed', 'running', 'done', 'needs_person', 'not_needed']",
-})
-
-ChangedField = TypedDict("ChangedField", {
-    'after': NotRequired['str'],
-    'before': NotRequired['str'],
-    'field': 'str',
-    'hidden': NotRequired['bool'],
-})
-
-ChangedRecord = TypedDict("ChangedRecord", {
-    'at_ms': NotRequired['int'],
-    'by': NotRequired['str'],
-    'by_label': NotRequired['str'],
-    'child': NotRequired['str'],
-    'fields': 'list[ChangedField]',
-    'kind': "Literal['connection', 'table', 'secret', 'ai_agent']",
-    'last_writer': NotRequired['bool'],
-    'name': 'str',
-    'notes': NotRequired['list[str]'],
 })
 
 CheckConnectionRequest = TypedDict("CheckConnectionRequest", {
@@ -1400,7 +1374,7 @@ HandledFailures = TypedDict("HandledFailures", {
 Health = TypedDict("Health", {
     'active': 'str',
     'alert_details': NotRequired['list[HealthAlert]'],
-    'alerts': "list[Literal['backlog', 'lag', 'queue_full', 'max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'record_changes_per_hour', 'queue_full']]",
+    'alerts': "list[Literal['backlog', 'lag', 'queue_full', 'max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']]",
     'blocking_child': NotRequired['str'],
     'connection_problems': NotRequired['ConnectionProblems'],
     'counted_since_ms': NotRequired['int'],
@@ -1440,7 +1414,7 @@ Health = TypedDict("Health", {
 })
 
 HealthAlert = TypedDict("HealthAlert", {
-    'kind': "Literal['backlog', 'lag', 'queue_full', 'max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'record_changes_per_hour']",
+    'kind': "Literal['backlog', 'lag', 'queue_full', 'max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget']",
     'since_ms': NotRequired['int'],
     'threshold': NotRequired['int'],
     'value': NotRequired['int'],
@@ -1453,7 +1427,6 @@ HealthEvent = TypedDict("HealthEvent", {
 
 HealthEventBody = TypedDict("HealthEventBody", {
     'at': NotRequired['Occurrence'],
-    'cause': NotRequired['ReleaseCause'],
     'count': NotRequired['int'],
     'detail_code': NotRequired['str'],
     'effect_id': NotRequired['str'],
@@ -1464,7 +1437,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'hosts_isolated': NotRequired['int'],
     'key': NotRequired['str'],
     'late_ms': NotRequired['int'],
-    'limit': NotRequired["Literal['max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'record_changes_per_hour', 'queue_full']"],
+    'limit': NotRequired["Literal['max_active', 'max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'run_budget', 'queue_full']"],
     'message': NotRequired['str'],
     'obligation_id': NotRequired['str'],
     'package_sha256': NotRequired['str'],
@@ -2818,14 +2791,6 @@ RecordConflict = TypedDict("RecordConflict", {
     'table': 'str',
 })
 
-RecordEditor = TypedDict("RecordEditor", {
-    'at_ms': NotRequired['int'],
-    'by': NotRequired['str'],
-    'by_label': NotRequired['str'],
-    'kind': NotRequired["Literal['connection', 'table', 'secret', 'ai_agent', 'workflow']"],
-    'name': NotRequired['str'],
-})
-
 RecordMetadata = TypedDict("RecordMetadata", {
     'comment': NotRequired['str'],
     'enabled': NotRequired['bool'],
@@ -2902,17 +2867,6 @@ Release = TypedDict("Release", {
     'workflow': 'str',
 })
 
-ReleaseCause = TypedDict("ReleaseCause", {
-    'at_ms': 'int',
-    'editors': NotRequired['list[RecordEditor]'],
-    'editors_more': NotRequired['int'],
-    'records': 'list[ChangedRecord]',
-    'records_more': NotRequired['int'],
-    'replaced_sha256': 'str',
-    'saved': 'bool',
-    'since_sha256': 'str',
-})
-
 ReleaseDetails = TypedDict("ReleaseDetails", {
     'about': NotRequired['About'],
     'ai_steps': NotRequired['list[AiStep]'],
@@ -2922,7 +2876,6 @@ ReleaseDetails = TypedDict("ReleaseDetails", {
     'author_label': NotRequired['str'],
     'bindings': 'list[BindingDetail]',
     'bindings_sha256': 'str',
-    'cause': NotRequired['ReleaseCause'],
     'config': 'dict[str, Any]',
     'cursor': NotRequired['str'],
     'gate': 'ReleaseGate',
@@ -2945,7 +2898,6 @@ ReleaseGate = TypedDict("ReleaseGate", {
 ReleaseHistoryEntry = TypedDict("ReleaseHistoryEntry", {
     'author': 'str',
     'author_label': NotRequired['str'],
-    'cause': NotRequired['ReleaseCause'],
     'deselected_ms': NotRequired['int'],
     'live': 'bool',
     'package_sha256': 'str',
@@ -2979,7 +2931,6 @@ ReleaseSummary = TypedDict("ReleaseSummary", {
     'blocking_child': NotRequired['str'],
     'can_deny': NotRequired['bool'],
     'can_review': 'bool',
-    'cause': NotRequired['ReleaseCause'],
     'frozen_ms': 'int',
     'grant_changes': NotRequired['GrantChanges'],
     'intent_sha256': 'str',
@@ -3098,7 +3049,6 @@ ReviewTarget = TypedDict("ReviewTarget", {
     'author_label': NotRequired['str'],
     'can_deny': NotRequired['bool'],
     'can_review': 'bool',
-    'cause': NotRequired['ReleaseCause'],
     'constant_tags': NotRequired['list[str]'],
     'dynamic_tags': NotRequired['bool'],
     'http_calls': NotRequired['list[HttpEndpoint]'],
