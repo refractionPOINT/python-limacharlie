@@ -130,10 +130,11 @@ register_explain("api-key.create", _EXPLAIN_CREATE)
 )
 @click.option(
     "--store-secret", "store_secret", default=None,
-    help="Also store the freshly-minted key value into the secret hive under this "
+    help="Store the freshly-minted key value into the secret hive under this "
          "key name ({data: {secret: <value>}}), so it can be referenced as "
          "hive://secret/<name>. The value is written directly without transiting "
-         "intermediate files — collapses the mint -> store -> reference chain.",
+         "intermediate files — collapses the mint -> store -> reference chain. "
+         "The output then names the secret and does not have the key value.",
 )
 @click.option(
     "--store-secret-tag", "store_secret_tags", multiple=True,
@@ -177,10 +178,21 @@ def create(ctx, name, permissions, store_secret, store_secret_tags) -> None:
             existing_etag = None  # not found -> creating a new secret
         record = HiveRecord(store_secret, data={"secret": value},
                             tags=list(store_secret_tags), enabled=True, etag=existing_etag)
-        secret_hive.set(record)
+        try:
+            secret_hive.set(record)
+        except Exception:
+            # Nobody has the value now, and an active key that nobody has is of no use.
+            click.echo(
+                f"Error: API key '{name}' was created and could not be stored as a secret. Delete it with "
+                f"limacharlie api-key delete --key-hash {data.get('key_hash', 'HASH')} --confirm, then try again.",
+                err=True,
+            )
+            raise
         if not ctx.obj.quiet:
             verb = "Updated existing" if existing_etag else "Stored key value in new"
             click.echo(f"{verb} secret '{store_secret}' (reference it as hive://secret/{store_secret}).")
+        # Output ends up in terminals, logs and CI, and the secret is where the value belongs.
+        data = {**{k: v for k, v in data.items() if v != value}, "secret": f"hive://secret/{store_secret}"}
 
     _output(ctx, data)
 

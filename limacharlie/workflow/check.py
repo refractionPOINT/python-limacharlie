@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,27 @@ _START_FIELDS = {
     "manual": "allow_manual", "schedule": "allow_schedule", "subflow": "allow_subflow", "dr": "dr_rules",
     "webhook": "webhook_secret",
 }
+# What a rule can read at the top of what it matches, by the target of the rule. An alert has not all of them.
+# Other targets have another form for each kind of event.
+_LIVE_FIELDS = {
+    "detection": (
+        "author", "cat", "detect", "detect_data", "detect_id", "detect_mtd", "gen_time", "link", "mtd", "priority",
+        "routing", "rule_tags", "source", "source_rule",
+    ),
+    "edr": ("event", "routing"),
+}
+# These are added when an alert or event is stored, so everybody sees them there, and no rule does.
+_STORED_FIELDS = {"detection": ("namespace", "ts"), "edr": ("ts",)}
+_INSTEAD = {
+    ("detection", "ts"): "Use gen_time, the time of the alert, or routing/event_time, the time of its event.",
+    ("detection", "event"): "The event of an alert is under detect: write detect/event.",
+    ("edr", "ts"): "Use routing/event_time.",
+    ("edr", "detect"): "A rule on events reads the event itself: write event.",
+}
+_TEXT = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`')
+# A field of the whole document in a template: .routing.hostname or $.routing.hostname, and not that of a variable.
+_FIELD = re.compile(r"(?:(?<![\w.$)\]])|(?<!\w)\$)\.([A-Za-z_]\w*)")
+_ROOT_FIELD = re.compile(r"(?<!\w)\$\.([A-Za-z_]\w*)")
 _DRAFT = "limacharlie workflow policy draft writes the smallest policy that the project needs."
 _SKIPPED_FOLDERS = {"node_modules", "venv", "__pycache__"}
 _MAX_RULE_FILES = 20000
@@ -270,19 +292,23 @@ def _rule_files(paths: Iterable[Path]) -> Iterator[Path]:
                 yield file
 
 
-def _starts(value: Any, trail: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], dict[str, Any]]]:
-    """Every ``start workflow`` action in a document, with the keys that lead to it"""
+def _starts(
+    value: Any, trail: tuple[str, ...] = (), target: str | None = None
+) -> Iterator[tuple[tuple[str, ...], dict[str, Any], str | None]]:
+    """Every ``start workflow`` action in a document, with the keys that lead to it and the target of its rule"""
     if len(trail) > _MAX_DEPTH:
         return
     if isinstance(value, dict):
         if value.get("action") == "start workflow":
-            yield trail, value
+            yield trail, value, target
             return
+        if isinstance(detect := value.get("detect"), dict) and "respond" in value:
+            target = str(detect.get("target") or "edr")
         for key, item in value.items():
-            yield from _starts(item, (*trail, str(key)))
+            yield from _starts(item, (*trail, str(key)), target)
     elif isinstance(value, list):
         for i, item in enumerate(value):
-            yield from _starts(item, (*trail, str(i)))
+            yield from _starts(item, (*trail, str(i)), target)
 
 
 def _rule_name(trail: tuple[str, ...]) -> str | None:
@@ -325,12 +351,56 @@ def _wrong_input(schema: dict[str, Any], value: Any, at: str = "") -> str | None
     return mismatch(schema, value, at)
 
 
-def start_rules(name: str, paths: Iterable[Path]) -> tuple[list[tuple[str, str | None, dict[str, Any]]], list[str]]:
+def _read_fields(value: Any, at: str) -> Iterator[tuple[str, str, bool]]:
+    """What an action reads at the top of the document: (where, field, whether with ``$path``)"""
+    if isinstance(value, dict):
+        if value.keys() == {"$path"}:
+            if isinstance(value["$path"], str):
+                yield at, value["$path"].partition("/")[0].partition("[")[0], True
+            return
+        for name, item in value.items():
+            yield from _read_fields(item, f"{at}/{name}")
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            yield from _read_fields(item, f"{at}/{i}")
+    elif isinstance(value, str):
+        code = " ".join(_TEXT.sub("_", part.partition("}}")[0]) for part in value.split("{{")[1:])
+        # Inside these the dot is something else.
+        moved = re.search(r"\b(?:with|range|define|block|template)\b", code)
+        for field in dict.fromkeys((_ROOT_FIELD if moved else _FIELD).findall(code)):
+            yield at, field, False
+
+
+def _not_live(action: dict[str, Any], target: str | None) -> Iterator[dict[str, str]]:
+    """What an action reads that nothing has when the rule sees it, whatever the stored copy shows"""
+    fields = _LIVE_FIELDS.get(target or "")
+    if target is None or fields is None:
+        return
+    kind = "alert" if target == "detection" else "event"
+    for part in ("inputs", "key", "delay", "flush"):
+        for at, field, copied in _read_fields(action.get(part), part):
+            if field in fields:
+                continue
+            why = f", which is added when the {kind} is stored" if field in _STORED_FIELDS[target] else ""
+            then = "the rule starts nothing" if copied else "the start is refused, or gets the default of the template"
+            hint = _INSTEAD.get((target, field)) or f"At the top a live {kind} has {', '.join(fields)}."
+            yield _finding(
+                "field_not_live",
+                f"{at} reads {field}, and a live {kind} has no {field}{why}: {then}",
+                "warning",
+                hint,
+            )
+
+
+def start_rules(
+    name: str, paths: Iterable[Path]
+) -> tuple[list[tuple[str, str | None, dict[str, Any], str | None]], list[str]]:
     """The D&R actions that start a workflow, and the files that cannot be read.
 
     Returns:
         A list of (where, the name in ``dr_rules`` if the file has it, the
-        action), and a list of files with such an action that are not YAML.
+        action, the target of the rule if the file has its detection), and a
+        list of files with such an action that are not YAML.
     """
     out, broken = [], []
     for file in _rule_files(paths):
@@ -345,10 +415,10 @@ def start_rules(name: str, paths: Iterable[Path]) -> tuple[list[tuple[str, str |
             broken.append(str(file))
             continue
         for document in documents:
-            for trail, action in _starts(document):
+            for trail, action, target in _starts(document):
                 if action.get("workflow") == name:
                     rule = _rule_name(trail)
-                    out.append((f"{file}" + (f": {rule}" if rule else ""), rule, action))
+                    out.append((f"{file}" + (f": {rule}" if rule else ""), rule, action, target))
     return out, broken
 
 
@@ -359,7 +429,7 @@ def check_rules(
     paths: Iterable[Path],
     policy: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
-    """Compare the ``inputs`` of the rules that start this workflow with its input schema.
+    """Compare the rules that start this workflow with its input schema, and with what a rule can read.
 
     Args:
         doc: The parsed workflow.toml.
@@ -374,7 +444,7 @@ def check_rules(
         where = found[0][0]
         out.append(_finding("rule_inputs", f'{where} starts this workflow, and triggers does not have "dr"', "warning"))
     schema = _json_file(files, doc.get("inputs"))
-    for where, rule, action in found:
+    for where, rule, action, target in found:
         inputs = action.get("inputs", {})
         try:
             wrong = _wrong_input(schema, {} if inputs is None else inputs) if schema is not None else None
@@ -382,6 +452,7 @@ def check_rules(
             wrong = None  # Not a value of JSON, or a schema that the compiler refuses.
         if wrong:
             out.append(_finding("rule_inputs", f"{where}: inputs does not fit {doc['inputs']}: {wrong}", "warning"))
+        out += [{**f, "message": f"{where}: {f['message']}"} for f in _not_live(action, target)]
         if rule and policy is not None and rule not in policy.get("dr_rules", []):
             out.append(_finding("rule_not_granted", f"{where}: dr_rules of the policy does not have {rule}", "warning"))
     return out

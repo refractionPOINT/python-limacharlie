@@ -154,6 +154,8 @@ class TableStore:
         self.rows: dict[str, dict[str, dict[str, Any]]] = {}
         self.strict = strict
         self._seq = 0
+        # How many local runs used these records.
+        self.runs = 0
         for alias, definition in (tables or {}).items():
             self.define(alias, definition)
 

@@ -24,9 +24,6 @@ _RUN_SECONDS = 86400
 # The steps that wait for somebody or for a time.
 _WAITS = ("approval", "signal", "sleep", "sleep_until", "collect", "subflow", "poll")
 _SEND = "ext-feedback/send_notification"
-_MONITOR_MESSAGES = (
-    "failures", "silence_seconds", "slow_seconds", "volume_per_hour", "backlog_runs", "queue_depth", "lag_seconds",
-)
 
 
 class _Step(NamedTuple):
@@ -143,9 +140,10 @@ def check_settings(doc: Mapping[str, Any], files: Mapping[str, bytes], policy: M
     asks = [key for key in ("approvals", "questions") if monitor.get(key)]
     if asks and not monitor.get("channel") and not monitor.get("approval_channel"):
         idle(f"monitor.{' and monitor.'.join(asks)} ask for messages, and there is no channel for them: set monitor.channel")
-    silent = [key for key in _MONITOR_MESSAGES if monitor.get(key)]
-    if silent and not monitor.get("channel"):
-        idle(f"monitor.{' and monitor.'.join(silent)} ask for messages, and there is no channel for them: set monitor.channel")
+    # Not its limits, such as silence_seconds: each sends an event too, which a D&R rule can take. A failed run has its
+    # event without any setting.
+    if monitor.get("failures") and not monitor.get("channel"):
+        idle("monitor.failures asks for messages, and there is no channel for them: set monitor.channel")
     lacks = [] if policy.get("identity") else ["an identity"]
     if _SEND not in (policy.get("extensions") or []):
         lacks.append(f"{_SEND} in extensions")

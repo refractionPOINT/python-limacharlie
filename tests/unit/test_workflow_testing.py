@@ -725,7 +725,7 @@ def test_a_merged_case_goes_through_a_run_and_its_case(respond):
     session = _Session(respond, fakes, fakes.clock_ms)
     fault = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}
     assert session(message) == {"fault": fault}
-    (observed,) = Run._observed(SimpleNamespace(_start_ms=fakes.clock_ms), session.calls[0])
+    (observed,) = Run._observed(SimpleNamespace(_start_ms=fakes.clock_ms), session.calls[0], set())
     assert observed["result"] == fault
     base = CaseSession(respond, "loop/approved").case
     replay = CaseSession(respond, "loop/approved", case={**base, "observations": [observed]})

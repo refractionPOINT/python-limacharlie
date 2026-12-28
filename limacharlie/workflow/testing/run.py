@@ -292,7 +292,7 @@ class Step:
 class Run:
     """The outcome of one local run"""
 
-    def __init__(self, project: "Project", response, session: "_Session", case, tables_seed):
+    def __init__(self, project: "Project", response, session: "_Session", case, tables_seed, tables_end):
         self.response = response
         reports = response["reports"]
         self.report = reports[0]
@@ -312,11 +312,12 @@ class Run:
         self.effects = session.effects
         self.intents = [s["intent"] for s in self.steps if s.get("intent") is not None]
         # What the flow reads as w.run_id. Its w.org is all zeros.
-        self.run_id = sha256(f"{LOCAL_SUITE}/{LOCAL_CASE}".encode())
+        self.run_id = case["run"]["run_id"] if "run" in case else _run_id(1)
         self._project = project
         self._case = case
         self._start_ms = session.start_ms
         self._tables_seed = tables_seed
+        self._tables_end = tables_end
 
     def __repr__(self) -> str:
         text = f"Run(state={self.state!r}, steps={len(self.steps)})"
@@ -426,7 +427,9 @@ class Run:
         Returns:
             dict: ``{"suite_id", "case"}``. An activity's reads are recorded,
             not its output: the regional build runs its code in the sandbox.
-            An attempt that raised becomes an injected fault.
+            So it runs the code of an attempt that failed by itself again, which must
+            fail in the same way. An attempt that a fake ended becomes a ``fault``.
+            The records that the run wrote become ``table`` checks.
 
         Raises:
             ValueError: Bad ``ref``, an activity was replaced by a fake, or a
@@ -447,8 +450,10 @@ class Run:
         case["name"] = name or case_id
         observations = list(case["observations"])
         assertions = []
+        # The reads that a case has already, by step: a retry has them from the attempt that made them.
+        recorded: dict[bytes, set[str]] = {}
         for call in self._without_repeats():
-            for o in self._observed(call):
+            for o in self._observed(call, recorded.setdefault(_place(call["at"]), set()) if "at" in call else set()):
                 observations.append(o)
                 if o["kind"] == "effect":
                     assertions.append({"kind": "intent", "at": o["at"], "equals": o["request"]})
@@ -469,13 +474,28 @@ class Run:
         if self.about.get("subject_from") == "workflow":
             assertions.append({"kind": "subject", "equals": self.subject})
         assertions.append({"kind": "intent_count", "equals": len(self.intents)})
+        # Last, so that a run with many records keeps every other check.
+        written = self._written()
+        assertions.extend(written[: max(0, _MAX_ASSERTIONS - len(assertions))])
         case["expect"] = {"state": self.state, "assertions": assertions}
-        if self._project._reads_run():
+        if self._project._reads_run() or "run" in case:
             # Without a name the case would be another run than this one.
             case["run"] = {"run_id": self.run_id, "org": _LOCAL_ORG}
         validate("Case", case)
         self._project._check_case(suite_id, case)
         return {"suite_id": suite_id, "case": case}
+
+    def _written(self) -> list[dict[str, Any]]:
+        """A check of each record that the run wrote and that is there at its end"""
+        keys = dict.fromkeys(
+            (op["table"], op["key"])
+            for call in self.calls if call["call"] == "table_write" and call.get("result")
+            for op in call["ops"] if op["op"] != "delete"
+        )
+        return [
+            {"kind": "table", "pointer": _to_pointer(alias, key), "equals": self._tables_end[alias][key]["value"]}
+            for alias, key in keys if key in self._tables_end.get(alias, {})
+        ]
 
     def _without_repeats(self) -> list[dict[str, Any]]:
         """The calls, less the checks of a poll that a case does not need.
@@ -506,8 +526,11 @@ class Run:
                 out.append(call)
         return out
 
-    def _observed(self, call: dict[str, Any]) -> list[dict[str, Any]]:
-        """The suite observations that make the simulator give this call's answer again"""
+    def _observed(self, call: dict[str, Any], recorded: set[str]) -> list[dict[str, Any]]:
+        """The suite observations that make the simulator give this call's answer again
+
+        ``recorded`` has the keys of the reads of this step that the case has already.
+        """
         kind = call["call"]
         if kind == "events" or kind == "read" and "key" in call:
             # Events come from the case; ctx.read entries from their activity.
@@ -518,7 +541,7 @@ class Run:
         result = {"status": "ok", "value": call["result"]} if fault is None else fault
         o = {"at": call["at"], "offset_ms": call.get("offset_ms", max(0, call["now_ms"] - self._start_ms))}
         if kind == "activity":
-            if fault is not None:
+            if fault is not None and not call.get("own"):
                 # Injected before the activity runs, so its reads are left out.
                 return [{**o, "kind": "fault", "op": "python", "result": fault}]
             if call.get("faked"):
@@ -526,12 +549,14 @@ class Run:
                     f"step {call['at']['step_id']!r} used fakes.activities[{call['alias']!r}]: the build runs the "
                     "real code, so promote a run that does too"
                 )
+            new = [r for r in call["reads"] if r["key"] not in recorded]
+            recorded.update(r["key"] for r in new)
             return [
                 {
                     "kind": "read", "at": call["at"], "offset_ms": r["offset_ms"], "op": r["op"], "key": r["key"],
                     "request": r["request"], "result": {"status": "ok", "value": r["result"]},
                 }
-                for r in call["reads"]
+                for r in new
             ]
         if kind in ("table_read", "table_write"):
             # The seeds replay an ordinary table step; only a failure is recorded.
@@ -556,9 +581,12 @@ class _Stop(BaseException):
     """
 
     def __init__(
-        self, *, error: WorkflowTestError | None = None, fault: dict[str, Any] | None = None, offset_ms: int = 0
+        self, *, error: WorkflowTestError | None = None, fault: dict[str, Any] | None = None, offset_ms: int = 0,
+        faked: bool = False,
     ):
         super().__init__()
+        # Whether a fake ended the attempt, and not what the code did.
+        self.faked = faked
         self.error = error
         self.fault = fault
         self.offset_ms = offset_ms
@@ -1022,19 +1050,22 @@ class _Session:
                 code = "user_error" if result["status"] == "denied" else "infrastructure"
                 if result["code"] in (*_REFUSED_FOR_GOOD, *operation.get("refusals", ())):
                     code = result["code"]
-                raise _Stop(fault={"status": "failed", "code": code}, offset_ms=fault.offset_ms) from None
+                raise _Stop(fault={"status": "failed", "code": code}, offset_ms=fault.offset_ms, faked=True) from None
             except WorkflowTestError as exc:
                 raise _Stop(error=exc) from None
+            answered = {
+                "call": "read", "at": at, "now_ms": message["now_ms"], "alias": alias, "op": read["operation"],
+                "key": key, "request": copy.deepcopy(args), "result": copy.deepcopy(value), "offset_ms": offset,
+            }
             given = self._read_bytes.get(slot, 0) + len(canonical(project_answer(value)))
             if given > _READ_BUDGET:
                 why = f"ctx.read gave this step {given} bytes together, over the limit of {_READ_BUDGET}"
                 self.failures.append((step_id, why))
+                # A case needs this answer too: without it the step would not reach the limit.
+                message.setdefault("reads", {})[key] = answered
                 raise _Stop(fault={"status": "failed", "code": "read_limit"}, offset_ms=offset)
             self._read_bytes[slot] = given
-            done[key] = {
-                "call": "read", "at": at, "now_ms": message["now_ms"], "alias": alias, "op": read["operation"],
-                "key": key, "request": copy.deepcopy(args), "result": copy.deepcopy(value), "offset_ms": offset,
-            }
+            done[key] = answered
             self.calls.append(copy.deepcopy(done[key]))
         message.setdefault("reads", {})[key] = done[key]
         return copy.deepcopy(project_answer(done[key]["result"]))
@@ -1087,10 +1118,17 @@ class _Session:
         refused: list[str] = []
         _watch_opens()
 
+        def reads():
+            return [copy.deepcopy(r) for r in message.get("reads", {}).values()]
+
+        def failed(fault, offset_ms=0):
+            """The code failed by itself, and does so again in the build"""
+            record["own"], record["reads"] = True, reads()
+            return {"fault": fault, "offset_ms": settled(offset_ms)}
+
         def settled(offset_ms=0):
             # The step settles once its last read has arrived.
-            reads = message.get("reads", {}).values()
-            return max([self._offset(message), offset_ms, *(r["offset_ms"] for r in reads)])
+            return max([self._offset(message), offset_ms, *(r["offset_ms"] for r in reads())])
 
         try:
             with project.importable(), _writes(refused):
@@ -1115,18 +1153,20 @@ class _Session:
                         "Keep the data in memory and return it.\n"
                     )
                 self.failures.append((message["at"]["step_id"], why))
-                return {"fault": {"status": "failed", "code": code}, "offset_ms": settled()}
+                return failed({"status": "failed", "code": code})
         if ctx._stop is not None:
             # Also when the code caught it, and then returned or raised something else.
             if ctx._stop.error is not None:
                 raise ctx._stop.error from None
+            if not ctx._stop.faked:
+                return failed(ctx._stop.fault, ctx._stop.offset_ms)
             return {"fault": ctx._stop.fault, "offset_ms": settled(ctx._stop.offset_ms)}
         if size > LIMITS["max_result_bytes"]:
             why = f"the output is {size} bytes, over the limit of {LIMITS['max_result_bytes']}"
             self.failures.append((message["at"]["step_id"], why))
-            return {"fault": {"status": "failed", "code": "output_too_large"}, "offset_ms": settled()}
+            return failed({"status": "failed", "code": "output_too_large"})
         self._check_output(message, f"the output of activity {message['alias']!r}", output)
-        record["reads"] = [copy.deepcopy(r) for r in message.get("reads", {}).values()]
+        record["reads"] = reads()
         return {"result": output, "offset_ms": settled()}
 
 
@@ -1140,6 +1180,18 @@ _STATE_KINDS = {"reference", "claim", "collect"}
 _KINDS = {
     "events", "activity", "read", "ask", "effect", "approval", "signal", "subflow", "table_read", "table_write", *_STATE_KINDS,
 }
+
+
+_MAX_ASSERTIONS = 100
+
+
+def _run_id(number: int) -> str:
+    """The run ID of a local run: that of its case, and another one for each further run with the same records"""
+    return sha256(f"{LOCAL_SUITE}/{LOCAL_CASE}".encode() + (f"/{number}".encode() if number > 1 else b""))
+
+
+def _to_pointer(*parts: str) -> str:
+    return "".join("/" + part.replace("~", "~0").replace("/", "~1") for part in parts)
 
 
 def suite_of(suite_id: str, case: dict[str, Any]) -> dict[str, Any]:
@@ -1415,6 +1467,12 @@ class Project:
                 except ValueError:
                     pass
 
+    def _check_values(self, what: str, value: Any) -> None:
+        """Name the field of a run's inputs or config that its schema refuses: the tool only says that one does"""
+        path = self.manifest["schemas"][what]
+        if wrong := _mismatch(self.schema(path), loads(canonical(value))):
+            raise WorkflowTestError(f"{what} does not match {path}: {wrong}")
+
     def _simulate(self, session: _Session, suite: dict[str, Any], case: str, timeout: float) -> dict[str, Any]:
         """Run one suite case with its callbacks answered by session, to a settled report"""
         validate("Suite", suite)
@@ -1435,7 +1493,13 @@ class Project:
             if raised:
                 # From a fake, not from the tool: keep it as it is.
                 raise
-            raise WorkflowTestError(f"workflow-tool failed: {exc}") from None
+            longer = ""
+            if "timed out" in str(exc):
+                longer = (
+                    f". The run had {timeout:g} seconds of real time, which its fakes and activities use too: "
+                    "give it more with run(..., timeout=SECONDS), at most 3600"
+                )
+            raise WorkflowTestError(f"workflow-tool failed: {exc}{longer}") from None
         if session.unfaked is not None:
             raise session.unfaked
         reports = response.get("reports") or []
@@ -1525,7 +1589,8 @@ class Project:
                 setting, no null, and nothing that looks like a credential.
             fakes: The outside world. Defaults to empty fakes.
             seed: Activity random seed.
-            timeout: Wall-clock bound on the whole run.
+            timeout: Seconds of real time that the whole run may take, at most 3600. Raise it
+                for fakes that are slow, such as one that makes a real search.
             cause: What the platform knows of the event that started a run of
                 kind ``dr``: any of ``sid``, ``hostname``, ``detect_id``, ``event_id``
                 and ``event_time_ms``. The flow does not see it. It gives
@@ -1585,6 +1650,10 @@ class Project:
             except ValueError as exc:
                 raise WorkflowTestError(f"invalid cause: {exc}") from None
             case["cause"] = copy.deepcopy(cause)
+        fakes.store.runs += 1
+        if fakes.store.runs > 1:
+            # Else a run would replace what the one before saved under its own ID.
+            case["run"] = {"run_id": _run_id(fakes.store.runs), "org": _LOCAL_ORG}
         suite = suite_of(LOCAL_SUITE, case)
         self._build_for(suite)
         manifest = self.manifest
@@ -1601,13 +1670,15 @@ class Project:
         unknown = sorted(set(fakes.store.tables) - set(declared))
         if unknown:
             raise WorkflowTestError(f"tables {unknown} are not declared under [tables] in workflow.toml")
+        self._check_values("inputs", inputs)
+        self._check_values("config", config or {})
         session = _Session(self, fakes, start)
         session.events = events
         response = self._simulate(session, suite, f"{LOCAL_SUITE}/{LOCAL_CASE}", timeout)
         ended = response["reports"][0]["clock_ms"]
         session.check_left(ended)
         fakes.now_ms = max(fakes.now_ms, ended)
-        run = Run(self, response, session, case, tables_seed)
+        run = Run(self, response, session, case, tables_seed, fakes.store.live(ended))
         for step_id, tb in session.failures:
             print(f"activity at step {step_id!r} raised:\n{tb}", file=sys.stderr)
         return run
