@@ -275,7 +275,7 @@ operations = ["http.send@1"]
 operation = "search.query@2"
 binding = "lc"
 projection = ["/cursor", "/missing", "/rows", "/stopped"]
-max_calls = 8
+max_calls = 4
 
 [activities.count]
 entry = "activities.logons:activity"
@@ -299,7 +299,7 @@ async def report(w: Flow, event: Inputs) -> Outputs:
 """
 FORM_ACTIVITY = """def activity(ctx, inputs):
     count, cursor, missing = 0, "", 0
-    for n in range(8):
+    for n in range(4):
         args = {"query": "event:LOGON", "start_ms": inputs["start_ms"], "end_ms": inputs["end_ms"], "limit": 2}
         page = ctx.read("logons", args | ({"cursor": cursor} if cursor else {}), key=f"page-{n}")
         count += len(page["rows"])
@@ -309,6 +309,66 @@ FORM_ACTIVITY = """def activity(ctx, inputs):
             break
     return {"count": count, "complete": page["stopped"] == "end" and not missing}
 """
+
+
+SEARCH_FLOW = """from limacharlie.workflow import Flow, workflow
+from workflow_types import Inputs, Outputs
+
+
+@workflow
+async def report(w: Flow, event: Inputs) -> Outputs:
+    found = await w.activity("search", "count", event)
+    return found
+"""
+
+
+def test_the_skill_reads_a_search_in_pages_that_fit(tmp_path):
+    """Agents copy this example. A search that finds a lot gives full pages, and a step reads 256 KiB and returns 128 KiB."""
+    import limacharlie.workflow
+
+    skill = (Path(limacharlie.workflow.__file__).parent / "skill" / "reference.md").read_text()
+    section = skill.split("## Searching in pages\n")[1].split("\n## ")[0]
+    code = section.split("```python\n")[1].split("```")[0]
+    calls = int(section.split("`max_calls = ")[1].split("`")[0])
+    row = {"type": "object", "additionalProperties": False, "properties": {"text": {"type": "string"}}}
+    types = {"query": {"type": "string"}, "start_ms": {"type": "integer"}, "end_ms": {"type": "integer"},
+             "count": {"type": "integer"}, "complete": {"type": "boolean"}, "rows": {"type": "array", "items": row}}
+
+    def run(name, code, calls):
+        project = WorkflowProject(tmp_path / name)
+        project.init()
+        (project.root / "activities").mkdir()
+        manifest = FORM.split('effects = [')[0] + "\n[connections.lc]" + FORM.split("[connections.lc]")[1]
+        manifest = manifest.split("[connections.sms]")[0] + "[reads.logons]" + manifest.split("[reads.logons]")[1]
+        for path, text in {
+            "workflow.toml": manifest.replace("max_calls = 4", f"max_calls = {calls}"), "flow.py": SEARCH_FLOW,
+            "activities/__init__.py": "", "activities/logons.py": code,
+        }.items():
+            (project.root / path).write_text(text)
+        for schema, fields in {"event": ("query", "start_ms", "end_ms"), "result": ("count", "rows", "complete")}.items():
+            (project.root / "schemas" / f"{schema}.json").write_bytes(canonical({
+                "type": "object", "additionalProperties": False, "required": sorted(fields),
+                "properties": {k: types[k] for k in fields},
+            }))
+        project.lock()
+        fakes = testing.Fakes()
+        rows = [{"text": ""}, {"text": "x"}]
+        rows[0]["text"] = "x" * ((48 << 10) - len(canonical(rows)))
+        none = {k: 0 for k in ("large_events", "large_rows", "read_errors", "unreadable", "too_slow", "other")}
+        longest = loads((Path(limacharlie.workflow.__file__).parent / "schema.json").read_bytes())["$defs"]["search_cursor"]
+        fakes.reads["logons"] = {"rows": rows, "count": 2, "cursor": "c" * longest["maxLength"], "stopped": "limit",
+                                 "missing": {**none, "other_reasons": []}}
+        return testing.project(project.root).run(
+            "form", inputs={"query": "event:LOGON", "start_ms": 1000, "end_ms": 2000}, fakes=fakes)
+
+    done = run("as-written", code, calls)
+    assert done.state == "completed" and len(done.output["rows"]) == 2
+    assert (done.output["count"], done.output["complete"]) == (2 * calls, False)
+    # The limits hold in a test as they do in a run, so the example is at them and not far below.
+    more = run("more-pages", code.replace(f"range({calls})", f"range({calls + 1})"), calls + 1)
+    assert more.state != "completed" and "over the limit of 262144" in str(more.failures)
+    every = run("every-row", code.replace("rows = rows or page", "rows += page"), calls)
+    assert every.state != "completed" and "over the limit of 131072" in str(every.failures)
 
 
 def test_a_form_and_the_pages_of_a_search(tmp_path):
