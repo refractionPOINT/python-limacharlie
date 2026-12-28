@@ -3378,6 +3378,25 @@ SearchInput = TypedDict("SearchInput", {
     'stream': NotRequired["Literal['event', 'detect', 'audit']"],
 })
 
+SearchInput2 = TypedDict("SearchInput2", {
+    'cursor': NotRequired['str'],
+    'end_ms': 'int',
+    'limit': NotRequired['int'],
+    'query': 'str',
+    'start_ms': 'int',
+    'stream': NotRequired["Literal['event', 'detect', 'audit']"],
+})
+
+SearchMissing = TypedDict("SearchMissing", {
+    'large_events': 'int',
+    'large_rows': 'int',
+    'other': 'int',
+    'other_reasons': 'list[str]',
+    'read_errors': 'int',
+    'too_slow': 'int',
+    'unreadable': 'int',
+})
+
 SearchRecordsRequest = TypedDict("SearchRecordsRequest", {
     'cursor': NotRequired['str'],
     'key': NotRequired['str'],
@@ -3389,6 +3408,14 @@ SearchResult = TypedDict("SearchResult", {
     'count': 'int',
     'partial': 'bool',
     'rows': 'list[dict[str, Any]]',
+})
+
+SearchResult2 = TypedDict("SearchResult2", {
+    'count': 'int',
+    'cursor': 'str',
+    'missing': 'SearchMissing',
+    'rows': 'list[dict[str, Any]]',
+    'stopped': "Literal['end', 'limit', 'time', 'cut']",
 })
 
 SeedRecord = TypedDict("SeedRecord", {

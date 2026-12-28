@@ -728,7 +728,7 @@
     "http.send@1": {
       "adapter": "http",
       "approval": false,
-      "description": "POST, PUT, PATCH or DELETE to a host the policy lists, with a shared connection's credential. A lost reply is resent only if the connection names an idempotency_header.",
+      "description": "POST, PUT, PATCH or DELETE json, text or a form to a host the policy lists, with a shared connection's credential. A lost reply is resent only if the connection has an idempotency_header.",
       "inputs": "HttpSendInput",
       "kind": "effect",
       "outputs": "HttpResponse",
@@ -1036,6 +1036,27 @@
       ],
       "receipt": "none",
       "refusals": [
+        "search_not_free"
+      ],
+      "version": "1"
+    },
+    "search.query@2": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Read one page (up to 100 rows) of a search over a time window; pass the cursor back for the next. missing counts what could not be read. A search that would be billed is refused before it starts.",
+      "inputs": "SearchInput2",
+      "kind": "read",
+      "outputs": "SearchResult2",
+      "permissions": [
+        "insight.evt.get"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "cursor_expired",
+        "destination_busy",
+        "invalid_request",
+        "query_refused",
         "search_not_free"
       ],
       "version": "1"

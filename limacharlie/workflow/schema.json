@@ -12518,6 +12518,76 @@
       ],
       "type": "object"
     },
+    "SearchInput2": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/search_cursor"
+        },
+        "end_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "limit": {
+          "$ref": "#/$defs/search_limit"
+        },
+        "query": {
+          "$ref": "#/$defs/search_query"
+        },
+        "start_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "stream": {
+          "$ref": "#/$defs/search_stream"
+        }
+      },
+      "required": [
+        "query",
+        "start_ms",
+        "end_ms"
+      ],
+      "type": "object"
+    },
+    "SearchMissing": {
+      "additionalProperties": false,
+      "properties": {
+        "large_events": {
+          "$ref": "#/$defs/u"
+        },
+        "large_rows": {
+          "$ref": "#/$defs/u"
+        },
+        "other": {
+          "$ref": "#/$defs/u"
+        },
+        "other_reasons": {
+          "items": {
+            "$ref": "#/$defs/search_reason"
+          },
+          "maxItems": 8,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "read_errors": {
+          "$ref": "#/$defs/u"
+        },
+        "too_slow": {
+          "$ref": "#/$defs/u"
+        },
+        "unreadable": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "large_events",
+        "large_rows",
+        "read_errors",
+        "unreadable",
+        "too_slow",
+        "other",
+        "other_reasons"
+      ],
+      "type": "object"
+    },
     "SearchRecordsRequest": {
       "additionalProperties": false,
       "properties": {
@@ -12560,6 +12630,43 @@
         "rows",
         "count",
         "partial"
+      ],
+      "type": "object"
+    },
+    "SearchResult2": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/u"
+        },
+        "cursor": {
+          "$ref": "#/$defs/search_cursor"
+        },
+        "missing": {
+          "$ref": "#/$defs/SearchMissing"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/obj"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "stopped": {
+          "enum": [
+            "end",
+            "limit",
+            "time",
+            "cut"
+          ]
+        }
+      },
+      "required": [
+        "rows",
+        "count",
+        "cursor",
+        "stopped",
+        "missing"
       ],
       "type": "object"
     },
@@ -15607,6 +15714,12 @@
     "s": {
       "type": "string"
     },
+    "search_cursor": {
+      "maxLength": 4608,
+      "pattern": "^[\\x21-\\x7e]*$",
+      "type": "string",
+      "x-maxBytes": 4608
+    },
     "search_limit": {
       "maximum": 100,
       "minimum": 1,
@@ -15618,6 +15731,10 @@
       "pattern": "^[^\\x00]+$",
       "type": "string",
       "x-maxBytes": 8192
+    },
+    "search_reason": {
+      "pattern": "^[a-z0-9_]{1,64}$",
+      "type": "string"
     },
     "search_stream": {
       "enum": [

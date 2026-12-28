@@ -212,6 +212,15 @@ Run a search over a time window, only when it costs nothing; a search that would
 - permissions of the key: `insight.evt.get`
 - can refuse with: `search_not_free`
 
+### `search.query@2`
+
+Read one page (up to 100 rows) of a search over a time window; pass the cursor back for the next. missing counts what could not be read. A search that would be billed is refused before it starts.
+
+- args: `cursor`?, `end_ms`, `limit`?, `query`, `start_ms`, `stream`?
+- result: `count`, `cursor`, `missing`, `rows`, `stopped`
+- permissions of the key: `insight.evt.get`
+- can refuse with: `access_denied`, `cursor_expired`, `destination_busy`, `invalid_request`, `query_refused`, `search_not_free`
+
 ### `sensor.count@1`
 
 Count the sensors a selector matches, up to at_most. more: true means at least that many match: the count is not exact then.
@@ -323,9 +332,9 @@ Change a case status, severity, assignees, classification, summary, conclusion o
 
 ### `http.send@1`
 
-POST, PUT, PATCH or DELETE to a host the policy lists, with a shared connection's credential. A lost reply is resent only if the connection names an idempotency_header.
+POST, PUT, PATCH or DELETE json, text or a form to a host the policy lists, with a shared connection's credential. A lost reply is resent only if the connection has an idempotency_header.
 
-- args: `headers`?, `json`?, `method`, `params`?, `path`, `query`?, `text`?
+- args: `form`?, `headers`?, `json`?, `method`, `params`?, `path`, `query`?, `text`?
 - result: `content_type`?, `json`?, `omitted`?, `status`, `text`?
 - can refuse with: `address_refused`, `capacity_busy`, `http_refused`, `invalid_request`, `no_ipv4_address`, `rate_limited`
 
