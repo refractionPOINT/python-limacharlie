@@ -69,24 +69,28 @@ needs another toolchain: run `tool install --python` again.
 A generation is a runtime, a compiler and a catalog of operations that belong
 together. `workflow.lock` names these three, and the number of the generation is
 only their name. One limacharlie can have several, and each has its own
-toolchain. Now there are two, 6 and 7, and a new project is on 7.
+toolchain. Now there are two. A new project is on 7, and the regions build only
+with 7. A project that limacharlie 5.26.0 or older locked is on 6: run
+`lock --upgrade` once before you publish it again. Until then it can be tested
+and built here, and its publish is refused.
 
 A project keeps the generation of its lock. After an upgrade of limacharlie it
-builds, tests and publishes as before, to the same package. Nothing but `lock`
-changes the lock:
+builds and tests as before, to the same package. Nothing but `lock` changes the
+lock:
 
 ```bash
 limacharlie workflow lock --project DIR                 # Follow a change in the project. The generation stays.
 limacharlie workflow lock --project DIR --upgrade       # Move to the newest generation.
-limacharlie workflow lock --project DIR --generation 6  # Move to this one, also back.
+limacharlie workflow lock --project DIR --generation 7  # Move to this one.
 ```
 
 A project without a lock gets the newest generation. When `lock` changes the
 generation, it says so on stderr, also with `--quiet`.
 
-`--upgrade` is for a project that wants something newer, such as a new argument
-of a step. When a project of an older generation does not compile, the
-diagnostic `older_generation`, a warning, comes with the errors and says this.
+`--upgrade` is for a project whose generation the region no longer builds with,
+or that wants something newer, such as a new argument of a step. When a project
+of an older generation does not compile, the diagnostic `older_generation`, a
+warning, comes with the errors and says this.
 
 A lock of a generation that this limacharlie does not have is refused: upgrade
 limacharlie. Do not lock such a project again with an old limacharlie. The same

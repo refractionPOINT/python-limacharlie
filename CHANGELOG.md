@@ -41,19 +41,22 @@
 - **Workflows: `health get`, `health list` and `fleet status --health` say when connections of a workflow cannot sign in.**
   `connection_problems` has how many (`count`) and one of their codes (`code`), and stderr says it in words. The `state` of
   such a workflow stays as it is. This needs a later workflow service.
-- **Workflows: an upgrade of limacharlie no longer makes you lock a project again.** `workflow.lock` names a generation
-  of the toolchain, and one version of limacharlie can have several. A project keeps its own and builds to the same
-  package as before. `workflow lock` keeps it too. `workflow lock --upgrade` moves a project to the newest generation,
-  which it needs only to use something new, and `--generation N` moves it to another one, also back. stderr says so when
-  the generation changes. This version has two generations: 6, the one of 5.26.0, and 7. A new project is on 7.
-- **Workflows: generation 7.** Move a project to it with `workflow lock --upgrade`, to use what it adds. A region whose
-  service does not have it yet refuses such a package: `workflow lock --generation 6` moves the project back.
+- **Workflows: a project that 5.26.0 or older locked needs `limacharlie workflow lock --upgrade` once, before you publish it
+  again.** The regions now build with generation 7 of the toolchain, and those projects are locked for generation 6. A
+  publish says so. What is published already goes on running, until the `rebuild_by_ms` that `workflow health get` shows.
+  limacharlie 5.26.0 cannot publish any more: update it.
+- **Workflows: one version of limacharlie can have several generations of the toolchain.** `workflow.lock` names one. A
+  project keeps its own after an update and builds to the same package as before, and `workflow lock` keeps it too.
+  `workflow lock --upgrade` moves a project to the newest generation, and `--generation N` to another one. stderr says so
+  when the generation changes. This version has two: 7, which every new project gets, and 6, which it still tests and
+  replays packages with.
+- **Workflows: what generation 7 adds.**
   - `http.send@1` takes `form`, for a service that wants an HTML form (`application/x-www-form-urlencoded`).
   - `search.query@2` reads a search page by page, up to 100 rows each, and says why a page ended and what it could not
     read.
   - `omitted` in the answer of an HTTP step can be `invalid_json`, for a body that the service calls JSON and that is none.
-    It was `unsupported_type`, and still is in a project of generation 6. Code that compares it needs a change after the
-    upgrade.
+    It was `unsupported_type`, and still is in a package of generation 6. Code that compares it needs a change with
+    `lock --upgrade`.
 - Workflows: `image` in `run jobs` and `run events` is the sandbox image that an activity ran in.
 - Workflows: a lock or a package of a generation that this version does not have is refused with the advice to update
   limacharlie. `workflow lock` used to replace such a lock with an older one. It refuses a damaged lock too: restore the
