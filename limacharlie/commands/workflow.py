@@ -1098,7 +1098,7 @@ def _project_command(name, description):
     if name == "lock":
         params += [
             click.Option(["--upgrade"], is_flag=True, help="Move the project to the newest generation of the toolchain."),
-            click.Option(["--generation"], type=int, help="Move the project to this generation, also back to an older one."),
+            click.Option(["--generation"], type=int, hidden=True, help="Move the project to this generation."),
         ]
     if name in {"build", "vendor", "stubs"}:
         params.append(click.Option(["--out"], type=Path, required=True))
@@ -1111,8 +1111,8 @@ _project_command(
 
     A project keeps the generation of the toolchain that its lock is for, so
     this only follows what changed in the project. A new project gets the newest.
-    To use what a newer generation adds, run it with --upgrade. --generation N
-    goes back. When the generation changes, stderr says so.
+    To use what a newer generation adds, run it with --upgrade. When the
+    generation changes, stderr says so.
     """,
 )
 _project_command("validate", "Validate locked source files without importing them, unless --strict has to count.")
@@ -1162,7 +1162,8 @@ def _explain_diagnostics(ctx, result, root):
     help="Project directory of a child workflow, to run it for the calls that no fake answers. Repeatable. "
     "It must build the package that the lock pins.",
 )
-@click.option("--wheels-dir", type=Path, help="Folder with the wheels of pylock.toml, of the project and its children.")
+@click.option("--wheels-dir", type=Path, help="Folder with the wheels of pylock.toml, of the project and its children. "
+              "Without it, wheels in each project.")
 @click.argument("pytest_args", nargs=-1, type=click.UNPROCESSED)
 @_command
 def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, pytest_args):
@@ -1622,6 +1623,8 @@ def _other_toolchain(service, project, wheels_dir):
     if mine is not None and any(mine.epoch == known.epoch for known in theirs):
         return f"The lock is for a toolchain of the service. Run {lock}, then publish again."
     best = theirs[0].epoch
+    if mine is not None and best == newest().epoch:
+        return f"The service of this region has a newer toolchain than the lock. Run {lock} --upgrade, then publish again."
     was = f"The lock is for generation {mine.epoch} of the toolchain, and the service" if mine else "The service"
     return f"{was} of this region has generation {best}. Run {lock} --generation {best}, then publish again."
 
@@ -2757,4 +2760,4 @@ _parent("queue").help = "Key queues and pending keys of keyed (batched) starts."
 _parent("health").help = "Workflow health numbers: backlog, lag, failures and refusals."
 
 # The commands of another file, which use what is defined above.
-from . import _workflow_fleet, _workflow_render  # noqa: E402, F401
+from . import _workflow_deps, _workflow_fleet, _workflow_render  # noqa: E402, F401

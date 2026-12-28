@@ -250,8 +250,7 @@ OTHER = {"sha256": "d" * 64, "size": 1, "media_type": "application/json"}
     # The region is behind the lock, or has withdrawn its generation.
     (7, [6], "The lock is for generation 7 of the toolchain, and the service of this region has generation 6. "
            "Run {lock} --generation 6, then publish again."),
-    (6, [7], "The lock is for generation 6 of the toolchain, and the service of this region has generation 7. "
-           "Run {lock} --generation 7, then publish again."),
+    (6, [7], "The service of this region has a newer toolchain than the lock. Run {lock} --upgrade, then publish again."),
     # This limacharlie does not have the newest generation of the region.
     (7, [None, 6], "Run {lock} --generation 6, then publish again."),
     (6, [None], "does not have the toolchain of the service, so locking again with it changes nothing. Update it with pip "

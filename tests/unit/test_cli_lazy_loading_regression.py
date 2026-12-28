@@ -248,7 +248,7 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
     }),
     "workflow": frozenset({
         "authoring", "package-sha256", "profile-sha256", "publish", "render", "status",
-        "budget", "build", "builds", "callback", "catalog", "connection", "delete", "digest", "evidence",
+        "budget", "build", "builds", "callback", "catalog", "connection", "delete", "deps", "digest", "evidence",
         "get", "init", "library", "list", "lock", "monitors", "operations", "package", "policy", "reads",
         "records", "release", "replay", "replays", "review", "run", "save", "schedule", "schema",
         "simulate", "stubs", "table", "template", "test", "tool", "usage", "validate", "vendor", "webhook",

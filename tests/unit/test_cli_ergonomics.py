@@ -749,8 +749,22 @@ class TestApiKeyStoreSecret:
         assert record.enabled is True
         assert record.etag is None  # creating a new secret, no conditional etag
         assert "new secret" in result.output
-        # The value is in the secret, and nowhere on the screen.
-        assert "minted-value" not in result.output and "hive://secret/k-secret" in result.output
+        # A script that reads the key from the output goes on working, and is told that this will end.
+        assert '"api_key": "minted-value"' in result.output and '"secret": "hive://secret/k-secret"' in result.output
+        assert "A later version will not print it" in result.output and result.output.count("minted-value") == 1
+
+    @patch("limacharlie.sdk.hive.Hive")
+    @patch("limacharlie.commands.api_key.Client")
+    @patch("limacharlie.commands.api_key.Organization")
+    def test_secret_in_the_output_is_the_name_of_the_secret(self, mock_org_cls, _client, mock_hive_cls):
+        mock_org_cls.return_value.add_api_key.return_value = {"secret": "minted-value", "key_hash": "abc"}
+        mock_hive_cls.return_value.get_metadata.side_effect = Exception("not found")
+        result = CliRunner().invoke(cli, [
+            "--output", "json", "api-key", "create", "--name", "k", "--permissions", "org.get", "--store-secret", "k-secret",
+        ])
+        assert result.exit_code == 0 and json.loads(result.output[result.output.index("{"):]) == {
+            "secret": "hive://secret/k-secret", "key_hash": "abc", "api_key": "minted-value",
+        }
 
     @patch("limacharlie.sdk.hive.Hive")
     @patch("limacharlie.commands.api_key.Client")
