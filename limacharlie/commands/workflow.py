@@ -1514,12 +1514,13 @@ def sign(ctx, workflow, secret_file, delivery_id, file, key, delay, flush):
     return request
 
 
-def _count_suite(ctx, project, wheels_dir):
-    """The diagnostic of a suite that a build would refuse, if any. A note says when nobody knows"""
+def _count_suite(ctx, project, wheels_dir, quiet=False):
+    """The diagnostic of a suite that a build would refuse, if any. Unless ``quiet``, a note says when nobody knows"""
     from ..workflow.testing.count import LIMIT, count
 
-    counted = count(project, wheels_dir=wheels_dir, quiet=ctx.obj.quiet)
-    if counted.why and not counted.error:
+    quiet = quiet or ctx.obj.quiet
+    counted = count(project, wheels_dir=wheels_dir, quiet=quiet)
+    if counted.why and not counted.error and not quiet:
         note(ctx, f"The activities that the test suite starts are not counted for sure: {counted.why}. A build refuses a "
                   f"suite that starts more than {LIMIT}. limacharlie workflow test counts them too.")
     return counted.error
@@ -1557,7 +1558,8 @@ def publish(ctx, project, idempotency_key, wheels_dir, target, wait):
     """
     service = _get_workflows(ctx)
     digest = package_sha256(project, wheels_dir=wheels_dir)
-    if wrong := _count_suite(ctx, project, wheels_dir):
+    # Without a terminal stderr has only the error of this command, which a script may read as JSON.
+    if wrong := _count_suite(ctx, project, wheels_dir, quiet=not _at_a_terminal()):
         raise ValueError(f"{wrong['message']} {wrong['hint']} Nothing was uploaded.")
     with _progress(ctx) as on_poll:
         try:

@@ -694,6 +694,8 @@ def test_a_case_names_the_run_that_the_flow_reads(layout, enrich):
     assert report["output"]["run"] == sha256(b"loop/promoted") and report["issues"] == ["assertion_output"]
     # Each further run with the same fakes is another one, as in the region, and so is its case.
     fakes = Fakes()
+    with pytest.raises(WorkflowTestError, match="/nothing"):  # One that was refused does not count.
+        layout.run(inputs=TARGET, config={"nothing": 1}, fakes=fakes)
     ids = [layout.run(inputs=TARGET, fakes=fakes) for _ in range(3)]
     assert len({r.run_id for r in ids}) == 3 and ids[0].run_id == run.run_id
     assert all(r.output["run"] == r.run_id and replayed(layout, r)["passed"] for r in ids)

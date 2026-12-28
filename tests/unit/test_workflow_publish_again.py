@@ -54,6 +54,8 @@ def send_it(service, content=PACKAGE, key="k"):
 def test_a_key_is_for_one_content_and_its_recipients():
     one = request_key("k", PACKAGE, ("a", "b"))
     assert one == request_key("k", PACKAGE, ("b", "a"))
+    # Another formula would publish again, after an upgrade, what is published already.
+    assert request_key("k", PACKAGE, ("t",)) == "eea3e0bb6cbdfb83108dc16f8597f952915d471b71a63b0469863eeb03db28cf"
     others = [
         request_key("l", PACKAGE, ("a", "b")), request_key("k", "b" * 64, ("a", "b")), request_key("k", PACKAGE, ("a",)),
         request_key("k", PACKAGE, ("a", "b"), 1),
@@ -144,6 +146,19 @@ def test_a_suite_that_a_build_refuses_is_not_uploaded(directory, sdk, send, monk
     assert "Nothing was uploaded." in refused.stderr
 
 
+def test_only_a_terminal_hears_that_nobody_counted(directory, sdk, monkeypatch):  # noqa: F811
+    """Without one, stderr is for the error of the command alone"""
+    asked = []
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    monkeypatch.setattr(workflow, "publish_content", lambda *args, **options: ({"state": "queued"}, ""))
+    monkeypatch.setattr(counting, "count", lambda *args, quiet, **options: asked.append(quiet) or Count(0, "no pytest"))
+    for terminal in (True, False):
+        monkeypatch.setattr(workflow, "_at_a_terminal", lambda: terminal)
+        done = run("publish", "--project", directory, "--idempotency-key", "k", "--wait", 0)
+        assert done.exit_code == 0 and ("not counted for sure: no pytest" in done.stderr) is terminal
+    assert asked == [False, True]
+
+
 def test_a_count_that_is_not_sure_refuses_only_what_is_over_the_limit():
     assert Count(LIMIT, "it ended").error is None and Count(LIMIT).error is None
     assert f"starts at least {LIMIT + 1} activities" in Count(LIMIT + 1, "it ended").error["message"]
@@ -204,8 +219,9 @@ def test_the_answer_of_the_process_that_counts(tmp_path, monkeypatch, printed, l
             raise subprocess.TimeoutExpired(args, options["timeout"], output=printed.encode())
         return subprocess.CompletedProcess(args, 0, printed.encode())
 
-    for name in counting._CREDENTIALS:
+    for name in ("LC_API_KEY", "LC_JWT", "LC_OID", "LC_LOGS_TOKEN", "LC_CREDS_FILE", "LC_CONFIG_DIR", "SOME_TOKEN"):
         monkeypatch.setenv(name, "secret")
     monkeypatch.setattr(counting.subprocess, "run", process)
     assert count(tmp_path) == expected
-    assert not set(counting._CREDENTIALS) & seen["env"].keys() and seen["env"]["PATH"] == os.environ["PATH"]
+    assert "secret" not in seen["env"].values() and seen["env"]["PATH"] == os.environ["PATH"]
+    assert not os.path.exists(seen["env"]["LC_CREDS_FILE"])

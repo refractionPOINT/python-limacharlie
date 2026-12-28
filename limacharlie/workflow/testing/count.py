@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -20,8 +21,12 @@ from ..contract import LIMITS
 
 LIMIT = LIMITS["suite_activities"]
 _SECONDS = 300
-# The project's code gets no key of the person who counts.
-_CREDENTIALS = ("LC_API_KEY", "LC_JWT", "LC_UID")
+# All that the process gets of the environment. This is no sandbox, and the project's code can still read the files
+# of the person who counts. But no key or token comes to it by itself, and no Client in it finds a login.
+_ENVIRONMENT = (
+    "PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "PYTHONPATH",
+    "PYTHONHOME", "VIRTUAL_ENV",
+)
 
 
 class Count(NamedTuple):
@@ -51,16 +56,17 @@ def count(directory: str | Path, *, wheels_dir: str | Path | None = None, quiet:
     """
     root = Path(directory).resolve()
     args = [sys.executable, "-m", __name__, str(root), str(Path(wheels_dir).resolve()) if wheels_dir else ""]
-    env = {k: v for k, v in os.environ.items() if k not in _CREDENTIALS}
-    try:
-        done = subprocess.run(
-            [*args, "quiet" if quiet else ""],
-            cwd=root, env={**env, "PYTHONDONTWRITEBYTECODE": "1"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            timeout=_SECONDS,
-        )
-        said, late = done.stdout, None
-    except subprocess.TimeoutExpired as exc:
-        said, late = exc.stdout or b"", f"it did not end in {_SECONDS} seconds"
+    env = {k: os.environ[k] for k in _ENVIRONMENT if k in os.environ}
+    with tempfile.TemporaryDirectory(prefix="limacharlie-count-") as nothing:
+        env.update({"PYTHONDONTWRITEBYTECODE": "1", "LC_CREDS_FILE": str(Path(nothing) / "config.yaml")})
+        try:
+            done = subprocess.run(
+                [*args, "quiet" if quiet else ""],
+                cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=_SECONDS,
+            )
+            said, late = done.stdout, None
+        except subprocess.TimeoutExpired as exc:
+            said, late = exc.stdout or b"", f"it did not end in {_SECONDS} seconds"
     # The last whole line has all cases so far.
     lines = said.rpartition(b"\n")[0].splitlines()
     if not lines:

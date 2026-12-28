@@ -1650,10 +1650,10 @@ class Project:
             except ValueError as exc:
                 raise WorkflowTestError(f"invalid cause: {exc}") from None
             case["cause"] = copy.deepcopy(cause)
-        fakes.store.runs += 1
-        if fakes.store.runs > 1:
+        number = fakes.store.runs + 1
+        if number > 1:
             # Else a run would replace what the one before saved under its own ID.
-            case["run"] = {"run_id": _run_id(fakes.store.runs), "org": _LOCAL_ORG}
+            case["run"] = {"run_id": _run_id(number), "org": _LOCAL_ORG}
         suite = suite_of(LOCAL_SUITE, case)
         self._build_for(suite)
         manifest = self.manifest
@@ -1674,6 +1674,8 @@ class Project:
         self._check_values("config", config or {})
         session = _Session(self, fakes, start)
         session.events = events
+        # A run that was refused above saved nothing.
+        fakes.store.runs = number
         response = self._simulate(session, suite, f"{LOCAL_SUITE}/{LOCAL_CASE}", timeout)
         ended = response["reports"][0]["clock_ms"]
         session.check_left(ended)
