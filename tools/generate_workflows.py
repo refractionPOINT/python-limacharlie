@@ -125,6 +125,8 @@ def typename(s, prefix="", nested=None, name=""):
         return typename(DEFS[key], prefix)
     if "const" in s or "enum" in s:
         return "Literal[" + ", ".join(map(repr, s.get("enum", [s.get("const")]))) + "]"
+    if "oneOf" in s:
+        return " | ".join(typename(part, prefix) for part in s["oneOf"])
     kind = s.get("type")
     if kind == "array":
         return f"list[{typename(s['items'], prefix)}]"
@@ -150,6 +152,8 @@ def record(name, s, nested):
 def models():
     out = [HEADER, "from typing import Any, Literal\nfrom typing_extensions import NotRequired, TypedDict\n"]
     for name, s in DEFS.items():
+        if not name[0].isupper():
+            continue  # A part of others, where it is used.
         if "oneOf" in s:
             names = []
             for i, part in enumerate(s["oneOf"]):
