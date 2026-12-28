@@ -15715,10 +15715,10 @@
       "type": "string"
     },
     "search_cursor": {
-      "maxLength": 4608,
+      "maxLength": 6144,
       "pattern": "^[\\x21-\\x7e]*$",
       "type": "string",
-      "x-maxBytes": 4608
+      "x-maxBytes": 6144
     },
     "search_limit": {
       "maximum": 100,
