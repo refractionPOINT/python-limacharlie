@@ -55,7 +55,7 @@ def cause_lines(cause):
     editors = cause.get("editors", ())
     if any(editor.get("yours") for editor in editors):
         lines.append("You changed one of these records, so you can't approve the release")
-    others = dict.fromkeys(_who(editor) for editor in editors if "by" in editor and not editor.get("yours"))
+    others = dict.fromkeys(_who(editor) for editor in editors if ("by" in editor or "by_label" in editor) and not editor.get("yours"))
     if others:
         more = f", and {cause['editors_more']} more" if cause.get("editors_more") else ""
         lines.append(f"Can't approve it, because they changed one of these records: {', '.join(others)}{more}")
@@ -88,8 +88,8 @@ def save_lines(items):
 
 def expiry_lines(items):
     """When a policy ends in the next 30 days"""
-    soon = (time.time() + 30 * 86400) * 1000
-    ends = [item for item in items if 0 < item.get("expires_at_ms", 0) < soon]
+    now = time.time() * 1000
+    ends = [item for item in items if now < item.get("expires_at_ms", 0) < now + 30 * 86400_000]
     if len(items) > 1:
         return [f"The policies of {len(ends)} of these expire within 30 days: see expires_at_ms"] if ends else []
     return [f"The policy expires{_at(item['expires_at_ms'])}, and nothing starts from then on" for item in ends]
@@ -156,8 +156,8 @@ def _call_lines(target):
             who = call.get("changed_by_label") or call.get("changed_by")
             path = _line(call["path"])
             lines.append(
-                f"{call['host']} {path}: sent as POST, declared as a read ({_line(call['read'])}) by the connection "
-                f"{_line(call['connection'])}"
+                f"{call['host']} {path}: sent as POST, declared as a read"
+                + (f" ({_line(call['read'])})" if call.get("read") else "") + f" by the connection {_line(call['connection'])}"
                 + (f", last changed by {_line(who)}{_at(call.get('changed_ms'))}. " if who else ". Nobody knows who changed it last. ")
                 + "It runs without approval and may be sent more than once. If it changes something at the service, that can "
                 "happen twice."

@@ -181,7 +181,7 @@ def check_clouds(
         records.setdefault(name, []).append(data)
         if wrong := not_text(data) or record_fault(data):
             out.append(_finding("connection_refused", f"{where}: {wrong}"))
-        elif data["kind"] in (AWS, GOOGLE) and policy is not None:
+        elif data.get("kind") in (AWS, GOOGLE) and policy is not None:
             host = second_host(data)
             if host and policy.get("http_hosts") and host not in policy["http_hosts"]:
                 out.append(_finding(

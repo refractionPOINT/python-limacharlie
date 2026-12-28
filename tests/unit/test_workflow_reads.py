@@ -140,6 +140,14 @@ def test_what_only_a_run_or_another_organization_knows(tmp_path):
     assert check_clouds(DOC, {"flow.py": flow}, [tmp_path], {"connections": {"vendor": "vendor"}}) == []
 
 
+def test_a_record_with_wrong_forms_stops_nothing(tmp_path):
+    # The service refuses them when they are saved. Other records in the folder can still be looked at.
+    entry = {"name": "search_devices", "path": "/v1/{tenant}", "fixed": 5, "free": 5, "query": 5, "headers": [1]}
+    args = {**SEARCH, "json": {"filter": "x"}, "query": {"q": "y"}}
+    for record in ({"kind": "bearer", "reads": [entry, 5]}, {"kind": "bearer", "reads": 5}, {"reads": [entry]}, {"kind": ["aws"]}):
+        assert all(f["code"] == "connection_refused" for f in check(tmp_path, args, record))
+
+
 def test_the_entries_of_the_project_file(tmp_path):
     doc = copy.deepcopy(DOC)
     doc["reads"]["devices"]["entries"] = ["gone", "search_devices"]

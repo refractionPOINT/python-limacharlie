@@ -61,10 +61,11 @@ def test_who_changed_a_record_and_may_not_approve(target):
         {"kind": "connection", "name": "crm", "by": "uid", "by_label": "a@example.test"},
         {"kind": "table", "name": "seen", "by": "uid", "by_label": "a@example.test"},
         {"kind": "ai_agent", "name": "triage", "by": "me", "yours": True}, {"kind": "secret", "name": "key"},
+        {"kind": "secret", "name": "key", "by_label": "b@example.test"},
     ]
     assert target(cause={**CAUSE, "editors": editors, "editors_more": 2}) == CHANGED + (
         "You changed one of these records, so you can't approve the release\n"
-        "Can't approve it, because they changed one of these records: a@example.test, and 2 more\n"
+        "Can't approve it, because they changed one of these records: a@example.test, b@example.test, and 2 more\n"
     )
 
 
@@ -115,10 +116,12 @@ def test_what_its_calls_can_do(target):
         {**call, "changed_by": "u1", "changed_by_label": "a@example.test", "changed_ms": AT},
         {**call, "path_unclear": True, "credential_fields": ["/json/token"]},
         {"connection": "crm", "host": "crm.example.test", "method": "GET", "path": "/a", "credential_fields": ["/json/token"]},
+        {key: value for key, value in call.items() if key != "read"},
     ]) == (
         f"{head}, last changed by a@example.test at 2026-12-28 23:20:00 UTC. {twice}\n"
         f"{head}. Nobody knows who changed it last. {twice} "
         "The path doesn't say that this reads. A POST to such a path often creates something.\n"
+        f"{head.replace(' (errors)', '')}. Nobody knows who changed it last. {twice}\n"
         "The workflow reads /json/token, a field that looks like a credential\n"
     )
 
@@ -127,6 +130,8 @@ def test_a_policy_that_ends_soon(target, monkeypatch):
     monkeypatch.setattr(time, "time", lambda: AT / 1000 - 86400)
     assert target(expires_at_ms=AT) == "The policy expires at 2026-12-28 23:20:00 UTC, and nothing starts from then on\n"
     assert target(expires_at_ms=AT + 31 * 86_400_000) == ""
+    # It has ended already.
+    assert target(expires_at_ms=AT - 2 * 86_400_000) == ""
 
 
 def test_what_an_activation_says(said):

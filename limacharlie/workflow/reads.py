@@ -144,8 +144,11 @@ def call_fault(data: Mapping[str, Any], args: ast.expr | None) -> tuple[str, ast
         for name, node in (_parts(given.get(field)) or {}).items():
             if why := _fixed_or_closed(what, name, entries.keys() - free, free):
                 return why, node
+    # The service refuses a record in which these are something else. Here it is only no reason to stop.
+    fixed, free = entry.get("fixed"), entry.get("free")
+    fixed, free = fixed if isinstance(fixed, dict) else {}, free if isinstance(free, list) else []
     for name, node in (_parts(given.get("form" if form else "json")) or {}).items():
-        if why := _fixed_or_closed("field", name, entry.get("fixed") or (), entry.get("free") or ()):
+        if why := _fixed_or_closed("field", name, fixed, free):
             return why, node
     return None
 
