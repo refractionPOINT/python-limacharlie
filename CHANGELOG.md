@@ -7,6 +7,10 @@
   opt-in permissions such as `workflow.*`. Stdout and the exit code are the same as before.
 - Fixed the help of `user permissions set-role`: it said that Owner has full access to all features.
 - `user permissions add` takes several permissions: `--permission a,b`, or `--permission` repeated.
+- Workflows: the next starts of a `[schedule]` with fixed hours follow the service on the days the clocks change. A local
+  time that the clocks skip starts once, right after the jump: `30 2 * * *` had no start that day. One that they repeat
+  starts the first time only: `30 1 * * *` had two. Schedules with `*` or `*/n` in the hour field still go on through the
+  change.
 
 ## 5.26.0 - December 26, 2026
 
