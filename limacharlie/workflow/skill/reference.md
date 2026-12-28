@@ -46,6 +46,7 @@ binding = "lc"                            # a connection
 projection = ["/hostname"]                # the only fields the code sees
 max_calls = 1                             # per step, 1 to 8
 # paths = ["/v2/users/{id}"]              # http.get@1 in an activity: see "Calls to another service"
+# entries = ["search_devices"]            # http.query@1 in an activity: see "Searches that are sent as a POST"
 
 [tables]
 entity_scores = "write"
@@ -435,7 +436,8 @@ except Failed as failure:
 ## Calls to another service
 
 `http.get@1` is a read, `http.send@1` an effect. Both go through a connection of the adapter
-`http@1`, whose `workflow_connection` record has the host and the credential.
+`http@1`, whose `workflow_connection` record has the host and the credential. A search that the service wants as a `POST`
+is a read too, with `http.query@1`: see "Searches that are sent as a POST".
 
 A service that gives an app a client ID and a secret, and wants a short-lived access token with each
 call (Microsoft Graph, CrowdStrike, ServiceNow, Zscaler), needs `kind: oauth2`. The platform gets and
@@ -548,6 +550,44 @@ sent = await w.effect("send_close", i)
   `service_asked_to_wait` and the time in `detail`. `timeout_s=300` fits most services.
 - An `http.send@1` without an answer has an unknown outcome and waits for a person, unless the
   connection names an `idempotency_header`: then the platform sends it again by itself.
+
+### Searches that are sent as a POST
+
+Many services take a search as a `POST`. With `http.send@1` it would need an approval or a grant for a write. `http.query@1`
+makes it a read: nobody approves it, and it is sent again when no answer comes. So a write that is declared as a read by
+mistake can happen without approval, and more than once. The platform can't notice that. Give the key read permissions only.
+
+The connection's record declares each of these reads, and a step only names one:
+
+```yaml
+host: api.vendor.example
+kind: bearer
+secret: hive://secret/vendor
+reads:
+  - name: search_devices
+    path: /v1/{tenant}/devices/search
+    query:
+      api-version: {value: "2026-06-01"}   # always sent
+      cursor: {free: true}                 # a step may give it
+    fixed: {scope: endpoints}              # members of the body that are always sent
+    free: [filter, limit]                  # members of the body that a step may give
+```
+
+```python
+page = await w.read("devices", args={"read": "search_devices", "params": {"tenant": "acme"},
+    "json": {"filter": text, "limit": 100}})
+```
+
+- `read` is text in quotes. `params` has exactly the places of the path. `query`, `headers` and `json` have only names that the
+  entry leaves free. An entry with `body: form` takes `form` in the place of `json`. The answer and its failures are those of `http.get@1`.
+- An activity that uses `ctx.read` with it lists the names that it may ask, sorted, in `[reads.x]`:
+  `entries = ["search_devices"]`. A read that only the flow uses has no `entries`.
+- For AWS, `action` names the operation, such as `DescribeInstances`, or the whole `X-Amz-Target`. The service refuses an entry
+  that isn't surely a read, when the record is saved, and says why. Use `http.send@1` for such a call.
+- Put versions, dates and words such as `on` in quotes: YAML takes `2026-06-01` for a date and `010` for the number 8.
+- A test doesn't know the record. `limacharlie workflow validate` compares the steps with it when the record is a YAML file beside the project or
+  in a `--rules` path, and `--profile-file` or `--policy-file` names it.
+- When an entry changes, the releases that use it are prepared again. Other workflows on that connection go on.
 
 ## Searching in pages
 

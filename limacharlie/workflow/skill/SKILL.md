@@ -95,7 +95,7 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Ask an AI agent of the organization | `await w.ask("step", "alias", data={...})`, answered in the form of your schema. An answer is an opinion: approve what matters |
 | Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(..., reason="Isolate {host}", facts={"host": ...})` when reviewed |
 | Say in one line what a run is about | `subject` of `[about]` in `workflow.toml` |
-| Call another service | the operations `http.get@1` (a read) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
+| Call another service | the operations `http.get@1` (a read), `http.query@1` (a search that is sent as a `POST`) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
 | Wait | `await w.signal(...)`, `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
 | Go on when a person denies, or nobody answers | `try:` / `except Denied:` / `except NoAnswer:` |
 | Go on, or tell somebody, when a step fails | `try:` / `except Failed as failure:`, with `raise` at its end when the run should fail |
@@ -224,7 +224,7 @@ Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of 
 `dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
 `cases.create@1` (`ext-cases/create_case`), `cases.note@2` (`ext-cases/add_case_note`),
 `notify.person@1` and `notify.person@2` (`ext-feedback/send_notification`): without it the policy is refused
-with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1` and `http.send@1`
+with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1`, `http.query@1` and `http.send@1`
 may call. `ai_agents` lists the `ai_agent` records that `w.ask` may use, and `limits.ai_tokens` says how
 many tokens one run may use. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,

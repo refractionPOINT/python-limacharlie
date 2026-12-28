@@ -10,7 +10,7 @@ import pytest
 from limacharlie.workflow.generation import newest
 from limacharlie.workflow.testing import Fakes, Fault
 from limacharlie.workflow.testing.run import _Session, _Stop
-from limacharlie.workflow.withheld import Held, credential_name, credential_place, withhold
+from limacharlie.workflow.withheld import Held, credential_name, withhold
 
 CASES = json.loads((Path(__file__).parent / "fixtures" / "workflow_withheld_fields.json").read_bytes())
 EVERYTHING = ["/content_type", "/json", "/status", "/text"]
@@ -21,8 +21,6 @@ def test_names():
     names = CASES["names"]
     assert [name for name in names["withheld"] if not credential_name(name)] == []
     assert [name for name in names["kept"] if credential_name(name)] == []
-    assert credential_place("/json/items/*/secret") and credential_place("create.json.token")
-    assert not credential_place("create.json.token.id")
 
 
 @pytest.mark.parametrize("case", CASES["answers"], ids=lambda case: case["about"])

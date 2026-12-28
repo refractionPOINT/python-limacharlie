@@ -3518,19 +3518,13 @@
           "maxProperties": 64,
           "minProperties": 1,
           "propertyNames": {
-            "maxLength": 128,
-            "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
-            "type": "string"
+            "$ref": "#/$defs/http_name"
           },
           "type": "object"
         },
         "free": {
           "items": {
-            "maxLength": 128,
-            "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
-            "type": "string"
+            "$ref": "#/$defs/http_name"
           },
           "maxItems": 64,
           "minItems": 1,
@@ -15814,6 +15808,12 @@
       "maxLength": 253,
       "minLength": 3,
       "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+      "type": "string"
+    },
+    "http_name": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
       "type": "string"
     },
     "http_path": {

@@ -1,4 +1,4 @@
-"""What an ``http.get@1`` or ``http.send@1`` may ask, and how its answer arrives. The rules are the platform's."""
+"""What an ``http.get@1``, ``http.query@1`` or ``http.send@1`` may ask, and how its answer arrives. The rules are the platform's."""
 
 from __future__ import annotations
 
@@ -72,6 +72,11 @@ def _walks(segment: str) -> bool:
 
 def wrong_template(args: dict[str, Any]) -> str | None:
     """Say what is wrong with the fixed part of a request that fits its schema, or None"""
+    if "read" in args:
+        # http.query@1: the path is in the connection's record, which a test doesn't know.
+        if "json" in args and "form" in args:
+            return "the body is json or form, not both"
+        return _wrong_headers(args)
     path, params = args["path"], args.get("params", {})
     names = set(_PLACEHOLDER.findall(path))
     rest = _PLACEHOLDER.sub("", path)
@@ -80,6 +85,10 @@ def wrong_template(args: dict[str, Any]) -> str | None:
     if names != params.keys():
         odd = ", ".join(sorted(names ^ params.keys()))
         return f"params has one value for each placeholder of the path: {odd}"
+    return _wrong_headers(args)
+
+
+def _wrong_headers(args: dict[str, Any]) -> str | None:
     same = [_same_name(name) for name in args.get("headers", {})]
     for name in args.get("headers", {}):
         if wrong_header(name) or same.count(_same_name(name)) > 1:
@@ -96,7 +105,7 @@ def wrong_values(args: dict[str, Any]) -> str | None:
         # Many servers read %2F as a slash, so the value could name another path.
         if "/" in value or "\\" in value:
             return f"params[{name!r}] has a slash: write a fixed one as %2F in the path"
-    path = _PLACEHOLDER.sub(lambda m: quote(params[m[1]], safe="$&+=:@"), args["path"])
+    path = _PLACEHOLDER.sub(lambda m: quote(params[m[1]], safe="$&+=:@"), args.get("path") or "/".join(f"{{{k}}}" for k in params))
     if any(map(_walks, path.split("/"))):
         return "the path has a part that is . or .."
     query = args.get("query", {})

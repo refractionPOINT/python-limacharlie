@@ -1008,7 +1008,10 @@ class _Session:
             raise refuse(f"the arguments are not a {operation['inputs']}: {exc}") from None
         if wrong := _wrong_request(read["operation"], args):
             raise refuse(wrong)
-        if read["operation"].startswith("http.") and args["path"] not in read.get("paths", []):
+        if read["operation"] == "http.query@1":
+            if args["read"] not in read.get("entries", []):
+                raise refuse(f"list {args['read']!r} in the entries of this read in workflow.toml")
+        elif read["operation"].startswith("http.") and args["path"] not in read.get("paths", []):
             raise refuse(f"list {args['path']!r} in the paths of this read in workflow.toml")
         # A key is one request over all attempts of the step, and counts once.
         asked = self._asked.setdefault(slot, {})

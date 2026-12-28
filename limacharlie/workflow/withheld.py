@@ -69,11 +69,6 @@ def credential_name(name: str) -> bool:
     return _named(name)[0]
 
 
-def credential_place(at: str) -> bool:
-    """:func:`credential_name` of the last name in a JSON pointer, or in a place such as ``step.json.token``"""
-    return credential_name(at.rpartition("/" if at.startswith("/") else ".")[2])
-
-
 def _number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 

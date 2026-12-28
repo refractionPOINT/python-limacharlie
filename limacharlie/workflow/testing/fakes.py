@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator, MutableMapping
 from typing import Any
 
 from ..contract import CATALOG, LIMITS, canonical, validate
+from ..reads import HTTP_READS
 from ..tables import TableStore
 from .answers import _Ready, ready_answer
 from .http import as_answered
@@ -97,11 +98,11 @@ class Fault(Exception):
       with the same code
     - effect: ``Fault("failed", "case_merged", merged_into=9)`` names the case
       that the refused one was merged into. The failed item of a map has it
-    - ``http.get@1`` and ``http.send@1``: ``Fault("failed", "http_refused",
+    - ``http.get@1``, ``http.query@1`` and ``http.send@1``: ``Fault("failed", "http_refused",
       response={"status": 409, "json": {...}})`` is what the service answered.
       The failed item of a map has it
-    - ``http.get@1``: ``Fault("failed", "unknown", response={"status": 500})`` is
-      an error of the service, which is no answer to the question. Without the
+    - ``http.get@1`` and ``http.query@1``: ``Fault("failed", "unknown",
+      response={"status": 500})`` is an error of the service, which is no answer to the question. Without the
       response the service said nothing. When the last try ends so, the step is
       ``failed`` after an error, and ``timed_out`` after a silence
     - approval: ``denied``, ``timed_out``
@@ -172,7 +173,7 @@ class Fault(Exception):
 
     def _checked_response(self, kind: str, code: str | None, operations: tuple[str, ...]) -> dict[str, Any]:
         """A copy of the response as the run gets it; refuses one that the platform would not report"""
-        if (self.status, code) == ("failed", "unknown") and "http.get@1" in operations:
+        if (self.status, code) == ("failed", "unknown") and not HTTP_READS.isdisjoint(operations):
             status = self.response.get("status") if isinstance(self.response, dict) else None
             if type(status) is not int or not (status in (408, 429) or 500 <= status < 600) or len(self.response) > 1:
                 raise ValueError(
@@ -181,7 +182,7 @@ class Fault(Exception):
                 )
             return dict(self.response)
         if kind not in ("read", "poll", "effect") or (self.status, code) != ("failed", "http_refused"):
-            raise ValueError(f"{self}: only an HTTP step that fails with http_refused, or an http.get@1 with unknown, has a response")
+            raise ValueError(f"{self}: only an HTTP step that fails with http_refused, or an HTTP read with unknown, has a response")
         try:
             response = as_answered(self.response)
             validate("HttpResponse", response)
@@ -191,8 +192,8 @@ class Fault(Exception):
         status = self.response["status"]
         if not 400 <= status < 500 or status in (408, 429):
             raise ValueError(f"{self}: a service refuses with a status from 400 to 499, but not 408 or 429, not {status}")
-        if status == 404 and "http.get@1" in operations:
-            raise ValueError(f"{self}: for http.get@1 the status 404 is an ordinary answer, not a refusal")
+        if status == 404 and not HTTP_READS.isdisjoint(operations):
+            raise ValueError(f"{self}: for an HTTP read the status 404 is an ordinary answer, not a refusal")
         if len({"json", "text", "omitted"} & self.response.keys()) > 1:
             raise ValueError(f"{self}: a response has one of json, text and omitted")
         if size > LIMITS["http_result_bytes"]:

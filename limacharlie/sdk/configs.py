@@ -592,6 +592,8 @@ class Configs:
         if sync_hives is None:
             sync_hives = {}
 
+        if sync_hives.get("workflow_connection"):
+            self._check_connections(config)
         how = {"is_dry_run": is_dry_run, "is_force": is_force, "ignore_inaccessible": ignore_inaccessible}
         sections = {
             "sync_outputs": sync_outputs,
@@ -634,6 +636,16 @@ class Configs:
                     f", except: {'; '.join(errors)}" if errors else "."))
             raise
         return results + more[0], errors + more[1]
+
+    @staticmethod
+    def _check_connections(config: Any) -> None:
+        """Refuse a connection of Workflows in which YAML took a text for a date or a number, and say where"""
+        from ..workflow.reads import not_text
+        hives = config.get("hives") if isinstance(config, dict) else None
+        records = hives.get("workflow_connection") if isinstance(hives, dict) else None
+        for name, record in records.items() if isinstance(records, dict) else ():
+            if isinstance(record, dict) and (wrong := not_text(record.get("data"))):
+                raise ValidationError(f"hives.workflow_connection.{name}: {wrong}")
 
     def _push(self, config: dict[str, Any], options: dict[str, Any], warnings: list[dict[str, str]] | None,
               token: str | None = None, note: str | None = None) -> tuple[list[tuple[str, str, str]], list[str]]:

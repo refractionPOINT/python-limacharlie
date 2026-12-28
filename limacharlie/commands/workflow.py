@@ -996,8 +996,8 @@ _COUNT_HELP = (
 )
 _RULES_HELP = (
     "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. With "
-    "--profile-file or --policy-file also workflow_connection records, for what AWS and Google connections refuse. "
-    "Repeatable. The project folder is always read."
+    "--profile-file or --policy-file also workflow_connection records, for what the service refuses in the "
+    "connections and in the calls that use them. Repeatable. The project folder is always read."
 )
 
 

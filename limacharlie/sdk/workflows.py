@@ -19,6 +19,7 @@ from urllib.parse import unquote_plus, urlencode
 
 from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, unknown_fields, validate
 from ..workflow.project import CHANNEL_PLACEHOLDER, IDENTITY_PLACEHOLDER
+from ..workflow.reads import not_text
 from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_fleet import _CREATE_ONLY, Fleet, _reached
 from ._workflow_http import WorkflowsError, _request
@@ -976,6 +977,7 @@ class Workflows(Fleet, Packages):
             for field in ("secret", "test_secret"):
                 if field in data:
                     _secret_ref(field, data[field])
+            _require((wrong := not_text(data)) is None, wrong)
         return self._write(hive, name, data, etag)
 
     def delete_record(

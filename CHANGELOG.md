@@ -6,6 +6,12 @@
   and optional `role_arn` and `external_id`) and `kind: google_service_account` (`scope`, and optional `subject`). The
   platform signs each request. `workflow connection check` signs in, and `review target` shows the `action` of a call to
   AWS and the role, scope or user of the connection.
+- **Workflows: a search that a service wants as a `POST` can be a read**, with `http.query@1`. The `workflow_connection`
+  record declares it in `reads`: the path, what is always sent, and what a step may give. Such a call needs no approval.
+  `review target` says which calls these are and who changed the connection last. `validate` compares the steps with the
+  record when it is beside the project.
+- `hive set`, `hive validate` and `sync push` refuse a `workflow_connection` record in which YAML took a text of `reads` for a
+  date, a number or a boolean, and say which value needs quotes.
 - **Workflows: `validate` warns about code that a sandbox stops**: a call in an activity that opens a connection, starts a
   thread or a process, or searches where a step of the flow could wait longer. Each warning has the file, the line and what
   to do instead. `--strict` doesn't count these.

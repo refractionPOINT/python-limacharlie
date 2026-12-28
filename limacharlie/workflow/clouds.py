@@ -1,7 +1,7 @@
-"""Connections to AWS and Google Cloud, checked offline beside the project that calls them.
+"""Connections to AWS and Google Cloud, and the reads that a connection declares, checked offline beside the project.
 
 A package names only an alias, so nothing in it says that a connection signs for a
-cloud. When the ``workflow_connection`` records are YAML files beside the project,
+cloud, or which reads it declares. When the ``workflow_connection`` records are YAML files beside the project,
 as in a folder of infrastructure as code, this says what the service would refuse:
 at the save of the record, at that of the policy, and at the freeze of a release.
 
@@ -22,6 +22,7 @@ import yaml
 
 from .check import _MAX_RULE_BYTES, _connections, _finding, _rule_files, _table
 from .flowcheck import _flow_file, _spans, _Step, _steps
+from .reads import HTTP_READS, call_fault, entry_named, not_text
 
 AWS, GOOGLE = "aws", "google_service_account"
 
@@ -138,18 +139,18 @@ def _action_fault(args: ast.expr | None, read: bool) -> tuple[str, ast.expr] | N
     return None
 
 
-def _calls(doc: Mapping[str, Any], steps: Iterable[_Step]) -> Iterator[tuple[_Step, str, bool]]:
-    """The HTTP steps of a flow, with the alias of the connection and whether it is a read"""
+def _calls(doc: Mapping[str, Any], steps: Iterable[_Step]) -> Iterator[tuple[_Step, str, str]]:
+    """The HTTP steps of a flow, with the alias of the connection and the operation"""
     for step in steps:
         if step.use == "read":
             alias = step.argument("alias", 1)
             found = _table(_table(doc, "reads"), alias.value) if isinstance(alias, ast.Constant) and isinstance(alias.value, str) else {}
-            if found.get("operation") == "http.get@1" and isinstance(found.get("binding"), str):
-                yield step, found["binding"], True
+            if found.get("operation") in HTTP_READS and isinstance(found.get("binding"), str):
+                yield step, found["binding"], found["operation"]
         elif step.use == "intent":
             operation, connection = step.argument("operation", 1), step.argument("connection")
             if isinstance(operation, ast.Constant) and operation.value == "http.send@1" and isinstance(connection, ast.Constant):
-                yield step, str(connection.value), False
+                yield step, str(connection.value), operation.value
 
 
 def check_clouds(
@@ -159,7 +160,7 @@ def check_clouds(
     profile: Mapping[str, Any] | None = None,
     policy: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Say what the service refuses about the connections to AWS and Google that this project uses.
+    """Say what the service refuses about the HTTP connections that this project uses.
 
     Args:
         doc: The parsed workflow.toml.
@@ -178,7 +179,7 @@ def check_clouds(
         if name not in used.values():
             continue
         records.setdefault(name, []).append(data)
-        if wrong := record_fault(data):
+        if wrong := not_text(data) or record_fault(data):
             out.append(_finding("connection_refused", f"{where}: {wrong}"))
         elif data["kind"] in (AWS, GOOGLE) and policy is not None:
             host = second_host(data)
@@ -193,11 +194,28 @@ def check_clouds(
         if name in records and all(r.get("kind") == AWS and r.get("service") not in _PLAIN for r in records[name])
     }
     path = _flow_file(doc)
-    for step, alias, read in _calls(doc, _steps(files, path)):
-        if alias in aws and (fault := _action_fault(step.argument("args"), read)):
-            why, node = fault
-            out.append({
-                **_finding("connection_refused", f"step {step.name}: {_REFUSED[why]}"),
-                "span": _spans(files, path, node),
-            })
+    for step, alias, operation in _calls(doc, _steps(files, path)):
+        args = step.argument("args")
+        if operation == "http.query@1":
+            # As with AWS: only what holds for the record of each organization.
+            faults = [call_fault(data, args) for data in records.get(used.get(alias, ""), ())]
+            if not faults or None in faults:
+                continue
+            why, node = faults[0]
+        elif alias in aws and (fault := _action_fault(args, operation == "http.get@1")):
+            why, node = _REFUSED[fault[0]], fault[1]
+        else:
+            continue
+        out.append({**_finding("connection_refused", f"step {step.name}: {why}"), "span": _spans(files, path, node)})
+    for name, read in _table(doc, "reads").items():
+        if not isinstance(read, dict) or read.get("operation") != "http.query@1":
+            continue
+        known = records.get(used.get(read.get("binding"), ""), [])
+        for entry in read.get("entries") or ():
+            if known and not any(entry_named(data, entry) for data in known):
+                out.append(_finding(
+                    "connection_refused",
+                    f"workflow.toml: reads.{name}.entries has {entry}, and the connection has no such read; add it to `reads` "
+                    "of the record, or use a name that is there",
+                ))
     return out
