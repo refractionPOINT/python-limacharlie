@@ -9,6 +9,7 @@ back over stdio to this process and answered here: activities run in-process
 
 from __future__ import annotations
 
+import _thread
 import base64
 import copy
 import errno
@@ -233,6 +234,15 @@ def _watch() -> None:
         refused.errors.append((error, _NO_NETWORK if event.startswith("socket.") else _ONE_THREAD))
         raise error
 
+    if sys.version_info < (3, 12):
+        # These versions start a thread without an event.
+        start = _thread.start_new_thread
+
+        def started(function: Callable[..., Any], args: tuple[Any, ...], *kwargs: Any) -> int:
+            sys.audit("_thread.start_new_thread", function, args, *kwargs)
+            return start(function, args, *kwargs)
+
+        _thread.start_new_thread = threading._start_new_thread = started  # type: ignore[attr-defined]
     sys.addaudithook(hook)
 
 
