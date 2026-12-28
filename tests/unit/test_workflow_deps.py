@@ -8,7 +8,6 @@ import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -211,13 +210,9 @@ def test_what_a_note_on_stderr_says(project, index, monkeypatch, tmp_path):
     (tmp_path / "requirements.txt").write_text("graph\nauth\n")
     said = run("add", project, "-r", tmp_path / "requirements.txt", index=index)
     assert answer(said) and "An activity has no network: graph can be imported there, and cannot connect" in said.output
-    assert "python -m pip install auth==1.0 graph==1.0" in said.output and "is on generation" not in said.output
+    assert "python -m pip install auth==1.0 graph==1.0" in said.output
     # Once is enough.
     assert "no network" not in run("add", project, "app", index=index).output
-    epoch = project.generation().epoch
-    monkeypatch.setattr(_workflow_deps, "newest", lambda: SimpleNamespace(epoch=epoch + 1))
-    said = run("add", project, "base", index=index)
-    assert f"is on generation {epoch} of the toolchain" in said.output and f"generation {epoch + 1}." in said.output
 
 
 def test_a_pre_release_that_somebody_named(project, index):

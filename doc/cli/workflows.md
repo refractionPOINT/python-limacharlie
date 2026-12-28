@@ -67,39 +67,27 @@ needs another toolchain: run `tool install --python` again.
 #### Generations
 
 A generation is a runtime, a compiler and a catalog of operations that belong
-together. `workflow.lock` names these three, and the number of the generation is
-only their name. One limacharlie can have several, and each has its own
-toolchain. Now there are two. A new project is on 7, and the regions build only
-with 7. A project that limacharlie 5.26.0 or older locked is on 6: run
-`lock --upgrade` once before you publish it again. Until then it can be tested
-and built here, and its publish is refused.
+together. `workflow.lock` names these three. New generations come with new
+versions of limacharlie, and one limacharlie can have several, each with its own
+toolchain.
 
 A project keeps the generation of its lock. After an upgrade of limacharlie it
 builds and tests as before, to the same package. Nothing but `lock` changes the
 lock:
 
 ```bash
-limacharlie workflow lock --project DIR                 # Follow a change in the project. The generation stays.
-limacharlie workflow lock --project DIR --upgrade       # Move to the newest generation.
-limacharlie workflow lock --project DIR --generation 7  # Move to this one.
+limacharlie workflow lock --project DIR            # Follow a change in the project. The generation stays.
+limacharlie workflow lock --project DIR --upgrade  # Move to the newest generation.
 ```
 
-A project without a lock gets the newest generation. When `lock` changes the
-generation, it says so on stderr, also with `--quiet`.
-
-`--upgrade` is for a project whose generation the region no longer builds with,
-or that wants something newer, such as a new argument of a step. When a project
-of an older generation does not compile, the diagnostic `older_generation`, a
-warning, comes with the errors and says this.
+A new project gets the newest generation. When `lock` changes the generation, it
+says so on stderr, also with `--quiet`. Run `lock --upgrade` when the project
+wants something newer, such as a new argument of a step, or when the service no
+longer builds with its generation: the refusal of `publish` says so.
 
 A lock of a generation that this limacharlie does not have is refused: upgrade
-limacharlie. Do not lock such a project again with an old limacharlie. The same
-goes for a package. A damaged lock is refused too, because it does not say which
-generation the project is for: restore it, or run `lock --upgrade`.
-
-A parent and its children can be of different generations. The test then uses the
-toolchain of the newest, which runs the older packages as their own does.
-`schema` shows the operations of the newest generation.
+limacharlie. The same goes for a package. A damaged lock is refused too: restore
+it, or run `lock --upgrade`.
 
 #### Without downloads
 
@@ -857,8 +845,7 @@ workflow or of its policy. The `artifact_sha256` of the answer is what `package 
 
 `authoring catalog` returns starter files and pins. With `--generation newest`
 or `--generation ID` they are those of that [generation](#generations), and
-`generations` lists all that the region builds with. This needs a later workflow
-service. For low-level publication,
+`generations` lists all that the region builds with. For low-level publication,
 use `package upload` for source, project, source tree, both locks, suite and
 wheels, then `builds compile` with the upload ID and source digests. The
 service generates the plan and source map. For optional tenant diagnostics,

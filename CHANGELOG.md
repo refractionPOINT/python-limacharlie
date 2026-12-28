@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.27.0 - December 28, 2026
 
 - **A D&R rule can start a workflow of another organization.** `dr set`, `dr import`, `hive set`, `hive validate`,
   `hive rename` and `sync push` now save a rule whose `start workflow` action has `org`. They ask for a token of the
@@ -26,37 +26,29 @@
   that fails.
 - Workflows: a number past 9007199254740991 in the `json` of a fake for `http.get@1` or `http.send@1` arrives as text with
   the same digits, as it does from a real service. It used to fail the test.
-- SDK: `cancel_run` and `cancel_build` of Workflows no longer need `expected_revision`. An older service refuses the
-  call without it.
+- SDK: `cancel_run` and `cancel_build` of Workflows no longer need `expected_revision`.
 - **Workflows: while an update waits for its review, or after it was denied, new starts go on with the release before
   it.** `status get`, `status list` and `fleet status` show that release in `standing`, and since when the update waits in
   `waiting_since_ms`. stderr says it too. `fleet status --expect` counts an organization as behind while new starts there
   use another package. So an update to the expected one that nobody has approved yet counts as behind when `standing`,
-  which names what runs until then, is on another package: the exit status is then 4. This needs the next workflow service.
+  which names what runs until then, is on another package: the exit status is then 4.
 - Workflows: fixed `outcome_unknown` for a denial or a revocation that took effect. The service takes `review deny`,
   `review revoke` and `policy revoke` whatever revision you name, so the one in the answer can be any, also a lower one.
 - Workflows: `workflow package find --package-sha256 HASH` (SDK `find_package`) finds a package by the digest that a
-  workflow or its policy names, also when it was never active. It needs `workflow.get`. An older service answers
-  `NOT_SUPPORTED`.
+  workflow or its policy names, also when it was never active. It needs `workflow.get`.
 - **Workflows: `health get`, `health list` and `fleet status --health` say when connections of a workflow cannot sign in.**
   `connection_problems` has how many (`count`) and one of their codes (`code`), and stderr says it in words. The `state` of
-  such a workflow stays as it is. This needs a later workflow service.
-- **Workflows: a project that 5.26.0 or older locked needs `limacharlie workflow lock --upgrade` once, before you publish it
-  again.** The regions now build with generation 7 of the toolchain, and those projects are locked for generation 6. A
-  publish says so. What is published already goes on running, until the `rebuild_by_ms` that `workflow status get` shows.
-  limacharlie 5.26.0 cannot publish any more: update it.
-- **Workflows: one version of limacharlie can have several generations of the toolchain.** `workflow.lock` names one. A
-  project keeps its own after an update and builds to the same package as before, and `workflow lock` keeps it too.
-  `workflow lock --upgrade` moves a project to the newest generation, and `--generation N` to another one. stderr says so
-  when the generation changes. This version has two: 7, which every new project gets, and 6, which it still tests and
-  replays packages with.
-- **Workflows: what generation 7 adds.**
-  - `http.send@1` takes `form`, for a service that wants an HTML form (`application/x-www-form-urlencoded`).
-  - `search.query@2` reads a search page by page, up to 100 rows each, and says why a page ended and what it could not
-    read.
-  - `omitted` in the answer of an HTTP step can be `invalid_json`, for a body that the service calls JSON and that is none.
-    It was `unsupported_type`, and still is in a package of generation 6. Code that compares it needs a change with
-    `lock --upgrade`.
+  such a workflow stays as it is.
+- **Workflows: a project that an earlier version locked needs `limacharlie workflow lock --upgrade` once** before you
+  publish it again. limacharlie 5.26.0 cannot publish any more.
+- **Workflows: later updates need no new lock.** From now on a project builds to the same package after an update of
+  limacharlie, and `workflow lock` keeps it on its version of the toolchain. `workflow lock --upgrade` moves it to the
+  newest one, and stderr says so.
+- **Workflows: `http.send@1` takes `form`**, for a service that wants an HTML form (`application/x-www-form-urlencoded`).
+- **Workflows: `search.query@2` reads a search page by page**, up to 100 rows each, and says why a page ended and what it
+  could not read.
+- Workflows: `omitted` in the answer of an HTTP step can be `invalid_json`, for a body that the service calls JSON and that
+  is none. It was `unsupported_type`.
 - **Workflows: `workflow deps add` puts Python packages in a project.** `limacharlie workflow deps add pydantic 'pandas>=2'`
   or `-r requirements.txt` chooses exact versions for the sandbox of the service, also on a Mac, writes `pyproject.toml`,
   `pylock.toml` and `workflow.lock`, and gets the wheels. It names a package that the sandbox cannot run, such as one that
@@ -98,8 +90,7 @@
   SDK: `Toolchain.install_release` returns a list, and `Toolchain.verify_all` is new.
 - Workflows: `get_authoring_catalog` takes `generation` (`workflow authoring catalog --generation`): `newest`, or an ID. The
   answer then has `generations`, all that the region builds with. `template list`, `init` and the advice after a refused
-  `publish` use it. This needs a later workflow service: an older one refuses the argument, and these commands go on
-  without it.
+  `publish` use it.
 - SDK: `WorkflowProject.lock` refuses a `tool` of another generation than the lock would be for.
 - `workflow tool install` without files gets the toolchains of all generations. An installation from files is for one
   generation: install each one that your projects are locked for.

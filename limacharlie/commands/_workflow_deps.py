@@ -83,12 +83,6 @@ def _change(ctx, project, wheels_dir, index, *names, **how):
             f"An activity has no network: {', '.join(callers)} can be imported there, and cannot connect. To call another "
             "service use http.get@1 or http.send@1 with a connection."
         )
-    if result["packages"] and generation.epoch < newest().epoch:
-        say(
-            f"The project is on generation {generation.epoch} of the toolchain, and the service takes fewer packages there "
-            "(not requests, numpy or boto3, for example). limacharlie workflow lock --upgrade moves it to generation "
-            f"{newest().epoch}."
-        )
     if result["dependencies"]:
         cli.note(ctx, f"Locked for {WHERE}. For workflow test, install the same versions in this Python too: "
                       f"python -m pip install {shlex.join(result['dependencies'])}")
