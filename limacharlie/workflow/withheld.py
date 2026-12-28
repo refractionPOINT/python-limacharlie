@@ -112,7 +112,8 @@ def _parts(pointer: str) -> list[str]:
 
 def _without(value: Any, at: str, named: Iterable[str], found: set[str], held: list[str]) -> Any:
     if isinstance(value, list):
-        return [_without(item, at + "/*", named, found, held) for item in value]
+        # No projection names a place in a list: /json/*/token is a member called "*".
+        return [_without(item, at + "/*", (), found, held) for item in value]
     if not isinstance(value, dict):
         return value
     out = {}

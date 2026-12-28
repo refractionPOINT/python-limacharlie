@@ -32,6 +32,15 @@ def test_answers(case):
     assert bool(held) == ("marker" in json.dumps(got))
 
 
+def test_no_projection_names_the_items_of_a_list():
+    # The place of an item is written like that of a member called "*", which alone a projection can name.
+    named = ["/json", "/json/*/token"]
+    got, held = withhold({"json": [{"id": "a", "token": TOKEN}]}, named, [])
+    assert got == {"json": [{"id": "a"}], "withheld_fields": ["/json/*/token"]} and held == []
+    got, held = withhold({"json": {"*": {"token": TOKEN}}}, named, [])
+    assert got == {"json": {"*": {"token": TOKEN}}} and held == [TOKEN]
+
+
 def test_too_many_and_too_long():
     many = {f"k{n:02}": {"token": TOKEN} for n in range(40)}
     got, _ = withhold({"status": 200, "json": many}, ["/json"], [])
