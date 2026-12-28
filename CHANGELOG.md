@@ -19,6 +19,13 @@
   time that the clocks skip starts once, right after the jump: `30 2 * * *` had no start that day. One that they repeat
   starts the first time only: `30 1 * * *` had two. Schedules with `*` or `*/n` in the hour field still go on through the
   change.
+- Workflows: a `workflow_connection` of kind `oauth2` can sign in with a client ID and secret alone (client credentials),
+  as Microsoft Graph, CrowdStrike, ServiceNow and Zscaler want it. `WorkflowConnection` has the new fields `scope`,
+  `token_params` and `client_auth`. `workflow connection check` signs in, and answers with a `code` and a `message` when
+  that fails.
+- Workflows: a number past 9007199254740991 in the `json` of a fake for `http.get@1` or `http.send@1` arrives as text with
+  the same digits, as it does from a real service. It used to fail the test.
+- SDK: `cancel_run` and `cancel_build` of Workflows no longer need `expected_revision`.
 
 ## 5.26.0 - December 26, 2026
 

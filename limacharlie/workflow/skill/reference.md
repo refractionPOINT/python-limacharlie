@@ -419,6 +419,23 @@ except Failed as failure:
 `http.get@1` is a read, `http.send@1` an effect. Both go through a connection of the adapter
 `http@1`, whose `workflow_connection` record has the host and the credential.
 
+A service that gives an app a client ID and a secret, and wants a short-lived access token with each
+call (Microsoft Graph, CrowdStrike, ServiceNow, Zscaler), needs `kind: oauth2`. The platform gets and
+renews the token. The secret is `{"client_id": "...", "client_secret": "..."}`:
+
+```yaml
+host: graph.microsoft.com
+kind: oauth2
+secret: hive://secret/graph-app
+token_url: https://login.microsoftonline.com/<tenant ID>/oauth2/v2.0/token
+scope: https://graph.microsoft.com/.default
+```
+
+`token_params` has more fields that the token service wants (`audience`, `resource`, `member_cid`), and
+`client_auth: basic` sends the ID and the secret in the `Authorization` header instead of the body. List
+the host of `token_url` in the policy's `http_hosts` too. `limacharlie workflow connection check` signs in and says what
+is wrong. A step that cannot sign in ends with nothing sent, and its `detail` says why.
+
 ```python
 i = w.intent("close", "http.send@1", connection="tickets", target=ticket["id"],
              args={"method": "POST", "path": "/tickets/{id}/close", "params": {"id": ticket["id"]},
@@ -448,6 +465,9 @@ sent = await w.effect("send_close", i)
   `http_refused`. In a test:
   `Fault("failed", "http_refused", response={"status": 409, "json": {...}})`.
   Of a refused read you get `status` and what its `projection` selects.
+- A number past 9007199254740991 in the `json` of an answer arrives as text with the digits that the
+  service sent, so an ID can be a number in one answer and text in the next. Where it can be large, compare
+  it in an activity, with `str(x["id"])` on both sides. A fake that answers with such a number gives the flow the same text.
 - A 408, 429 or 5xx is no answer: `http.get@1` is tried again (`retry`), and then fails with `unknown`.
   `except NoAnswer` takes that as it takes a silence. Without it the step is `failed`, and
   `failure.status` is the status. After a silence at the end it is `timed_out`, with the status 0.
@@ -462,6 +482,9 @@ sent = await w.effect("send_close", i)
   says and sends the same request again, under the same approval, until the step's `timeout_s`. Give the
   step a long one, such as `timeout_s=900`. When the time is over it fails with `rate_limited`. A fake
   of `rate_limited` is that end: a test does not wait.
+- A `Retry-After` holds up every call of the organization through that connection. A step that waits
+  for it, or ends `capacity_busy` because its `timeout_s` was shorter, has the `detail_code`
+  `service_asked_to_wait` and the time in `detail`. `timeout_s=300` fits most services.
 - An `http.send@1` without an answer has an unknown outcome and waits for a person, unless the
   connection names an `idempotency_header`: then the platform sends it again by itself.
 

@@ -844,6 +844,15 @@
     "response": "RefreshPoliciesReply",
     "success_status": 200
   },
+  "report_lost_starts": {
+    "method": "POST",
+    "mutation": true,
+    "path": "",
+    "permission": [],
+    "request": "ReportLostStartsRequest",
+    "response": "LostStarts",
+    "success_status": 200
+  },
   "revoke": {
     "method": "POST",
     "mutation": true,

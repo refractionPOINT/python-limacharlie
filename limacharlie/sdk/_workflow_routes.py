@@ -173,7 +173,7 @@ class WorkflowRoutes:
     def cancel_build(self,
         *,
         build_id: str,
-        expected_revision: str,
+        expected_revision: str | None = None,
         idempotency_key: str,
     ) -> m.Build:
         """Cancel build with workflow.set.
@@ -192,13 +192,13 @@ class WorkflowRoutes:
         """
         return self._invoke("cancel_build", {
             "build_id": build_id,
-            "expected_revision": expected_revision,
+            **({"expected_revision": expected_revision} if expected_revision is not None else {}),
             "idempotency_key": idempotency_key,
         })
 
     def cancel_run(self,
         *,
-        expected_revision: str,
+        expected_revision: str | None = None,
         idempotency_key: str,
         run_id: str,
     ) -> m.Receipt:
@@ -217,7 +217,7 @@ class WorkflowRoutes:
             WorkflowsError: Access refused, revision conflict or invalid response.
         """
         return self._invoke("cancel_run", {
-            "expected_revision": expected_revision,
+            **({"expected_revision": expected_revision} if expected_revision is not None else {}),
             "idempotency_key": idempotency_key,
             "run_id": run_id,
         })

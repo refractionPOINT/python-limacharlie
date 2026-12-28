@@ -1453,7 +1453,6 @@
       },
       "required": [
         "build_id",
-        "expected_revision",
         "idempotency_key"
       ],
       "type": "object"
@@ -1473,7 +1472,6 @@
       },
       "required": [
         "run_id",
-        "expected_revision",
         "idempotency_key"
       ],
       "type": "object"
@@ -5058,6 +5056,18 @@
         "lag_ms": {
           "$ref": "#/$defs/u"
         },
+        "last_late_start_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "last_lost_start_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "late_starts_last_hour": {
+          "$ref": "#/$defs/dec"
+        },
+        "lost_starts_last_hour": {
+          "$ref": "#/$defs/dec"
+        },
         "monitor_configured": {
           "$ref": "#/$defs/b"
         },
@@ -6782,6 +6792,18 @@
       "required": [
         "found",
         "value"
+      ],
+      "type": "object"
+    },
+    "LostStarts": {
+      "additionalProperties": false,
+      "properties": {
+        "counted": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "counted"
       ],
       "type": "object"
     },
@@ -9633,8 +9655,16 @@
     "Probe": {
       "additionalProperties": false,
       "properties": {
+        "code": {
+          "$ref": "#/$defs/s"
+        },
         "connection": {
           "$ref": "#/$defs/id"
+        },
+        "message": {
+          "$ref": "#/$defs/s",
+          "maxLength": 1024,
+          "minLength": 1
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
@@ -9718,6 +9748,14 @@
     "QueueEntry": {
       "additionalProperties": false,
       "properties": {
+        "acl_scopes": {
+          "items": {
+            "$ref": "#/$defs/RunScope"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        },
         "depth": {
           "$ref": "#/$defs/u"
         },
@@ -9769,6 +9807,9 @@
         },
         "queued": {
           "$ref": "#/$defs/dec"
+        },
+        "withheld": {
+          "$ref": "#/$defs/u"
         },
         "workflow": {
           "$ref": "#/$defs/id"
@@ -10958,6 +10999,34 @@
       ],
       "type": "object"
     },
+    "ReportLostStartsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/lost_count"
+        },
+        "first_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/key"
+        },
+        "last_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "workflow": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "workflow",
+        "count",
+        "first_ms",
+        "last_ms",
+        "idempotency_key"
+      ],
+      "type": "object"
+    },
     "Resend": {
       "additionalProperties": false,
       "properties": {
@@ -11426,6 +11495,14 @@
         "about": {
           "$ref": "#/$defs/RunAbout"
         },
+        "acl_scopes": {
+          "items": {
+            "$ref": "#/$defs/RunScope"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        },
         "artifact_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -11434,6 +11511,12 @@
         },
         "bindings_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "content_withheld": {
+          "enum": [
+            "not_in_scope",
+            "scopes_unread"
+          ]
         },
         "created_ms": {
           "$ref": "#/$defs/u"
@@ -11904,6 +11987,22 @@
       },
       "required": [
         "items"
+      ],
+      "type": "object"
+    },
+    "RunScope": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/acl_scope"
+        },
+        "source_oid": {
+          "$ref": "#/$defs/oid"
+        }
+      },
+      "required": [
+        "source_oid",
+        "scope"
       ],
       "type": "object"
     },
@@ -14038,6 +14137,12 @@
     "WorkflowConnection": {
       "additionalProperties": false,
       "properties": {
+        "client_auth": {
+          "enum": [
+            "body",
+            "basic"
+          ]
+        },
         "header": {
           "$ref": "#/$defs/s"
         },
@@ -14055,11 +14160,26 @@
             "oauth2"
           ]
         },
+        "scope": {
+          "$ref": "#/$defs/http_value"
+        },
         "secret": {
           "$ref": "#/$defs/s"
         },
         "test_secret": {
           "$ref": "#/$defs/s"
+        },
+        "token_params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/http_value"
+          },
+          "maxProperties": 8,
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "type": "object"
         },
         "token_url": {
           "$ref": "#/$defs/s"
@@ -14189,6 +14309,13 @@
       "pattern": "^[^\\x00-\\x1f\\x7f]+$",
       "type": "string",
       "x-maxBytes": 300
+    },
+    "acl_scope": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x20\\x7f,/]+$",
+      "type": "string",
+      "x-maxBytes": 256
     },
     "adapter_name": {
       "maxLength": 1024,
@@ -14705,6 +14832,11 @@
       "type": "string",
       "x-maxBytes": 256
     },
+    "lost_count": {
+      "maximum": 1000000000,
+      "minimum": 1,
+      "type": "integer"
+    },
     "mail_action": {
       "pattern": "^[0-9a-f]{32}$",
       "type": "string"
@@ -15018,7 +15150,8 @@
         "RUN_ENDED",
         "HISTORY_GONE",
         "WORKFLOW_STOPPED",
-        "NOT_SUPPORTED"
+        "NOT_SUPPORTED",
+        "ACL_CONTENT_RESTRICTED"
       ],
       "type": "string"
     },
