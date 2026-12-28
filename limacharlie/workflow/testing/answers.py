@@ -189,6 +189,24 @@ def _http(operation):
     return check
 
 
+def _search_page(value, request, args):
+    rows, limit, missing = value["rows"], args.get("limit", 10), value["missing"]
+    if value["count"] != len(rows):
+        return f"count must be the number of rows: {len(rows)}, not {value['count']}"
+    if len(rows) > limit:
+        return f"rows must have at most the limit of the request: {limit}, not {len(rows)}"
+    if value["stopped"] in ("end", "cut"):
+        if value["cursor"]:
+            return f"cursor must be empty when stopped is {value['stopped']!r}"
+    elif not value["cursor"]:
+        return f"cursor must be there when stopped is {value['stopped']!r}"
+    if bool(missing["other"]) != bool(missing["other_reasons"]):
+        return "missing must have other_reasons when other is not 0, and none when it is 0"
+    if missing["other_reasons"] != sorted(missing["other_reasons"]):
+        return "other_reasons of missing must be sorted"
+    return None
+
+
 def _same_sensor(value, request, args):
     return _same(value, "sid", args["sid"])
 
@@ -517,6 +535,7 @@ _CHECKS: dict[str, Callable[..., str | None]] = {
     "okta.user@1": _okta_user,
     "quota.sensor_plan@1": _quota_plan,
     "quota.sensor_raise@1": _quota_raise,
+    "search.query@2": _search_page,
     "sensor.count@1": _sensor_count,
     "sensor.get@2": _sensor_get,
     "sensor.isolate@1": _isolation(True),

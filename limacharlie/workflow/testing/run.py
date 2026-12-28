@@ -694,7 +694,7 @@ def _wrong_request(operation: str, args: dict[str, Any]) -> str | None:
     """Say what an operation refuses in arguments that fit its schema, or None"""
     if operation == "cases.notes@1" and "note_id" in args and ("cursor" in args or "page_size" in args):
         return "pass note_id alone to read that note, or page through the notes without it"
-    if operation == "search.query@1" and args["start_ms"] >= args["end_ms"]:
+    if operation.startswith("search.query@") and args["start_ms"] >= args["end_ms"]:
         return "start_ms must be before end_ms"
     return wrong_template(args) if operation.startswith("http.") else None
 
