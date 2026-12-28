@@ -45,7 +45,21 @@
   of the toolchain, and one version of limacharlie can have several. A project keeps its own and builds to the same
   package as before. `workflow lock` keeps it too. `workflow lock --upgrade` moves a project to the newest generation,
   which it needs only to use something new, and `--generation N` moves it to another one, also back. stderr says so when
-  the generation changes. This version has one generation, 6, the one of 5.26.0.
+  the generation changes. This version has two generations: 6, the one of 5.26.0, and 7. A new project is on 7.
+- **Workflows: generation 7.** Move a project to it with `workflow lock --upgrade`, to use what it adds. A region whose
+  service does not have it yet refuses such a package: `workflow lock --generation 6` moves the project back.
+  - `http.send@1` takes `form`, for a service that wants an HTML form (`application/x-www-form-urlencoded`).
+  - `search.query@2` reads a search page by page, up to 100 rows each, and says why a page ended and what it could not
+    read.
+  - `omitted` in the answer of an HTTP step can be `invalid_json`, for a body that the service calls JSON and that is none.
+    It was `unsupported_type`, and still is in a project of generation 6. Code that compares it needs a change after the
+    upgrade.
+- **Workflows: a changed connection, Secret or AI agent no longer blocks the workflows that use it.** The service prepares a
+  new release by itself, which waits for a review if the policy requires one. `cause` in `status get`, `review target`,
+  `review list` and `release` commands says which record changed and who changed it, and `change_refusal` in `status get`,
+  `status list` and `fleet status` why a change was not taken over. stderr says both. Nobody who changed such a record can
+  approve the release. This needs the next workflow service.
+- Workflows: `image` in `run jobs` and `run events` is the sandbox image that an activity ran in.
 - Workflows: a lock or a package of a generation that this version does not have is refused with the advice to update
   limacharlie. `workflow lock` used to replace such a lock with an older one. It refuses a damaged lock too: restore the
   file, or run `workflow lock --upgrade`.

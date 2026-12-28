@@ -2166,7 +2166,8 @@ def test_one_note_or_a_page(reading):
 def test_a_search_ends_after_it_starts():
     # As the service: it refuses an empty or a reversed window.
     for end, why in ((999, "start_ms must be before end_ms"), (1000, "start_ms must be before end_ms"), (1001, None)):
-        assert _wrong_request("search.query@1", {"query": "*", "start_ms": 1000, "end_ms": end}) == why
+        for operation in ("search.query@1", "search.query@2"):
+            assert _wrong_request(operation, {"query": "*", "start_ms": 1000, "end_ms": end}) == why
 
 
 def test_a_faked_activity_fails_as_its_reads_can(scoring):

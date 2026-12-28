@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from limacharlie.workflow import WorkflowProject
+from limacharlie.workflow import WorkflowProject, testing
 from limacharlie.workflow.contract import canonical, loads, sha256
 from limacharlie.workflow.testing.count import LIMIT, Count, count
 from tests.unit.test_workflow_project import ARTIFACT, BUNDLE, EXPORT, GOLDEN, OPERATIONS, native_install
@@ -248,6 +248,126 @@ def test_provider_effects(tmp_path, name):
     unguarded = _provider_project(tmp_path, name, 'await w.effect("send", change, timeout_s=30)').build()
     assert not unguarded["ok"]
     assert [d["code"] for d in unguarded["diagnostics"]] == ["invalid_plan"]
+
+
+FORM = """format = 1
+name = "form"
+entry = "flow:report"
+include = ["activities/*.py", "flow.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["manual"]
+effects = ["http.send@1"]
+
+[connections.lc]
+adapter = "lc@1"
+operations = ["search.query@2"]
+
+[connections.sms]
+adapter = "http@1"
+operations = ["http.send@1"]
+
+[reads.logons]
+operation = "search.query@2"
+binding = "lc"
+projection = ["/cursor", "/missing", "/rows", "/stopped"]
+max_calls = 8
+
+[activities.count]
+entry = "activities.logons:activity"
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+reads = ["logons"]
+timeout_seconds = 60
+class = "small"
+"""
+FORM_FLOW = """from limacharlie.workflow import Flow, workflow
+from workflow_types import Inputs, Outputs
+
+
+@workflow
+async def report(w: Flow, event: Inputs) -> Outputs:
+    found = await w.activity("search", "count", event)
+    sms = w.intent("sms", "http.send@1", connection="sms", target=event["to"], operation_key=event["to"],
+                   args={"method": "POST", "path": "/messages", "form": {"to": event["to"], "tag": ["a", "b"]}})
+    await w.effect("send_sms", sms)
+    return found
+"""
+FORM_ACTIVITY = """def activity(ctx, inputs):
+    count, cursor, missing = 0, "", 0
+    for n in range(8):
+        args = {"query": "event:LOGON", "start_ms": inputs["start_ms"], "end_ms": inputs["end_ms"], "limit": 2}
+        page = ctx.read("logons", args | ({"cursor": cursor} if cursor else {}), key=f"page-{n}")
+        count += len(page["rows"])
+        missing += sum(v for k, v in page["missing"].items() if k != "other_reasons")
+        cursor = page["cursor"]
+        if not cursor:
+            break
+    return {"count": count, "complete": page["stopped"] == "end" and not missing}
+"""
+
+
+def test_a_form_and_the_pages_of_a_search(tmp_path):
+    """What generation 7 adds, and what a project of generation 6 is told about it"""
+    project = WorkflowProject(tmp_path / "form")
+    project.init()
+    root = project.root
+    (root / "activities").mkdir()
+    for path, text in {
+        "workflow.toml": FORM, "flow.py": FORM_FLOW, "activities/__init__.py": "", "activities/logons.py": FORM_ACTIVITY,
+    }.items():
+        (root / path).write_text(text)
+    for name, fields in {
+        "event": {"to": "string", "start_ms": "integer", "end_ms": "integer"},
+        "result": {"count": "integer", "complete": "boolean"},
+    }.items():
+        (root / "schemas" / f"{name}.json").write_bytes(canonical({
+            "type": "object", "additionalProperties": False, "required": sorted(fields),
+            "properties": {k: {"type": v} for k, v in fields.items()},
+        }))
+    project.lock()
+    wf = testing.project(root)
+    inputs = {"to": "+15550100", "start_ms": 1000, "end_ms": 2000}
+    none = {k: 0 for k in ("large_events", "large_rows", "read_errors", "unreadable", "too_slow", "other")}
+
+    def page(rows, stopped, cursor="", **missing):
+        return {
+            "rows": [{"n": n} for n in range(rows)], "count": rows, "cursor": cursor, "stopped": stopped,
+            "missing": {**none, "other_reasons": [], **missing},
+        }
+
+    def run(answer):
+        fakes = testing.Fakes()
+        fakes.reads["logons"] = answer
+        fakes.ok("http.send@1")
+        return wf.run("form", inputs=inputs, fakes=fakes)
+
+    done = run(lambda args: page(1, "end") if "cursor" in args else page(2, "limit", "c"))
+    assert done.state == "completed" and done.output == {"count": 3, "complete": True}
+    assert done.effects[0]["args"]["form"] == {"to": "+15550100", "tag": ["a", "b"]}
+    assert run(page(0, "cut", other=1, other_reasons=["row_cap"])).output == {"count": 0, "complete": False}
+    for wrong, why in (
+        (page(1, "end", "c"), "cursor must be empty when stopped is 'end'"),
+        (page(1, "time"), "cursor must be there when stopped is 'time'"),
+        (page(3, "end"), "at most the limit of the request: 2, not 3"),
+        ({**page(1, "end"), "count": 2}, "count must be the number of rows: 1, not 2"),
+        (page(0, "end", other=1), "must have other_reasons"),
+        (page(0, "end", other=2, other_reasons=["b", "a"]), "must be sorted"),
+    ):
+        with pytest.raises(testing.WorkflowTestError, match=why):
+            run(wrong)
+    for code in ("query_refused", "cursor_expired", "search_not_free"):
+        failed = run(testing.Fault("failed", code))
+        assert (failed.state, failed.step("search").reason) == ("failed", code)
+
+    project.lock(generation=6)
+    result = project.build()
+    assert not result["ok"]
+    assert {"older_generation"} < {d["code"] for d in result["diagnostics"]}
 
 
 def test_host_read(tmp_path):

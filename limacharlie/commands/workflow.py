@@ -606,6 +606,47 @@ def _standing_lines(items):
     return lines
 
 
+def _record_name(record):
+    return f"{record['kind'].replace('ai_agent', 'AI agent')} {output.format_line_for_reading(record['name'])}"
+
+
+def _changed_record_lines(items):
+    """What the service did about a changed connection, Secret, table or AI agent, in a list of activations"""
+    refused = [item for item in items if isinstance(item.get("change_refusal"), dict)]
+    if len(items) > 1:
+        return [
+            f"{len(refused)} of these cannot go on with a record that changed: see change_refusal"
+        ] if refused else []
+    lines = []
+    for item in refused:
+        which = f" the {_record_name(item['stale_reference'])}" if "stale_reference" in item else " a record"
+        lines.append(
+            f"{item['workflow']} cannot go on with{which} as it is now: "
+            f"{output.format_line_for_reading(item['change_refusal']['message'])}"
+        )
+    for item in items:
+        if not refused and item["state"] == "awaiting_review" and isinstance(item.get("cause"), dict):
+            lines += _changed_lines(item["cause"])
+    return lines
+
+
+def _changed_lines(cause):
+    """Which records changed, so that the service made a release by itself"""
+    lines = []
+    for record in cause["records"]:
+        by = output.format_line_for_reading(record.get("by_label") or record.get("by") or "somebody unknown")
+        fields = ", ".join(output.format_line_for_reading(change["field"]) for change in record["fields"])
+        child = f" of the child workflow {output.format_line_for_reading(record['child'])}" if "child" in record else ""
+        lines.append(
+            f"Changed since the last approval: the {_record_name(record)}{child}"
+            + (f" ({fields})" if fields else "") + f", {'last written ' if record.get('last_writer') else ''}by {by}"
+        )
+        lines += [f"  {output.format_line_for_reading(note)}" for note in record.get("notes", ())]
+    if more := cause.get("records_more"):
+        lines.append(f"{more} more records changed")
+    return lines + ["Nobody who changed one of these records can approve the release."] if lines else lines
+
+
 def _counts(counts):
     # What went wrong first: a narrow table cuts the end.
     return ", ".join(f"{k}: {counts[k]}" for k in sorted(counts, key=lambda k: k == "completed"))
@@ -2370,10 +2411,13 @@ def _remote(op, path):
                 result.more = "\n".join(_change_lines(result))
             if op in {"get_activation_status", "list_activation_status"} and (
                 lines := [
-                    line for say in (_stop_lines, _standing_lines)
+                    line for say in (_stop_lines, _standing_lines, _changed_record_lines)
                     for line in say(result["items"] if "items" in result else [result])
                 ]
             ):
+                result = _Page(result)
+                result.more = "\n".join(lines)
+            if op == "get_review_target" and (lines := _changed_lines(result.get("cause", {"records": []}))):
                 result = _Page(result)
                 result.more = "\n".join(lines)
             if op in {"get_health", "list_health"} and (lines := _health_lines(result)):
@@ -2451,9 +2495,11 @@ for _operation, _path in [
     if _operation == "add_review":
         _explain = (
             "Use review target first. Check can_review (approve) or can_deny (deny, revoke), author, package and "
-            "http_calls, the outside services that the release can call. Then supply the "
+            "http_calls, the outside services that the release can call. cause names the records whose change made "
+            "the service prepare this release by itself. Then supply the "
             "exact release_sha256, proof_sha256 and expected_revision. The command sets the "
-            "decision. Use a stable idempotency key. The release author cannot approve."
+            "decision. Use a stable idempotency key. Neither the release author nor anybody who changed one of those "
+            "records can approve."
         )
     elif _operation == "create_replay":
         _explain = (
@@ -2487,7 +2533,8 @@ for _operation, _path in [
             "save (save the policy again) or release (only a new release helps). With blocking_child it is about "
             "that child workflow. A revocation must be cleared first. While an update waits for its review, or after it "
             "was denied, new starts go on with the release before it, which is in standing. Without standing nothing "
-            "starts until the approval."
+            "starts until the approval. After a change of a connection, Secret or AI agent the service prepares a new "
+            "release by itself: cause says which record changed. When it cannot, change_refusal says why."
         )
     elif _operation == "find_package":
         _explain = (

@@ -613,7 +613,7 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
     # The column is there when a row has something in it.
     shown = "connections" if any("connection_problems" in row for row in page["items"]) else "runs"
     page.rows = [_status_row({**row, "health": shown} if health else row) for row in page["items"]]
-    lines = cli._stop_lines(page["items"]) + cli._standing_lines(page["items"]) + _sign_in_lines(page["items"])
+    lines = cli._stop_lines(page["items"]) + cli._standing_lines(page["items"]) + cli._changed_record_lines(page["items"]) + _sign_in_lines(page["items"])
     if not all_pages and "cursor" in page:
         lines.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(page['cursor'])}")
     # An organization can be unknown on more than one page.
@@ -1980,9 +1980,10 @@ def set_secret(ctx, name, values_file, value_file, group_id, oids, oids_file, cr
 def save_policies(ctx, workflow, group_id, oids, oids_file, results, dry_run, yes):
     """Save the policy of a workflow again, as it is, in many organizations.
 
-    This accepts a change in a record that the policy uses, such as the host of
-    a shared connection or an AI agent, which had blocked the release
-    (STALE_REFERENCES). The workflows that start this one are saved after it. An
+    This accepts a change in a record that the policy uses, which had blocked
+    the release (STALE_REFERENCES), such as a table that was deleted and made
+    again. The service takes over most changes of a connection, a Secret or an AI
+    agent by itself. The workflows that start this one are saved after it. An
     organization without the policy, or where it is turned off, is left alone.
 
     A policy that requires a review waits for one again. Needs workflow.get,

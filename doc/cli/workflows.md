@@ -746,7 +746,10 @@ policy again with a change to record its author.
 Use the release ID from activation status. Check the target's author,
 package and `can_review`, then use the exact proof and revision returned.
 `can_deny` says whether you may deny or revoke it: a person who last changed a revocation of
-the release may still deny it, but not approve it. `http_calls` lists each call to an outside service
+the release may still deny it, but not approve it. `cause` is there when the service prepared the release by itself,
+because a connection, a Secret or an AI agent changed: each of its `records` with the fields before and after, and who
+changed it. Nobody who changed one of them can approve the release, and `editors` lists them all. They can deny it.
+`http_calls` lists each call to an outside service
 that the release can make: the connection, host, method and path, and the `token_host` to which
 an OAuth connection sends its client's secret. A call of a step also has its fixed `headers` and its
 `query`, where an entry without a `value` is filled by the run. A call that the code of an activity
@@ -1324,7 +1327,9 @@ it only to compare, not to decide that an org needs a write. When a child
 workflow is what keeps this one `blocked` or `revoked`, `blocking_child` names
 it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_reference` names the record (`kind` and
 `name`) that changed, was removed or was disabled since the release was prepared: enable or restore it, or save the
-policy again to accept the change. With the state `disabled`, `disabled_because` is `turned_off`, or `expired`
+policy again to accept the change. After most changes of a connection, a Secret or an AI agent nothing is blocked: the
+service prepares a new release by itself, and `cause` says which record changed, who changed it and when. When the policy
+does not allow what the record is now, such as a host outside `http_hosts`, `change_refusal` says why. With the state `disabled`, `disabled_because` is `turned_off`, or `expired`
 with the time in `expired_at_ms`. `status get` and `status list` have these fields too.
 A page can be empty and still have a `cursor`: only a page
 without one is the last. `--all` follows them. If the site of an org that a
@@ -1540,7 +1545,8 @@ limacharlie workflow fleet save-policies --workflow contain-host --group "$GROUP
   is not there is `not_found`, unless you add `--create`. One that somebody changed in the meantime is `conflict`, and
   is left alone. It needs `secret.get.mtd` and `secret.set`.
 - `save-policies` writes the policy of a workflow back as it is, then those of the workflows that start it. That
-  accepts a change in a record that they use, after which the release was `blocked` with `STALE_REFERENCES`. A policy
+  accepts a change in a record that they use, after which the release was `blocked` with `STALE_REFERENCES`: a table that
+  was deleted and made again, for example. Most changes of a connection, a Secret or an AI agent need no save. A policy
   with `require_review` waits for a review again. When a child waits for its review and no release of it goes on
   meanwhile, its parent fails with `CHILD_NOT_READY`: approve the child, then send the command again. When one goes on,
   the parent keeps it, with a warning: send the command again after the approval. It needs `workflow.get`, `workflow_policy.get` and
