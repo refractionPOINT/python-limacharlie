@@ -192,8 +192,9 @@ A project keeps the generation of the toolchain that its `workflow.lock` is for,
 and only `lock` changes that file. When a project does not compile and the
 diagnostic `older_generation` comes with it, the step may use something that its
 generation does not have: `limacharlie workflow lock --upgrade` moves the project
-to the newest one, `--generation N` moves it back. A lock that this limacharlie
-does not know needs a newer limacharlie, not a new lock.
+to the newest one. The regions build with generation 7: a project on 6 needs that once
+before its next publish. A lock that this limacharlie does not know needs a newer
+limacharlie, not a new lock.
 
 ## Publish and activate
 
