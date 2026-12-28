@@ -34,10 +34,10 @@ from ..files import CHILD_CONFIGS, has_no_case
 from ..flowcheck import case_request_fault
 from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
+from ..withheld import Held, withhold
 from .answers import wrong_answer
 from .fakes import ASK, Fakes, Fault
 from .http import as_answered, wrong_template, wrong_values
-from .protected import scrubbed
 
 LOCAL_SUITE = "local"
 LOCAL_CASE = "run"
@@ -627,8 +627,8 @@ def _projected(value: Any, pointers: list[str], model: str, defs: dict[str, Any]
     """Keep only a read's declared projection, which is all a flow or activity ever sees.
 
     A field that the operation may leave out, and this answer has not, is absent
-    there too, never null. A list or object comes whole, less the members that are
-    named for a secret, such as ``auth_token``.
+    there too, never null. A list or object comes whole. The answer of an outside
+    service has its own rule: :func:`~limacharlie.workflow.withheld.withhold`.
     """
     out: dict[str, Any] = {}
     for pointer in pointers:
@@ -638,7 +638,7 @@ def _projected(value: Any, pointers: list[str], model: str, defs: dict[str, Any]
         target = out
         for part in parts[:-1]:
             target = target.setdefault(part, {})
-        target[parts[-1]] = scrubbed(_pointer(value, pointer))
+        target[parts[-1]] = _pointer(value, pointer)
     return out
 
 
@@ -1022,15 +1022,26 @@ class _Session:
         elif asked[key] != (alias, _key(args)):
             raise refuse(f"key {key!r} was already used for another read of this step")
 
+        outside = read["operation"].startswith("http.")
+
         def project_answer(value):
+            if outside:
+                answer, message["credentials"] = withhold(value, read["projection"], message.get("credentials", []))
+                return answer
             try:
                 return _projected(value, read["projection"], operation["outputs"], project.generation.defs)
             except LookupError as exc:
                 raise refuse(f"the projection names a field the value lacks: {exc}") from None
 
-        if read["operation"].startswith("http.") and (wrong := wrong_values(args)):
+        if outside and (wrong := wrong_values(args)):
             self.failures.append((step_id, f"ctx.read({alias!r}): {wrong}"))
             raise _Stop(fault={"status": "failed", "code": "invalid_request"})
+        # Only an outside service may get a credential that a step named in its projection.
+        held = Held(() if outside else message.get("credentials", ()))
+        if name := next((name for name in sorted(args) if held.in_(args[name])), None):
+            why = f"{name!r} holds a value that looks like a credential, which a step named in its projection"
+            self.failures.append((step_id, f"ctx.read({alias!r}): {why}. Leave it out, or take another field."))
+            raise _Stop(fault={"status": "failed", "code": "credential_in_data"})
         if key not in done:
             try:
                 value, offset = self._brokered(message, alias, args, key, read["operation"])
@@ -1088,7 +1099,12 @@ class _Session:
                 )
             self._check_output(message, what, value)
             return {"result": value}
-        return self._call_activity(message)
+        came = message.get("credentials", [])
+        reply = self._call_activity(message)
+        if message.get("credentials", []) != came:
+            # The run has those too that the reads of the code named.
+            reply["credentials"] = message["credentials"]
+        return reply
 
     def _check_output(self, message, what, value):
         """Refuse a value the activity's own output schema refuses, naming the field"""

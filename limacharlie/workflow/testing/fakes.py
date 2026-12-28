@@ -48,7 +48,7 @@ _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "activity": {
         "failed": (
             "user_error", "infrastructure", "lease_expired", "oom", "timeout", "import_error", "output_too_large",
-            "number_too_large", "read_limit", "conflict", "gateway_refused", "request_refused",
+            "number_too_large", "read_limit", "credential_in_data", "conflict", "gateway_refused", "request_refused",
         )
     },
     "child": {"failed": (), "timed_out": (), "denied": (), "unknown": ()},
@@ -108,7 +108,7 @@ class Fault(Exception):
     - activity: ``failed`` (``user_error``, which ``on: ["exception"]``
       retries, ``infrastructure`` and ``lease_expired``, retried as lost,
       ``oom``, ``timeout``, ``import_error``, ``output_too_large``,
-      ``number_too_large``, ``read_limit``, and as its reads end it:
+      ``number_too_large``, ``read_limit``, ``credential_in_data``, and as its reads end it:
       ``conflict``, ``gateway_refused``, ``request_refused`` and the
       ``refusals`` of the reads it declares)
     - child workflow, without a code: ``failed`` (however the child ended,
@@ -367,7 +367,9 @@ class Fakes:
 
     - ``reads[alias]``: the operation's full result (its catalog ``outputs``
       model), or ``callable(args) -> result``. The flow and the activity see
-      only the declared projection of it. Raise :class:`Fault` to fail it.
+      only the declared projection of it, and of an outside answer no field that
+      looks like a credential, unless the projection names it: write the whole
+      answer, with invented values. Raise :class:`Fault` to fail it.
       A ``w.poll`` asks its fake once for each check, and ``fakes.now_ms`` is the
       time of the check: ``lambda args: DONE if fakes.now_ms >= fakes.clock_ms + 60_000 else RUNNING``.
     - ``asks[alias]``: the answer of the AI to a ``w.ask``, in the form of the

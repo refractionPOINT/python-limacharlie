@@ -35,8 +35,7 @@ from limacharlie.workflow.toolchain import write_file
 from limacharlie.workflow.testing import Fakes, Fault, WorkflowTestError, project
 from limacharlie.workflow.testing.http import wrong_header, wrong_template, wrong_values
 from limacharlie.workflow.testing.plugin import suite_case, suite_refs
-from limacharlie.workflow.testing.protected import scrubbed
-from limacharlie.workflow.testing.run import _projected, _Session, _Stop
+from limacharlie.workflow.testing.run import _Session, _Stop
 from tests.unit.test_workflow_project import _starter, install  # noqa: F401
 from tests.unit.test_workflow_project import project as local_project  # noqa: F401
 from tests.unit.test_workflow_testing import PROJECTS, package, replayed, tool  # noqa: F401
@@ -279,7 +278,8 @@ def asking(args, *, paths=("/users/{id}",), answer=None):
 
 def test_an_activity_asks_only_the_declared_paths():
     good, _ = asking({"path": "/users/{id}", "params": {"id": "ann"}})
-    assert good == {"status": 200, "json": {"name": "ann"}}  # less the member named for a secret
+    # Less the credential, and with its place.
+    assert good == {"status": 200, "json": {"name": "ann"}, "withheld_fields": ["/json/auth_token"]}
     other, _ = asking({"path": "/admins/{id}", "params": {"id": "ann"}})
     assert "list '/admins/{id}' in the paths of this read in workflow.toml" in str(other.error)
     none, _ = asking({"path": "/users/{id}", "params": {"id": "ann"}}, paths=())
@@ -309,16 +309,6 @@ def test_a_large_number_of_a_service_arrives_as_text(handoff):
     # Only the body of a service is read this way.
     wrong, _ = asking({"path": "/users/{id}", "params": {"id": "ann"}}, answer={"status": 1 << 60, "json": SENT})
     assert "non-interoperable number" in str(wrong.error)
-
-
-def test_members_named_for_a_secret_are_left_out():
-    value = {
-        "author": "a", "max_tokens": 3, "apiKey": "k", "nested": [{"password": "p", "ok": 1}], "request_headers": {},
-        "Authorization": "x", "token_count": 1,
-    }
-    assert scrubbed(value) == {"author": "a", "max_tokens": 3, "nested": [{"ok": 1}], "token_count": 1}
-    # A member that the projection names itself is given.
-    assert _projected({"status": 200, "json": {"a": 1}}, ["/json"], "HttpResponse") == {"json": {"a": 1}}
 
 
 def test_graph_of_handoffs():

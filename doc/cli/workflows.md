@@ -823,6 +823,21 @@ makes has the `activity`, and `code_chooses` names what the code chooses by itse
 whose value the run fills. For an international name, `host` and `token_host` have the `xn--` form that is called, and
 `host_readable` and `token_host_readable` the same name in its own letters: read it beside the first, never instead. An empty
 list says that the release makes no such call. When `http_calls` is absent, they were not recorded.
+`credential_fields` names the fields of an answer that the workflow reads although they look like a credential.
+`declared_read` marks a POST that the connection declares as a read: it runs without approval and may be sent more than
+once. `changed_by` says who last changed that connection, and `path_unclear` that the path does not say that it reads.
+
+The target also says what happened since the last approval, and stderr says it in words:
+
+| Field | What it has |
+|---|---|
+| `cause` | The service prepared the release by itself, because a connection, a Secret or an AI agent changed: each of its `records` with the fields before and after, and who changed it. Nobody in `editors` can approve the release. They can deny it |
+| `new_records` | The records that this workflow did not use before, and who made them |
+| `policy_saves` | Who saved the policy, and what that changed |
+| `unreviewed` | What was changed while no review was required, and who turned the review off and on |
+| `approval_taken_back` | Who took back the approval of an earlier release |
+| `cleared_stops` | The revocations that were lifted: who stopped it and why, and who lifted that |
+| `needs_save` | Nobody can approve the release as it is. Somebody has to save the policy again, and somebody else can approve after that |
 
 ```bash
 limacharlie workflow review target --release-sha256 "$RELEASE"
@@ -1319,13 +1334,18 @@ because the service was slow to send their request.
 A workflow whose connections cannot sign in stays `ready`, and `state` of its health stays as it is. `connection_problems`
 says it, in `health get`, `health list` and `fleet status --health`, and stderr says it in words. `count` is how many
 connections cannot sign in, and `code` is one of their codes: `credential_incomplete` (the secret is not what the kind of the
-connection needs) or `token_refused` (the token service refused the client). A later service may have more codes: they are
+connection needs) or `token_refused` (the token service refused the client). A cause can follow after a dot, such as
+`token_refused.invalid_client`, so compare the part before the dot. A later service may have more codes: they are
 shown as they are. The field is not there when every connection can sign in, or when the service could not read it.
 In `health get` and `health list` it needs `workflow_policy.get`.
 
 `health get` names up to 4 of the connections in `monitor_warnings`, with what to correct. The field is what the last call
 showed. After you corrected a secret, `health list` and `fleet status` still count the connection until the next call, or
 until `connection check` or `health get` looks at it. After `token_refused` only a call or `connection check` can tell.
+
+When `connection check` finds nothing wrong, `checked` says what that stands on. With `signed_in` the service took the
+credential. With `form_only` the secret has the right form, and nobody asked the service: that is all a check can say about
+a fixed key, so only a call can tell whether the service takes it.
 
 While an update waits for its review, this and `rebuild_required` are about the release before it, which new starts use.
 
@@ -1392,8 +1412,18 @@ it only to compare, not to decide that an org needs a write. When a child
 workflow is what keeps this one `blocked` or `revoked`, `blocking_child` names
 it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_reference` names the record (`kind` and
 `name`) that changed, was removed or was disabled since the release was prepared: enable or restore it, or save the
-policy again to accept the change. With the state `disabled`, `disabled_because` is `turned_off`, or `expired`
-with the time in `expired_at_ms`. `status get` and `status list` have these fields too.
+policy again to accept the change. After most changes of a connection, a Secret or an AI agent nothing is blocked: the
+service prepares a new release by itself, and `cause` says which record changed, who changed it and when. When the policy
+does not allow what the record is now, such as a host outside `http_hosts`, `change_refusal` says why. `needs_save` is
+true when nobody can approve the release until somebody saves the policy again. With the state `disabled`,
+`disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status get` and `status list` have
+these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says.
+
+`expires_at_ms` is when the policy expires, and nothing starts from then on. stderr says it in the last 30 days.
+The event `workflow_policy_expiring` comes 7 days before, with the same `expires_at_ms`. At the end comes
+`workflow_activation_changed`, with the state `disabled` and `disabled_because` `expired`. That event also has the state before it, in
+`state_before`.
+
 A page can be empty and still have a `cursor`: only a page
 without one is the last. `--all` follows them. If the site of an org that a
 page ended inside does not answer, `--all` asks again after 1, 2 and 4 seconds,
@@ -1608,7 +1638,8 @@ limacharlie workflow fleet save-policies --workflow contain-host --group "$GROUP
   is not there is `not_found`, unless you add `--create`. One that somebody changed in the meantime is `conflict`, and
   is left alone. It needs `secret.get.mtd` and `secret.set`.
 - `save-policies` writes the policy of a workflow back as it is, then those of the workflows that start it. That
-  accepts a change in a record that they use, after which the release was `blocked` with `STALE_REFERENCES`. A policy
+  accepts a change in a record that they use, after which the release was `blocked` with `STALE_REFERENCES`: a table that
+  was deleted and made again, for example. Most changes of a connection, a Secret or an AI agent need no save. A policy
   with `require_review` waits for a review again. When a child waits for its review and no release of it goes on
   meanwhile, its parent fails with `CHILD_NOT_READY`: approve the child, then send the command again. When one goes on,
   the parent keeps it, with a warning: send the command again after the approval. It needs `workflow.get`, `workflow_policy.get` and
@@ -1715,7 +1746,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   `first_divergence` is the first step that differs, and `divergence` says how
   the recorded run and the new version each ended it. An `output` there holds
   only the members that `capture_fields` select; `output_omitted` says that some
-  were left out. `missing` names the values that the recording lacks. The reason
+  were left out, and `withheld` that `[redacted]` stands for a credential in it. `missing` names the values that the
+  recording lacks. With the reason `withheld` it was a credential, which no recording has. The reason
   `after_divergence` stands for a step that the recorded run never reached: what
   the new version would do there is not known.
   `replays list [--run-id ID] [--workflow NAME]` returns the replays that the

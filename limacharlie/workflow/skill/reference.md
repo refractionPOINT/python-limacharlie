@@ -528,6 +528,17 @@ sent = await w.effect("send_close", i)
   (`send_close.json.id`), which makes the replay complete. Of a refusal, `response` has the status and
   the named members: name the service's error field too if a handler reads it. A fake returns the
   whole answer.
+- A credential in the `json` of an answer is withheld: a text, a number or a list under a name that ends with `password`,
+  `passwd`, `secret`, `authorization`, `token`, `api_key`, `access_key`, `private_key` or `secret_key`, in any spelling. Page marks
+  such as `next_token` stay, and so do `true`, `false`, `null` and `""`. `withheld_fields` in the answer names the places
+  (`/json/items/*/secret`), and `withheld_more` says that there were more. Neither goes into a `projection`.
+  A fake returns the whole answer, and the test withholds the same fields.
+- To use such a field, name it: `projection=["/json/id", "/json/token"]`. One inside a list of objects can't be named. The
+  value can go to other steps, to activities, to child workflows and into another HTTP call. A reviewer sees that the workflow
+  reads it, and everything that people read has `[redacted]` in its place. No operation of LimaCharlie gets it: a message or
+  a note has `[redacted]` there, and a table row, a tag, a lookup key, a query or an `operation_key` with it ends the step as
+  `blocked` with the reason `credential_in_data`. So a token can't be kept in a table for the next run: get a new one in
+  each run, or let a connection of kind `oauth2` sign in.
 - A 429 to an `http.send@1` means that nothing was done. The platform waits as `Retry-After`
   says and sends the same request again, under the same approval, until the step's `timeout_s`. Give the
   step a long one, such as `timeout_s=900`. When the time is over it fails with `rate_limited`. A fake

@@ -14,6 +14,24 @@
 - Workflows: an answer of type `application/xml` arrives as `text`, at every connection.
 - Workflows: when the code of a step fails, `run get` also says what to do about it, if the service knows (`hint` in `failure`
   of `run jobs`). A step whose code ended its own process says so.
+- **Workflows: credentials in the answer of an outside service are withheld from a step**, by the name of the field, such as
+  `access_token` or `client_secret`. `withheld_fields` in the answer names them. A step that needs one names it in its
+  `projection`, and a reviewer sees that. LimaCharlie's own operations never get such a value: a step that would write it into
+  a table or a tag ends with the reason `credential_in_data`. Tests with fakes do the same.
+- **Workflows: a changed connection, Secret or AI agent no longer blocks the workflows that use it.** The service prepares a
+  new release by itself, which waits for a review if the policy requires one. `cause` in `status get` and `review target`
+  says which record changed and who changed it, and `change_refusal` in `status get`, `status list` and `fleet status` why
+  a change was not taken over. Nobody who changed such a record can approve the release.
+- **Workflows: `review target` says on stderr what a reviewer has to know**: who changed which record, which records are new,
+  who saved the policy, turned the review off, took an approval back or lifted a revocation, and which calls look like a
+  risk. `needs_save` says that nobody can approve the release until somebody saves the policy again.
+- Workflows: `status get`, `status list` and `fleet status` have `expires_at_ms`, and stderr says when a policy expires within
+  30 days. `fleet status` and `fleet attention` show the reason beside the state of a run.
+- Workflows: `connection check` says whether the service took the credential (`checked` is `signed_in`) or only the form of the
+  secret was checked (`form_only`). The codes of a failed sign-in can have a cause after a dot, such as
+  `token_refused.invalid_client`.
+- Workflows: when a workflow or its policy does not exist, `status get` names the missing record, if you may read such
+  records (`record` in the error).
 
 ## 5.27.0 - December 28, 2026
 

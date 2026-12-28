@@ -11,7 +11,7 @@ import sys
 import textwrap
 import time
 from contextlib import contextmanager, suppress
-from datetime import datetime, timezone
+from datetime import timezone
 from pathlib import Path
 
 import click
@@ -39,6 +39,8 @@ from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note, note_warnings
 from ._workflow_publish import publish as publish_content
+from ._workflow_review import activation_lines, target_lines
+from ._workflow_review import utc as _utc
 
 
 def _get_workflows(ctx, *, login=True):
@@ -77,10 +79,6 @@ class _Page(dict):
     csv = None  # the text of --output csv, when the command has one of its own
     more = ""  # left out by --quiet
     problem = ""
-
-
-def _utc(ms):
-    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
 def _address(job):
@@ -240,10 +238,19 @@ _CANNOT_SIGN_IN = {
 }
 
 
+# What an ok of connection check stands on.
+_CHECKED = {
+    "signed_in": "The service took the credential.",
+    "form_only": "The secret has the right form. Nobody asked the service whether it takes it: only a call can tell.",
+}
+
+
 def _sign_in_shown(problems):
     """connection_problems in words. The code is one of theirs: the first in the order of the alphabet"""
     count, code = problems["count"], problems["code"]
-    why = f"{_CANNOT_SIGN_IN[code]} ({code})" if code in _CANNOT_SIGN_IN else code
+    # token_refused.invalid_client: the cause follows after a dot, and has no words here.
+    words = _CANNOT_SIGN_IN.get(code.partition(".")[0])
+    why = f"{words} ({code})" if words else code
     return f"1 connection cannot sign in: {why}" if count == 1 else f"{count} connections cannot sign in. One of them: {why}"
 
 
@@ -715,6 +722,8 @@ def _say_error(ctx, document, message, details=None):
         lines.append(f"  Code: {code}")
     if field := details.get("field"):
         lines.append(f"  Field: {field}")
+    if record := details.get("record"):
+        lines.append(f"  Record: {record['kind']} {record['name']}")
     if unknown := details.get("unknown_fields"):
         lines.append(f"  Unknown fields: {', '.join(unknown)}")
     if details.get("retryable"):
@@ -750,6 +759,8 @@ def _command(fn, *, discovery=False, model=None):
                 )
                 if exc.unknown_fields:
                     info["unknown_fields"] = exc.unknown_fields
+                if exc.record is not None:
+                    info["record"] = exc.record
                 if exc.hint is not None:
                     info["hint"] = exc.hint
                 elif too_old(exc):
@@ -2378,12 +2389,18 @@ def _remote(op, path):
                 result.more = "\n".join(_change_lines(result))
             if op in {"get_activation_status", "list_activation_status"} and (
                 lines := [
-                    line for say in (_stop_lines, _standing_lines)
+                    line for say in (_stop_lines, _standing_lines, activation_lines)
                     for line in say(result["items"] if "items" in result else [result])
                 ]
             ):
                 result = _Page(result)
                 result.more = "\n".join(lines)
+            if op == "get_review_target" and (lines := target_lines(result)):
+                result = _Page(result)
+                result.more = "\n".join(lines)
+            if op == "check_connection" and result.get("checked") in _CHECKED:
+                result = _Page(result)
+                result.more = _CHECKED[result["checked"]]
             if op in {"get_health", "list_health"} and (lines := _health_lines(result)):
                 result = _Page(result)
                 result.more = "\n".join(lines)
@@ -2459,9 +2476,10 @@ for _operation, _path in [
     if _operation == "add_review":
         _explain = (
             "Use review target first. Check can_review (approve) or can_deny (deny, revoke), author, package and "
-            "http_calls, the outside services that the release can call. Then supply the "
-            "exact release_sha256, proof_sha256 and expected_revision. The command sets the "
-            "decision. Use a stable idempotency key. The release author cannot approve."
+            "http_calls, the outside services that the release can call. stderr says who changed what since the last "
+            "approval. Then supply the exact release_sha256, proof_sha256 and expected_revision. The command sets the "
+            "decision. Use a stable idempotency key. Neither the release author nor anybody in cause.editors, who changed "
+            "a record that the release uses, can approve. With needs_save nobody can, until somebody saves the policy again."
         )
     elif _operation == "create_replay":
         _explain = (
@@ -2495,7 +2513,9 @@ for _operation, _path in [
             "save (save the policy again) or release (only a new release helps). With blocking_child it is about "
             "that child workflow. A revocation must be cleared first. While an update waits for its review, or after it "
             "was denied, new starts go on with the release before it, which is in standing. Without standing nothing "
-            "starts until the approval."
+            "starts until the approval. After a change of a connection, Secret or AI agent the service prepares a new "
+            "release by itself: cause says which record changed. When it cannot, change_refusal says why. expires_at_ms "
+            "is when the policy expires: nothing starts from then on."
         )
     elif _operation == "find_package":
         _explain = (
