@@ -148,8 +148,12 @@ def test_starts_are_those_of_the_service():
 
 def test_starts_when_the_clocks_change():
     # The service has the same table. A fixed hour starts once that day, and hours with a star go on through the change.
+    # It is about 2024: no update of the time zone data changes the past.
     for cron, zone, after, want in CRON["clocks"]:
-        got = next_starts(cron, zone, after=datetime.fromisoformat(after.replace("Z", "+00:00")), count=len(want))
+        try:
+            got = next_starts(cron, zone, after=datetime.fromisoformat(after.replace("Z", "+00:00")), count=len(want))
+        except NoTimeZones as exc:
+            pytest.fail(f"the tests need time zone data: {exc}")
         assert [s.isoformat().replace("+00:00", "Z") for s in got] == want, (cron, zone, after)
 
 
