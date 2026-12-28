@@ -1533,7 +1533,9 @@ def test_an_organization_whose_update_waits_still_runs_the_package_before(gatewa
         in result.stderr
     )
     assert "on another package" not in result.stderr and "2 of these are updates that nobody approved" in result.stderr
-    assert run(*asked, output="table").stdout.count(f"{ID[:12]} (not approved)") == 2
+    table = run(*asked, output="table").stdout
+    assert table.count(f"{ID[:12]} (not approved, behind)") == table.count(f"{ID[:12]} (not approved)") == 1
+    assert next(line for line in table.splitlines() if "behind)" in line).count("Tenant 2") == 1
     assert "contain runs from 2 packages here" in run("status", "--workflow", "contain").stderr
 
 

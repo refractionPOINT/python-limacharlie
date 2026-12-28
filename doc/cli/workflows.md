@@ -710,7 +710,8 @@ releases awaiting review; it needs `workflow.get` and `workflow_policy.get`.
 Filter by workflow or pass `--state` for another review state.
 
 `review deny`, `review revoke` and `policy revoke` take effect also when somebody changed the release or the
-revocation since you read it. The revision in the answer can then be more than one higher than the one that you gave.
+revocation since you read it. So do not compare the revision in the answer with the one that you gave: it can be any, also
+a lower one.
 `review approve` and `policy clear` need the current one.
 
 While an update waits for its review, or after it was denied, new starts go on with the release before it, under what
@@ -1270,9 +1271,12 @@ To check a rollout, add `--expect PACKAGE_SHA256` to `--workflow W`. Each row on
 `behind_count` says how many there are. stderr names them, and the exit status is 4. An organization without the
 workflow has no row. When you name the organizations with `--oid` or `--oids`, without `--group`, those without it are
 in `missing` and on stderr, and the exit status is 4 too. Otherwise stderr says how many of those that were asked these
-are. Both need the complete list. An organization where nobody approved the update yet is `behind` too, while new starts
-use a release of another package (`standing`). Without
-`--expect`, stderr says when the workflow runs from several packages. During a rollout in stages that is as it should be.
+are. Both need the complete list.
+
+An update to the expected package that nobody has approved yet counts as `behind` too, and the exit status is 4:
+`standing` names the release that runs until then. After the approval the organization is no longer behind.
+
+Without `--expect`, stderr says when the workflow runs from several packages. During a rollout in stages that is as it should be.
 
 With `--health`, each row also has `last_run_ms`, `last_state` and `open_alerts`. That needs `workflow.run.get` in the
 organization: without it the row has `health_withheld`. A row with a `stop` is a workflow that an emergency stop

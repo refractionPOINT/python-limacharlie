@@ -234,7 +234,8 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   the `release_sha256` in the error, not `--back`. A release older than `keep_releases` must be
   re-published from its commit.
 - Fleet: `limacharlie workflow fleet status --workflow NAME --all` shows which
-  release each org runs. With `--expect PACKAGE_SHA256` it exits 4 when an org runs another one. Look for `unknown` items: an org whose site does not
+  release each org runs. With `--expect PACKAGE_SHA256` it exits 4 when an org runs another one. An
+  update that nobody has approved yet counts as behind: `standing` names what runs until then. Look for `unknown` items: an org whose site does not
   answer is listed as `unknown` with `SITE_UNAVAILABLE` (`NOT_SUPPORTED`: its region cannot answer yet, so the
   org may have workflows that nobody read; `NOT_OPEN`: Workflows is not open there). The exit status is 3 when an org is `unknown`
   for another reason than `NOT_OPEN`: do not take the list as complete then. If a later page fails, it exits 4 (or 3)
