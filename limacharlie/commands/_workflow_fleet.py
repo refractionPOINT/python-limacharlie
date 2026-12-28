@@ -516,7 +516,8 @@ def _releases(page, workflow, expect, whole, named=None):
     An organization that only one release reaches looks healthy everywhere else. named are the organizations
     that the caller listed, when the list is of these only.
     """
-    rows = [row for row in page["items"] if row.get("package_sha256")]
+    # A policy that is off or expired names its last package, and nothing runs from it.
+    rows = [row for row in page["items"] if row.get("package_sha256") and row["state"] != "disabled"]
     if expect is None:
         count = len({_running(row) for row in rows})
         if workflow and count > 1:

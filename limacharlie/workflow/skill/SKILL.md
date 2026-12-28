@@ -235,7 +235,8 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
 
 ## Operate
 
-- Start: `limacharlie workflow run start NAME --input-file e.json --key HOST --delay 15m [--flush]`.
+- Start: `limacharlie workflow run start NAME --input-file e.json --key HOST --delay 15m [--flush]`. With
+  `--wait 600` it waits for the end and exits with 0 only when the run completed.
   The receipt's `outcome` is `started`, `queued` (added to the run that owns
   the key) or `pending` (waiting for capacity).
 - Answer a run that waits: `limacharlie workflow run signal --run-id ID --name NAME --value-file F`,
@@ -292,8 +293,9 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   (the step waits for a child run that needs resolution) and `cancelled`. When
   the step has a `child_run_id`, repeat with that run ID (`run list
   --parent-run-id ID --all` lists all the runs that a run started). Then `run graph`
-  (per-step counts), `run io` (step values, only inside the policy's inspect
-  window), `run events`.
+  (per-step counts), `run io` (what a step took and returned: needs
+  `workflow.evidence.get`, and `inspect_step_values: true` with `inspect_seconds` in the
+  policy when the run began), `run events`.
 - A run in `needs_resolution` has not failed: a person has to say whether an action happened. `run list --state
   needs_person` lists it, `--state failed_any` and a D&R rule on `workflow_run_failed` do not. Add
   `workflow_run_unclear` to that rule.

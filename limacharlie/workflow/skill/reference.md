@@ -174,6 +174,9 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   keep state between runs in a table. Reading the files of the package works. A
   test refuses it in the same way while the activity's own code runs: fakes,
   fixtures and tests can write files.
+- An activity has no network and one thread: a connection, the lookup of a host
+  name, a thread, `asyncio` and another program fail, in a test with the same errors as on
+  the platform. Call a service with `http.get@1`, `http.query@1` or `http.send@1`.
 - `object_id` is reserved: no key of an activity's input or output has that name,
   at any depth.
 - `ctx.clock` is the time in epoch ms at which the step was scheduled, and
@@ -207,7 +210,7 @@ need, and puts the wheels in the folder `wheels`, where the other commands find 
 `pylock.toml` and `workflow.lock`, not `wheels`. `pyproject.toml` takes only exact versions and no extras: `deps add`
 takes a range or `requests[socks]` and writes what the service wants. For a private wheel use
 `deps add shared-code --no-index --find-links DIR`: with an index a stranger's package of that name could come instead. Install the same versions in your own Python for
-`workflow test`. The command prints how.
+`workflow test`, which stops when one is another version. Both commands print how.
 
 The service builds no source code. For a package without a wheel for the sandbox, `deps add` says so by name: take
 another package. An activity has no network and writes no files, so `requests` or `boto3` installs and cannot connect:
@@ -526,7 +529,7 @@ sent = await w.effect("send_close", i)
   In a test: `Fault("failed", "unknown", response={"status": 500})`.
 - `await w.effect("send_close", i, projection=["/json/id", "/status"])` gives the flow only these
   members, 1 to 32 of `/status`, `/content_type`, `/text`, `/omitted`, `/json` and what is below
-  `/json`. Read one that may be missing with `.get`. `capture_fields` can then name them
+  `/json`. `omitted` is always there when the body is not. Read one that may be missing with `.get`. `capture_fields` can then name them
   (`send_close.json.id`), which makes the replay complete. Of a refusal, `response` has the status and
   the named members: name the service's error field too if a handler reads it. A fake returns the
   whole answer.
@@ -1156,7 +1159,7 @@ workflow render NAME --profile-file F --policy-file F --out F [--org-values DIR 
 workflow policy draft [--profile-file F] [--rules PATH] [--out F]        # the smallest policy, offline
 workflow schema OPERATION       workflow catalog --offline
 workflow status get NAME | status list
-workflow run start NAME --input-file F [--key K] [--delay 15m] [--flush]
+workflow run start NAME --input-file F [--key K] [--delay 15m] [--flush] [--wait 600]   # --wait: until it ended, exit 0 when completed
 workflow run get|events|graph|io|signal|cancel ...
 workflow run answer --workflow W --kind K --reference R --name N --value-file F
 workflow run list --state needs_person --all               # runs that wait for an approval, a signal or an answer

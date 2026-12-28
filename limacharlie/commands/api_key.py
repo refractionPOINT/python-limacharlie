@@ -151,7 +151,8 @@ def create(ctx, name, permissions, store_secret, store_secret_tags) -> None:
     org = _get_org(ctx)
     data = org.add_api_key(name, perm_list)
     if not ctx.obj.quiet:
-        click.echo(f"API key '{name}' created.")
+        # Stdout has the key alone, for a program that reads it.
+        click.echo(f"API key '{name}' created.", err=True)
 
     if store_secret:
         # The key value is only shown once; persist it into the secret hive in
@@ -190,7 +191,7 @@ def create(ctx, name, permissions, store_secret, store_secret_tags) -> None:
             raise
         if not ctx.obj.quiet:
             verb = "Updated existing" if existing_etag else "Stored key value in new"
-            click.echo(f"{verb} secret '{store_secret}' (reference it as hive://secret/{store_secret}).")
+            click.echo(f"{verb} secret '{store_secret}' (reference it as hive://secret/{store_secret}).", err=True)
         if not ctx.obj.quiet:
             click.echo(
                 "Note: the output below still has the key. A later version will not print it with --store-secret: "
@@ -234,5 +235,5 @@ def delete(ctx, key_hash, confirm) -> None:
     org = _get_org(ctx)
     data = org.remove_api_key(key_hash)
     if not ctx.obj.quiet:
-        click.echo(f"API key '{key_hash}' deleted.")
+        click.echo(f"API key '{key_hash}' deleted.", err=True)
     _output(ctx, data)

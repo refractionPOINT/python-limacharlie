@@ -268,6 +268,16 @@ fakes; an unfaked read or effect fails the test with its step ID. Nothing is
 uploaded and nothing reaches the network. Run it only on code you trust: it
 imports your activity modules.
 
+The code of an activity meets the limits of the sandbox here too: it cannot open
+a connection, look up a host name, write a file, or start a thread or another
+program. The errors are those that it gets on the platform, so code that catches
+them goes on in the same way. When one of them made the step fail, the failure says what to
+use instead. Fakes, fixtures and the test itself can do all of this.
+
+The packages of `pylock.toml` have to be installed in your Python in the same
+versions. With another version of one, the command stops before the first test and prints
+what to install.
+
 ```python
 from limacharlie.workflow.testing import Fakes, project
 
@@ -331,6 +341,9 @@ def test_low_priority_waits_then_scores():
   attempt.
 - `trigger` of a test or a suite case takes `rule`, the D&R rule of a start of
   kind `dr`.
+- When a suite case fails, the output has a line for each difference between what
+  its `expect` says and what the run gave, such as `output /score: expected 5, got
+  2`. Values that look like a credential are shown as `[redacted]`.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
   "suite/case")` turns a test into a version 3 suite case for the build gate,
   and checks it with the tool. A run that replaced an activity's code with a
@@ -475,7 +488,10 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
   know, such as the hosts of an HTTP connection and the permissions of the API key.
   With `--rules`, `dr_rules` has the rules there that start the workflow. A file in the form of `dr set` has no
   rule name: give it with `--rule-name my-rule`, or `--rule-name managed.my-rule`.
-- `validate` fails for each missing operation, extension, activity class, table,
+- `policy draft` does not let anybody see what the steps of a run take and return. For that,
+  add `inspect_step_values: true` and `inspect_seconds` to the policy.
+- `validate` prints `ok` and the `diagnostics`, and on stderr the rules here or in `--rules` that start the
+  workflow. The plan is in `workflow graph`. It fails for each missing operation, extension, activity class, table,
   connection and target, and for a profile whose config does not fit its schema.
   `render` writes its file and reports the same as warnings, in `diagnostics`.
 - Both compare the policy with the steps of the flow. A name in `monitor.questions` that no `w.signal` waits for is
@@ -881,9 +897,17 @@ non-secret `config` and child release IDs. Inspect the results with
 `builds report` and the frozen selection with `release details`.
 
 Start a ready workflow with `run start demo --input-file event.json
---idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
-`run jobs`, `run events`, `run graph` (per-step counts) and `run io`
-(step values, only inside the policy's inspect window). When a run failed
+--idempotency-key "$RUN_KEY"`. With `--wait 600` the command waits until the run has
+ended, at most that many seconds, and prints the run with `ok`. The exit status is 0
+when the run completed, and 4 when it did not, or when the time was up first
+(`wait` says why: `wait_timeout`, `unavailable`, `limit_reached` or `refused`). The run
+goes on then. When the run waits for a person, stderr names the command for it, and the wait goes on.
+
+Follow the receipt with `run get`,
+`run jobs`, `run events`, `run graph` (per-step counts) and `run io`, which
+shows what a step took and returned. `run io` needs the permission
+`workflow.evidence.get`, and a policy that had `inspect_step_values: true` and
+`inspect_seconds` when the run began: it works for that many seconds from the begin. When a run failed
 because a value is missing or does not fit its schema, the `detail` of the step
 that failed names that value, in `run events` and `run jobs` (add `--output
 json` or `-W`: a table cuts it). For some refusals the `detail` is a fixed

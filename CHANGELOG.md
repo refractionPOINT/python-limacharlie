@@ -39,6 +39,23 @@
 - Workflows: a publish that a region refuses because it has an older toolchain than the lock says first to try again in a few
   minutes: the region may be in the middle of an update. `deps add` says for a package without a wheel that a step has no
   network, so the client library of a service would not help there.
+- **Workflows: `workflow test` refuses what the sandbox refuses.** The code of a step cannot open a connection, look up a host
+  name, or start a thread or a program, and gets the same errors as on the platform. The failure says what to use instead.
+  Such a step used to pass here and fail in a run. Fakes, fixtures and tests can still do all of it.
+- **Workflows: `workflow test` stops when a package of `pylock.toml` is installed in another version**, and prints the command
+  that installs the right ones.
+- **Workflows: a failed suite case says what it expected and what the run gave**, for each difference. It said only which kind
+  of assertion failed. Values that look like a credential are not shown.
+- **Workflows: `run start --wait SECONDS`** waits until the run has ended and prints it. The exit status is 0 only when it
+  completed.
+- Workflows: `run get` of a run that ended says how to see what its steps took and returned, and what that needs. `run io` says
+  why the values are not there, and `policy draft` names the setting.
+- Workflows: `workflow validate` prints `ok` and the diagnostics, without the plan and the source map, which `workflow graph` and
+  `workflow build` have. stderr names the rules in the project and in `--rules` that start the workflow.
+- Workflows: an answer about a policy that has just expired is no longer refused as `invalid_response`.
+- **When a permission is missing, the advice names it** and says how to get it. It used to be `auth login` or the status page,
+  also when the error itself named the permission.
+- `api-key create` and `api-key delete` print their messages on stderr, so stdout has only the document with `--output json`.
 - Workflows tests: `fakes.signals[name] = value` replaces a value that was set before, for example in a fixture. It used to add
   a second signal, and the step took the first one. `del fakes.signals[name]` removes it.
 - Workflows: when a workflow or its policy does not exist, `status get` names the missing record, if you may read such

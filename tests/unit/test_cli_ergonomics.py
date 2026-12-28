@@ -726,6 +726,22 @@ class TestApiKeyStoreSecret:
     @patch("limacharlie.sdk.hive.Hive")
     @patch("limacharlie.commands.api_key.Client")
     @patch("limacharlie.commands.api_key.Organization")
+    def test_stdout_has_the_document_alone(self, mock_org_cls, _client, mock_hive_cls):
+        mock_org_cls.return_value.add_api_key.return_value = {"api_key": "minted-value", "key_hash": "h"}
+        mock_org_cls.return_value.remove_api_key.return_value = {"success": True}
+        create = ["--output", "json", "api-key", "create", "--name", "k", "--permissions", "org.get"]
+        runner = CliRunner(mix_stderr=False)
+        made = runner.invoke(cli, create)
+        assert json.loads(made.stdout) == {"api_key": "minted-value", "key_hash": "h"}
+        assert "API key 'k' created." in made.stderr
+        stored = runner.invoke(cli, [*create, "--store-secret", "s"])
+        assert json.loads(stored.stdout)["secret"] == "hive://secret/s" and "secret 's'" in stored.stderr
+        gone = runner.invoke(cli, ["--output", "json", "api-key", "delete", "--key-hash", "h", "--confirm"])
+        assert json.loads(gone.stdout) == {"success": True} and "deleted." in gone.stderr
+
+    @patch("limacharlie.sdk.hive.Hive")
+    @patch("limacharlie.commands.api_key.Client")
+    @patch("limacharlie.commands.api_key.Organization")
     def test_store_secret_writes_value_new(self, mock_org_cls, _client, mock_hive_cls):
         mock_org = MagicMock()
         mock_org.add_api_key.return_value = {"api_key": "minted-value", "key_name": "k", "success": True}

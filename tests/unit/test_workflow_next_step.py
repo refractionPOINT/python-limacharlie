@@ -12,6 +12,7 @@ from limacharlie.workflow import WorkflowProject, files
 from limacharlie.workflow.contract import canonical
 from limacharlie.workflow.files import collect
 from limacharlie.workflow.toolchain import read_file
+from tests.unit.test_sdk_workflows import pauses  # noqa: F401
 from tests.unit.test_workflow_project import install  # noqa: F401
 from tests.unit.test_workflow_project import project as local_project  # noqa: F401
 from tests.unit.test_workflow_waits import asked, invoke, pages
@@ -322,3 +323,89 @@ def test_a_flow_is_checked_before_it_has_a_case(local_project, monkeypatch, tmp_
     local_project.stubs(tmp_path / "s.pyi", locked=False)
     with pytest.raises(ValueError, match="tests/workflow.json has no case yet: .*write_case"):
         local_project.build()
+
+
+# ---- a run that somebody waits for ----
+
+
+STARTED = {"state": "active", "revision": "1", "run_id": ID, "outcome": "started"}
+RUNS_ON = {**{key: value for key, value in RUN.items() if key != "ended_ms"}, "state": "waiting", "reason": "redeemed"}
+ENDED = {**RUN, "state": "completed", "ended_ms": 9}
+
+
+def start(tmp_path, *more):
+    inputs = tmp_path / "inputs.json"
+    inputs.write_text("{}")
+    done = invoke("run", "start", RUN["workflow"], "--input-file", str(inputs), "--idempotency-key", "k1", *more)
+    return done, json.loads(done.stdout)
+
+
+def test_a_start_can_wait_for_the_end(cli_sdk, send, pauses, tmp_path):  # noqa: F811
+    # The code of a step runs: that is waiting too, and nobody has to do anything.
+    send.side_effect = [(202, canonical(STARTED)), (200, canonical(RUNS_ON)), (503, b""), *pages(ENDED)]
+    done, answer = start(tmp_path, "--wait", "60")
+    assert done.exit_code == 0 and answer == {**ENDED, "ok": True} and len(pauses) == 2
+    assert "waits for a person" not in done.stderr
+    assert f"limacharlie workflow run io --run-id {ID} --job-id JOB" in done.stderr
+    assert "workflow.evidence.get" in done.stderr and "inspect_step_values" in done.stderr
+    send.side_effect = [(202, canonical(STARTED))]
+    assert start(tmp_path)[1] == STARTED
+
+
+def test_a_start_whose_run_fails(cli_sdk, send, pauses, tmp_path):  # noqa: F811
+    job = {**JOB, "state": "failed", "reason": "user_error"}
+    send.side_effect = [(202, canonical(STARTED)), *pages({**ENDED, "state": "failed"}, {"items": [job]}), (404, b"{}")]
+    done, answer = start(tmp_path, "--wait", "60")
+    assert done.exit_code == 4 and answer["ok"] is False and answer["state"] == "failed" and "wait" not in answer
+    assert "Step ask failed: user_error" in done.stderr
+
+
+def test_a_wait_goes_on_while_a_person_decides(cli_sdk, send, pauses, tmp_path):  # noqa: F811
+    asks = {**RUNS_ON, "reason": "approval", "waits_for": ["approval"], "pending_approvals": [WAITING]}
+    send.side_effect = [(202, canonical(STARTED)), *pages(asks, asks, ENDED)]
+    done, answer = start(tmp_path, "--wait", "60")
+    assert done.exit_code == 0 and answer["ok"] is True
+    assert done.stderr.count("The run waits for a person: approval") == 1
+    assert f"--approval-id {WAITING['approval_id']}" in done.stderr
+
+
+@pytest.mark.parametrize("answers, wait, state, said", [
+    (lambda: (200, canonical(RUNS_ON)), "wait_timeout", "waiting", "The time is up."),
+    (lambda: (503, b""), "unavailable", "active", "The service did not answer."),
+    (lambda: (429, canonical({"error_code": "budget_exceeded", "message": "too many"})), "limit_reached", "active", "too many"),
+    (lambda: (401, canonical({"error_code": "unauthorized", "message": "the caller needs workflow.run.get"})), "refused", "active",
+     "reading it was refused: "),
+])
+def test_a_wait_that_ends_before_the_run(cli_sdk, send, pauses, tmp_path, answers, wait, state, said):  # noqa: F811
+    first = [(202, canonical(STARTED))]
+    send.side_effect = lambda *args: first.pop() if first else answers()
+    done, answer = start(tmp_path, "--wait", "30")
+    # The run goes on, so its ID is there whatever happened.
+    assert done.exit_code == 4 and answer["run_id"] == ID and answer["state"] == state
+    assert answer["ok"] is False and answer["wait"] == wait
+    assert said in done.stderr and f"The run goes on by itself: limacharlie workflow run get --run-id {ID}" in done.stderr
+
+
+def test_a_start_that_has_no_run_yet(cli_sdk, send, pauses, tmp_path):  # noqa: F811
+    send.side_effect = [(202, canonical({"state": "accepted", "outcome": "pending"}))]
+    done, answer = start(tmp_path, "--wait", "60")
+    assert done.exit_code == 4 and answer == {"state": "accepted", "outcome": "pending"}
+    assert "max_active of the policy is full" in done.stderr and send.call_count == 1
+
+
+@pytest.mark.parametrize("reason, said", [
+    ("inspection_disabled", "Set inspect_step_values: true and inspect_seconds"),
+    ("inspection_expired", "that is over"), ("not_evaluated", None),
+])
+def test_values_that_are_not_there(cli_sdk, send, reason, said):  # noqa: F811
+    send.side_effect = pages({
+        "run_id": ID, "job_id": "a" * 64, "available": False, "reason": reason, "input_truncated": False, "output_truncated": False,
+    })
+    shown = invoke("run", "io", "--run-id", ID, "--job-id", "a" * 64)
+    assert shown.exit_code == 0
+    assert said in shown.stderr if said else shown.stderr == ""
+
+
+def test_a_draft_of_a_policy_names_the_setting_for_values(local_project):  # noqa: F811
+    drafted = invoke("policy", "draft", "--project", str(local_project.root))
+    assert "inspect_step_values: true" in drafted.stderr and "inspect_step_values" not in json.loads(drafted.stdout)
