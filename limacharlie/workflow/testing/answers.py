@@ -195,6 +195,8 @@ def _search_page(value, request, args):
         return f"count must be the number of rows: {len(rows)}, not {value['count']}"
     if len(rows) > limit:
         return f"rows must have at most the limit of the request: {limit}, not {len(rows)}"
+    if (size := sum(len(canonical(row)) for row in rows)) > 48 << 10:
+        return f"rows must have at most {48 << 10} bytes of JSON, not {size}: the next page has the rest"
     if value["stopped"] in ("end", "cut"):
         if value["cursor"]:
             return f"cursor must be empty when stopped is {value['stopped']!r}"
