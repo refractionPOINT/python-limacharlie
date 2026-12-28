@@ -451,7 +451,7 @@ sent = await w.effect("send_close", i)
 - `form` sends an HTML form (`application/x-www-form-urlencoded`), as Twilio, Slack and many token services want it:
   `"form": {"to": event.to, "tag": ["a", "b"]}`. It is a dict of 1 to 256 fields, each a text or a list of 1 to 256 texts,
   which repeats the field. Write a number as text: `f"{n}"`. The encoded form is at most 64 KiB. The platform sets the
-  `Content-Type` header, for `json` and `text` too: leave it out. `form` needs a project of generation 7 (`workflow lock --upgrade`).
+  `Content-Type` header, for `json` and `text` too: leave it out.
 - The value of a header is printable ASCII, at most 1024 bytes, and with anything else in it the step fails with
   `invalid_request`. A header whose name has `access-key` in it or looks like a credential takes only fixed text.
   A value from an event can choose the account that the service acts for (`X-Account-Id`): check it in the flow first.
@@ -465,7 +465,7 @@ sent = await w.effect("send_close", i)
 - An activity that uses `ctx.read` with `http.get@1` declares the paths it may ask, sorted, in
   `[reads.x]`: `paths = ["/v2/users/{id}"]`. It passes one of them as `path`, with its `params`.
 - The answer has `status` and the body in `json` or `text`, or in `omitted` why there is none. `invalid_json` there is a
-  body that the service calls JSON and that is none. In a project of generation 6 that is `unsupported_type`.
+  body that the service calls JSON and that is none.
   A 404 of `http.get@1` is an answer, not a failure. Another 4xx fails the step with
   `http_refused`. In a test:
   `Fault("failed", "http_refused", response={"status": 409, "json": {...}})`.
@@ -496,8 +496,8 @@ sent = await w.effect("send_close", i)
 ## Searching in pages
 
 `search.query@2` reads one page of a search: up to `limit` rows (1 to 100, 10 by default) and 48 KiB of them. Pass its
-`cursor` back, with the same query, window and stream, for the next one. It is empty when nothing is left. It needs a
-project of generation 7. Read the pages in an activity, with `max_calls = 4` in `[reads.logons]`:
+`cursor` back, with the same query, window and stream, for the next one. It is empty when nothing is left. Read
+the pages in an activity, with `max_calls = 4` in `[reads.logons]`:
 
 ```python
 def activity(ctx, inputs):
