@@ -220,8 +220,7 @@ names a package that has only source code or only wheels for other systems, and 
 that has something that the service refuses: a file over 128 MiB, a path over 256
 bytes, a `.pth` file, or a module that another package or the project has too, or
 that hides one of them. `workflow validate` says this too. All wheels together
-may have 128 MiB, 384 MiB unpacked, and 128 packages. Most packages need
-[generation 7](#generations) of the toolchain.
+may have 128 MiB, 384 MiB unpacked, and 128 packages.
 
 **Git:** commit `pyproject.toml`, `pylock.toml` and `workflow.lock`, and not
 `wheels`. After a clone, and in CI, this gets the same wheels again:
