@@ -146,6 +146,13 @@ def test_starts_are_those_of_the_service():
         assert [int(s.timestamp()) for s in got] == want, (cron, zone, after)
 
 
+def test_starts_when_the_clocks_change():
+    # The service has the same table. A fixed hour starts once that day, and hours with a star go on through the change.
+    for cron, zone, after, want in CRON["clocks"]:
+        got = next_starts(cron, zone, after=datetime.fromisoformat(after.replace("Z", "+00:00")), count=len(want))
+        assert [s.isoformat().replace("+00:00", "Z") for s in got] == want, (cron, zone, after)
+
+
 def test_a_cron_expression_that_the_service_refuses():
     for cron in CRON["refused"]:
         with pytest.raises(ValueError, match="schedule.cron"):

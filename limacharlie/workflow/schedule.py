@@ -15,7 +15,7 @@ from .shape import mismatch
 
 _FIELDS = (("minute", 0, 59), ("hour", 0, 23), ("day of the month", 1, 31), ("month", 1, 12), ("day of the week", 0, 6))
 _KEYS = {"cron", "timezone", "missed", "inputs"}
-_SECOND, _MINUTE, _HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
+_SECOND, _MINUTE, _DAY = timedelta(seconds=1), timedelta(minutes=1), timedelta(days=1)
 _INPUT_BYTES = 65536
 
 
@@ -80,6 +80,8 @@ class Cron:
         parsed = [_field(field, *limits) for field, limits in zip(fields, _FIELDS)]
         (self._minutes, _), (self._hours, _), (self._days, days), (self._months, _), (self._weekdays, weekdays) = parsed
         self._both_days = days or weekdays
+        # Whether the hours stand for the time in between, and not for a time of day.
+        self._every_hour = len(self._hours) == 24 or any(part.startswith("*") for part in fields[1].split(","))
 
     def _day(self, local: datetime) -> bool:
         day, weekday = local.day in self._days, local.isoweekday() % 7 in self._weekdays
@@ -88,64 +90,91 @@ class Cron:
     def next(self, after: datetime, zone: tzinfo) -> datetime | None:
         """The first start later than ``after``, in ``zone``. None when there is none in five years.
 
-        A local time that the clocks skip has no start that day, and one that
-        they repeat has two.
+        Fixed hours are about the time of day: a time that the clocks skip starts
+        once, right after the jump, and one that they repeat starts the first time
+        only. Hours with a ``*`` go on through the change: a time that is skipped
+        has no start, and one that is repeated has two.
         """
+        at = after.astimezone(timezone.utc).replace(microsecond=0)
+        start = self._through(at, zone) if self._every_hour else self._of_day(at, zone)
+        return start and start.astimezone(zone)
 
-        def there(moment: datetime) -> datetime:
-            return moment.astimezone(zone)
+    def _through(self, at: datetime, zone: tzinfo) -> datetime | None:
+        """The next start of a schedule that goes on through a change of the clocks"""
+        offset = _offset(at, zone)
+        while (wall := self._on_wall(_wall(at, offset))) is not None:
+            start = _moment(wall, offset)
+            change = _change(at, start, offset, zone)
+            if change is None:
+                return start
+            # From the change on, itself included, with the offset after it.
+            at, offset = change - _SECOND, _offset(change, zone)
+        return None
 
-        def moment(local: datetime) -> datetime:
-            # The instant of a wall clock time. Which one, for a time that is skipped or repeated, is the service's choice.
-            wall = local.replace(tzinfo=timezone.utc)
-            guess = wall - _offset(there(wall))
-            return wall - _offset(there(guess))
+    def _of_day(self, at: datetime, zone: tzinfo) -> datetime | None:
+        """The next start of a schedule about the time of day"""
+        wall: datetime | None = _wall(at, _offset(at, zone))
+        while (wall := self._on_wall(wall)) is not None:
+            start = _instant(wall, zone)
+            if start > at:  # Not when that time was shown before already, and comes again.
+                return start
+        return None
 
-        at = after.astimezone(timezone.utc).replace(microsecond=0) + _SECOND
-        limit = there(at).year + 5
-        reset = False
-        while there(at).year <= limit:
-            local = there(at)
-            wrapped = False
-            while there(at).month not in self._months:
-                local = there(at)
-                if not reset:
-                    reset, local = True, there(moment(datetime(local.year, local.month, 1)))
-                naive = local.replace(tzinfo=None)
-                following = naive.replace(year=naive.year + naive.month // 12, month=naive.month % 12 + 1, day=1)
-                at = moment(following + timedelta(days=naive.day - 1))
-                if there(at).month == 1:
-                    wrapped = True
-                    break
-            while not wrapped and not self._day(there(at)):
-                local = there(at)
-                if not reset:
-                    reset, local = True, there(moment(datetime(local.year, local.month, local.day)))
-                at = moment(local.replace(tzinfo=None) + timedelta(days=1))
-                hour = there(at).hour
-                if hour:  # Midnight is a time that the clocks skipped.
-                    at += _HOUR * (24 - hour if hour > 12 else -hour)
-                wrapped = there(at).day == 1
-            while not wrapped and there(at).hour not in self._hours:
-                local = there(at)
-                if not reset:
-                    reset, at = True, moment(datetime(local.year, local.month, local.day, local.hour))
-                at += _HOUR
-                wrapped = there(at).hour == 0
-            while not wrapped and there(at).minute not in self._minutes:
-                if not reset:
-                    reset, at = True, at.replace(second=0)
-                at += _MINUTE
-                wrapped = there(at).minute == 0
-            if not wrapped and at.second:
-                at, wrapped = at.replace(second=0) + _MINUTE, True
-            if not wrapped:
-                return there(at)
+    def _on_wall(self, after: datetime) -> datetime | None:
+        """The next match on a clock that never changes"""
+        first = after.replace(second=0, microsecond=0) + _MINUTE
+        limit = (after + _SECOND).year + 5
+        day = datetime(first.year, first.month, first.day)
+        while day.year <= limit:
+            if day.month not in self._months:
+                day = datetime(day.year + day.month // 12, day.month % 12 + 1, 1)
+                continue
+            if self._day(day):
+                for hour in sorted(self._hours):
+                    for minute in sorted(self._minutes):
+                        if (at := day.replace(hour=hour, minute=minute)) >= first:
+                            return at
+            day += _DAY
         return None
 
 
-def _offset(moment: datetime) -> timedelta:
-    return moment.utcoffset() or timedelta()
+def _offset(moment: datetime, zone: tzinfo) -> timedelta:
+    return moment.astimezone(zone).utcoffset() or timedelta()
+
+
+def _wall(moment: datetime, offset: timedelta) -> datetime:
+    return moment.replace(tzinfo=None) + offset
+
+
+def _moment(wall: datetime, offset: timedelta) -> datetime:
+    return (wall - offset).replace(tzinfo=timezone.utc)
+
+
+def _change(after: datetime, until: datetime, offset: timedelta, zone: tzinfo) -> datetime | None:
+    """The first moment later than ``after``, up to ``until``, at which the zone no longer has ``offset``"""
+    while after < until:
+        end = min(after + _DAY, until)
+        if _offset(end, zone) != offset:
+            low, high = 0, (end - after) // _SECOND
+            while high - low > 1:
+                middle = (low + high) // 2
+                if _offset(after + middle * _SECOND, zone) == offset:
+                    low = middle
+                else:
+                    high = middle
+            return after + high * _SECOND
+        after = end
+    return None
+
+
+def _instant(wall: datetime, zone: tzinfo) -> datetime:
+    """When the clocks show a time: the first time when they do twice, and the moment they jump over it when they never do"""
+    first, second = (wall.replace(tzinfo=zone, fold=fold).utcoffset() or timedelta() for fold in (0, 1))
+    start = _moment(wall, first)
+    if first >= second:
+        return start
+    # Skipped: with the offset after the jump it is before it, and with the one before the jump after it.
+    return _change(_moment(wall, second), start, first, zone) or start
 
 
 def _zone(name: Any) -> tzinfo:
