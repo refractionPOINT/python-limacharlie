@@ -191,8 +191,13 @@ def create(ctx, name, permissions, store_secret, store_secret_tags) -> None:
         if not ctx.obj.quiet:
             verb = "Updated existing" if existing_etag else "Stored key value in new"
             click.echo(f"{verb} secret '{store_secret}' (reference it as hive://secret/{store_secret}).")
-        # Output ends up in terminals, logs and CI, and the secret is where the value belongs.
-        data = {**{k: v for k, v in data.items() if v != value}, "secret": f"hive://secret/{store_secret}"}
+        if not ctx.obj.quiet:
+            click.echo(
+                "Note: the output below still has the key. A later version will not print it with --store-secret: "
+                f"a script should use the secret, hive://secret/{store_secret}.",
+                err=True,
+            )
+        data = {"secret": f"hive://secret/{store_secret}", **data}
 
     _output(ctx, data)
 

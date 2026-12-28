@@ -749,8 +749,9 @@ class TestApiKeyStoreSecret:
         assert record.enabled is True
         assert record.etag is None  # creating a new secret, no conditional etag
         assert "new secret" in result.output
-        # The value is in the secret, and nowhere on the screen.
-        assert "minted-value" not in result.output and "hive://secret/k-secret" in result.output
+        # A script that reads the key from the output goes on working, and is told that this will end.
+        assert '"api_key": "minted-value"' in result.output and '"secret": "hive://secret/k-secret"' in result.output
+        assert "A later version will not print it" in result.output and result.output.count("minted-value") == 1
 
     @patch("limacharlie.sdk.hive.Hive")
     @patch("limacharlie.commands.api_key.Client")

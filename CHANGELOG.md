@@ -71,10 +71,9 @@
 - Workflows: a lock or a package of a generation that this version does not have is refused with the advice to update
   limacharlie. `workflow lock` used to replace such a lock with an older one. It refuses a damaged lock too: restore the
   file, or run `workflow lock --upgrade`.
-- **Changed output:** `api-key create --store-secret NAME` no longer prints the key. It is in the secret, and the output
-  has `secret`, with its name as `hive://secret/NAME`. A script that reads `api_key` from the output of this command must
-  read the secret, or create the key without `--store-secret`. When the key cannot be stored, the error says which key to
-  delete.
+- `api-key create --store-secret NAME`: the output also has `secret`, with the name as `hive://secret/NAME`. It still has
+  `api_key`, but a later version will not print the key with this option, and a note on stderr says so: a script should
+  use the secret. When the key cannot be stored, the error says which key to delete, and does not print it.
 - **Changed behavior:** `workflow publish` refuses a project whose test suite starts more than 64 activities before
   anything is uploaded. The region refused it before, after the upload. When the flow could start more, the command runs
   the suite to count them, which runs the project's code and needs pytest. stderr says so. `workflow validate --strict`
