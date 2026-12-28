@@ -201,6 +201,8 @@ x86_64, and the packages are for that, also when you work on a Mac.
   `pyproject.toml`. Name a package again to change its version. The others keep
   their version and their wheel. When they do not fit with the new one, the message
   says so: name them too, or let every package get its newest version with `--upgrade`.
+- **Hashes:** when a requirements file has them (`pip-compile --generate-hashes`), the
+  wheel of such a package must have one of them.
 - **Extras:** `requests[socks]` adds `requests` and the packages of its extra
   `socks`, as dependencies of their own.
 - **Where they come from:** the index that pip on this computer is set to, or

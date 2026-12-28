@@ -16,7 +16,8 @@ from click.testing import CliRunner
 from limacharlie.cli import cli
 from limacharlie.commands import _workflow_deps
 from limacharlie.workflow import WorkflowProject, dependencies, package_sha256
-from limacharlie.workflow.dependencies import Index, Wheel, _with_dependencies, check_files, read_requirements
+from limacharlie.workflow.dependencies import Index, Requirements, Wheel, _with_dependencies, check_files
+from limacharlie.workflow.contract import sha256
 from limacharlie.workflow.files import collect, toml, wheels
 from tests.unit.test_workflow_project import install, project  # noqa: F401
 
@@ -150,13 +151,31 @@ def test_a_requirements_file(project, index, tmp_path):
     )
     for raw in (text.encode(), text.replace("\n", "\r\n").encode("utf-16")):
         main.write_bytes(raw)
-        assert [str(need) for need in read_requirements(main)] == ["app[more]<2,>=1", "base<2"]
+        assert [str(need) for need in Requirements([main]).needs] == ["app[more]<2,>=1", "base<2"]
         assert answer(run("add", project, "-r", main))["dependencies"] == ["app==1.0", "base==1.0", "extra-part==1.0"]
     main.write_text("-e git+https://robot:s3cret-word@example.com/x\n")
     said = refusal(run("add", project, "-r", main))
     assert "takes only wheels" in said and "s3cret" not in said and "robot" not in said
     main.write_text("-r requirements.txt\n")
     assert "includes itself" in refusal(run("add", project, "-r", main))
+
+
+def test_a_requirements_file_with_hashes(project, index, tmp_path):
+    # As pip-compile --generate-hashes writes it: a hash of every file of a version.
+    answer(run("add", project, "auth", index=index))
+    main = tmp_path / "requirements.txt"
+    right = sha256((index / "base-1.0-py3-none-any.whl").read_bytes())
+    text = f"--require-hashes\nbase==1.0 \\\n    --hash=sha256:{'0' * 64} \\\n    --hash=sha256:{right}\n    # via app\n"
+    main.write_text(text)
+    assert answer(run("add", project, "app", "-r", main, index=index))["dependencies"] == ["app==2.0", "auth==1.0", "base==1.0"]
+    before = files(project)
+    main.write_text(text.replace(right, "1" * 64))
+    assert "the requirements file has none of the hashes of base-1.0-py3-none-any.whl" in refusal(run("add", project, "-r", main, index=index))
+    # A constraint with a hash counts too, and a relative folder is that of the file.
+    main.write_text("--find-links index\nbase\n-c pins.txt\n")
+    (tmp_path / "pins.txt").write_text(f"base==1.0 --hash=sha256:{'1' * 64}\n")
+    assert "none of the hashes of base-1.0" in refusal(run("add", project, "-r", main, "--no-index"))
+    assert files(project) == before
 
 
 def test_a_package_keeps_its_version_until_somebody_names_it(project, index):
@@ -395,6 +414,18 @@ def test_a_locked_private_wheel_does_not_change_for_one_of_an_index(project, ind
     assert answer(said)["other_wheel"] == ["base"] and "The same version as before, and another wheel: base" in said.output
 
 
+def test_a_lock_that_nobody_can_read(project, index):
+    answer(run("add", project, "base<2", index=index))
+    lock = project.root / "pylock.toml"
+    good = lock.read_bytes()
+    for bad in (b"<<<<<<< HEAD\n" + good, good.replace(b"wheels = ", b"archive = ")):
+        lock.write_bytes(bad)
+        before = files(project)
+        assert "restore the file from Git and run the command again" in refusal(run("add", project, "app", index=index))
+        assert files(project) == before
+    assert answer(run("add", project, "--upgrade", index=index))["dependencies"] == ["base==2.0"]
+
+
 def test_a_locked_version_that_does_not_fit_any_more(project, index):
     answer(run("add", project, "app==1", "base==1", index=index))
     answer(run("remove", project, "base", index=index))
@@ -518,7 +549,21 @@ def test_a_login_is_nowhere_in_a_file_an_error_or_an_argument(project, server, m
         refusal(run("add", project, "auth", "--index-url", "http://127.0.0.1:9/x", "--extra-index-url", f"http://{LOGIN}@127.0.0.1:9/x")),
     ]
     assert "the index has no package nowhere" in wrong[0] and "cannot read the index for auth" in wrong[1]
-    everything = [said.output, *wrong, str(sent), *(data.decode() for data in files(project).values())]
+    path = project.root.parent / "requirements.txt"
+    path.write_text(f"--index-url http://{LOGIN}@{at}\nnowhere\n")
+    wrong.append(refusal(run("add", project, "-r", path)))
+    assert "the index has no package nowhere" in wrong[-1]
+    path.write_text(f"--index-url http://{LOGIN}@{at}\napp\n")
+    kept = []
+    monkeypatch.setattr(Requirements, "write", lambda self, folder, real=Requirements.write: (
+        real(self, folder), kept.append((folder / "requirements.txt").read_text()))[0])
+    wrong.append(run("add", project, "-r", path).output)
+    assert "app==2.0" in wrong[-1] and "LC_PIP_LOGIN_0" in kept[0]
+    # A variable that the user has in the file is for pip.
+    monkeypatch.setenv("MY_LOGIN", LOGIN)
+    path.write_text(f"--index-url http://${{MY_LOGIN}}@{at}\nauth\n")
+    assert "auth==1.0" in run("add", project, "-r", path).output
+    everything = [said.output, *kept, *wrong, str(sent), *(data.decode() for data in files(project).values())]
     assert sent and not [text for text in everything if "s3cret" in text or "robot" in text]
     assert Index(f"https://us%40er:pass%2Fword@{at}").clean("us@er, pass/word, https://x:y@z") == "****, ****, https://z"
 

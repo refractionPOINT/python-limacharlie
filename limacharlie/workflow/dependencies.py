@@ -8,14 +8,17 @@ only wheels are taken, and of a wheel only its metadata is read.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from copy import copy
@@ -85,6 +88,11 @@ def _without_login(text: str) -> str:
     return re.sub(r"(?<=://)[^/\s@]+@", "", text)
 
 
+def _parts(login: str) -> set[str]:
+    """A login, its user name and its password, also as they are without the escapes of an address"""
+    return {text for part in (login, *login.split(":", 1)) for text in (part, unquote(part))}
+
+
 class Index:
     """Where the packages come from. Without anything it is what pip is set to on this computer"""
 
@@ -101,17 +109,15 @@ class Index:
             "PIP_FIND_LINKS": links,
         }
         self.env = {name: " ".join(urls) for name, urls in given.items() if urls}
-        self._secrets = set()
+        self.secrets: set[str] = set()
         for url in [index_url or "", *extra_index_urls, *links]:
-            login = urlsplit(url).netloc.rpartition("@")[0]
-            for part in (login, *login.split(":", 1)):
-                self._secrets |= {part, unquote(part)}
+            self.secrets |= _parts(urlsplit(url).netloc.rpartition("@")[0])
 
     def clean(self, text: str) -> str:
         """The text without the user names and the passwords of the addresses, also where they stand alone"""
         text = _without_login(text)
         # A very short one would also be in other words.
-        for secret in sorted((s for s in self._secrets if len(s) > 3), key=len, reverse=True):
+        for secret in sorted((s for s in self.secrets if len(s) > 3), key=len, reverse=True):
             text = text.replace(secret, "****")
         return text
 
@@ -183,26 +189,86 @@ def _requirement(text: str, where: str) -> Requirement | None:
     return found
 
 
-def read_requirements(path: Path, seen: tuple[Path, ...] = ()) -> list[Requirement]:
-    """The packages that a requirements file names. pip itself reads the options in it"""
-    path = path.resolve()
-    if path in seen:
-        raise ValueError(f"{path.name} includes itself")
-    out: list[Requirement] = []
-    raw = path.read_bytes()
-    # PowerShell writes UTF-16.
-    text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
-    text = re.sub(r"\\\n", " ", text.replace("\r\n", "\n"))
-    for line in text.splitlines():
-        line = re.sub(r"(^|\s)#.*$", "", line).strip()
-        line = re.split(r"\s--(?:hash|config-settings|global-option)\b", line, maxsplit=1)[0].strip()
-        if more := re.fullmatch(r"(?:-r|--requirement)[\s=]*(.+)", line):
-            out += read_requirements(path.parent / more[1].strip("'\""), (*seen, path))
-        elif re.match(r"(-e|--editable)\b", line):
-            raise ValueError(f"{path.name} has {_without_login(line)!r}: a workflow takes only wheels")
-        elif line and not line.startswith("-") and (found := _requirement(line, path.name)) is not None:
-            out.append(found)
-    return out
+class Requirements:
+    """What requirements files ask for
+
+    pip reads a copy without the hashes. With one hash it would want a hash of
+    everything, also of what the project has already. ``wrong_hash`` checks them.
+    """
+
+    def __init__(self, files: Iterable[Path] = ()):
+        self.needs: list[Requirement] = []
+        self.env: dict[str, str] = {}
+        self.secrets: set[str] = set()
+        self._constraints: list[Requirement] = []
+        self._options: list[str] = []
+        self._hashes: dict[str, set[tuple[str, str]]] = {}
+        for path in files:
+            self._read(path, self.needs, ())
+
+    def _read(self, path: Path, out: list[Requirement], seen: tuple[Path, ...]) -> None:
+        path = path.resolve()
+        if path in seen:
+            raise ValueError(f"{path.name} includes itself")
+        raw = path.read_bytes()
+        # PowerShell writes UTF-16.
+        text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+        text = re.sub(r"\\\n", " ", text.replace("\r\n", "\n"))
+        for line in text.splitlines():
+            line = re.sub(r"(^|\s)#.*$", "", line).strip()
+            if more := re.fullmatch(r"(-r|--requirement|-c|--constraint)[\s=]*(.+)", line):
+                into = self._constraints if "c" in more[1][:3] else out
+                self._read(path.parent / more[2].strip("'\""), into, (*seen, path))
+            elif re.match(r"(-e|--editable)\b", line):
+                raise ValueError(f"{path.name} has {_without_login(line)!r}: a workflow takes only wheels")
+            elif line.startswith("-"):
+                self._option(path, line)
+            elif line:
+                name = re.split(r"\s--(?:hash|config-settings|global-option)\b", line, maxsplit=1)[0].strip()
+                if (found := _requirement(name, path.name)) is not None:
+                    out.append(found)
+                    hashes = re.findall(r"\s--hash[\s=]+(\w+):([0-9a-fA-F]+)", line)
+                    self._hashes.setdefault(canonicalize_name(found.name), set()).update(
+                        (kind, digest.lower()) for kind, digest in hashes
+                    )
+
+    def _option(self, path: Path, line: str) -> None:
+        if line == "--require-hashes":
+            return
+        links = re.fullmatch(r"(?:-f|--find-links)[\s=]*(.+)", line)
+        if links and (path.parent / links[1].strip("'\"")).exists():
+            line = f"--find-links {shlex.quote(str(path.parent / links[1].strip(chr(39) + chr(34))))}"
+
+        def hidden(login: re.Match) -> str:
+            if "${" in login[0]:
+                return login[0]  # pip itself puts the variable of the user in.
+            name = f"LC_PIP_LOGIN_{len(self.env)}"
+            self.env[name] = login[0]
+            self.secrets |= _parts(login[0])
+            return f"${{{name}}}"
+
+        self._options.append(re.sub(r"(?<=://)[^/\s@]+(?=@)", hidden, line))
+
+    def write(self, directory: Path) -> list[str]:
+        """Write the copy for pip, without a password in it, and return the arguments that name it"""
+        plain, constraints = directory / "requirements.txt", directory / "constraints.txt"
+        plain.write_text("".join(f"{line}\n" for line in [*self._options, *map(str, self.needs)]), encoding="utf-8")
+        constraints.write_text("".join(f"{need}\n" for need in self._constraints), encoding="utf-8")
+        return ["--requirement", str(plain), "--constraint", str(constraints)]
+
+    def check_hash(self, wheel: Wheel) -> None:
+        """Refuse a wheel that is none of those that the files allow"""
+        allowed = self._hashes.get(wheel.name)
+        if not allowed:
+            return
+        data = wheel.path.read_bytes()
+        for kind, digest in allowed:
+            if kind in ("sha256", "sha384", "sha512") and hashlib.new(kind, data).hexdigest() == digest:
+                return
+        raise ValueError(
+            f"the requirements file has none of the hashes of {wheel.path.name}, whose sha256 is {sha256(data)}. Either the "
+            "file has no hash of the wheel for the sandbox, or somebody changed the package"
+        )
 
 
 class Wheel:
@@ -235,16 +301,24 @@ class Wheel:
                 out.append(need)
         return out
 
-    def _is_library(self, member: zipfile.ZipInfo, by_content: bool) -> bool:
+    @staticmethod
+    def _is_library(archive: zipfile.ZipFile, member: zipfile.ZipInfo, by_content: bool) -> bool:
         if re.search(r"\.so(?:\.|$)", member.filename):
             return True
         if not by_content:
             return False
-        with zipfile.ZipFile(self.path) as archive, archive.open(member) as stream:
+        with archive.open(member) as stream:
             return stream.read(4) == b"\x7fELF"
 
     def installs(self) -> list[str]:
         """The files that the sandbox gets of it. The service refuses the whole wheel for some that it could have"""
+        try:
+            with zipfile.ZipFile(self.path) as archive:
+                return self._installs(archive)
+        except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError):
+            raise ValueError(f"{self.path.name} is not a wheel that the service can read") from None
+
+    def _installs(self, archive: zipfile.ZipFile) -> list[str]:
         out: list[str] = []
         compiled: list[str] = []
         unpacked = 0
@@ -268,7 +342,7 @@ class Wheel:
                 path.lower().endswith((".pth", ".pyo", ".egg-link"))
                 or kind not in ("purelib", "platlib", "scripts", "data", "headers")
                 or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG)
-                or (left_out and self._is_library(member, by_content=kind != "scripts"))
+                or (left_out and self._is_library(archive, member, by_content=kind != "scripts"))
                 # Modules in a folder that is only left out would be gone.
                 or (kind == "data" and "site-packages/" in target.lower())
             ):
@@ -476,14 +550,18 @@ def _named(raw: bytes) -> list[Requirement]:
 
 
 def _locked(raw: bytes) -> dict[str, tuple[str, str, str]]:
-    """The version, the hash and the file name of each package in pylock.toml. A file that nobody can read has none"""
+    """The version, the hash and the file name of each package in pylock.toml"""
     try:
         return {
             p["name"]: (p["version"], p["wheels"][0]["hashes"]["sha256"], p["wheels"][0]["name"])
             for p in toml(raw).get("packages", [])
         }
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-        return {}
+        # Without the locked hashes an index could give another package of the same name.
+        raise ValueError(
+            "pylock.toml cannot be read, so it does not say which wheels the project has. After a merge conflict, restore "
+            "the file from Git and run the command again. To choose every package again, without it, use deps add --upgrade"
+        ) from None
 
 
 class Dependencies:
@@ -533,8 +611,8 @@ class Dependencies:
             raise ValueError(f"packages can only be chosen for {TARGET}, and workflow.toml has the target {doc.get('target')!r}")
         project, lock = sources["pyproject.toml"], sources["pylock.toml"]
         given = [need for text in named if (need := _requirement(text, "the command")) is not None]
-        in_files = [need for path in files for need in read_requirements(path)]
-        new = {canonicalize_name(need.name) for need in given + in_files}
+        in_files = Requirements(files)
+        new = {canonicalize_name(need.name) for need in given + in_files.needs}
         kept = {canonicalize_name(need.name): need for need in _named(project)}
         gone = {canonicalize_name(name) for name in without}
         if unknown := sorted(gone - kept.keys()):
@@ -543,8 +621,13 @@ class Dependencies:
             for need in kept.values():
                 need.specifier = SpecifierSet()
         given = [need for name, need in kept.items() if name not in new | gone] + given
-        wanted = given + in_files
-        old = _locked(lock)
+        wanted = given + in_files.needs
+        try:
+            old = _locked(lock)
+        except ValueError:
+            if not upgrade:
+                raise
+            old = {}
         still = {} if upgrade else {name: at for name, at in old.items() if name not in new}
         with self._new_wheels() as directory:
             asked = [str(need) for need in given]
@@ -552,7 +635,7 @@ class Dependencies:
             edges: dict[str, list[str]] = {}
             direct: list[str] = []
             while wanted:
-                found = self._download(directory, asked, files, still)
+                found = self._download(directory, asked, in_files, still)
                 missing: dict[str, str] = {}
                 direct = _direct(wanted, found, missing)
                 edges = _closure(direct, found, missing)
@@ -562,6 +645,8 @@ class Dependencies:
                 if again := sorted(missing.keys() & {canonicalize_name(Requirement(text).name) for text in asked}):
                     raise ValueError(f"pip did not get {', '.join(again)}")
                 asked += missing.values()
+            for name in edges:
+                in_files.check_hash(found[name])
             check_files([found[name] for name in edges], [name for name in sources if name.endswith(".py")])
             pins = [f"{name}=={found[name].version}" for name in direct]
             changed = {"pyproject.toml": _with_dependencies(project, pins), "pylock.toml": _lock_text(edges, found)}
@@ -599,13 +684,11 @@ class Dependencies:
         return out
 
     def _download(
-        self, directory: Path, asked: list[str], files: Sequence[Path], still: dict[str, tuple[str, str, str]]
+        self, directory: Path, asked: list[str], files: Requirements, still: dict[str, tuple[str, str, str]]
     ) -> dict[str, Wheel]:
         for path in directory.glob("*.whl"):
             path.unlink()  # Of the round before.
-        args = ["--dest", str(directory)]
-        for path in files:
-            args += ["--requirement", str(path)]
+        args = ["--dest", str(directory), *files.write(directory)]
         # A package that nobody named keeps its version and its wheel: it may be in no index.
         # Other wheels in the folder do not count. They are what somebody had once.
         locked = directory / "locked.txt"
@@ -618,6 +701,7 @@ class Dependencies:
                 shutil.copyfile(path, kept / path.name)
         index = copy(self.index)
         index.folders = [*index.folders, str(kept)]
+        index.env, index.secrets = {**index.env, **files.env}, index.secrets | files.secrets
         try:
             _run_pip([*args, "--constraint", str(locked), "--", *asked], index)
         except ValueError as exc:
