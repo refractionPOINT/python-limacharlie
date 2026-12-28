@@ -244,21 +244,28 @@ OTHER = {"sha256": "d" * 64, "size": 1, "media_type": "application/json"}
 
 
 @pytest.mark.parametrize("mine, theirs, said", [
-    (6, 6, "The lock is for the toolchain of the service. Run {lock}, then publish again."),
+    (6, [6], "The lock is for a toolchain of the service. Run {lock}, then publish again."),
+    # One of the generations that the region builds with, but not the newest: the lock is stale for another reason.
+    (6, [7, 6], "The lock is for a toolchain of the service. Run {lock}, then publish again."),
     # The region is behind the lock, or has withdrawn its generation.
-    (7, 6, "The lock is for generation 7 of the toolchain, and the service of this region has generation 6. "
+    (7, [6], "The lock is for generation 7 of the toolchain, and the service of this region has generation 6. "
            "Run {lock} --generation 6, then publish again."),
-    (6, 7, "The lock is for generation 6 of the toolchain, and the service of this region has generation 7. "
+    (6, [7], "The lock is for generation 6 of the toolchain, and the service of this region has generation 7. "
            "Run {lock} --generation 7, then publish again."),
-    (6, None, "does not have the toolchain of the service, so locking again with it changes nothing. Update it with pip "
+    # This limacharlie does not have the newest generation of the region.
+    (7, [None, 6], "Run {lock} --generation 6, then publish again."),
+    (6, [None], "does not have the toolchain of the service, so locking again with it changes nothing. Update it with pip "
               "install --upgrade limacharlie, run {lock} --upgrade, then publish again. If you have the latest version, "
               "the service of this region is not updated yet."),
     (6, WorkflowsError("denied", 403), "Update it with pip install --upgrade limacharlie, run {lock} --upgrade, then publish again."),
     # Somebody with a newer limacharlie locked it.
-    (None, 6, "Update it with pip install --upgrade limacharlie, run {lock} --upgrade, then publish again."),
+    (None, [6], "Update it with pip install --upgrade limacharlie, run {lock} --upgrade, then publish again."),
 ])
 @pytest.mark.parametrize("field", ["runtime_id", "lock_sha256"])
-def test_a_lock_of_another_version_says_what_to_do(publish, directory, request, sdk, monkeypatch, mine, theirs, said, field):  # noqa: F811
+@pytest.mark.parametrize("later", [True, False])
+def test_a_lock_of_another_version_says_what_to_do(publish, directory, request, sdk, monkeypatch, mine, theirs, said, field, later):  # noqa: F811
+    if not later and isinstance(theirs, list):
+        theirs = theirs[-1:]  # An older service has one generation and does not know the argument.
     entry = release.table()[0]
     table = {6: {**entry, "epoch": 6}, 7: {**entry, "epoch": 7, "catalog": OTHER}}
     unknown = {**entry, "catalog": {**OTHER, "size": 2}}
@@ -267,10 +274,13 @@ def test_a_lock_of_another_version_says_what_to_do(publish, directory, request, 
     lock = loads(path.read_bytes())
     path.write_bytes(canonical({**lock, **{key: table.get(mine, unknown)[key] for key in PINS}}))
 
-    def catalog():
+    def catalog(generation=None):
         if isinstance(theirs, Exception):
             raise theirs
-        return {**{key: table.get(theirs, unknown)[key] for key in PINS}, "starters": []}
+        if generation and not later:
+            raise WorkflowsError("invalid", 400)
+        listed = [{key: table.get(epoch, unknown)[key] for key in PINS} for epoch in theirs]
+        return {**listed[0], "starters": [], **({"generations": listed} if generation else {})}
 
     monkeypatch.setattr(sdk, "get_authoring_catalog", catalog)
     # Only now: it holds the digest of the package.

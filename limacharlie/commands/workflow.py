@@ -936,7 +936,7 @@ def templates(ctx, offline):
         note(ctx, "These are the built-in templates. To see those of the service too, log in and set an organization.")
         return project.templates()
     try:
-        starters = _get_workflows(ctx).get_authoring_catalog()["starters"]
+        starters = _authoring_catalog(_get_workflows(ctx), newest().id)["starters"]
     except LimaCharlieError:
         note(ctx, "The templates of the service cannot be read. --offline lists the built-in ones.")
         raise
@@ -967,7 +967,7 @@ def init(ctx, directory, template, template_sha256):
                 f"{template!r} is not a built-in template ({', '.join(TEMPLATES)}): to get it from the service, "
                 "log in and set an organization"
             )
-        starters = _get_workflows(ctx).get_authoring_catalog()["starters"]
+        starters = _authoring_catalog(_get_workflows(ctx), newest().id)["starters"]
     WorkflowProject(directory).init(template=template, template_sha256=template_sha256, starters=starters)
     page = _Page({"project": str(directory)})
     page.more = f"Next: cd {shlex.quote(str(directory))}, then limacharlie workflow lock and limacharlie workflow test"
@@ -1586,28 +1586,42 @@ def _say_busy():
     click.echo("The service cannot take this build yet. The command goes on by itself when it can.", err=True)
 
 
+def _authoring_catalog(service, generation):
+    """What the service has for this generation, or else for the one that it has always listed"""
+    try:
+        return service.get_authoring_catalog(generation=generation)
+    except WorkflowsError as exc:
+        # A region that does not build with it, or a service that does not know the argument yet.
+        if exc.status_code != 400 and exc.reason_code not in ("NOT_SUPPORTED", "UNSUPPORTED_VERSION"):
+            raise
+    return service.get_authoring_catalog()
+
+
 def _other_toolchain(service, project, wheels_dir):
     """What to do about a lock that the service refuses as made for another version
 
-    The generation of the lock and that of the service say whether to lock again, for which one, or to update.
+    The generation of the lock and those of the service say whether to lock again, for which one, or to update.
     """
     wheels = [] if wheels_dir is None else ["--wheels-dir", str(wheels_dir)]
     lock = shlex.join(["limacharlie", "workflow", "lock", "--project", str(project), *wheels])
     update = f"{UPDATE[0].upper()}{UPDATE[1:]}, run {lock} --upgrade, then publish again."
     try:
         mine = WorkflowProject(project, wheels_dir=wheels_dir).generation()
-        theirs = find(service.get_authoring_catalog())
+        answer = _authoring_catalog(service, "newest")
+        # Newest first. An older service has one, and no list.
+        theirs = [known for row in answer.get("generations", [answer]) if (known := find(row))]
     except (LimaCharlieError, ValueError, OSError):
         return f"This is limacharlie {__version__}. {update}"
-    if theirs is None:
+    if not theirs:
         return (
             f"limacharlie {__version__} does not have the toolchain of the service, so locking again with it changes "
             f"nothing. {update} If you have the latest version, the service of this region is not updated yet."
         )
-    if mine is not None and mine.epoch == theirs.epoch:
-        return f"The lock is for the toolchain of the service. Run {lock}, then publish again."
+    if mine is not None and any(mine.epoch == known.epoch for known in theirs):
+        return f"The lock is for a toolchain of the service. Run {lock}, then publish again."
+    best = theirs[0].epoch
     was = f"The lock is for generation {mine.epoch} of the toolchain, and the service" if mine else "The service"
-    return f"{was} of this region has generation {theirs.epoch}. Run {lock} --generation {theirs.epoch}, then publish again."
+    return f"{was} of this region has generation {best}. Run {lock} --generation {best}, then publish again."
 
 
 @_parent("package").command("download")
@@ -1775,6 +1789,10 @@ _FIELD_HELP = {
     "Without --cursor or --limit, every page is read and all the sources are returned.",
     "key": "Batch key: events with the same key and source org go to the run that owns it, or start one.",
     "start_at_ms": "Hold a new keyed run until this epoch ms (at most 7 days ahead). Not with --delay.",
+}
+_AUTHORING_HELP = {
+    "generation": "newest, or the id of a generation in the answer to newest. Then the answer also lists the generations "
+    "that the region builds with. Without it: the one that the region has always listed.",
 }
 _JOB_HELP = {
     "state": "Only jobs in this state, looked for in the whole run. What went wrong is in failed, blocked, "
@@ -2183,6 +2201,8 @@ def _remote(op, path):
             hint = _REVOCATIONS_HELP.get(key, hint)
         elif op == "list_jobs":
             hint = _JOB_HELP.get(key, hint)
+        elif op == "get_authoring_catalog":
+            hint = _AUTHORING_HELP.get(key, hint)
         elif op == "signal_run":
             hint = _SIGNAL_HELP.get(key, hint)
         elif op == "answer":

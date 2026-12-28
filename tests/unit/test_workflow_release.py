@@ -303,12 +303,11 @@ def test_an_installation_from_files_by_an_older_limacharlie_still_works(publishe
     old = toolchain._HOME / "installed.json"
     (toolchain._HOME / RECEIPT).rename(old)
     assert Toolchain().verify() == done and Toolchain.verify_all() == ([done], [])
-    # The next installation takes its place, from files or not.
+    # The next one from files comes first, and leaves it: the older limacharlie, in another environment, reads only this.
     raw = old.read_bytes()
     Toolchain.install(*install)
-    assert RECEIPT in installed() and not old.exists()
-    old.write_bytes(raw)
-    old.chmod(0o600)
+    assert RECEIPT in installed() and old.read_bytes() == raw
+    # The published toolchain can only be used without either.
     Toolchain.install_release()
     assert not {RECEIPT, "installed.json"} & installed()
 

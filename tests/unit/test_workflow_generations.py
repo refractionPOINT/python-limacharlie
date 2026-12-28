@@ -10,6 +10,8 @@ import pytest
 from click.testing import CliRunner
 
 from limacharlie.cli import cli
+from limacharlie.commands import workflow as commands
+from limacharlie.sdk.workflows import WorkflowsError
 from limacharlie.workflow import Toolchain, WorkflowProject, generation, release, toolchain
 from limacharlie.workflow.contract import binary, canonical, loads, sha256
 from limacharlie.workflow.generation import PINS, find, generations, newest, numbered
@@ -130,6 +132,11 @@ def test_the_pins_are_the_key(two):
         numbered(5)
 
 
+def test_the_id_is_that_of_the_service():
+    """The service computes the same one from the pins. A client asks for a generation with it"""
+    assert numbered(6).id == "23ba118c85849accce4e7dd4df57874e34e15eabb2b300160d37b67449f2d063"
+
+
 def test_a_new_project_gets_the_newest(both, tmp_path):
     root = tmp_path / "fresh"
     assert run("workflow", "init", root).exit_code == 0
@@ -167,6 +174,57 @@ def test_lock_says_when_the_generation_changes(old):
         done = run("workflow", "lock", "--project", old.root, *args)
         assert done.exit_code == 4 and why in done.stderr
     assert (old.root / "workflow.lock").read_bytes() == first
+
+
+def test_a_given_tool_never_locks_for_another_generation(old, both, tmp_path):
+    raw = (old.root / "workflow.lock").read_bytes()
+    given = WorkflowProject(old.root, tool=Toolchain(numbered(7)))
+    for asked in ({}, {"generation": 6}):
+        with pytest.raises(ValueError, match="the lock would be for generation 6, and the given tool is of another one"):
+            given.lock(**asked)
+    assert (old.root / "workflow.lock").read_bytes() == raw
+    given.lock(upgrade=True)
+    assert lock_of(old) == 7
+    # A new project gets the generation of the tool.
+    fresh = WorkflowProject(tmp_path / "fresh", tool=Toolchain(numbered(6)))
+    fresh.init()
+    fresh.lock()
+    assert lock_of(fresh) == 6
+
+
+@pytest.mark.parametrize("command", ["list", "init"])
+@pytest.mark.parametrize("refusal", [
+    None, WorkflowsError("unprocessable", 422, reason="UNSUPPORTED_VERSION", field="generation"),
+    WorkflowsError("invalid", 400), WorkflowsError("denied", 403),
+])
+def test_templates_of_the_service_are_those_of_the_newest_generation(both, tmp_path, monkeypatch, command, refusal):
+    """A region without it, or a service that does not know the argument yet, is asked for what it always listed"""
+    seen = []
+
+    class Service:
+        def get_authoring_catalog(self, generation=None):
+            seen.append(generation)
+            if refusal and generation:
+                raise refusal
+            files = {name: base64.b64encode(raw).decode() for name, raw in template.items()}
+            return {"starters": [{"name": "from-service", "files": files}]}
+
+    source = WorkflowProject(tmp_path / "source")
+    source.init()
+    source.lock()
+    template = {
+        str(p.relative_to(source.root)): p.read_bytes()
+        for p in source.root.rglob("*") if p.is_file() and "deployment" not in p.parts and p.suffix != ".pyi"
+    }
+    monkeypatch.setattr(commands, "_has_account", lambda ctx: True)
+    monkeypatch.setattr(commands, "_get_workflows", lambda ctx: Service())
+    args = ["template", "list"] if command == "list" else ["init", tmp_path / "made", "--template", "from-service"]
+    done = run("workflow", *args)
+    if refusal and refusal.status_code == 403:
+        assert done.exit_code == 2 and seen == [newest().id]
+        return
+    assert done.exit_code == 0, done.stderr
+    assert seen == ([newest().id, None] if refusal else [newest().id])
 
 
 @pytest.mark.parametrize("raw, why, was", [

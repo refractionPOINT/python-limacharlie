@@ -120,8 +120,8 @@ A version of limacharlie for which no toolchain was published can only be used
 this way, and says so. 5.25.0 is one: upgrade it.
 
 When the service refuses a lock as made for another version, `publish` says what
-to do: lock again with the generation that the service has, or update
-limacharlie first, when it does not have that one, and then run
+to do: lock again for a generation that the service has, or update
+limacharlie first, when it has none of those, and then run
 `workflow lock --upgrade`.
 
 #### What is checked
@@ -763,7 +763,10 @@ workflow or of its policy. The `artifact_sha256` of the answer is what `package 
 
 ### Diagnostics and runs
 
-`authoring catalog` returns starter files and pins. For low-level publication,
+`authoring catalog` returns starter files and pins. With `--generation newest`
+or `--generation ID` they are those of that [generation](#generations), and
+`generations` lists all that the region builds with. This needs a later workflow
+service. For low-level publication,
 use `package upload` for source, project, source tree, both locks, suite and
 wheels, then `builds compile` with the upload ID and source digests. The
 service generates the plan and source map. For optional tenant diagnostics,
