@@ -194,6 +194,23 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   the activity, with the same input, when its code raises. The final failure
   keeps the last traceback summary.
 
+### Python packages
+
+```
+limacharlie workflow deps add pydantic 'pandas>=2' --project NAME   # or -r requirements.txt
+limacharlie workflow deps fetch --project NAME                      # after a git clone, in CI
+```
+
+`deps add` chooses exact versions for the sandbox (CPython 3.13 on Linux x86_64), locks them with everything that they
+need, and puts the wheels in the folder `wheels`, where the other commands find them. Commit `pyproject.toml`,
+`pylock.toml` and `workflow.lock`, not `wheels`. `pyproject.toml` takes only exact versions and no extras: `deps add`
+takes a range or `requests[socks]` and writes what the service wants. Install the same versions in your own Python for
+`workflow test`. The command prints how.
+
+The service builds no source code. For a package without a wheel for the sandbox, `deps add` says so by name: take
+another package. An activity has no network and writes no files, so `requests` or `boto3` installs and cannot connect:
+see "Calls to another service".
+
 ## Reads
 
 ```python
@@ -1038,7 +1055,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `other_package`, `not_rendered` | From `workflow render --check`: render again and commit the files. A policy that was copied for an organization becomes a file in the folder of `--org-values`. |
 | `grant_exceeded`, `config_invalid`, `reference_invalid`, `never_starts` | From `workflow validate --policy-file F --profile-file F` and `render`: the message names the grant or the field. |
 | `rule_inputs`, `rule_not_granted` | A D&R rule that starts the workflow: correct its `inputs`, or add it to `dr_rules`. |
-| `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
+| `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow deps add` without a name: it locks the packages of `pyproject.toml` again. |
 | `older_generation` | A warning beside the errors: the lock is for an older generation of the toolchain. If the step uses something newer, run `limacharlie workflow lock --upgrade`. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
 | `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. The message names the case and the step. |

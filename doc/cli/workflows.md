@@ -184,6 +184,78 @@ literal step IDs and aliases and the named operations on `Flow`. Generate
 `ProjectFlow`, `Inputs`, `Config` and `Outputs` hints with `stubs` after
 editing schemas or aliases. The compiler checks the supported syntax.
 
+### Python packages
+
+```bash
+limacharlie workflow deps add pydantic 'pandas>=2' --project demo
+limacharlie workflow deps add -r requirements.txt --project demo
+```
+
+`deps add` chooses exact versions, with everything that the packages need, writes
+them to `pyproject.toml`, `pylock.toml` and `workflow.lock`, and puts the wheels in
+the folder `wheels` of the project. A workflow runs on CPython 3.13 on Linux
+x86_64, and the packages are for that, also when you work on a Mac.
+
+- **Versions:** you may give a range. The files get the exact version that was
+  chosen, because the service takes nothing else: `lock` refuses a range in
+  `pyproject.toml`. Name a package again to change its version. The others keep
+  theirs if they still fit, and with `--upgrade` every package gets its newest.
+- **Extras:** `requests[socks]` adds `requests` and the packages of its extra
+  `socks`, as dependencies of their own.
+- **Where they come from:** the index that pip on this computer is set to, or
+  `--index-url`, `--extra-index-url`, `--find-links` and `--no-index`, as in pip.
+  Nothing goes through LimaCharlie, and no package runs. A user name and password
+  in an address are never written to a file or shown. pip chooses and downloads.
+  Without pip in this Python, `uv` provides it.
+- **Your own code as a wheel:** `deps add shared-code --find-links dist`. A wheel
+  that is in `wheels` already is found too.
+- `deps remove NAME` removes a package and what only it needed.
+
+An activity has no network and writes no files. A client library such as `requests`
+or `boto3` installs, and cannot connect there: use `http.get@1` or `http.send@1` with a
+connection.
+
+When something fails, the files of the project stay as they were. The service
+builds no source code, so each package needs a wheel for the sandbox. The message
+names a package that has only source code or only wheels for other systems, and one
+that has something that the service refuses: a file over 128 MiB, a path over 256
+bytes, a `.pth` file, or a module that another package has too. All wheels together
+may have 128 MiB, 384 MiB unpacked, and 128 packages. Most packages need
+[generation 7](#generations) of the toolchain.
+
+**Git:** commit `pyproject.toml`, `pylock.toml` and `workflow.lock`, and not
+`wheels`. After a clone, and in CI, this gets the same wheels again:
+
+```bash
+limacharlie workflow deps fetch --project demo
+```
+
+It takes only a wheel with the SHA-256 of `pylock.toml`, whatever the index
+sends. Commit a wheel that no index has.
+
+`lock`, `test`, `validate --strict`, `render`, `publish` and `package-sha256` find
+the folder `wheels` in the project. It is no part of the source. For another folder,
+give each of them, and `deps`, `--wheels-dir DIR`. `vendor --project demo --out NEW`
+copies the locked wheels to a new folder.
+
+Activities in `workflow test` run in the Python of this computer. Install the same
+versions there: `deps add` prints the command.
+
+You can also write `pylock.toml` yourself, with one entry for each package, sorted
+by name, and the names of the packages that it needs:
+
+```toml
+lock-version = "1.0"
+
+[[packages]]
+name = "shared-code"
+version = "1.0.0"
+wheels = [{name = "shared_code-1.0.0-py3-none-any.whl", size = 1234, hashes = {sha256 = "64 hex digits"}}]
+dependencies = [{name = "requests"}]
+```
+
+The file that `pip lock` writes has another form, which the service does not read.
+
 ### Test locally with pytest
 
 `limacharlie workflow test [--project .] [-- PYTEST_ARGS]` runs the project's
@@ -220,7 +292,7 @@ def test_low_priority_waits_then_scores():
   child must build exactly the package that the parent's lock pins, and any other is
   refused: a test with another version would prove nothing. If the parent or a
   child locks wheels, put the wheels of all of them in one directory and add
-  `--wheels-dir /path/to/wheels`: `project(".")` in the tests uses it too. In pytest a child can also have a
+  `--wheels-dir /path/to/wheels`: `project(".")` in the tests uses it too. Without the option each project has its own folder `wheels`. In pytest a child can also have a
   directory of its own: `children=[project("../enrich", wheels_dir=...)]`. The child gets its config
   from `workflow.test-children.json`, as in the regional build, and its reads,
   effects and tables use the same fakes as the parent, by the same names. Its
@@ -343,25 +415,9 @@ instructions or the answer.
   excluded. Links, path escapes and case collisions are refused. Inspect the
   source list before publishing. Keep credentials and generated bundles out
   of included files.
-- Use static `pyproject.toml` dependencies and a single-target
-  `pylock.toml` version 1.0 with sorted normalized package names, versions,
-  dependency references and one compatible wheel per package. Each wheel
-  needs its basename, size and `hashes.sha256`. Supply `--wheels-dir DIR`
-  for projects with wheels. No source builds, markers, extras or URL
-  dependencies are resolved. `vendor --project demo --wheels-dir DIR --out NEW`
-  copies the verified closure to a new directory. The file that `pip lock` writes
-  has another form for a local wheel (`archive`), which the service does not read:
-  `workflow lock` prints the entry to write instead. For shared code as a private wheel:
-
-  ```toml
-  # pylock.toml
-  lock-version = "1.0"
-
-  [[packages]]
-  name = "shared-code"
-  version = "1.0.0"
-  wheels = [{name = "shared_code-1.0.0-py3-none-any.whl", size = 1234, hashes = {sha256 = "64 hex digits"}}]
-  ```
+- `pyproject.toml` names the Python packages of the project with exact versions,
+  and `pylock.toml` pins one wheel for each package. `workflow deps add` writes
+  both: see [Python packages](#python-packages).
 - `[schedule]` is checked as the service does: five numeric cron fields, an IANA
   time zone and inputs that fit the input schema. `lock` and `validate` print the
   next three starts on stderr. Without time zone data on the computer

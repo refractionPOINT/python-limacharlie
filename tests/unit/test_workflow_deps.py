@@ -1,0 +1,411 @@
+"""workflow deps: which packages the sandbox gets, whatever the computer is. pip is the real one, and its index is here."""
+
+import base64
+import json
+import sys
+import tarfile
+import threading
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from click.testing import CliRunner
+
+from limacharlie.cli import cli
+from limacharlie.commands import _workflow_deps
+from limacharlie.workflow import WorkflowProject, dependencies, package_sha256
+from limacharlie.workflow.dependencies import Index, _with_dependencies, read_requirements
+from limacharlie.workflow.files import collect, toml, wheels
+from tests.unit.test_workflow_project import install, project  # noqa: F401
+
+LINUX = "cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64"
+LOGIN = "robot:s3cret-word"
+
+
+def wheel(folder, name, version="1.0", needs=(), extras=(), tag="py3-none-any", files=None):
+    stem = f"{name.replace('-', '_')}-{version}"
+    meta = "".join(
+        ["Metadata-Version: 2.1\n", f"Name: {name}\nVersion: {version}\n"]
+        + [f"Provides-Extra: {extra}\n" for extra in extras] + [f"Requires-Dist: {need}\n" for need in needs]
+    )
+    path = folder / f"{stem}-{tag}.whl"
+    with zipfile.ZipFile(path, "w") as archive:
+        for file, body in (files or {f"{name.replace('-', '_')}/__init__.py": "x = 1\n"}).items():
+            archive.writestr(file, body)
+        archive.writestr(f"{stem}.dist-info/METADATA", meta)
+        archive.writestr(f"{stem}.dist-info/WHEEL", f"Wheel-Version: 1.0\nTag: {tag}\n")
+        archive.writestr(f"{stem}.dist-info/RECORD", "")
+    return path
+
+
+@pytest.fixture
+def index(tmp_path):
+    folder = tmp_path / "index"
+    folder.mkdir()
+    for version in ("1.0", "2.0"):
+        wheel(folder, "base", version)
+        wheel(folder, "app", version, extras=["more"], needs=[
+            "base>=1", 'only-linux>=1; sys_platform == "linux"', 'only-windows; os_name == "nt"',
+            'only-mac; platform_system == "Darwin"', 'only-arm; platform_machine == "arm64"',
+            'only-old; python_full_version < "3.13"', 'extra-part; extra == "more"', "native",
+        ])
+    for name in ("only-linux", "only-windows", "only-mac", "only-arm", "only-old", "extra-part", "speed"):
+        wheel(folder, name)
+    for tag in (LINUX, "cp313-cp313-win_amd64", "cp313-cp313-macosx_11_0_arm64", "cp312-cp312-manylinux_2_17_x86_64"):
+        wheel(folder, "native", tag=tag)
+    # As msal does with PyJWT[crypto].
+    wheel(folder, "auth", needs=["token[fast,gone]"])
+    wheel(folder, "token", extras=["fast"], needs=['speed; extra == "fast"'])
+    wheel(folder, "for-windows", tag="cp313-cp313-win_amd64")
+    for name in ("from-source", "shared.name"):
+        with tarfile.open(folder / f"{name}-1.0.tar.gz", "w:gz"):
+            pass
+    wheel(folder, "wants-source", needs=["from-source>=1"])
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def own_pip(monkeypatch, tmp_path):
+    """Nothing of how pip is set up on this computer counts, and nothing leaves it"""
+    monkeypatch.setenv("PIP_CONFIG_FILE", "/dev/null")
+    monkeypatch.setenv("PIP_NO_CACHE_DIR", "1")
+    monkeypatch.setenv("PIP_INDEX_URL", "http://127.0.0.1:9/none")
+    monkeypatch.setenv("PIP_RETRIES", "0")
+
+
+def run(command, p, *args, index=None):
+    where = ["--no-index", "--find-links", index] if index else []
+    return CliRunner().invoke(cli, ["--output", "json", "workflow", "deps", command, "--project", *map(str, [p.root, *args, *where])])
+
+
+def answer(result):
+    assert result.exit_code == 0, result.output
+    return json.JSONDecoder().raw_decode(result.output, result.output.index("{"))[0]
+
+
+def refusal(result):
+    assert result.exit_code == 4, result.output
+    return result.output
+
+
+def files(p):
+    """What the project has of its packages"""
+    return {name: (p.root / name).read_bytes() for name in ("pyproject.toml", "pylock.toml", "workflow.lock")}
+
+
+def dependency_names(p):
+    return toml((p.root / "pyproject.toml").read_bytes())["project"]["dependencies"]
+
+
+def computer(monkeypatch, tmp_path, **values):
+    """Let pip think that it runs on another computer"""
+    folder = tmp_path / "site"
+    folder.mkdir()
+    (folder / "sitecustomize.py").write_text(
+        "from pip._vendor.packaging import markers\n"
+        "real = markers.default_environment\n"
+        f"markers.default_environment = lambda: {{**real(), **{values!r}}}\n"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(folder))
+
+
+WINDOWS = {"os_name": "nt", "sys_platform": "win32", "platform_system": "Windows", "platform_machine": "AMD64"}
+MAC = {"sys_platform": "darwin", "platform_system": "Darwin", "platform_machine": "arm64"}
+
+
+@pytest.mark.parametrize("sandbox", [True, False], ids=["", "pip-without-the-values-of-the-sandbox"])
+@pytest.mark.parametrize("here", [WINDOWS, MAC, {"python_full_version": "3.12.1"}], ids=["windows", "mac", "python3.12"])
+def test_the_packages_are_those_of_the_sandbox_on_every_computer(project, index, monkeypatch, tmp_path, here, sandbox):
+    computer(monkeypatch, tmp_path, **here)
+    if not sandbox:
+        monkeypatch.setattr(dependencies, "_PIP", dependencies._PIP.replace("markers.default_environment =", "unused ="))
+    result = answer(run("add", project, "app>=1", index=index))
+    assert result["dependencies"] == ["app==2.0"] == dependency_names(project)
+    assert {p["name"]: p["needs"] for p in result["packages"]} == {
+        "app": ["base", "native", "only-linux"], "base": [], "native": [], "only-linux": [],
+    }
+    assert bool(result["not_needed"]) == (not sandbox)
+    assert f'native-1.0-{LINUX}.whl' in (project.root / "pylock.toml").read_text()
+    assert project.lock()["pylock"]["size"] == len(files(project)["pylock.toml"])
+
+
+def test_extras_become_packages_that_the_service_can_check(project, index):
+    result = answer(run("add", project, "app[more]", "auth", index=index))
+    # pyproject.toml takes no extra, so extra-part is there itself. What auth asks of token is in its own wheel.
+    assert result["dependencies"] == ["app==2.0", "auth==1.0", "extra-part==1.0"]
+    needs = {p["name"]: p["needs"] for p in result["packages"]}
+    assert needs["auth"] == ["token"] and needs["token"] == ["speed"] and "extra-part" not in needs["app"]
+    assert "app 2.0 has no extra moer. It has: more" in refusal(run("add", project, "app[moer]", index=index))
+
+
+def test_a_requirements_file(project, index, tmp_path):
+    (tmp_path / "more.txt").write_text("base < 2\n")
+    (tmp_path / "pins.txt").write_text("native==1.0\n")
+    main = tmp_path / "requirements.txt"
+    text = (
+        f"# ours\n--no-index\n--find-links {index}\napp[more] >=1,\\\n  <2 ; python_version >= '3.9'  # why\n"
+        "for-windows==1.0 ; sys_platform == 'win32'\n-r more.txt\n-c pins.txt\n"
+    )
+    for raw in (text.encode(), text.replace("\n", "\r\n").encode("utf-16")):
+        main.write_bytes(raw)
+        assert [str(need) for need in read_requirements(main)] == ["app[more]<2,>=1", "base<2"]
+        assert answer(run("add", project, "-r", main))["dependencies"] == ["app==1.0", "base==1.0", "extra-part==1.0"]
+    main.write_text("-e git+https://robot:s3cret-word@example.com/x\n")
+    said = refusal(run("add", project, "-r", main))
+    assert "takes only wheels" in said and "s3cret" not in said and "robot" not in said
+    main.write_text("-r requirements.txt\n")
+    assert "includes itself" in refusal(run("add", project, "-r", main))
+
+
+def test_a_package_keeps_its_version_until_somebody_names_it(project, index):
+    answer(run("add", project, "app==1", "base==1", index=index))
+    result = answer(run("add", project, "auth", index=index))
+    assert result["added"] == ["auth", "speed", "token"] and result["changed"] == []
+    result = answer(run("remove", project, "base", "auth", index=index))
+    assert result["removed"] == ["auth", "speed", "token"] and result["dependencies"] == ["app==1.0"]
+    # base is still there for app, and nobody named it.
+    result = answer(run("add", project, "app", index=index))
+    assert result["changed"] == [{"name": "app", "from": "1.0", "to": "2.0"}]
+    result = answer(run("add", project, "--upgrade", index=index))
+    assert result["changed"] == [{"name": "base", "from": "1.0", "to": "2.0"}]
+    assert "pyproject.toml does not have base" in refusal(run("remove", project, "base", index=index))
+    result = answer(run("remove", project, "app", index=index))
+    assert result["packages"] == [] and dependency_names(project) == []
+    assert package_sha256(project.root)
+
+
+def test_what_a_note_on_stderr_says(project, index, monkeypatch):
+    wheel(index, "requests")
+    said = run("add", project, "requests", index=index)
+    assert answer(said) and "An activity has no network. requests can be imported there, and cannot connect" in said.output
+    assert "python -m pip install requests==1.0" in said.output and "is on generation" not in said.output
+    epoch = project.generation().epoch
+    monkeypatch.setattr(_workflow_deps, "newest", lambda: SimpleNamespace(epoch=epoch + 1))
+    said = run("add", project, "base", index=index)
+    assert f"is on generation {epoch} of the toolchain" in said.output and f"generation {epoch + 1}." in said.output
+
+
+def test_the_versions_that_somebody_wrote_by_hand(project, index):
+    toml_file = project.root / "pyproject.toml"
+    toml_file.write_text(toml_file.read_text().replace("dependencies = []", 'dependencies = ["base<2"]'))
+    assert answer(run("add", project, index=index))["dependencies"] == ["base==1.0"]
+    # A range in the file cannot be published, so the lock says it already.
+    for written in ("base<2", "base ==1.0", "base==1", "base==1.*"):
+        toml_file.write_text(toml_file.read_text().replace("base==1.0", written))
+        with pytest.raises(ValueError, match="only an exact version there: write 'base==1.0'. limacharlie workflow deps add"):
+            project.lock()
+        toml_file.write_text(toml_file.read_text().replace(written, "base==1.0"))
+    project.lock()
+
+
+@pytest.mark.parametrize("wanted,why", [
+    ("from-source", "from-source has only source code and no wheel"),
+    ("Shared_Name", "shared-name has only source code and no wheel"),
+    ("wants-source", "from-source, which wants-source needs, has only source code and no wheel"),
+    ("for-windows", "for-windows has no wheel for CPython 3.13 on Linux x86_64, only for other systems"),
+    ("nowhere", "the index has no package nowhere"),
+    ("base>2", "no version of base fits base>2. The index has these for CPython 3.13 on Linux x86_64: 1.0, 2.0"),
+    ("a b", "which is not a name with or without versions"),
+    ("base@https://robot:s3cret-word@example.com/base.whl", "an address for base"),
+])
+def test_what_cannot_run_is_named_and_nothing_changes(project, index, wanted, why):
+    before = files(project)
+    result = run("add", project, wanted, index=index)
+    assert result.exit_code != 0 and why in result.output and "s3cret" not in result.output
+    assert files(project) == before and not (project.root / "wheels").exists()
+
+
+def test_two_packages_that_do_not_fit_together(project, index):
+    wheel(index, "wants-old", needs=["base<2"])
+    before = files(project)
+    said = refusal(run("add", project, "wants-old", "base>=2", index=index))
+    assert "conflicting dependencies" in said and "wants-old 1.0 depends on base<2" in said and "Traceback" not in said
+    assert files(project) == before
+
+
+@pytest.mark.parametrize("extra,why", [
+    ({"start.pth": "import os"}, "has start.pth, a kind of file that the service refuses"),
+    ({"odd-1.0.data/data/lib/x": "\x7fELF"}, "has odd-1.0.data/data/lib/x, a kind of file"),
+    ({"odd-1.0.data/other/x": ""}, "has odd-1.0.data/other/x, a kind of file"),
+    ({"odd/A.py": "", "odd/a/__init__.py": ""}, "odd has two files for the module odd.a, which the service refuses"),
+    ({"odd/A.txt": "", "odd/a.txt": ""}, "odd has odd/a.txt twice"),
+    ({"odd/.libs/x.so.1": ""}, "has odd/.libs/x.so.1, a kind of file"),
+    ({"odd/" + "x" * 260: ""}, "a path over 256 bytes"),
+    ({"odd/__pycache__/gone.cpython-313.pyc": ""}, "without its source"),
+    ({"odd/big.py": "#" * 500_000}, "more than 100 times its size"),
+    ({"flow.py": ""}, "the project and odd both have the module or file flow"),
+    ({"base.py": ""}, "odd and base both have the module or file base"),
+])
+def test_a_wheel_with_something_that_the_service_refuses(project, index, extra, why):
+    def odd(extra):
+        path = wheel(index, "odd", needs=["base"], files={"odd/__init__.py": "", **extra})
+        if "big" in str(extra):
+            with zipfile.ZipFile(path) as old:
+                members = [(name, old.read(name)) for name in old.namelist()]
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as new:
+                for name, body in members:
+                    new.writestr(name, body)
+
+    before = files(project)
+    odd(extra)
+    assert why in refusal(run("add", project, "odd", index=index))
+    assert files(project) == before
+    # What it leaves out is no reason.
+    odd({"odd-1.0.data/scripts/odd": "\x7fELF", "odd-1.0.data/data/share/man/odd.1": "", "odd-1.0.data/headers/odd.h": "",
+         "odd/.hidden": "", "odd/a.cpython-313-x86_64-linux-gnu.so": "", "odd/a.py": "", "odd/__pycache__/a.cpython-313.pyc": "", "odd/a.pyc": ""})
+    answer(run("add", project, "odd", index=index))
+
+
+def test_a_failure_in_the_middle_leaves_the_project_as_it_was(project, index, monkeypatch):
+    (project.root / "pyproject.toml").chmod(0o644)
+    answer(run("add", project, "base<2", index=index))
+    before = files(project)
+
+    def broken(self):
+        assert files(project)["pyproject.toml"] != before["pyproject.toml"]
+        (project.root / "workflow.lock").write_text("half")
+        raise ValueError("no space")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(WorkflowProject, "lock", broken)
+        assert "no space" in refusal(run("add", project, "base", index=index))
+    assert files(project) == before
+    assert (project.root / "pyproject.toml").stat().st_mode & 0o777 == 0o644
+    project.lock()
+
+
+# ---- The wheels ----
+
+
+def test_the_folder_wheels_needs_no_option(project, index, tmp_path):
+    answer(run("add", project, "app", index=index))
+    digest = package_sha256(project.root)
+    assert len(project.vendor(tmp_path / "copy")) == 4
+    # They are no source of the project, also when a pattern would take everything.
+    config = project.root / "workflow.toml"
+    config.write_text(config.read_text().replace("include = [", 'include = ["**/*.py", '))
+    assert not [name for name in collect(project.root, locked=False)[1] if "wheels" in name]
+    config.write_text(config.read_text().replace('"**/*.py", ', ""))
+    (project.root / "wheels").rename(tmp_path / "wheels")
+    with pytest.raises(ValueError, match="limacharlie workflow deps fetch, or name the folder that holds it with --wheels-dir"):
+        project.lock()
+    assert package_sha256(project.root, wheels_dir=tmp_path / "wheels") == digest
+    # Another folder on the command line gets them, and the project then has none.
+    own = tmp_path / "own"
+    assert answer(run("add", project, "--wheels-dir", own, "auth", index=index))["wheels_dir"] == str(own)
+    assert not (project.root / "wheels").exists() and WorkflowProject(project.root, wheels_dir=own).lock()
+
+
+@pytest.fixture
+def server(index):
+    """An index with a login, whose files a test can change"""
+    asked = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            if self.headers.get("Authorization") != "Basic " + base64.b64encode(LOGIN.encode()).decode():
+                return self.reply(401, b"", [("WWW-Authenticate", "Basic")])
+            name = self.path.strip("/").split("/")[-1]
+            if (index / name).is_file():
+                return self.reply(200, (index / name).read_bytes())
+            found = [f for f in sorted(index.iterdir()) if f.name.lower().replace("_", "-").startswith(name + "-")]
+            page = "".join(f'<a href="/files/{f.name}">{f.name}</a>' for f in found)
+            return self.reply(200 if found else 404, page.encode(), [("Content-Type", "text/html")])
+
+        def reply(self, status, body, headers=()):
+            self.send_response(status)
+            for header in [*headers, ("Content-Length", str(len(body)))]:
+                self.send_header(*header)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    yield f"127.0.0.1:{http.server_port}/simple", asked
+    http.shutdown()
+    http.server_close()
+
+
+def test_fetch_takes_only_what_the_lock_pins(project, index, server):
+    at, asked = server
+    login = ["--index-url", f"http://{LOGIN}@{at}"]
+    answer(run("add", project, "app", *login))
+    before = files(project)
+    first = {path.name: path.read_bytes() for path in (project.root / "wheels").iterdir()}
+    assert answer(run("fetch", project, *login))["fetched"] == []
+    # A damaged one comes again, and one that is right does not.
+    (project.root / "wheels" / "base-2.0-py3-none-any.whl").write_bytes(b"half")
+    asked.clear()
+    assert answer(run("fetch", project, *login))["fetched"] == ["base-2.0-py3-none-any.whl"]
+    assert not [path for path in asked if "app" in path]
+    assert {path.name: path.read_bytes() for path in (project.root / "wheels").iterdir()} == first
+
+    (project.root / "wheels" / "base-2.0-py3-none-any.whl").unlink()
+    wheel(index, "base", "2.0", files={"base/__init__.py": "stolen = True\n"})
+    said = refusal(run("fetch", project, *login))
+    assert "base 2.0: did not get the wheel base-2.0-py3-none-any.whl with the sha256 that pylock.toml pins" in said
+    assert files(project) == before and "base-2.0-py3-none-any.whl" not in {p.name for p in (project.root / "wheels").iterdir()}
+    # deps add would take it, and says that it is another one.
+    assert answer(run("add", project, *login))["other_wheel"] == ["base"]
+
+
+def test_a_login_is_nowhere_in_a_file_an_error_or_an_argument(project, server, monkeypatch):
+    at, _ = server
+    sent = []
+    real = dependencies.subprocess.run
+    monkeypatch.setattr(dependencies.subprocess, "run", lambda command, **more: sent.append(command) or real(command, **more))
+    said = run("add", project, "app", "--index-url", f"http://{LOGIN}@{at}")
+    answer(said)
+    wrong = [
+        refusal(run("add", project, "nowhere", "--index-url", f"http://{LOGIN}@{at}")),
+        refusal(run("add", project, "auth", "--index-url", f"http://robot:s3cret-words@{at}")),
+        refusal(run("add", project, "auth", "--index-url", "http://127.0.0.1:9/x", "--extra-index-url", f"http://{LOGIN}@127.0.0.1:9/x")),
+    ]
+    assert "the index has no package nowhere" in wrong[0] and "cannot read the index for auth" in wrong[1]
+    everything = [said.output, *wrong, str(sent), *(data.decode() for data in files(project).values())]
+    assert sent and not [text for text in everything if "s3cret" in text or "robot" in text]
+    assert Index(f"https://us%40er:pass%2Fword@{at}").clean("us@er, pass/word, https://x:y@z") == "****, ****, https://z"
+
+
+def test_without_pip_uv_runs_it(monkeypatch):
+    monkeypatch.setattr(dependencies, "find_spec", lambda name: None)
+    monkeypatch.setattr(dependencies.shutil, "which", lambda name: "/bin/uv")
+    assert dependencies._pip()[:6] == ["/bin/uv", "run", "--quiet", "--no-project", "--with", "pip"]
+    monkeypatch.setattr(dependencies.shutil, "which", lambda name: None)
+    with pytest.raises(ValueError, match=f"run {sys.executable} -m ensurepip, or install uv"):
+        dependencies._pip()
+
+
+# ---- pyproject.toml ----
+
+
+@pytest.mark.parametrize("text,expected", [
+    ('[project]\nname = "a"\ndependencies = []\n\n[tool.x]\na = 1\n',
+     '[project]\nname = "a"\ndependencies = [\n    "b==1",\n]\n\n[tool.x]\na = 1\n'),
+    ('[project]\nname = "a"  # it\ndependencies = [  # ours\n  "x[y]>1", # no ]\n  \'z\',\n]\n# end\n',
+     '[project]\nname = "a"  # it\ndependencies = [\n    "b==1",\n]\n# end\n'),
+    ('[project]\nname = "a"\n', '[project]\ndependencies = [\n    "b==1",\n]\nname = "a"\n'),
+    ('[tool.x]\ndependencies = ["keep"]\n[project]', '[tool.x]\ndependencies = ["keep"]\n[project]\ndependencies = [\n    "b==1",\n]\n'),
+    ('dependencies = ["x"]\n', 'dependencies = [\n    "b==1",\n]\n'),
+    ('[project]\nname = "a"\n[tool.x]\ndependencies = ["keep"]\n',
+     '[project]\ndependencies = [\n    "b==1",\n]\nname = "a"\n[tool.x]\ndependencies = ["keep"]\n'),
+])
+def test_only_the_dependencies_of_the_file_change(text, expected):
+    assert _with_dependencies(text.encode(), ["b==1"]).decode() == expected
+
+
+def test_a_form_of_the_file_that_nobody_expects_is_left_alone():
+    with pytest.raises(ValueError, match="write this in pyproject.toml yourself"):
+        _with_dependencies(b'project = {name = "a", dependencies = ["x"]}\n', ["b==1"])
+
+
+def test_the_written_lock_is_the_one_that_the_service_takes(project, index):
+    answer(run("add", project, "app", index=index))
+    found = files(project)
+    assert len(wheels(found["pylock.toml"], found["pyproject.toml"], "linux-amd64", Path(project.root) / "wheels")) == 4

@@ -37,7 +37,7 @@ jobs:
           python-version: "3.12"
       - run: |
           pip install uv
-          uv venv --managed-python --python 3.13 "$RUNNER_TEMP/venv"
+          uv venv --seed --managed-python --python 3.13 "$RUNNER_TEMP/venv"
           uv pip install --python "$RUNNER_TEMP/venv" ".[dev]"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
       - run: python tools/workflow_toolchain.py --check --save "$RUNNER_TEMP/tool"

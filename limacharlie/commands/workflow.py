@@ -1203,7 +1203,8 @@ def _explain_diagnostics(ctx, result, root):
     help="Project directory of a child workflow, to run it for the calls that no fake answers. Repeatable. "
     "It must build the package that the lock pins.",
 )
-@click.option("--wheels-dir", type=Path, help="Folder with the wheels of pylock.toml, of the project and its children.")
+@click.option("--wheels-dir", type=Path, help="Folder with the wheels of pylock.toml, of the project and its children. "
+              "Without it, wheels in each project.")
 @click.argument("pytest_args", nargs=-1, type=click.UNPROCESSED)
 @_command
 def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, pytest_args):

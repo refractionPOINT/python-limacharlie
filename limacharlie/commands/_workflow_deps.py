@@ -12,6 +12,8 @@ from ..workflow.generation import newest
 from ..workflow.project import WorkflowProject
 from . import workflow as cli
 
+# What nearly every library that calls another service is made on.
+_CLIENTS = {"aiohttp", "httpx", "requests", "urllib3"}
 _INDEX = (
     click.option("--index-url", metavar="URL", help="Index to take packages from, instead of the one that pip is set to."),
     click.option("--extra-index-url", metavar="URL", multiple=True, help="Another index beside it. Repeatable."),
@@ -47,6 +49,11 @@ def _change(ctx, project, wheels_dir, index, *names, **how):
         say(f"Not in the lock file, because nothing needs them in the sandbox: {', '.join(result['not_needed'])}.")
     if result["other_wheel"]:
         say(f"The same version as before, and another wheel: {', '.join(result['other_wheel'])}.")
+    if clients := _CLIENTS & set(result["added"]):
+        say(
+            f"An activity has no network. {', '.join(sorted(clients))} can be imported there, and cannot connect. To call "
+            "another service use http.get@1 or http.send@1 with a connection."
+        )
     if result["packages"] and generation.epoch < newest().epoch:
         say(
             f"The project is on generation {generation.epoch} of the toolchain, and the service takes fewer packages there "
@@ -71,7 +78,7 @@ def add(ctx, packages, files, upgrade, project, wheels_dir, **index):
     """Add Python packages: choose exact versions, lock them, and get their wheels.
 
     \b
-        limacharlie workflow deps add requests 'pandas>=2'
+        limacharlie workflow deps add pydantic 'pandas>=2'
         limacharlie workflow deps add -r requirements.txt
 
     A workflow runs on CPython 3.13 on Linux x86_64, whatever this computer is.
@@ -85,6 +92,9 @@ def add(ctx, packages, files, upgrade, project, wheels_dir, **index):
     to it. No package runs here. It needs a wheel for each: the service builds
     no source code, and the message names a package that has only that. Extras
     such as requests[socks] become packages of their own.
+
+    An activity has no network and writes no files. A library that needs one of
+    them installs, and fails there.
 
     When something fails, the files of the project stay as they were.
     """
@@ -111,3 +121,6 @@ def fetch(ctx, project, wheels_dir, **index):
     """
     p = WorkflowProject(project, wheels_dir=wheels_dir)
     return Dependencies(p.root, p.wheels, _index(**index)).fetch()
+
+
+cli._parent("deps").help = "The Python packages of a project, for the sandbox of the service."

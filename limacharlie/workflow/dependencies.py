@@ -231,6 +231,12 @@ class _Wheel:
                 out.append(need)
         return out
 
+    def _is_library(self, member: zipfile.ZipInfo) -> bool:
+        if re.search(r"\.so(?:\.|$)", member.filename):
+            return True
+        with zipfile.ZipFile(self.path) as archive, archive.open(member) as stream:
+            return stream.read(4) == b"\x7fELF"
+
     def installs(self) -> list[str]:
         """The files that the sandbox gets of it. The service refuses the whole wheel for some that it could have"""
         out, compiled, unpacked = [], [], 0
@@ -248,14 +254,16 @@ class _Wheel:
                 )
             top, _, rest = path.partition("/")
             kind, target = ("purelib", path) if not top.endswith(".data") else rest.partition("/")[::2]
-            native = re.search(r"\.so(?:\.|$)", target)
-            hidden = target.startswith(".") or "/." in target
+            # Commands, manual pages and hidden files are left out. Without a library among them the package would fail.
+            left_out = kind in ("scripts", "data", "headers") or target.startswith(".") or "/." in target
             if (
-                path.lower().endswith((".pth", ".pyo", ".egg-link")) or kind not in ("purelib", "platlib", "scripts")
-                or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG) or (hidden and native)
+                path.lower().endswith((".pth", ".pyo", ".egg-link"))
+                or kind not in ("purelib", "platlib", "scripts", "data", "headers")
+                or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG)
+                or (left_out and kind != "scripts" and self._is_library(member))
             ):
                 raise ValueError(f"{self.name} {self.version} has {path}, a kind of file that the service refuses")
-            if kind == "scripts" or hidden:
+            if left_out:
                 continue
             (compiled if target.lower().endswith(".pyc") else out).append(target)
         if unpacked > 100 * self.path.stat().st_size:
@@ -273,10 +281,21 @@ def _check_files(wheels: Iterable[_Wheel], project: Iterable[str]) -> None:
     count = unpacked = 0
     owner: dict[str, str] = {}
     for name, paths in [("the project", project), *((wheel.name, wheel.installs()) for wheel in wheels)]:
-        places = set()
+        places: set[str] = set()
+        modules: dict[str, tuple[str, str]] = {}
         for path in paths:
+            if path.casefold() in places:
+                raise ValueError(f"{name} has {path} twice, which the service refuses")
+            places.add(path.casefold())
             module = re.sub(r"(?:\.(?:cpython-313-x86_64-linux-gnu|abi3))?\.(?:py|so)$", "", path)
-            places |= {path.casefold(), module.removesuffix("/__init__").casefold() if module != path else path.casefold()}
+            if module == path:
+                continue
+            key = module.removesuffix("/__init__").casefold()
+            # Only a compiled module beside its own source is one module.
+            if key in modules and modules[key] != (module, {".py": ".so", ".so": ".py"}[path[-3:]]):
+                raise ValueError(f"{name} has two files for the module {key.replace('/', '.')}, which the service refuses: {path}")
+            modules[key] = (module, path[-3:])
+        places |= modules.keys()
         if both := sorted(places & owner.keys()):
             raise ValueError(f"{owner[both[0]]} and {name} both have the module or file {both[0]}, and only one can")
         owner.update(dict.fromkeys(places, name))

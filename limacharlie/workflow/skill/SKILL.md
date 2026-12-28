@@ -37,6 +37,11 @@ workflow template list` shows more, also those of the service), then
 `limacharlie workflow stubs --project NAME --out NAME/workflow_types.pyi` for
 typed `Inputs`, `Config` and `ProjectFlow` hints.
 
+An activity can use packages from PyPI:
+`limacharlie workflow deps add pydantic 'pandas>=2' --project NAME`, or
+`-r requirements.txt`. Never write `pylock.toml` by hand. See "Python packages" in
+`reference.md`.
+
 ## The Python subset in a flow
 
 The compiler accepts only this, and refuses anything else with a located error:

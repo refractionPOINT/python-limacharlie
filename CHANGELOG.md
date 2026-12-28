@@ -54,6 +54,14 @@
   - `omitted` in the answer of an HTTP step can be `invalid_json`, for a body that the service calls JSON and that is none.
     It was `unsupported_type`, and still is in a project of generation 6. Code that compares it needs a change after the
     upgrade.
+- **Workflows: `workflow deps add` puts Python packages in a project.** `limacharlie workflow deps add pydantic 'pandas>=2'`
+  or `-r requirements.txt` chooses exact versions for the sandbox of the service, also on a Mac, writes `pyproject.toml`,
+  `pylock.toml` and `workflow.lock`, and gets the wheels. It names a package that the sandbox cannot run, such as one that
+  has only source code. `deps remove` takes packages out, and `deps fetch` gets the locked wheels after a clone. It uses
+  pip, or uv when this Python has no pip.
+- Workflows: without `--wheels-dir`, the folder `wheels` in the project has its wheels.
+- **Workflows: `workflow lock` refuses a version range in `pyproject.toml`**, such as `pandas>=2`. The service takes only an
+  exact version there, so such a project could be locked and not published. The message says what to write.
 - **Workflows: a changed connection, Secret or AI agent no longer blocks the workflows that use it.** The service prepares a
   new release by itself, which waits for a review if the policy requires one. `cause` in `status get`, `review target`,
   `review list` and `release` commands says which record changed and who changed it, and `change_refusal` in `status get`,
