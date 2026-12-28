@@ -199,7 +199,8 @@ x86_64, and the packages are for that, also when you work on a Mac.
 - **Versions:** you may give a range. The files get the exact version that was
   chosen, because the service takes nothing else: `lock` refuses a range in
   `pyproject.toml`. Name a package again to change its version. The others keep
-  theirs if they still fit, and with `--upgrade` every package gets its newest.
+  their version and their wheel. When they do not fit with the new one, the message
+  says so: name them too, or let every package get its newest version with `--upgrade`.
 - **Extras:** `requests[socks]` adds `requests` and the packages of its extra
   `socks`, as dependencies of their own.
 - **Where they come from:** the index that pip on this computer is set to, or
@@ -207,8 +208,11 @@ x86_64, and the packages are for that, also when you work on a Mac.
   Nothing goes through LimaCharlie, and no package runs. A user name and password
   in an address are never written to a file or shown. pip chooses and downloads.
   Without pip in this Python, `uv` provides it.
-- **Your own code as a wheel:** `deps add shared-code --find-links dist`. A wheel
-  that is in `wheels` already is found too.
+- **Your own code as a wheel:** `deps add shared-code --no-index --find-links dist`.
+  Without `--no-index` pip also asks the index, and takes a package that a stranger
+  published there under the same name with a higher version. If your package needs
+  others from the index, name its version, such as `shared-code==1.0.0`. A line on
+  stderr says when a package came from an index and the folder has another wheel of it.
 - `deps remove NAME` removes a package and what only it needed.
 
 An activity has no network and writes no files. A client library such as `requests`
@@ -219,7 +223,8 @@ When something fails, the files of the project stay as they were. The service
 builds no source code, so each package needs a wheel for the sandbox. The message
 names a package that has only source code or only wheels for other systems, and one
 that has something that the service refuses: a file over 128 MiB, a path over 256
-bytes, a `.pth` file, or a module that another package has too. All wheels together
+bytes, a `.pth` file, or a module that another package or the project has too, or
+that hides one of them. `workflow validate` says this too. All wheels together
 may have 128 MiB, 384 MiB unpacked, and 128 packages. Most packages need
 [generation 7](#generations) of the toolchain.
 
@@ -231,7 +236,8 @@ limacharlie workflow deps fetch --project demo
 ```
 
 It takes only a wheel with the SHA-256 of `pylock.toml`, whatever the index
-sends. Commit a wheel that no index has.
+sends. For a wheel that no index has, name its folder with `--find-links DIR`: it
+looks there first.
 
 `lock`, `test`, `validate --strict`, `render`, `publish` and `package-sha256` find
 the folder `wheels` in the project. It is no part of the source. For another folder,

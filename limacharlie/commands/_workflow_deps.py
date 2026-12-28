@@ -21,7 +21,7 @@ _INDEX = (
     click.option("--index-url", metavar="URL", help="Index to take packages from, instead of the one that pip is set to."),
     click.option("--extra-index-url", metavar="URL", multiple=True, help="Another index beside it. Repeatable."),
     click.option("--find-links", metavar="DIR", multiple=True, help="Folder or page with wheels, such as your own. Repeatable."),
-    click.option("--no-index", is_flag=True, help="Ask no index: only the folders of --find-links and --wheels-dir."),
+    click.option("--no-index", is_flag=True, help="Ask no index: only the folders of --find-links, and the wheels that are locked."),
 )
 
 
@@ -59,11 +59,20 @@ def _change(ctx, project, wheels_dir, index, *names, **how):
     cli.note(ctx, f"Choosing packages for {WHERE} ...")
     changed, result = Dependencies(p.root, p.wheels, index).choose(*names, **how)
     lock = write_all(p.root, changed, p.lock)
-    say = lambda text: click.echo(text, err=True)  # noqa: E731
+
+    def say(text):
+        click.echo(text, err=True)
+
     if result["not_needed"]:
         say(f"Not in the lock file, because nothing needs them in the sandbox: {', '.join(result['not_needed'])}.")
     if result["other_wheel"]:
         say(f"The same version as before, and another wheel: {', '.join(result['other_wheel'])}.")
+    if result["not_from_find_links"]:
+        say(
+            f"Careful: {', '.join(result['not_from_find_links'])} came from an index, and the folder of --find-links has "
+            "another wheel of that name. If the package is your own, somebody else may have published that name: use "
+            "--no-index."
+        )
     if callers := _callers(result):
         say(
             f"An activity has no network: {', '.join(callers)} can be imported there, and cannot connect. To call another "
@@ -100,8 +109,8 @@ def add(ctx, packages, files, upgrade, project, wheels_dir, **index):
     This chooses the packages for that, with everything that they need, and
     writes them to pyproject.toml, pylock.toml and workflow.lock with exact
     versions and hashes. Name a package again to change its version. Without a
-    name it locks what pyproject.toml has. A package that nobody named keeps its
-    version, if it still fits.
+    name it locks what pyproject.toml has. A package that you do not name keeps
+    its version and its wheel.
 
     Packages come from the index that pip on this computer is set to, straight
     to it. No package runs here. It needs a wheel for each: the service builds

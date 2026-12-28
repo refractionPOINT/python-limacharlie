@@ -600,6 +600,23 @@ class WorkflowProject:
         What is left to say then is that a build needs a case.
         """
         doc, files = collect(self.root, locked=True, check_suite=False)
+        result = self._validate(doc, files)
+        if refused := self._refused_wheels(files):
+            result["ok"] = False
+            result["diagnostics"].append({"code": "invalid_wheel", "severity": "error", "message": refused})
+        return result
+
+    def _refused_wheels(self, files: dict[str, bytes]) -> str | None:
+        """Why the build would refuse a wheel that the lock pins. The builder of generation 6 has other rules"""
+        generation, folder = self.generation(), wheels_folder(self.root, self.wheels)
+        if generation is None or generation.epoch < 7 or folder is None:
+            return None
+        from .dependencies import check_wheels
+
+        names = [package["wheels"][0]["name"] for package in toml(files["pylock.toml"]).get("packages", [])]
+        return check_wheels(folder, names, [name for name in files if name.endswith(".py")])
+
+    def _validate(self, doc, files) -> dict:
         if not has_no_case(loads(files[doc["suite"]])):
             return self._compile("validate")
         # The compiler takes no suite without a case. Of this one only the flow and the files count:

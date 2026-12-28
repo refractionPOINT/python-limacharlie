@@ -16,7 +16,7 @@ from click.testing import CliRunner
 from limacharlie.cli import cli
 from limacharlie.commands import _workflow_deps
 from limacharlie.workflow import WorkflowProject, dependencies, package_sha256
-from limacharlie.workflow.dependencies import Index, _with_dependencies, read_requirements
+from limacharlie.workflow.dependencies import Index, Wheel, _with_dependencies, check_files, read_requirements
 from limacharlie.workflow.files import collect, toml, wheels
 from tests.unit.test_workflow_project import install, project  # noqa: F401
 
@@ -120,7 +120,7 @@ MAC = {"sys_platform": "darwin", "platform_system": "Darwin", "platform_machine"
 def test_the_packages_are_those_of_the_sandbox_on_every_computer(project, index, monkeypatch, tmp_path, here, sandbox):
     computer(monkeypatch, tmp_path, **here)
     if not sandbox:
-        monkeypatch.setattr(dependencies, "_PIP", dependencies._PIP.replace("markers.default_environment =", "unused ="))
+        monkeypatch.setattr(dependencies, "_PIP", dependencies._PIP.replace("markers.default_environment =", "markers.unused ="))
     result = answer(run("add", project, "app>=1", index=index))
     assert result["dependencies"] == ["app==2.0"] == dependency_names(project)
     assert {p["name"]: p["needs"] for p in result["packages"]} == {
@@ -192,6 +192,13 @@ def test_what_a_note_on_stderr_says(project, index, monkeypatch, tmp_path):
     assert f"is on generation {epoch} of the toolchain" in said.output and f"generation {epoch + 1}." in said.output
 
 
+def test_a_pre_release_that_somebody_named(project, index):
+    wheel(index, "base", "3.0b1")
+    assert "base==2.0" in answer(run("add", project, "app", "base", index=index))["dependencies"]
+    result = answer(run("add", project, "base==3.0b1", index=index))
+    assert result["dependencies"] == ["app==2.0", "base==3.0b1"] and project.lock()
+
+
 def test_the_versions_that_somebody_wrote_by_hand(project, index):
     toml_file = project.root / "pyproject.toml"
     toml_file.write_text(toml_file.read_text().replace("dependencies = []", 'dependencies = ["base<2"]'))
@@ -234,7 +241,9 @@ def test_two_packages_that_do_not_fit_together(project, index):
     ({"start.pth": "import os"}, "has start.pth, a kind of file that the service refuses"),
     ({"odd-1.0.data/data/lib/x": "\x7fELF"}, "has odd-1.0.data/data/lib/x, a kind of file"),
     ({"odd-1.0.data/other/x": ""}, "has odd-1.0.data/other/x, a kind of file"),
-    ({"odd/A.py": "", "odd/a/__init__.py": ""}, "odd has two files for the module odd.a, which the service refuses"),
+    ({"odd-1.0.data/data/lib/site-packages/x.py": ""}, "has odd-1.0.data/data/lib/site-packages/x.py, a kind of file"),
+    ({"odd-1.0.data/scripts/x.so": ""}, "has odd-1.0.data/scripts/x.so, a kind of file"),
+    ({"odd/A.py": "", "odd/a/__init__.py": ""}, "odd has two files for one module, which the service refuses: odd/A.py and odd/a/__init__.py"),
     ({"odd/A.txt": "", "odd/a.txt": ""}, "odd has odd/a.txt twice"),
     ({"odd/.libs/x.so.1": ""}, "has odd/.libs/x.so.1, a kind of file"),
     ({"odd/" + "x" * 260: ""}, "a path over 256 bytes"),
@@ -261,6 +270,140 @@ def test_a_wheel_with_something_that_the_service_refuses(project, index, extra, 
     odd({"odd-1.0.data/scripts/odd": "\x7fELF", "odd-1.0.data/data/share/man/odd.1": "", "odd-1.0.data/headers/odd.h": "",
          "odd/.hidden": "", "odd/a.cpython-313-x86_64-linux-gnu.so": "", "odd/a.py": "", "odd/__pycache__/a.cpython-313.pyc": "", "odd/a.pyc": ""})
     answer(run("add", project, "odd", index=index))
+
+
+# The cases of the next tests are those of the service's own tests.
+COMPILED, SOURCE = "a/b.cpython-313-x86_64-linux-gnu.so", "a/b.py"
+
+
+def together(folder, own, *packages):
+    """What is said of the project and these wheels in one folder"""
+    made = [Wheel(wheel(folder, f"w{n}", files=dict.fromkeys(names, "x = 1\n"))) for n, names in enumerate(packages)]
+    try:
+        check_files(made, own)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def test_a_compiled_module_next_to_its_source(tmp_path):
+    for names in (
+        (COMPILED, SOURCE), (SOURCE, COMPILED), ("a/__init__.py", "a/__init__.cpython-313-x86_64-linux-gnu.so"),
+        ("a/b.abi3.so", SOURCE), ("a/__init__.py", "a.py"), ("a.py", "a/__init__.py"), ("a/b/__init__.py", SOURCE),
+    ):
+        assert together(tmp_path, [], names) is None, names
+    for names in (
+        ("a/b.abi3.so", COMPILED), ("a/__init__.py", "a.cpython-313-x86_64-linux-gnu.so"), ("A/__init__.py", "a.py"),
+        ("A/b.py", COMPILED), (COMPILED, SOURCE, "a/b.abi3.so"), (COMPILED, "a/b/__init__.py"),
+        (COMPILED, SOURCE, "a/b/__init__.py"), ("a/b/__init__.abi3.so", SOURCE),
+        ("a/b/__init__.abi3.so", "a/b/__init__.py", SOURCE),
+    ):
+        assert "w0 has two files for one module" in (together(tmp_path, [], names) or ""), names
+    for own, packages in (
+        ([SOURCE], [[COMPILED]]), (["a/b/__init__.py"], [[COMPILED]]), ([], [[SOURCE], [COMPILED]]),
+        ([], [[SOURCE], ["a/b/__init__.py"]]),
+    ):
+        assert "both have the module or file a/b, and only one can" in (together(tmp_path, own, *packages) or ""), (own, packages)
+    for own in (["b.py", "b.so"], ["b.py", "b/__init__.py"]):
+        assert "the project has two files for one module" in (together(tmp_path, own, ["c.py"]) or "")
+
+
+def test_a_module_that_hides_a_folder(tmp_path):
+    for one, other in (
+        ("src.py", "src/mod.py"), ("src.py", "Src/mod.py"), ("src.abi3.so", "src/a/b/mod.py"),
+        ("a/src.py", "a/src/b/__init__.py"), ("src.py", "src/mod.abi3.so"),
+    ):
+        assert together(tmp_path, [], [one], [other]).startswith(f"{one} of w0 hides {other} of w1")
+        assert together(tmp_path, [], [other], [one]).startswith(f"{one} of w1 hides {other} of w0")
+        assert together(tmp_path, [other], [one]).startswith(f"{one} of w0 hides {other} of the project")
+        assert together(tmp_path, [one], [other]).startswith(f"{one} of the project hides {other} of w0")
+    for own, packages in (
+        ([], [["google/cloud/a.py"], ["google/cloud/b.py", "google/auth/__init__.py"], ["google/c.py"]]),
+        (["google/d.py"], [["google/cloud/a.py"]]),
+        (["src/data.json"], [["src.py"], ["src/more.txt"]]),
+        (["src2/mod.py"], [["src.py"], ["a/src/mod.py"]]),
+        ([], [["src.py", "src/mod.py"]]),
+        (["src.py", "src/mod.py"], [["a.py"]]),
+        # As okta has it. Python takes the folder there, so src.py hides nothing.
+        ([], [["src.py", "src/__init__.py"], ["src/mod.py"]]),
+    ):
+        assert together(tmp_path, own, *packages) is None, (own, packages)
+    # The folder comes first only with an __init__.py that is in the package.
+    assert "hides src/mod.py of w1" in together(tmp_path, [], ["src.py", "src/.hidden/__init__.py"], ["src/mod.py"])
+    for own, packages in (
+        ([], [["src.py", "src/__init__.py"], ["src.py"]]), ([], [["src/__init__.py"], ["src.py", "src/__init__.py"]]),
+        (["src.py"], [["src.py", "src/__init__.py"]]), (["src/__init__.py"], [["src.py", "src/__init__.py"]]),
+    ):
+        assert "both have the module or file src" in together(tmp_path, own, *packages), (own, packages)
+
+
+def test_validate_says_it_before_a_build(project, index, monkeypatch):
+    monkeypatch.setattr(WorkflowProject, "_compile", lambda self, command, suite=None: {"ok": True, "diagnostics": []})
+    answer(run("add", project, "app", index=index))
+    assert project.validate()["ok"]
+    (project.root / "activities").mkdir()
+    (project.root / "activities" / "base.py").write_text("x = 1\n")
+    config = project.root / "workflow.toml"
+    config.write_text(config.read_text().replace("include = [", 'include = ["activities/*.py", "base.py", '))
+    (project.root / "base.py").write_text("x = 1\n")
+    project.lock()
+    result = project.validate()
+    assert not result["ok"] and [d["code"] for d in result["diagnostics"]] == ["invalid_wheel"]
+    assert "the project and base both have the module or file base" in result["diagnostics"][0]["message"]
+
+
+def test_a_private_package_that_somebody_else_published_too(project, index, tmp_path, server):
+    own = tmp_path / "dist"
+    own.mkdir()
+    wheel(own, "base", "1.5", files={"base/__init__.py": "ours = True\n"})
+    at, _ = server
+    public = ["--index-url", f"http://{LOGIN}@{at}", "--find-links", own]
+    said = run("add", project, "base", *public)
+    assert answer(said)["dependencies"] == ["base==2.0"] and "Careful: base came from an index" in said.output
+    said = run("add", project, "base==1.5", *public)
+    assert answer(said)["dependencies"] == ["base==1.5"] and "Careful" not in said.output
+    # What the index sent the first time is still in the folder wheels, and does not come back from there.
+    said = run("add", project, "base", "--no-index", "--find-links", own)
+    assert answer(said)["dependencies"] == ["base==1.5"] and "Careful" not in said.output
+    # One that is locked stays, also when no index has it.
+    wheel(own, "ours")
+    answer(run("add", project, "ours", "--no-index", "--find-links", own))
+    assert answer(run("add", project, "app", *public[:2]))["dependencies"] == ["app==2.0", "base==1.5", "ours==1.0"]
+
+
+def test_a_locked_private_wheel_does_not_change_for_one_of_an_index(project, index, tmp_path, server):
+    own = tmp_path / "dist"
+    own.mkdir()
+    ours = wheel(own, "base", "2.0", files={"base/__init__.py": "ours = True\n"})
+    at, _ = server
+    login = ["--index-url", f"http://{LOGIN}@{at}"]
+    answer(run("add", project, "base", "--no-index", "--find-links", own))
+    before = files(project)
+    # As after a clone: the index has another base 2.0.
+    (project.root / "wheels" / ours.name).unlink()
+    for command in ("add", "fetch"):
+        said = refusal(run(command, project, *login))
+        assert "base 2.0: did not get the wheel base-2.0-py3-none-any.whl with the sha256 that pylock.toml pins" in said
+        assert "name its folder with --find-links" in said and files(project) == before
+    assert answer(run("fetch", project, *login, "--find-links", own))["fetched"] == [ours.name]
+    assert (project.root / "wheels" / ours.name).read_bytes() == ours.read_bytes()
+    (project.root / "wheels" / ours.name).unlink()
+    assert answer(run("add", project, "auth", *login, "--find-links", own))["other_wheel"] == []
+    assert (project.root / "wheels" / ours.name).read_bytes() == ours.read_bytes()
+    # Somebody who names it gets that of the index, and hears of it.
+    said = run("add", project, "base", *login)
+    assert answer(said)["other_wheel"] == ["base"] and "The same version as before, and another wheel: base" in said.output
+
+
+def test_a_locked_version_that_does_not_fit_any_more(project, index):
+    answer(run("add", project, "app==1", "base==1", index=index))
+    answer(run("remove", project, "base", index=index))
+    wheel(index, "wants-new", needs=["base>=2"])
+    before = files(project)
+    said = refusal(run("add", project, "wants-new", index=index))
+    assert "base==1.0" in said and "or let all of them change with --upgrade" in said and files(project) == before
+    result = answer(run("add", project, "wants-new", "base", index=index))
+    assert result["dependencies"] == ["app==1.0", "base==2.0", "wants-new==1.0"]
 
 
 def test_a_failure_in_the_middle_leaves_the_project_as_it_was(project, index, monkeypatch):
@@ -356,8 +499,10 @@ def test_fetch_takes_only_what_the_lock_pins(project, index, server):
     said = refusal(run("fetch", project, *login))
     assert "base 2.0: did not get the wheel base-2.0-py3-none-any.whl with the sha256 that pylock.toml pins" in said
     assert files(project) == before and "base-2.0-py3-none-any.whl" not in {p.name for p in (project.root / "wheels").iterdir()}
-    # deps add would take it, and says that it is another one.
-    assert answer(run("add", project, *login))["other_wheel"] == ["base"]
+    # deps add takes it only when somebody names it.
+    assert "To take the other wheel of base, name it in the command" in refusal(run("add", project, *login))
+    assert files(project) == before
+    assert answer(run("add", project, "base", *login))["other_wheel"] == ["base"]
 
 
 def test_a_login_is_nowhere_in_a_file_an_error_or_an_argument(project, server, monkeypatch):

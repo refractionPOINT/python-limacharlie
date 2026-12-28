@@ -11,8 +11,8 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 import stat
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -63,7 +63,7 @@ _PIP = f"""
 import runpy, sys
 sys.path[:] = [p for p in sys.path if p]
 from pip._vendor.packaging import markers
-markers.default_environment = lambda original=markers.default_environment: {SANDBOX!r}
+markers.default_environment = lambda: {SANDBOX!r}
 sys.argv[0] = "pip"
 runpy.run_module("pip", run_name="__main__", alter_sys=True)
 """
@@ -132,10 +132,15 @@ def _failure(said: str) -> str:
     versions = re.search(r"\(from versions: (.+)\)", said)
     if versions and versions[1] != "none":
         return f"no version of {name}{needs} fits {what}. The index has these for {WHERE}: {versions[1]}"
-    skipped = [re.sub(r"[-_.]+", "-", line).lower() for line in said.splitlines() if "Skipping link:" in line]
-    if any("none of the wheel's tags" in line and f"/{name}-" in line for line in skipped):
+    # A line names the package that pip looked for, which is another one when a page has files of several.
+    file = re.compile(rf"/{re.escape(name)}-\d")
+    skipped = [
+        line for line in said.splitlines()
+        if "Skipping link:" in line and file.search(re.sub(r"[-_.]+", "-", line).lower())
+    ]
+    if any("none of the wheel's tags" in line for line in skipped):
         return f"{name}{needs} has no wheel for {WHERE}, only for other systems or another Python, so the sandbox cannot run it"
-    if any(f"no sources permitted for {name}:" in line for line in skipped):
+    if any("No sources permitted for" in line for line in skipped):
         return (
             f"{name}{needs} has only source code and no wheel. The service builds nothing: it needs a wheel for {WHERE}. "
             "Use another package or version, or build that wheel yourself and name its folder with --find-links"
@@ -195,13 +200,12 @@ def read_requirements(path: Path, seen: tuple[Path, ...] = ()) -> list[Requireme
             out += read_requirements(path.parent / more[1].strip("'\""), (*seen, path))
         elif re.match(r"(-e|--editable)\b", line):
             raise ValueError(f"{path.name} has {_without_login(line)!r}: a workflow takes only wheels")
-        elif line and not line.startswith("-"):
-            if (found := _requirement(line, path.name)) is not None:
-                out.append(found)
+        elif line and not line.startswith("-") and (found := _requirement(line, path.name)) is not None:
+            out.append(found)
     return out
 
 
-class _Wheel:
+class Wheel:
     """What a wheel says of itself"""
 
     def __init__(self, path: Path):
@@ -211,7 +215,7 @@ class _Wheel:
             with zipfile.ZipFile(path) as archive:
                 self.members = archive.infolist()
                 info = archive.getinfo("-".join(path.name.split("-")[:2]) + ".dist-info/METADATA")
-                if info.file_size > 4 << 20:
+                if info.file_size > 16 << 20:
                     raise ValueError()
                 meta = BytesParser().parsebytes(archive.read(info))
             if canonicalize_name(meta["Name"]) != self.name or Version(meta["Version"]) != self.version:
@@ -231,15 +235,19 @@ class _Wheel:
                 out.append(need)
         return out
 
-    def _is_library(self, member: zipfile.ZipInfo) -> bool:
+    def _is_library(self, member: zipfile.ZipInfo, by_content: bool) -> bool:
         if re.search(r"\.so(?:\.|$)", member.filename):
             return True
+        if not by_content:
+            return False
         with zipfile.ZipFile(self.path) as archive, archive.open(member) as stream:
             return stream.read(4) == b"\x7fELF"
 
     def installs(self) -> list[str]:
         """The files that the sandbox gets of it. The service refuses the whole wheel for some that it could have"""
-        out, compiled, unpacked = [], [], 0
+        out: list[str] = []
+        compiled: list[str] = []
+        unpacked = 0
         for member in self.members:
             path = member.filename
             if len(path.encode()) > 256:
@@ -260,7 +268,9 @@ class _Wheel:
                 path.lower().endswith((".pth", ".pyo", ".egg-link"))
                 or kind not in ("purelib", "platlib", "scripts", "data", "headers")
                 or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG)
-                or (left_out and kind != "scripts" and self._is_library(member))
+                or (left_out and self._is_library(member, by_content=kind != "scripts"))
+                # Modules in a folder that is only left out would be gone.
+                or (kind == "data" and "site-packages/" in target.lower())
             ):
                 raise ValueError(f"{self.name} {self.version} has {path}, a kind of file that the service refuses")
             if left_out:
@@ -276,32 +286,61 @@ class _Wheel:
         return out
 
 
-def _check_files(wheels: Iterable[_Wheel], project: Iterable[str]) -> None:
-    """What the service would refuse when it puts the wheels and the project in one folder"""
-    count = unpacked = 0
-    owner: dict[str, str] = {}
-    for name, paths in [("the project", project), *((wheel.name, wheel.installs()) for wheel in wheels)]:
-        places: set[str] = set()
-        modules: dict[str, tuple[str, str]] = {}
-        for path in paths:
-            if path.casefold() in places:
-                raise ValueError(f"{name} has {path} twice, which the service refuses")
-            places.add(path.casefold())
-            module = re.sub(r"(?:\.(?:cpython-313-x86_64-linux-gnu|abi3))?\.(?:py|so)$", "", path)
-            if module == path:
-                continue
-            key = module.removesuffix("/__init__").casefold()
-            # Only a compiled module beside its own source is one module.
-            if key in modules and modules[key] != (module, {".py": ".so", ".so": ".py"}[path[-3:]]):
-                raise ValueError(f"{name} has two files for the module {key.replace('/', '.')}, which the service refuses: {path}")
-            modules[key] = (module, path[-3:])
+def _module(path: str) -> str | None:
+    module = re.sub(r"(?:\.(?:cpython-313-x86_64-linux-gnu|abi3))?\.(?:py|so)$", "", path)
+    return None if module == path else module
+
+
+def _modules(name: str, paths: Iterable[str], alone: bool) -> dict[str, list[str]]:
+    """The modules of one package with their files, in lower case
+
+    A wheel may have two pairs, of which Python takes the same file everywhere:
+    x.so before the x.py that it was made of, and x/__init__.py before x.py.
+    """
+    modules: dict[str, list[str]] = {}
+    for path in paths:
+        if module := _module(path):
+            modules.setdefault(module.removesuffix("/__init__").casefold(), []).append(path)
+    for same in modules.values():
+        if len(same) > 1:
+            (one, first), (other, second) = sorted((_module(path) or "", path[-3:]) for path in same[:2])
+            pair = one == other and first != second or other == one + "/__init__" and first == second == ".py"
+            if alone or len(same) > 2 or not pair:
+                raise ValueError(f"{name} has two files for one module, which the service refuses: {' and '.join(same)}")
+    return modules
+
+
+def check_files(wheels: Sequence[Wheel], project: Iterable[str]) -> None:
+    """Say what the service would refuse when it puts the wheels and the project in one folder"""
+    taken: dict[str, str] = {}
+    # The modules that are a single file, and a module below each folder, with the packages that have them.
+    single: dict[str, tuple[str, str]] = {}
+    below: dict[str, dict[str, str]] = {}
+    for name, paths in [("the project", list(project)), *((wheel.name, wheel.installs()) for wheel in wheels)]:
+        modules = _modules(name, paths, name == "the project")
+        places = {path.casefold() for path in paths}
+        if len(places) < len(paths):
+            twice = next(path for at, path in enumerate(paths) if path.casefold() in map(str.casefold, paths[:at]))
+            raise ValueError(f"{name} has {twice} twice, which the service refuses")
         places |= modules.keys()
-        if both := sorted(places & owner.keys()):
-            raise ValueError(f"{owner[both[0]]} and {name} both have the module or file {both[0]}, and only one can")
-        owner.update(dict.fromkeys(places, name))
-    for wheel in wheels:
-        count += len(wheel.members)
-        unpacked += sum(member.file_size for member in wheel.members)
+        if both := sorted(places & taken.keys()):
+            raise ValueError(f"{taken[both[0]]} and {name} both have the module or file {both[0]}, and only one can")
+        taken.update(dict.fromkeys(places, name))
+        for key, same in modules.items():
+            if not any((_module(path) or "").endswith("/__init__") for path in same):
+                single[key] = (name, same[0])
+            for path in same:
+                parts = (_module(path) or "").casefold().split("/")
+                for n in range(1, len(parts)):
+                    below.setdefault("/".join(parts[:n]), {}).setdefault(name, path)
+    for key in sorted(single.keys() & below.keys()):
+        name, path = single[key]
+        # Python takes the file, and never looks into a folder without __init__.py.
+        for other, hidden in below[key].items():
+            if other != name:
+                raise ValueError(f"{path} of {name} hides {hidden} of {other}, which the service refuses: rename one of them")
+    count = sum(len(wheel.members) for wheel in wheels)
+    unpacked = sum(member.file_size for wheel in wheels for member in wheel.members)
     if count > FILES or unpacked > UNPACKED:
         raise ValueError(
             f"the packages have {count} files with {unpacked >> 20} MiB together: the service takes at most {FILES} files "
@@ -309,11 +348,20 @@ def _check_files(wheels: Iterable[_Wheel], project: Iterable[str]) -> None:
         )
 
 
+def check_wheels(folder: Path, names: Iterable[str], project: Iterable[str]) -> str | None:
+    """Why the service would refuse the locked wheels beside this project, or None"""
+    try:
+        check_files([Wheel(folder / name) for name in names], project)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 def _extras(need: Requirement) -> set[str]:
     return {canonicalize_name(extra) for extra in need.extras}
 
 
-def _direct(named: Iterable[Requirement], found: dict[str, _Wheel], missing: dict[str, str]) -> list[str]:
+def _direct(named: Iterable[Requirement], found: dict[str, Wheel], missing: dict[str, str]) -> list[str]:
     """What pyproject.toml has to name. It takes no extras, so the packages of an extra are there themselves"""
     out: dict[str, set[str]] = {}
     for need in named:
@@ -338,7 +386,7 @@ def _direct(named: Iterable[Requirement], found: dict[str, _Wheel], missing: dic
     return sorted(out)
 
 
-def _closure(direct: Iterable[str], found: dict[str, _Wheel], missing: dict[str, str]) -> dict[str, list[str]]:
+def _closure(direct: Iterable[str], found: dict[str, Wheel], missing: dict[str, str]) -> dict[str, list[str]]:
     """What each package needs, as the service reads it from the wheels
 
     A package gets the extras that others ask of it. One that it does not have adds nothing.
@@ -354,7 +402,8 @@ def _closure(direct: Iterable[str], found: dict[str, _Wheel], missing: dict[str,
             if other not in found:
                 missing[other] = f"{need.name}{need.specifier}"
                 continue
-            if found[other].version not in need.specifier:
+            # pip takes a pre-release when somebody named it, or when there is nothing else.
+            if not need.specifier.contains(found[other].version, prereleases=True):
                 raise ValueError(f"{name} needs {need.name}{need.specifier}, and {other} is {found[other].version}")
             if other != name:
                 edges[name].add(other)
@@ -364,7 +413,7 @@ def _closure(direct: Iterable[str], found: dict[str, _Wheel], missing: dict[str,
     return {name: sorted(needs) for name, needs in edges.items()}
 
 
-def _lock_text(edges: dict[str, list[str]], found: dict[str, _Wheel]) -> bytes:
+def _lock_text(edges: dict[str, list[str]], found: dict[str, Wheel]) -> bytes:
     out = ['lock-version = "1.0"\n']
     if not edges:
         out.append("packages = []\n")
@@ -426,10 +475,13 @@ def _named(raw: bytes) -> list[Requirement]:
     return [need for line in listed if (need := _requirement(line, "pyproject.toml")) is not None]
 
 
-def _locked(raw: bytes) -> dict[str, tuple[str, str]]:
-    """The version and the hash of each package in pylock.toml. A file that nobody can read has none"""
+def _locked(raw: bytes) -> dict[str, tuple[str, str, str]]:
+    """The version, the hash and the file name of each package in pylock.toml. A file that nobody can read has none"""
     try:
-        return {p["name"]: (p["version"], p["wheels"][0]["hashes"]["sha256"]) for p in toml(raw).get("packages", [])}
+        return {
+            p["name"]: (p["version"], p["wheels"][0]["hashes"]["sha256"], p["wheels"][0]["name"])
+            for p in toml(raw).get("packages", [])
+        }
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         return {}
 
@@ -493,10 +545,10 @@ class Dependencies:
         given = [need for name, need in kept.items() if name not in new | gone] + given
         wanted = given + in_files
         old = _locked(lock)
-        still = {} if upgrade else {name: version for name, (version, _) in old.items() if name not in new}
+        still = {} if upgrade else {name: at for name, at in old.items() if name not in new}
         with self._new_wheels() as directory:
             asked = [str(need) for need in given]
-            found: dict[str, _Wheel] = {}
+            found: dict[str, Wheel] = {}
             edges: dict[str, list[str]] = {}
             direct: list[str] = []
             while wanted:
@@ -510,7 +562,7 @@ class Dependencies:
                 if again := sorted(missing.keys() & {canonicalize_name(Requirement(text).name) for text in asked}):
                     raise ValueError(f"pip did not get {', '.join(again)}")
                 asked += missing.values()
-            _check_files([found[name] for name in edges], [name for name in sources if name.endswith(".py")])
+            check_files([found[name] for name in edges], [name for name in sources if name.endswith(".py")])
             pins = [f"{name}=={found[name].version}" for name in direct]
             changed = {"pyproject.toml": _with_dependencies(project, pins), "pylock.toml": _lock_text(edges, found)}
             # The rules of the service, before anything changes.
@@ -518,6 +570,8 @@ class Dependencies:
             for name in edges:
                 os.replace(found[name].path, self.folder / found[name].path.name)
         now = _locked(changed["pylock.toml"])
+        # Somebody else can publish the name of a private package.
+        own = self._own()
         return changed, {
             "dependencies": pins,
             "packages": [{"name": name, "version": now[name][0], "needs": edges[name]} for name in now],
@@ -525,39 +579,72 @@ class Dependencies:
             "removed": sorted(old.keys() - now.keys()),
             "changed": [
                 {"name": name, "from": old[name][0], "to": version}
-                for name, (version, _) in now.items() if name in old and old[name][0] != version
+                for name, (version, _, _) in now.items() if name in old and old[name][0] != version
             ],
             # The same version from another index, or a wheel that somebody built again.
             "other_wheel": [name for name in now if name in old and old[name][0] == now[name][0] and old[name] != now[name]],
+            "not_from_find_links": [
+                name for name in now if name in own and now[name][1] not in own[name]
+            ],
             "not_needed": sorted(found.keys() - now.keys()),
             "wheels_dir": str(self.folder),
         }
 
-    def _download(self, directory: Path, asked: list[str], files: Sequence[Path], still: dict[str, str]) -> dict[str, _Wheel]:
+    def _own(self) -> dict[str, set[str]]:
+        """The packages in the folders of --find-links, with the hashes of their wheels"""
+        out: dict[str, set[str]] = {}
+        for path in [path for folder in self.index.folders for path in Path(folder).glob("*.whl")]:
+            with suppress(ValueError):
+                out.setdefault(parse_wheel_filename(path.name)[0], set()).add(sha256(path.read_bytes()))
+        return out
+
+    def _download(
+        self, directory: Path, asked: list[str], files: Sequence[Path], still: dict[str, tuple[str, str, str]]
+    ) -> dict[str, Wheel]:
         for path in directory.glob("*.whl"):
             path.unlink()  # Of the round before.
         args = ["--dest", str(directory)]
         for path in files:
             args += ["--requirement", str(path)]
-        index = copy(self.index)
-        if any(self.folder.glob("*.whl")):
-            # One of your own may be in no index.
-            index.folders = [*index.folders, str(self.folder.resolve())]
-        # A package that nobody named keeps its version, if the others allow it.
+        # A package that nobody named keeps its version and its wheel: it may be in no index.
+        # Other wheels in the folder do not count. They are what somebody had once.
         locked = directory / "locked.txt"
-        locked.write_text("".join(f"{name}=={version}\n" for name, version in still.items()))
+        locked.write_text("".join(f"{name}=={version}\n" for name, (version, _, _) in still.items()))
+        kept = directory / "kept"
+        kept.mkdir(exist_ok=True)
+        hashes = {digest for _, digest, _ in still.values()}
+        for path in self.folder.glob("*.whl"):
+            if sha256(path.read_bytes()) in hashes:
+                shutil.copyfile(path, kept / path.name)
+        index = copy(self.index)
+        index.folders = [*index.folders, str(kept)]
         try:
             _run_pip([*args, "--constraint", str(locked), "--", *asked], index)
-        except ValueError:
-            if not still:
+        except ValueError as exc:
+            if not still or not re.search("conflict|constraint", str(exc)):
                 raise
-            _run_pip([*args, "--", *asked], index)
-        found: dict[str, _Wheel] = {}
+            raise ValueError(
+                f"{exc}\nThe packages that you did not name keep the versions of pylock.toml. Name one too to change its "
+                "version, or let all of them change with --upgrade"
+            ) from None
+        found: dict[str, Wheel] = {}
         for path in sorted(directory.glob("*.whl")):
-            wheel = _Wheel(path)
+            wheel = Wheel(path)
             if wheel.name in found:
                 raise ValueError(f"pip got two wheels of {wheel.name}: {found[wheel.name].path.name} and {path.name}")
             found[wheel.name] = wheel
+        for name, (version, digest, file) in still.items():
+            if name in found and str(found[name].version) == version and sha256(found[name].path.read_bytes()) != digest:
+                # Nobody asked for another wheel than the locked one. The index may have the package of a stranger.
+                pinned = directory / "pinned"
+                pinned.mkdir(exist_ok=True)
+                try:
+                    self._fetch_one(pinned, {"name": file, "hashes": {"sha256": digest}})
+                except ValueError as exc:
+                    raise ValueError(f"{exc}\nTo take the other wheel of {name}, name it in the command") from None
+                found[name].path.unlink()
+                os.replace(pinned / file, directory / file)
+                found[name] = Wheel(directory / file)
         return found
 
     def fetch(self) -> dict[str, Any]:
@@ -586,6 +673,11 @@ class Dependencies:
 
     def _fetch_one(self, directory: Path, wheel: dict[str, Any]) -> None:
         name, version, _, _ = parse_wheel_filename(wheel["name"])
+        for folder in (self.folder, *map(Path, self.index.folders)):
+            # Before any index, which may have another wheel of that name and version.
+            if self._has(folder, wheel):
+                shutil.copyfile(folder / wheel["name"], directory / wheel["name"])
+                return
         only = directory / "only.txt"
         only.write_text(f"{name}=={version} --hash=sha256:{wheel['hashes']['sha256']}\n")
         why = ""
@@ -595,7 +687,8 @@ class Dependencies:
             why = f". {exc}"
         if not self._has(directory, wheel):
             raise ValueError(
-                f"{name} {version}: did not get the wheel {wheel['name']} with the sha256 that pylock.toml pins{why}"
+                f"{name} {version}: did not get the wheel {wheel['name']} with the sha256 that pylock.toml pins. If it is "
+                f"your own, name its folder with --find-links{why}"
             )
 
 

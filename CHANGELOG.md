@@ -58,7 +58,7 @@
   or `-r requirements.txt` chooses exact versions for the sandbox of the service, also on a Mac, writes `pyproject.toml`,
   `pylock.toml` and `workflow.lock`, and gets the wheels. It names a package that the sandbox cannot run, such as one that
   has only source code. `deps remove` takes packages out, and `deps fetch` gets the locked wheels after a clone. It uses
-  pip, or uv when this Python has no pip.
+  pip, or uv when this Python has no pip. `workflow validate` says when a package hides a module of the project.
 - Workflows: without `--wheels-dir`, the folder `wheels` in the project has its wheels.
 - **Workflows: `workflow lock` refuses a version range in `pyproject.toml`**, such as `pandas>=2`. The service takes only an
   exact version there, so such a project could be locked and not published. The message says what to write.
