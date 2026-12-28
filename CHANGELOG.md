@@ -36,6 +36,9 @@
 - Workflows: `connection check` says whether the service took the credential (`checked` is `signed_in`) or only the form of the
   secret was checked (`form_only`). The codes of a failed sign-in can have a cause after a dot, such as
   `token_refused.invalid_client`.
+- Workflows: a publish that a region refuses because it has an older toolchain than the lock says first to try again in a few
+  minutes: the region may be in the middle of an update. `deps add` says for a package without a wheel that a step has no
+  network, so the client library of a service would not help there.
 - Workflows tests: `fakes.signals[name] = value` replaces a value that was set before, for example in a fixture. It used to add
   a second signal, and the step took the first one. `del fakes.signals[name]` removes it.
 - Workflows: when a workflow or its policy does not exist, `status get` names the missing record, if you may read such

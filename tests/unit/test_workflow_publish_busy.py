@@ -248,11 +248,11 @@ OTHER = {"sha256": "d" * 64, "size": 1, "media_type": "application/json"}
     # One of the generations that the region builds with, but not the newest: the lock is stale for another reason.
     (6, [7, 6], "The lock is for a toolchain of the service. Run {lock}, then publish again."),
     # The region is behind the lock, or has withdrawn its generation.
-    (7, [6], "The lock is for generation 7 of the toolchain, and the service of this region has generation 6. "
-           "Run {lock} --generation 6, then publish again."),
+    (7, [6], "The lock is for a newer toolchain than this region has, which may be in the middle of an update. Publish again in a "
+           "few minutes. If it is still refused, run {lock} --generation 6, then publish again."),
     (6, [7], "The service of this region has a newer toolchain than the lock. Run {lock} --upgrade, then publish again."),
     # This limacharlie does not have the newest generation of the region.
-    (7, [None, 6], "Run {lock} --generation 6, then publish again."),
+    (7, [None, 6], "run {lock} --generation 6, then publish again."),
     (6, [None], "does not have the toolchain of the service, so locking again with it changes nothing. Update it with pip "
               "install --upgrade limacharlie, run {lock} --upgrade, then publish again. If you have the latest version, "
               "the service of this region is not updated yet."),

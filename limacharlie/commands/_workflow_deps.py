@@ -77,7 +77,7 @@ def _change(ctx, project, wheels_dir, index, *names, **how):
     if callers := _callers(result):
         say(
             f"An activity has no network: {', '.join(callers)} can be imported there, and cannot connect. To call another "
-            "service use http.get@1 or http.send@1 with a connection."
+            "service use http.get@1, http.query@1 or http.send@1 with a connection."
         )
     if result["dependencies"]:
         cli.note(ctx, f"Locked for {WHERE}. For workflow test, install the same versions in this Python too: "

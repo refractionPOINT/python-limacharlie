@@ -149,7 +149,9 @@ def _failure(said: str) -> str:
     if any("No sources permitted for" in line for line in skipped):
         return (
             f"{name}{needs} has only source code and no wheel. The service builds nothing: it needs a wheel for {WHERE}. "
-            "Use another package or version, or build that wheel yourself and name its folder with --find-links"
+            "Use another package or version, or build that wheel yourself and name its folder with --find-links. If it is the "
+            "client library of a service, a wheel does not help: a step has no network, so call the service with http.get@1, "
+            "http.query@1 or http.send@1"
         )
     # An index without the package answers 404.
     broken = re.search(r"Could not fetch URL (\S+): (?!404 )(.+?)(?: - skipping)?$", said, re.MULTILINE)

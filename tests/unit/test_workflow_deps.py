@@ -238,6 +238,7 @@ def test_the_versions_that_somebody_wrote_by_hand(project, index):
 @pytest.mark.parametrize("wanted,why", [
     ("from-source", "from-source has only source code and no wheel"),
     ("Shared_Name", "shared-name has only source code and no wheel"),
+    ("from-source", "a step has no network, so call the service with http.get@1"),
     ("wants-source", "from-source, which wants-source needs, has only source code and no wheel"),
     ("for-windows", "for-windows has no wheel for CPython 3.13 on Linux x86_64, only for other systems"),
     ("nowhere", "the index has no package nowhere"),

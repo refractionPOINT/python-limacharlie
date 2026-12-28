@@ -211,8 +211,8 @@ x86_64, and the packages are for that, also when you work on a Mac.
 - `deps remove NAME` removes a package and what only it needed.
 
 An activity has no network and writes no files. A client library such as `requests`
-or `boto3` installs, and cannot connect there: use `http.get@1` or `http.send@1` with a
-connection.
+or `boto3` installs, and cannot connect there: use `http.get@1`, `http.query@1` or
+`http.send@1` with a connection.
 
 When something fails, the files of the project stay as they were. The service
 builds no source code, so each package needs a wheel for the sandbox. The message

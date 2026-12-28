@@ -1641,8 +1641,13 @@ def _other_toolchain(service, project, wheels_dir):
     best = theirs[0].epoch
     if mine is not None and best == newest().epoch:
         return f"The service of this region has a newer toolchain than the lock. Run {lock} --upgrade, then publish again."
-    was = f"The lock is for generation {mine.epoch} of the toolchain, and the service" if mine else "The service"
-    return f"{was} of this region has generation {best}. Run {lock} --generation {best}, then publish again."
+    if mine is not None and mine.epoch > best:
+        # While a region gets a new generation, some of its service has it already, and the lock is right.
+        return (
+            "The lock is for a newer toolchain than this region has, which may be in the middle of an update. Publish again "
+            f"in a few minutes. If it is still refused, run {lock} --generation {best}, then publish again."
+        )
+    return f"The service of this region has generation {best} of the toolchain. Run {lock} --generation {best}, then publish again."
 
 
 @_parent("package").command("download")
