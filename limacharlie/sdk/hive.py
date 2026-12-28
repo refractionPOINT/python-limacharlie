@@ -617,10 +617,10 @@ class Hive:
         homes = _home_orgs.home_orgs(self._partition_key, [data]) if self._hive_name in _home_orgs.RULE_HIVES else ()
         token = note = None
         if homes:
-            token, note = _home_orgs.home_token(self.client, self._partition_key, homes, only_rules=True)
+            token, note = _home_orgs.home_token(self.client, self._partition_key, homes)
         if token is not None:
             kwargs.update(is_no_auth=True, extra_headers={"Authorization": f"Bearer {token}"})
-        with _home_orgs.explaining(note):
+        with _home_orgs.explaining(self.client, note):
             return self.client.request("POST", path, **kwargs)
 
     def validate(self, record: HiveRecord) -> dict[str, Any]:

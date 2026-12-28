@@ -46,9 +46,8 @@ To save such a rule you need `workflow.exec` in the rule's organization and in t
 can never save one.
 
 `dr set`, `dr import`, `hive set`, `hive validate`, `hive rename` and `sync push` ask for a token that covers the
-rule's organization and the home organizations of its rules. One `sync push` can have rules for up to 15 home
-organizations. A token has a maximum size. When all your permissions in these organizations do not fit, `sync push`
-sends the D&R rules in a second request, after the rest.
+rule's organization and the home organizations of its rules. That token has only the permissions that
+saving a D&R rule needs, so `sync push` sends the rules in a second request, after the rest. One `sync push` can have rules for up to 15 home organizations.
 
 `sync push` does not write a rule that has not changed. A person without `workflow.exec` in the home organization
 can still push the other changes of a file that has such a rule.

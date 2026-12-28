@@ -274,7 +274,7 @@ class Client:
         # Whether the caller chose the credentials too, so that they may renew that JWT.
         self._given_credentials = api_key is not None or environment is not None
         # Tokens that cover the home organizations of D&R rules too. See sdk/_home_orgs.py.
-        self._home_tokens: dict[tuple[str, tuple[str, ...], bool], str] = {}
+        self._home_tokens: dict[tuple[str, ...], str] = {}
         if self._jwt is None:
             from .jwt_cache import get_cached_jwt, _get_cache_path, _decode_jwt_exp
 

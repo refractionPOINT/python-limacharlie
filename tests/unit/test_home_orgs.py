@@ -10,7 +10,7 @@ import yaml
 
 from limacharlie.client import Client
 from limacharlie.errors import ApiError, AuthenticationError
-from limacharlie.sdk._home_orgs import home_orgs
+from limacharlie.sdk._home_orgs import home_orgs, home_token
 from limacharlie.sdk.configs import Configs, SyncFailedError
 from limacharlie.sdk.hive import Hive, HiveRecord
 from limacharlie.sdk.organization import Organization
@@ -39,6 +39,7 @@ class Service:
         self.lifetime = 3600
         self.stored = None
         self.refuse_first = False
+        self.skipped = []
 
     def token(self, form):
         self.mints.append(form)
@@ -80,7 +81,7 @@ class Service:
                         return 400, {"error": "lc_error_code:EXTENSION_ERROR - push refused 1 record(s):\n"
                                               f"dr-general/r add: UNAUTHORIZED: {text}"}
                     return 400, {"error": f"lc_error_code:UNAUTHORIZED - {text}"}
-        return 200, {"data": {"ops": [{"type": "x", "name": ",".join(sorted(self.calls[-1][2])), "is_added": True}]}}
+        return 200, {"data": {"skipped": self.skipped, "ops": [{"type": "x", "name": ",".join(sorted(self.calls[-1][2])), "is_added": True}]}}
 
 
 def claims(token):
@@ -152,6 +153,21 @@ def test_a_token_about_to_expire_is_not_used_again(connect):
     assert len(cohorts(service)) == 2
 
 
+def test_a_token_that_the_api_refused_is_not_used_again(connect):
+    service, org = connect({TENANT: EVERYTHING, HOME: EVERYTHING})
+    service.refuse_first = True
+    with pytest.raises(AuthenticationError):
+        Hive(org, "dr-general").set(HiveRecord("r", rule(HOME)))
+    Hive(org, "dr-general").set(HiveRecord("r", rule(HOME)))
+    assert len(cohorts(service)) == 2
+
+
+def test_no_rights_in_the_organization_of_the_rule(connect):
+    service, org = connect({HOME: EVERYTHING}, jwt=None, api_key="key")
+    token, note = home_token(org.client, TENANT, (HOME,))
+    assert token is None and f"You do not have workflow.exec in {TENANT}." in note
+
+
 def test_the_error_names_the_organization_where_the_right_is_missing(connect):
     held = {TENANT: EVERYTHING, HOMES[0]: EVERYTHING, HOMES[1]: ["dr.set"]}  # HOMES[2]: not a member
     service, org = connect(held)
@@ -218,7 +234,7 @@ def test_a_push_covers_the_homes_of_all_its_rules(connect):
     service, org = connect({TENANT: ["workflow.exec"], **{home: ["workflow.exec"] for home in HOMES[:15]}})
     homes = HOMES[:15] * 10
     Configs(org).push(config(*homes), sync_outputs=True, sync_hives={"dr-general": True, "lookup": True})
-    assert [set(call[0]) for call in service.calls] == [{TENANT, *HOMES[:15]}]
+    assert [set(call[0]) for call in service.calls] == [{TENANT}, {TENANT, *HOMES[:15]}]
     assert cohorts(service) == [[TENANT, *HOMES[:15]]]
 
 
@@ -230,25 +246,36 @@ def test_a_push_that_writes_no_such_rule_uses_the_ordinary_token(connect, how):
     assert cohorts(service) == []
 
 
-def test_permissions_that_do_not_fit_split_the_push(connect):
-    service, org = connect({TENANT: EVERYTHING, **{home: EVERYTHING for home in HOMES[:8]}})
+def test_no_other_permission_leaves_for_a_home_organization(connect):
+    service, org = connect({TENANT: EVERYTHING, HOME: EVERYTHING})
     results, errors = Configs(org).push(
-        config(*HOMES[:8]), is_force=True, sync_outputs=True, sync_hives={"dr-general": True, "lookup": True})
+        config(HOME), is_force=True, sync_outputs=True, sync_hives={"dr-general": True, "lookup": True})
     rest, rules = service.calls
     assert (set(rest[0]), rest[1], rest[2]) == ({TENANT}, {"is_force", "sync_outputs"}, {"lookup"})
-    assert (set(rules[0]), rules[1], rules[2]) == ({TENANT, *HOMES[:8]}, {"is_force"}, {"dr-general"})
-    assert set(rules[0][TENANT]) == {"dr.set", "workflow.exec"}
+    assert (set(rules[0]), rules[1], rules[2]) == ({TENANT, HOME}, {"is_force"}, {"dr-general"})
+    assert set(rules[0][HOME]) == {"dr.set", "workflow.exec"}
     assert ([name for _, _, name in results], errors) == (["lookup", "dr-general"], [])
 
 
-def test_a_refused_second_part_says_what_was_pushed(connect):
-    held = {TENANT: EVERYTHING, **{home: EVERYTHING for home in HOMES[:7]}, HOMES[7]: EVERYTHING[:-1]}
-    service, org = connect(held)
+@pytest.mark.parametrize("skipped, says", [
+    ([], "pushed before the D&R rules.\nSuggestion"), (["x"], "pushed before the D&R rules, except: "),
+])
+def test_refused_rules_say_what_was_pushed_before_them(connect, skipped, says):
+    service, org = connect({TENANT: EVERYTHING, HOME: EVERYTHING[:-1]})
+    service.skipped = [{"hive": "lookup", "key": key, "error": "held back"} for key in skipped]
     with pytest.raises(SyncFailedError) as caught:
-        Configs(org).push(config(*HOMES[:8]), sync_outputs=True, sync_hives={"dr-general": True})
-    assert "The rest of the configuration was pushed before the D&R rules." in str(caught.value)
-    assert f"You do not have workflow.exec in {HOMES[7]}." in caught.value.suggestion
+        Configs(org).push(config(HOME), sync_outputs=True, sync_hives={"dr-general": True})
+    assert says in str(caught.value)
+    assert all(key in str(caught.value) for key in skipped)
+    assert f"You do not have workflow.exec in {HOME}." in caught.value.suggestion
     assert str(caught.value).count("Suggestion:") == 1
+
+
+def test_a_refused_rest_says_that_the_rules_were_not_pushed(connect, monkeypatch):
+    service, org = connect({TENANT: EVERYTHING, HOME: EVERYTHING})
+    monkeypatch.setattr(service, "rest", lambda *a, **kw: (400, {"error": "bad output"}))
+    with pytest.raises(ApiError, match="The D&R rules were not pushed"):
+        Configs(org).push(config(HOME), sync_outputs=True, sync_hives={"dr-general": True})
 
 
 def test_more_homes_than_one_token_can_cover(connect):
