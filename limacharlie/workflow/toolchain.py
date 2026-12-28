@@ -534,14 +534,13 @@ class Toolchain:
             write_file(candidate._binary, binary, 0o700)
             result = candidate.verify()
         write_file(_HOME / document["sha256"], binary, 0o700)
+        # The receipt of an older limacharlie stays: it can be in use beside this one.
         write_file(_HOME / (name or _receipt_name(generation)), receipt_raw)
-        if name is None:
-            Toolchain._forget_old(generation)
         return result
 
     @staticmethod
     def _forget_old(generation: Generation) -> None:
-        """Remove the receipt of an older limacharlie for the same generation, which is replaced"""
+        """Remove the receipt of an older limacharlie for the same generation, which would come first"""
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
             if generation.has(loads(read_file(_HOME / _OLD_RECEIPT, 2 << 20))["manifest"]["pins"]):
                 (_HOME / _OLD_RECEIPT).unlink()

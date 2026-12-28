@@ -119,6 +119,50 @@ def test_inconsistent_starter_is_rejected(sdk, send, change):
     assert send.call_count == 1
 
 
+OLDER, NEWER = "6" * 64, "7" * 64
+
+
+def served():
+    """The catalog of a region with two generations, as it answers for the newer one"""
+    value = catalog()
+    own = {key: deepcopy(value[key]) for key in ("runtime", "compiler", "catalog")}
+    older = deepcopy(own)
+    older["catalog"]["sha256"] = "e" * 64
+    value["generations"] = [{"id": NEWER, "epoch": 7, **own}, {"id": OLDER, "epoch": 6, **older}]
+    return value
+
+
+@pytest.mark.parametrize("asked", ["newest", NEWER])
+def test_the_generations_that_a_region_builds_with(sdk, send, asked):
+    send.return_value = 200, canonical(served())
+    assert sdk.get_authoring_catalog(generation=asked) == served()
+    assert send.call_args.args[0].endswith(f"/packages/authoring/catalog?generation={asked}")
+
+
+def test_a_later_field_of_a_runtime_does_not_hide_the_list(sdk, send):
+    value = served()
+    for row in (value, *value["generations"]):
+        row["runtime"]["later"] = 1
+    send.return_value = 200, canonical(value)
+    assert sdk.get_authoring_catalog(generation="newest") == value
+
+
+@pytest.mark.parametrize("asked, change", [
+    (OLDER, lambda v: None),  # The answer is for the other one.
+    (ID, lambda v: None),
+    ("newest", lambda v: v.pop("generations")),
+    ("newest", lambda v: v["generations"][0]["catalog"].update(sha256=ID)),
+    (NEWER, lambda v: v["generations"][0].update(epoch=5)),
+    (NEWER, lambda v: v["generations"][1].update(id=NEWER)),
+])
+def test_an_answer_for_another_generation_is_refused(sdk, send, asked, change):
+    value = served()
+    change(value)
+    send.return_value = 200, canonical(value)
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.get_authoring_catalog(generation=asked)
+
+
 def test_compile_lost_reply_is_not_resubmitted(sdk, send):
     send.return_value = 502, b""
     with pytest.raises(WorkflowsError, match="outcome_unknown"):

@@ -442,7 +442,7 @@ def service(monkeypatch):
     class Service:
         starters, calls = [], 0
 
-        def get_authoring_catalog(self):
+        def get_authoring_catalog(self, generation=None):
             self.calls += 1
             if isinstance(self.starters, Exception):
                 raise self.starters

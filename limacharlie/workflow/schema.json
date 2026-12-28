@@ -1163,6 +1163,14 @@
         "compiler": {
           "$ref": "#/$defs/Tool"
         },
+        "generations": {
+          "items": {
+            "$ref": "#/$defs/ServedGeneration"
+          },
+          "maxItems": 17,
+          "minItems": 1,
+          "type": "array"
+        },
         "runtime": {
           "$ref": "#/$defs/Runtime"
         },
@@ -4605,7 +4613,11 @@
     },
     "GetAuthoringCatalogRequest": {
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "generation": {
+          "$ref": "#/$defs/generation_name"
+        }
+      },
       "required": [],
       "type": "object"
     },
@@ -12603,6 +12615,34 @@
       ],
       "type": "object"
     },
+    "ServedGeneration": {
+      "additionalProperties": false,
+      "properties": {
+        "catalog": {
+          "$ref": "#/$defs/Blob"
+        },
+        "compiler": {
+          "$ref": "#/$defs/Tool"
+        },
+        "epoch": {
+          "$ref": "#/$defs/u"
+        },
+        "id": {
+          "$ref": "#/$defs/hash"
+        },
+        "runtime": {
+          "$ref": "#/$defs/Runtime"
+        }
+      },
+      "required": [
+        "id",
+        "epoch",
+        "runtime",
+        "compiler",
+        "catalog"
+      ],
+      "type": "object"
+    },
     "SetRunBudgetRequest": {
       "additionalProperties": false,
       "properties": {
@@ -14795,6 +14835,10 @@
     },
     "gap_reason": {
       "pattern": "^[a-z][a-z_]{0,31}$",
+      "type": "string"
+    },
+    "generation_name": {
+      "pattern": "^(newest|[0-9a-f]{64})$",
       "type": "string"
     },
     "hash": {
