@@ -9,7 +9,8 @@ from typing import Any, TYPE_CHECKING
 
 import yaml
 
-from ..errors import ApiError, ValidationError, policy_warnings
+from ..errors import ApiError, LimaCharlieError, ValidationError, policy_warnings
+from . import _home_orgs
 
 if TYPE_CHECKING:
     from .organization import Organization
@@ -540,6 +541,12 @@ class Configs:
         Select opt-in hives individually. Record validation and activation
         happen on the server during the ordinary Hive write.
 
+        D&R rules that start a workflow in another organization (``org``) are
+        written with a token that covers those organizations too, with only the
+        permissions that saving a rule needs. It takes a user's credentials
+        with ``workflow.exec`` in all of them. The D&R rules are then pushed in
+        a request of their own, after the rest.
+
         Args:
             config: Dict of configuration data to push.
             is_force: If True, remove cloud configs not in local file.
@@ -585,48 +592,75 @@ class Configs:
         if sync_hives is None:
             sync_hives = {}
 
-        config = self._selected(config, sync_hives)
-        final_config = _dump_push_config(config)
+        how = {"is_dry_run": is_dry_run, "is_force": is_force, "ignore_inaccessible": ignore_inaccessible}
+        sections = {
+            "sync_outputs": sync_outputs,
+            "sync_resources": sync_resources,
+            "sync_extensions": sync_extensions,
+            "sync_integrity": sync_integrity,
+            "sync_exfil": sync_exfil,
+            "sync_artifacts": sync_artifact,
+            "sync_org_values": sync_org_values,
+            "sync_installation_keys": sync_installation_keys,
+            "sync_yara": sync_yara,
+        }
+        # A dry run writes nothing, so the server does not ask for the right in the home organizations.
+        homes = () if is_dry_run else _home_orgs.home_orgs(
+            self._org.oid, _home_orgs.config_rules(config, sync_hives))
+        token = note = None
+        if homes:
+            token, note = _home_orgs.home_token(self._org.client, self._org.oid, homes)
+        if token is None:
+            return self._push(config, {**how, **sections, "sync_hives": sync_hives}, warnings, None, note)
 
+        # The token for the rules can do nothing else, so the rest goes first with the client's own one.
+        rules = {name: True for name in _home_orgs.RULE_HIVES if sync_hives.get(name)}
+        others = {name: on for name, on in sync_hives.items() if name not in rules}
+        results: list[tuple[str, str, str]] = []
+        errors: list[str] = []
+        has_rest = any(sections.values()) or any(others.values())
+        if has_rest:
+            try:
+                results, errors = self._push(config, {**how, **sections, "sync_hives": others}, warnings)
+            except LimaCharlieError as err:
+                _home_orgs.add_line(err, "The D&R rules were not pushed: they come after the rest.")
+                raise
+        try:
+            more = self._push(
+                config, {**how, **dict.fromkeys(sections, False), "sync_hives": rules}, warnings, token, note)
+        except LimaCharlieError as err:
+            if has_rest:
+                _home_orgs.add_line(err, "The rest of the configuration was pushed before the D&R rules" + (
+                    f", except: {'; '.join(errors)}" if errors else "."))
+            raise
+        return results + more[0], errors + more[1]
+
+    def _push(self, config: dict[str, Any], options: dict[str, Any], warnings: list[dict[str, str]] | None,
+              token: str | None = None, note: str | None = None) -> tuple[list[tuple[str, str, str]], list[str]]:
+        """Send one push. The token and the note are those of _home_orgs.home_token."""
         from .extensions import Extensions
         ext = Extensions(self._org)
-        request = {
-            "config": final_config,
-            "options": {
-                "is_dry_run": is_dry_run,
-                "is_force": is_force,
-                "ignore_inaccessible": ignore_inaccessible,
-                "sync_outputs": sync_outputs,
-                "sync_resources": sync_resources,
-                "sync_extensions": sync_extensions,
-                "sync_integrity": sync_integrity,
-                "sync_exfil": sync_exfil,
-                "sync_artifacts": sync_artifact,
-                "sync_org_values": sync_org_values,
-                "sync_hives": sync_hives,
-                "sync_installation_keys": sync_installation_keys,
-                "sync_yara": sync_yara,
-            },
-        }
-        try:
-            data = ext.request("ext-infrastructure", "push", request, is_impersonated=True)
-        except ApiError as err:
-            # The gateway answers a push the API refused records of with an
-            # error whose text names them: keep that text and those records.
-            reason = _push_refusal(err)
-            if reason is None:
+        request = {"config": _dump_push_config(self._selected(config, options["sync_hives"])), "options": options}
+        with _home_orgs.explaining(self._org.client, note):
+            try:
+                data = ext.request("ext-infrastructure", "push", request, is_impersonated=True, impersonator_jwt=token)
+            except ApiError as err:
+                # The gateway answers a push the API refused records of with an
+                # error whose text names them: keep that text and those records.
+                reason = _push_refusal(err)
+                if reason is None:
+                    raise
+                failed = SyncFailedError(reason, _refused_records(reason), status_code=err.status_code,
+                                         response_body=err.response_body, warnings=_refusal_warnings(reason))
+                if warnings is not None:
+                    warnings.extend(failed.warnings)
+                raise failed from err
+            try:
+                data = self._sync_response(data, push=True)
+            except SyncFailedError as err:
+                if warnings is not None:
+                    warnings.extend(err.warnings)
                 raise
-            failed = SyncFailedError(reason, _refused_records(reason), status_code=err.status_code,
-                                     response_body=err.response_body, warnings=_refusal_warnings(reason))
-            if warnings is not None:
-                warnings.extend(failed.warnings)
-            raise failed from err
-        try:
-            data = self._sync_response(data, push=True)
-        except SyncFailedError as err:
-            if warnings is not None:
-                warnings.extend(err.warnings)
-            raise
 
         results, errors = self._push_results(data.get("ops"))
         errors.extend(_record_errors(data.get("errors")))

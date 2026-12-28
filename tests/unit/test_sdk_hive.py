@@ -251,6 +251,7 @@ class TestHiveDelete:
 
 class TestHiveRename:
     def test_rename(self, hive, mock_org):
+        mock_org.client.request.return_value = {"data": {"respond": []}}
         hive.rename("old-name", "new-name")
         call_args = mock_org.client.request.call_args
         assert call_args[0][0] == "POST"

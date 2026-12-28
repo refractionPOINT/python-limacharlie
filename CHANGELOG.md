@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A D&R rule can start a workflow of another organization.** `dr set`, `dr import`, `hive set`, `hive validate`,
+  `hive rename` and `sync push` now save a rule whose `start workflow` action has `org`. They ask for a token of the
+  rule's organization and the ones that its rules name, with only the permissions that saving a D&R rule needs. You
+  need `workflow.exec` in each of them, with `limacharlie auth login` or a user API key. An organization's API key
+  cannot do this. The error says in which organization the permission is missing. The SDK does the same in `Hive.set`,
+  `Hive.validate`, `Hive.rename` and `Configs.push`.
+- SDK: `Client.mint_jwt` takes `oids`, for a token of several organizations, and `perms`. `Extensions.request` takes
+  `impersonator_jwt`.
 - **`user permissions set-role` names the permissions that the user lost**, in a warning on stderr with the command that
   grants them again. A role replaces all the permissions that were granted to the user directly, and no role includes
   opt-in permissions such as `workflow.*`. Stdout and the exit code are the same as before.

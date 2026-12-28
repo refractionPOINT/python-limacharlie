@@ -97,7 +97,8 @@ class Extensions:
         return self._org.client.request("DELETE", f"extension/definition/{name}")
 
     def request(self, extension_name: str, action: str, data: dict[str, Any] | None = None,
-                is_impersonated: bool = False, unwrap: bool = False, *, single_attempt: bool = False) -> dict[str, Any]:
+                is_impersonated: bool = False, unwrap: bool = False, *, single_attempt: bool = False,
+                impersonator_jwt: str | None = None) -> dict[str, Any]:
         """Call an extension.
 
         Args:
@@ -114,10 +115,15 @@ class Extensions:
                 so unwrap is safe on the success path. Defaults to
                 ``False`` to preserve byte-compatibility with existing
                 callers; new typed SDK wrappers should opt in.
+            impersonator_jwt: With is_impersonated, the token that the
+                extension acts with, such as one for several organizations.
+                None is the client's own token. Not for single_attempt.
 
         Returns:
             dict: Extension response (envelope or unwrapped ``data``).
         """
+        if impersonator_jwt is not None and (single_attempt or not is_impersonated):
+            raise ValueError("impersonator_jwt needs is_impersonated, and does not go with single_attempt")
         if data is None:
             data = {}
         params: dict[str, Any] = {
@@ -141,7 +147,9 @@ class Extensions:
                 limit=64 << 20, timeout=client._timeout or 40,
             )
         else:
-            if is_impersonated:
+            if impersonator_jwt is not None:
+                params["impersonator_jwt"] = impersonator_jwt
+            elif is_impersonated:
                 if client._jwt is None:
                     client.refresh_jwt()
                 params["impersonator_jwt"] = client._jwt

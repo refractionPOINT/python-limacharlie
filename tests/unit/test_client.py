@@ -2,6 +2,7 @@
 
 import json
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -10,6 +11,7 @@ from limacharlie.errors import (
     AuthenticationError,
     ApiError,
     RateLimitError,
+    ValidationError,
 )
 
 
@@ -226,6 +228,19 @@ class TestRequest:
 
         sent_body = mock_urlopen.call_args[0][0].data.decode()
         assert "oid=-" in sent_body
+
+    @patch("limacharlie.client.urlopen")
+    def test_mint_jwt_for_several_orgs(self, mock_urlopen):
+        mock_urlopen.return_value.read.return_value = json.dumps({"jwt": "minted-jwt"}).encode()
+        client = Client(oid="test-oid", api_key="test-key", uid="test-uid")
+        client.mint_jwt(oids=("a", "b"), perms="dr.set,workflow.exec")
+
+        sent = parse_qs(mock_urlopen.call_args[0][0].data.decode())
+        assert json.loads(sent["oids"][0]) == ["a", "b"]
+        assert sent["perms"] == ["dr.set,workflow.exec"]
+        assert "oid" not in sent
+        with pytest.raises(ValidationError):
+            client.mint_jwt(oid="a", oids=["a", "b"])
 
     @patch("limacharlie.client.urlopen")
     def test_raw_response_returns_text(self, mock_urlopen):

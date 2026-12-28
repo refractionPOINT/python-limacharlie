@@ -450,6 +450,11 @@ Use --hive-acl to sync ACL scope membership. Writing scope membership or
 adding/removing acl: tags requires acl.set on the syncing identity, in
 addition to the usual resource permissions.
 
+A D&R rule that starts a workflow of another organization (org) needs
+workflow.exec in both, and a user's credentials ('limacharlie auth
+login' or a user API key): the API key of an organization cannot push
+such a rule.
+
 Examples:
   limacharlie sync push --config-file org.yaml --all
   limacharlie sync push --config-file org.yaml --all --dry-run

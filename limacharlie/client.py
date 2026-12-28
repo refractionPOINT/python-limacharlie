@@ -22,7 +22,7 @@ import time
 import uuid
 import zlib
 from http.client import HTTPException
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 from urllib.error import HTTPError
 from urllib.parse import quote as urlescape
 from urllib.parse import urlencode
@@ -37,6 +37,7 @@ from .errors import (
     LimaCharlieError,
     RateLimitError,
     ResponseDecodeError,
+    ValidationError,
     error_from_status_code,
 )
 from .user_agent_utils import build_user_agent
@@ -272,6 +273,8 @@ class Client:
         self._given_jwt = jwt
         # Whether the caller chose the credentials too, so that they may renew that JWT.
         self._given_credentials = api_key is not None or environment is not None
+        # Tokens that cover the home organizations of D&R rules too. See sdk/_home_orgs.py.
+        self._home_tokens: dict[tuple[str, ...], str] = {}
         if self._jwt is None:
             from .jwt_cache import get_cached_jwt, _get_cache_path, _decode_jwt_exp
 
@@ -734,7 +737,8 @@ class Client:
 
             return self._oauth_creds["id_token"]
 
-    def mint_jwt(self, *, oid: str | None = None, expiry: int | None = None, timeout: float | None = None) -> str:
+    def mint_jwt(self, *, oid: str | None = None, expiry: int | None = None, timeout: float | None = None,
+                 oids: Sequence[str] | None = None, perms: str | None = None) -> str:
         """Mint and return a JWT without touching the client's own token.
 
         Unlike :meth:`refresh_jwt`, this is a pure mint: it does not set
@@ -752,10 +756,22 @@ class Client:
                 absolute timestamp). None uses the server default (1 hour).
             timeout: Seconds to wait for the token service. None waits up to
                 a minute.
+            oids: The orgs to scope the JWT to, instead of ``oid``: 1 to 16
+                different ones, with user-scoped credentials. The JWT covers
+                exactly these, or none is made.
+            perms: Comma-separated permissions. The JWT has only those of them
+                that the caller holds. None gives all that the caller holds.
 
         Returns:
             The signed JWT string.
+
+        Raises:
+            AuthenticationError: The credentials are refused, also for only
+                one of ``oids``, or the token service did not answer.
+            ValidationError: Both ``oid`` and ``oids`` are given.
         """
+        if oid is not None and oids is not None:
+            raise ValidationError("Pass oid or oids, not both.")
         started = time.monotonic()
         if self._oauth_creds is not None:
             auth_data: dict[str, Any] = {"fb_auth": self._refreshed_oauth_id_token(timeout)}
@@ -767,6 +783,10 @@ class Client:
             raise AuthenticationError("No API key or OAuth credentials set.")
         if oid is not None:
             auth_data["oid"] = oid
+        if oids is not None:
+            auth_data["oids"] = json.dumps(list(oids))
+        if perms is not None:
+            auth_data["perms"] = perms
         if expiry is not None:
             auth_data["expiry"] = int(expiry)
         if timeout is not None:
@@ -1032,6 +1052,7 @@ class Client:
                     break
                 if not is_no_auth:
                     has_auth_refreshed = True
+                    refused = self._jwt
                     self._debug("JWT cache: 401 received, invalidating cached token")
                     from .jwt_cache import invalidate_cached_jwt
 
@@ -1053,7 +1074,8 @@ class Client:
                                 code=code,
                             )
                         self.refresh_jwt()
-                    if sync and "impersonator_jwt" in params:
+                    # A token for more organizations than the client's own one stays.
+                    if sync and "impersonator_jwt" in params and params["impersonator_jwt"] == refused:
                         params = {**params, "impersonator_jwt": self._jwt}
                     continue
                 break
