@@ -19,6 +19,7 @@ from ..errors import (
     LimaCharlieError,
     PermissionDeniedError,
 )
+from . import _home_orgs
 
 if TYPE_CHECKING:
     from ..client import Client
@@ -499,6 +500,10 @@ class Hive:
         present replaces the stored metadata wholesale, and a block without
         ``enabled`` is stored as disabled; see :meth:`merge_current_metadata`.
 
+        A D&R rule that starts a workflow in another organization (``org``)
+        is sent with a token that covers that organization too. It needs a
+        user's credentials with ``workflow.exec`` in both.
+
         Args:
             record: HiveRecord instance with data and optional metadata.
 
@@ -533,11 +538,7 @@ class Hive:
         if record.arl is not None:
             req["arl"] = record.arl
 
-        return self.client.request(
-            "POST",
-            f"hive/{self._hive_name}/{self._partition_key}/{urlescape(record.name, safe='')}/{target}",
-            params=req,
-        )
+        return self._send(record.data, self._record_action(record.name, target), params=req)
 
     def delete(self, record_name: str) -> dict[str, Any]:
         """Delete a record.
@@ -611,6 +612,17 @@ class Hive:
     def _record_action(self, record_name: str, action: str) -> str:
         return f"hive/{self._hive_name}/{self._partition_key}/{urlescape(record_name, safe='')}/{action}"
 
+    def _send(self, data: Any, path: str, **kwargs: Any) -> dict[str, Any]:
+        """POST a write of a record, with the token that the data of the record needs"""
+        homes = _home_orgs.home_orgs(self._partition_key, [data]) if self._hive_name in _home_orgs.RULE_HIVES else ()
+        token = note = None
+        if homes:
+            token, note = _home_orgs.home_token(self.client, self._partition_key, homes, only_rules=True)
+        if token is not None:
+            kwargs.update(is_no_auth=True, extra_headers={"Authorization": f"Bearer {token}"})
+        with _home_orgs.explaining(note):
+            return self.client.request("POST", path, **kwargs)
+
     def validate(self, record: HiveRecord) -> dict[str, Any]:
         """Validate a record without saving it.
 
@@ -642,11 +654,7 @@ class Hive:
         if record.arl is not None:
             req["arl"] = record.arl
 
-        return self.client.request(
-            "POST",
-            f"hive/{self._hive_name}/{self._partition_key}/{urlescape(record.name, safe='')}/validate",
-            params=req,
-        )
+        return self._send(record.data, self._record_action(record.name, "validate"), params=req)
 
     def get_schema(self) -> dict[str, Any]:
         """Get the JSON Schema describing this hive's record type.
@@ -669,11 +677,14 @@ class Hive:
         Returns:
             dict: API response.
         """
-        return self.client.request(
-            "POST",
-            f"hive/{self._hive_name}/{self._partition_key}/{urlescape(record_name, safe='')}/rename",
-            query_params={"new_name": new_name},
-        )
+        data = None
+        if self._hive_name in _home_orgs.RULE_HIVES:
+            # The server writes the rule again under its new name, which takes the token of a save.
+            try:
+                data = self.get(record_name).data
+            except LimaCharlieError:
+                pass  # the rename gives the reason
+        return self._send(data, self._record_action(record_name, "rename"), query_params={"new_name": new_name})
 
     def update_tx(self, record_name: str, callback: Callable[[HiveRecord], None], max_retries: int = 5) -> dict[str, Any]:
         """Transactional update with automatic etag retry.

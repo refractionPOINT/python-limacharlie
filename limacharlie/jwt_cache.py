@@ -154,11 +154,32 @@ def _compute_cache_key(
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 
+def _decode_jwt_claims(jwt_str: str) -> dict[str, Any]:
+    """Read the claims of a JWT without signature verification.
+
+    Args:
+        jwt_str: the JWT string (header.payload.signature).
+
+    Returns:
+        The payload (middle segment), or an empty dict if parsing fails.
+    """
+    try:
+        parts = jwt_str.split(".")
+        if len(parts) != 3:
+            return {}
+        payload_b64 = parts[1]
+        # Add padding if needed for base64url
+        padding = 4 - len(payload_b64) % 4
+        if padding != 4:
+            payload_b64 += "=" * padding
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64))
+        return payload if isinstance(payload, dict) else {}
+    except Exception:
+        return {}
+
+
 def _decode_jwt_exp(jwt_str: str) -> float | None:
     """Extract the exp claim from a JWT without signature verification.
-
-    Decodes only the payload (middle segment) via base64url to read
-    the expiration timestamp.
 
     Args:
         jwt_str: the JWT string (header.payload.signature).
@@ -167,21 +188,8 @@ def _decode_jwt_exp(jwt_str: str) -> float | None:
         The exp claim as a float, or None if parsing fails.
     """
     try:
-        parts = jwt_str.split(".")
-        if len(parts) != 3:
-            return None
-        payload_b64 = parts[1]
-        # Add padding if needed for base64url
-        padding = 4 - len(payload_b64) % 4
-        if padding != 4:
-            payload_b64 += "=" * padding
-        payload_bytes = base64.urlsafe_b64decode(payload_b64)
-        payload = json.loads(payload_bytes)
-        exp = payload.get("exp")
-        if exp is None:
-            return None
-        return float(exp)
-    except Exception:
+        return float(_decode_jwt_claims(jwt_str)["exp"])
+    except (KeyError, TypeError, ValueError):
         return None
 
 

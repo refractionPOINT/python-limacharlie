@@ -282,6 +282,11 @@ live rule does not disable it.  A usr_mtd block in the input replaces
 the rule's metadata: without an enabled key, even {}, the rule is
 stored disabled.
 
+A rule with a 'start workflow' action needs workflow.exec.  With org,
+it needs it in that organization too, and a user's credentials
+('limacharlie auth login' or a user API key): the API key of an
+organization cannot save such a rule.
+
 Examples:
   limacharlie dr set --key my-rule --input-file rule.yaml --enabled
   cat rule.json | limacharlie dr set --key my-rule --enabled

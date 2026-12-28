@@ -103,6 +103,10 @@ the set permission also covers deletes.
 | `workflow_table` | `--hive-workflow-table` (never in `--all`) | `workflow_policy.get.mtd`, `workflow_policy.get` | `workflow_policy.set` (+ `workflow_policy.set.mtd`), `workflow_policy.del` |
 | `yara` | `--hive-yara` | `yara.get.mtd`, `yara.get` | `yara.set` (+ `yara.set.mtd`), `yara.del` |
 
+A D&R rule with a `start workflow` action also needs `workflow.exec`, in its own organization and in
+the one that `org` names. See
+[Rules that start a workflow in another organization](detection-response.md#rules-that-start-a-workflow-in-another-organization).
+
 The five [Workflows](workflows.md) hives are opt-in. Use their flags even
 with `--all` or `--all-available`. Publish the locked package separately.
 `--hive-workflow` writes version 3 drafts with package IDs and non-secret

@@ -30,6 +30,29 @@ input metadata. Read back the record to verify its top-level `usr_mtd.enabled`.
 Syntax validation does not test coverage. Use positive and negative test events,
 and historical replay where available, before enabling a rule.
 
+### Rules that start a workflow in another organization
+
+A `start workflow` action with `org` starts a workflow of that organization, the home organization:
+
+```yaml
+respond:
+- action: start workflow
+  name: triage
+  org: 11111111-2222-4333-8444-555555555555
+```
+
+To save such a rule you need `workflow.exec` in the rule's organization and in the home organization. Use
+`limacharlie auth login` or a user API key. The API key of an organization works in that organization only, so it
+can never save one.
+
+`dr set`, `dr import`, `hive set`, `hive validate`, `hive rename` and `sync push` ask for a token that covers the
+rule's organization and the home organizations of its rules. One `sync push` can have rules for up to 15 home
+organizations. A token has a maximum size. When all your permissions in these organizations do not fit, `sync push`
+sends the D&R rules in a second request, after the rest.
+
+`sync push` does not write a rule that has not changed. A person without `workflow.exec` in the home organization
+can still push the other changes of a file that has such a rule.
+
 ## fp
 
 ```bash
