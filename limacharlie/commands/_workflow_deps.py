@@ -12,8 +12,11 @@ from ..workflow.generation import newest
 from ..workflow.project import WorkflowProject
 from . import workflow as cli
 
-# What nearly every library that calls another service is made on.
-_CLIENTS = {"aiohttp", "httpx", "requests", "urllib3"}
+# What nearly every library that calls another service is made on, and some that are made on nothing.
+_CLIENTS = {
+    "aiohttp", "dnspython", "grpcio", "httplib2", "httpx", "ldap3", "paramiko", "pycurl", "requests", "slack-sdk", "urllib3",
+    "websockets",
+}
 _INDEX = (
     click.option("--index-url", metavar="URL", help="Index to take packages from, instead of the one that pip is set to."),
     click.option("--extra-index-url", metavar="URL", multiple=True, help="Another index beside it. Repeatable."),
@@ -36,6 +39,18 @@ def _index(index_url, extra_index_url, find_links, no_index):
     return Index(index_url, extra_index_url, find_links, no_index)
 
 
+def _callers(result):
+    """The new packages in pyproject.toml whose work is probably to call a service, by themselves or with what they need"""
+    needs = {package["name"]: package["needs"] for package in result["packages"]}
+
+    def calls(name, seen):
+        seen.add(name)
+        return name in _CLIENTS or any(calls(other, seen) for other in needs[name] if other not in seen)
+
+    direct = [pin.partition("==")[0] for pin in result["dependencies"]]
+    return [name for name in direct if name in result["added"] and calls(name, set())]
+
+
 def _change(ctx, project, wheels_dir, index, *names, **how):
     p = WorkflowProject(project, wheels_dir=wheels_dir)
     # What cannot be locked in the end is said before anything is downloaded.
@@ -49,10 +64,10 @@ def _change(ctx, project, wheels_dir, index, *names, **how):
         say(f"Not in the lock file, because nothing needs them in the sandbox: {', '.join(result['not_needed'])}.")
     if result["other_wheel"]:
         say(f"The same version as before, and another wheel: {', '.join(result['other_wheel'])}.")
-    if clients := _CLIENTS & set(result["added"]):
+    if callers := _callers(result):
         say(
-            f"An activity has no network. {', '.join(sorted(clients))} can be imported there, and cannot connect. To call "
-            "another service use http.get@1 or http.send@1 with a connection."
+            f"An activity has no network: {', '.join(callers)} can be imported there, and cannot connect. To call another "
+            "service use http.get@1 or http.send@1 with a connection."
         )
     if result["packages"] and generation.epoch < newest().epoch:
         say(

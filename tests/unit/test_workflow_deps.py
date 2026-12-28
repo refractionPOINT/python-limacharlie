@@ -176,11 +176,16 @@ def test_a_package_keeps_its_version_until_somebody_names_it(project, index):
     assert package_sha256(project.root)
 
 
-def test_what_a_note_on_stderr_says(project, index, monkeypatch):
+def test_what_a_note_on_stderr_says(project, index, monkeypatch, tmp_path):
     wheel(index, "requests")
-    said = run("add", project, "requests", index=index)
-    assert answer(said) and "An activity has no network. requests can be imported there, and cannot connect" in said.output
-    assert "python -m pip install requests==1.0" in said.output and "is on generation" not in said.output
+    wheel(index, "graph", needs=["graph-core"])
+    wheel(index, "graph-core", needs=["graph", "requests"])
+    (tmp_path / "requirements.txt").write_text("graph\nauth\n")
+    said = run("add", project, "-r", tmp_path / "requirements.txt", index=index)
+    assert answer(said) and "An activity has no network: graph can be imported there, and cannot connect" in said.output
+    assert "python -m pip install auth==1.0 graph==1.0" in said.output and "is on generation" not in said.output
+    # Once is enough.
+    assert "no network" not in run("add", project, "app", index=index).output
     epoch = project.generation().epoch
     monkeypatch.setattr(_workflow_deps, "newest", lambda: SimpleNamespace(epoch=epoch + 1))
     said = run("add", project, "base", index=index)
