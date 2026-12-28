@@ -73,6 +73,11 @@ def _change(ctx, project, wheels_dir, index, *names, **how):
             "another wheel of that name. If the package is your own, somebody else may have published that name: use "
             "--no-index."
         )
+    if result["without_hash"]:
+        say(
+            f"The requirements file has no hash of {', '.join(result['without_hash'])}, so nothing compared them. pylock.toml "
+            "has their hashes from now on."
+        )
     if callers := _callers(result):
         say(
             f"An activity has no network: {', '.join(callers)} can be imported there, and cannot connect. To call another "

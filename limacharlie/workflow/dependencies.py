@@ -193,7 +193,7 @@ class Requirements:
     """What requirements files ask for
 
     pip reads a copy without the hashes. With one hash it would want a hash of
-    everything, also of what the project has already. ``wrong_hash`` checks them.
+    everything, also of what the project has already. ``check_hash`` checks them.
     """
 
     def __init__(self, files: Iterable[Path] = ()):
@@ -255,6 +255,10 @@ class Requirements:
         plain.write_text("".join(f"{line}\n" for line in [*self._options, *map(str, self.needs)]), encoding="utf-8")
         constraints.write_text("".join(f"{need}\n" for need in self._constraints), encoding="utf-8")
         return ["--requirement", str(plain), "--constraint", str(constraints)]
+
+    def without_hash(self, names: Iterable[str]) -> list[str]:
+        """Those of these packages that a file with hashes has none for"""
+        return [name for name in names if not self._hashes.get(name)] if any(self._hashes.values()) else []
 
     def check_hash(self, wheel: Wheel) -> None:
         """Refuse a wheel that is none of those that the files allow"""
@@ -671,6 +675,8 @@ class Dependencies:
             "not_from_find_links": [
                 name for name in now if name in own and now[name][1] not in own[name]
             ],
+            # Such a file made on a Mac does not have what only Linux needs.
+            "without_hash": in_files.without_hash(name for name in now if old.get(name) != now[name]),
             "not_needed": sorted(found.keys() - now.keys()),
             "wheels_dir": str(self.folder),
         }

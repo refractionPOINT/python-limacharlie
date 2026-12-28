@@ -168,6 +168,15 @@ def test_a_requirements_file_with_hashes(project, index, tmp_path):
     text = f"--require-hashes\nbase==1.0 \\\n    --hash=sha256:{'0' * 64} \\\n    --hash=sha256:{right}\n    # via app\n"
     main.write_text(text)
     assert answer(run("add", project, "app", "-r", main, index=index))["dependencies"] == ["app==2.0", "auth==1.0", "base==1.0"]
+    # app needs more than the file has, as when it was made on another computer.
+    app = sha256((index / "app-1.0-py3-none-any.whl").read_bytes())
+    main.write_text(f"{text}app==1.0 --hash=sha256:{app}\n")
+    said = run("add", project, "-r", main, index=index)
+    assert answer(said)["without_hash"] == [] and "no hash" not in said.output
+    answer(run("remove", project, "app", index=index))
+    said = run("add", project, "-r", main, index=index)
+    assert answer(said)["without_hash"] == ["native", "only-linux"]
+    assert "has no hash of native, only-linux, so nothing compared them" in said.output
     before = files(project)
     main.write_text(text.replace(right, "1" * 64))
     assert "the requirements file has none of the hashes of base-1.0-py3-none-any.whl" in refusal(run("add", project, "-r", main, index=index))
