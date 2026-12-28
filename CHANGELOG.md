@@ -30,13 +30,16 @@
 - **Workflows: while an update waits for its review, or after it was denied, new starts go on with the release before
   it.** `status get`, `status list` and `fleet status` show that release in `standing`, and since when the update waits in
   `waiting_since_ms`. stderr says it too. `fleet status --expect` counts an organization as behind while new starts there
-  use another package. So an update to the expected one that nobody has approved yet counts as behind, and the exit
-  status is 4: `standing` names what runs until then. This needs the next workflow service.
+  use another package. So an update to the expected one that nobody has approved yet counts as behind when `standing`,
+  which names what runs until then, is on another package: the exit status is then 4. This needs the next workflow service.
 - Workflows: fixed `outcome_unknown` for a denial or a revocation that took effect. The service takes `review deny`,
   `review revoke` and `policy revoke` whatever revision you name, so the one in the answer can be any, also a lower one.
 - Workflows: `workflow package find --package-sha256 HASH` (SDK `find_package`) finds a package by the digest that a
   workflow or its policy names, also when it was never active. It needs `workflow.get`. An older service answers
   `NOT_SUPPORTED`.
+- **Workflows: `health get`, `health list` and `fleet status --health` say when connections of a workflow cannot sign in.**
+  `connection_problems` has how many (`count`) and one of their codes (`code`), and stderr says it in words. The `state` of
+  such a workflow stays as it is. This needs a later workflow service.
 
 ## 5.26.0 - December 26, 2026
 

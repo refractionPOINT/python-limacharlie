@@ -230,6 +230,20 @@ def _begins_later(run):
     return _utc(at) if run["state"] in ("active", "waiting") and at > time.time() * 1000 else ""
 
 
+# Why a connection cannot sign in. A later service may have more codes: they are shown as they are.
+_CANNOT_SIGN_IN = {
+    "credential_incomplete": "its secret is not what its kind needs",
+    "token_refused": "its token service refused the client",
+}
+
+
+def _sign_in_shown(problems):
+    """connection_problems in words. The code is one of theirs: the first in the order of the alphabet"""
+    count, code = problems["count"], problems["code"]
+    why = f"{_CANNOT_SIGN_IN[code]} ({code})" if code in _CANNOT_SIGN_IN else code
+    return f"1 connection cannot sign in: {why}" if count == 1 else f"{count} connections cannot sign in. One of them: {why}"
+
+
 def _health_lines(result):
     """What stderr says about the numbers of one workflow, or of a list of them"""
     lines = []
@@ -244,6 +258,9 @@ def _health_lines(result):
             )
         if (slow := health.get("slow_handoffs_last_hour", "0")) != "0":
             lines.append(f"{of}Steps that waited in the last hour because the service was slow to send their request: {slow}")
+        if problems := health.get("connection_problems"):
+            more = f". workflow health get {health['workflow']} says which" if "items" in result else ""
+            lines.append(f"{of}{_sign_in_shown(problems)}{more}")
         lines += [f"{of}Warning: {warning['message']}" for warning in health.get("monitor_warnings", ())]
     return [output.format_line_for_reading(line) for line in lines]
 
