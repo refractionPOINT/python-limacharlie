@@ -531,7 +531,7 @@ sent = await w.effect("send_close", i)
   the named members: name the service's error field too if a handler reads it. A fake returns the
   whole answer.
 - A credential in the `json` of an answer is withheld: a text, a number or a list under a name that ends with `password`,
-  `passwd`, `secret`, `authorization`, `token`, `api_key`, `access_key`, `private_key` or `secret_key`, in any spelling. Page marks
+  `passwd`, `passphrase`, `secret`, `authorization`, `token`, `jwt`, `api_key`, `access_key`, `private_key` or `secret_key`, in any spelling. Page marks
   such as `next_token` stay, and so do `true`, `false`, `null` and `""`. `withheld_fields` in the answer names the places
   (`/json/items/*/secret`), and `withheld_more` says that there were more. Neither goes into a `projection`.
   A fake returns the whole answer, and the test withholds the same fields.

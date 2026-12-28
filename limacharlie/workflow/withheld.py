@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from typing import Any
 from urllib.parse import quote, quote_plus, unquote_to_bytes
 
-_CREDENTIAL = re.compile(r"(?:password|passwd|secret|authorization|token|apikey|accesskey|privatekey|secretkey)s?\Z")
+_CREDENTIAL = re.compile(r"(?:password|passwd|passphrase|secret|authorization|token|jwt|apikey|accesskey|privatekey|secretkey)s?\Z")
 # Before "token": where a list goes on (nextPageToken), or which version a write changes (LockToken).
 _MARK = re.compile(
     r"(?:new)?(?:next|page|pagination|continuation|sync|skip|delta|resume|start|change|forward|backward|lock|update)+"
