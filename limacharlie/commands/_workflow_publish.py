@@ -65,7 +65,7 @@ def publish(service, directory, *, idempotency_key, package_sha256, targets, on_
                     exc.error_code, message="an upload is good for 15 minutes, which were not enough. Run the same command again"
                 ) from None
             if not old or attempt == _TRIES - 1:
-                if exc.hint is not None:
+                if "idempotency key" in (exc.hint or ""):
                     # The SDK speaks of its own key, which this command makes anew when it has to.
                     exc.hint = "Run the same command again later."
                 raise
