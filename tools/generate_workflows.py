@@ -19,6 +19,7 @@ HINTS = {
     "consent": "Explicit authorization for this live access. Must be true.",
     "period": "Calendar month in YYYY-MM form using the service accounting clock.",
     "expected_revision": "Decimal revision observed before this operation. Refresh on conflict.",
+    "package_sha256": "Package digest, as a workflow and its policy name it.",
     "expected_generation": "Decimal fence generation observed before this operation.",
     "idempotency_key": "Stable caller key bound to this exact request. Never change it on an ambiguous outcome.",
     "at": "Step ID, ordered scope path and one-based attempt.",

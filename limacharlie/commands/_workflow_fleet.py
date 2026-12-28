@@ -472,9 +472,16 @@ def _status_row(row):
             }
             if "health" in row else {}
         ),
-        "package_sha256": row.get("package_sha256", "-")[:12] + (" (behind)" if row.get("behind") else ""),
+        "package_sha256": row.get("package_sha256", "-")[:12] + (
+            " (not approved)" if "standing" in row else " (behind)" if row.get("behind") else ""
+        ),
         "oid": row["oid"],
     }
+
+
+def _running(row):
+    """The package that new starts use. An update that nobody approved is not in use yet"""
+    return row.get("standing", row)["package_sha256"]
 
 
 def _releases(page, workflow, expect, whole, named=None):
@@ -485,17 +492,22 @@ def _releases(page, workflow, expect, whole, named=None):
     """
     rows = [row for row in page["items"] if row.get("package_sha256")]
     if expect is None:
-        count = len({row["package_sha256"] for row in rows})
+        count = len({_running(row) for row in rows})
         if workflow and count > 1:
             return [f"{workflow} runs from {count} packages here: --expect PACKAGE_SHA256 names who is not on it"], []
         return [], []
-    behind = [row for row in rows if row["package_sha256"] != expect]
+    behind = [row for row in rows if _running(row) != expect]
     for row in behind:
         row["behind"] = True
     page["behind_count"] = len(behind)
     late = []
-    if behind:
-        late.append(f"{_orgs(len(behind))} on another package than {expect[:12]}: {_names(behind)}")
+    if other := [row for row in behind if row["package_sha256"] != expect]:
+        late.append(f"{_orgs(len(other))} on another package than {expect[:12]}: {_names(other)}")
+    if waits := [row for row in behind if row["package_sha256"] == expect]:
+        late.append(
+            f"{_orgs(len(waits))} still on the package before {expect[:12]}, because nobody approved the update: "
+            f"{_names(waits)}"
+        )
     # Organizations without the workflow are not in the list. Only the caller can say who should have it, and
     # the service names at most some of those that it left out.
     left_out = page.get("not_allowed", [])
@@ -541,8 +553,9 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
 
     After a rollout, use --workflow NAME --expect PACKAGE_SHA256: the rows on
     another package get behind: true, behind_count says how many, and the exit
-    status is 4 when there is one. An organization without the workflow is not
-    in the list. When you name the organizations with --oid or a file, and no
+    status is 4 when there is one. So does a row whose update nobody approved
+    yet, while new starts use the package before it (standing). An organization
+    without the workflow is not in the list. When you name the organizations with --oid or a file, and no
     group, those without it are in missing and on stderr, and the exit status
     is 4. Otherwise stderr says how many there are when the list is whole.
 
@@ -578,7 +591,7 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
     whole = "cursor" not in page and cursor is None
     said, late = _releases(page, workflow, expect, whole, named if group_id is None else None)
     page.rows = [_status_row({**row, "health": True} if health else row) for row in page["items"]]
-    lines = cli._stop_lines(page["items"])
+    lines = cli._stop_lines(page["items"]) + cli._standing_lines(page["items"])
     if not all_pages and "cursor" in page:
         lines.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(page['cursor'])}")
     # An organization can be unknown on more than one page.

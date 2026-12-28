@@ -1512,6 +1512,41 @@ def test_an_organization_on_another_release_is_behind(gateway, monkeypatch):
     assert "contain is not in 3 of the 5 organizations that were asked" in result.stderr
 
 
+def test_an_organization_whose_update_waits_still_runs_the_package_before(gateway, monkeypatch):
+    before = {"release_sha256": OLD, "package_sha256": OLD, "since_ms": 5000, "state": "ready"}
+    row = {"workflow": "contain", "package_sha256": ID, "state": "ready"}
+    waits = {**row, "state": "awaiting_review", "waiting_since_ms": 7000}
+    rows = [
+        {**row, "oid": org(1)}, {**waits, "oid": org(2), "name": "Tenant 2", "standing": before},
+        # Only the policy changed here: the package that goes on is the expected one.
+        {**waits, "oid": org(3), "standing": {**before, "package_sha256": ID}},
+        {**waits, "oid": org(4)},
+    ]
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": rows, **reach()}))
+    asked = ("status", "--workflow", "contain", "--group", GROUP, "--expect", ID)
+    result = run(*asked)
+    shown = json.loads(result.stdout)
+    assert result.exit_code == 4 and shown["behind_count"] == 1
+    assert [row.get("behind", False) for row in shown["items"]] == [False, True, False, False]
+    assert (
+        f"1 organization still on the package before {ID[:12]}, because nobody approved the update: Tenant 2 ({org(2)})"
+        in result.stderr
+    )
+    assert "on another package" not in result.stderr and "2 of these are updates that nobody approved" in result.stderr
+    assert run(*asked, output="table").stdout.count(f"{ID[:12]} (not approved)") == 2
+    assert "contain runs from 2 packages here" in run("status", "--workflow", "contain").stderr
+
+
+@pytest.mark.parametrize("known", [{"waiting_since_ms": 7000}, {"standing": {
+    "release_sha256": OLD, "package_sha256": OLD, "since_ms": 5000, "state": "ready",
+}}])
+def test_an_organization_that_nobody_read_has_no_update_that_waits(gateway, monkeypatch, known):
+    row = {"oid": org(1), "workflow": "contain", "state": "unknown", "reason": "SITE_UNAVAILABLE", **known}
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": [row]}))
+    result = run("status", "--workflow", "contain")
+    assert result.exit_code == 1 and "invalid_response" in result.stderr
+
+
 def test_a_named_organization_without_the_workflow_is_behind_too(gateway, monkeypatch):
     rows = [{"oid": org(1), "name": "Tenant 1", "workflow": "contain", "package_sha256": ID, "state": "ready"}]
     answer = {"items": rows, **reach(3, (4,))}

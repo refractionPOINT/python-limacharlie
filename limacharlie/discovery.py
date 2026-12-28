@@ -109,7 +109,7 @@ PROFILES = {
             "workflow evidence status", "workflow get", "workflow init", "workflow library delete",
             "workflow library get", "workflow library list", "workflow library set", "workflow list",
             "workflow lock", "workflow monitors", "workflow operations", "workflow package blob",
-            "workflow package download", "workflow package get",
+            "workflow package download", "workflow package find", "workflow package get",
             "workflow publish", "workflow render", "workflow package test",
             "workflow package upload", "workflow policy clear",
             "workflow policy delete", "workflow policy draft", "workflow policy get", "workflow policy list", "workflow policy set", "workflow policy update",

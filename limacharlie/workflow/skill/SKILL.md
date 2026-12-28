@@ -198,7 +198,8 @@ gives the `limacharlie workflow tool install` command to run (see the CLI docs).
    says what a policy, a profile or a rule's `inputs` lacks. **Writing an enabled policy activates the release.**
 4. Check: `limacharlie workflow status get NAME`. States: `ready`,
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
-   (read `reason`).
+   (read `reason`). With `require_review`, `standing` is the release that new
+   starts use until somebody approves the update: without it nothing starts.
 
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),

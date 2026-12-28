@@ -108,7 +108,10 @@ def _fleet_retries(query, page):
 
 
 # What an org whose region did not answer never has.
-_FLEET_KNOWN = frozenset({"package_sha256", "release_sha256", "profile", "profile_sha256", "policy_sha256", "blocking_child"})
+_FLEET_KNOWN = frozenset({
+    "package_sha256", "release_sha256", "profile", "profile_sha256", "policy_sha256", "blocking_child", "waiting_since_ms",
+    "standing",
+})
 
 
 def _fleet_cursor(value):

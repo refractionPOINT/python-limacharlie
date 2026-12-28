@@ -562,6 +562,31 @@ def _stop_lines(items):
     return lines
 
 
+def _standing_lines(items):
+    """What goes on while an update is not approved, in a list of activations"""
+    held = [item for item in items if isinstance(item.get("standing"), dict)]
+    if not held:
+        return []
+    if len(items) > 1:
+        idle = sum(item["standing"]["state"] != "ready" for item in held)
+        return [
+            f"{len(held)} of these are updates that nobody approved. New starts use the release before the update: see "
+            "standing" + (f". For {idle} of them that release cannot start either" if idle else "")
+        ]
+    item, last = held[0], held[0]["standing"]
+    since = f" and waits since {_utc(item['waiting_since_ms'])}" if "waiting_since_ms" in item else ""
+    before, update = f"release {last['release_sha256']}", f"The update of {item['workflow']} is not approved{since}"
+    lines = [
+        f"{update}. New starts use the release before it, {before}"
+        if last["state"] == "ready" else
+        f"{update}, and the release before it cannot start either "
+        f"({last.get('reason', last['state'])}): {before}"
+    ]
+    if lost := last.get("lost_triggers"):
+        lines.append(f"The update took these ways to start it away: {', '.join(lost)}")
+    return lines
+
+
 def _counts(counts):
     # What went wrong first: a narrow table cuts the end.
     return ", ".join(f"{k}: {counts[k]}" for k in sorted(counts, key=lambda k: k == "completed"))
@@ -1580,6 +1605,7 @@ _COMMANDS = {
     "get_build": "builds get",
     "cancel_build": "builds cancel",
     "get_package": "package get",
+    "find_package": "package find",
     "get_blob": "package blob",
     "test_package": "package test",
     "get_release": "release get",
@@ -2215,7 +2241,10 @@ def _remote(op, path):
                 result = _Page(result)
                 result.more = "\n".join(_change_lines(result))
             if op in {"get_activation_status", "list_activation_status"} and (
-                lines := _stop_lines(result["items"] if "items" in result else [result])
+                lines := [
+                    line for say in (_stop_lines, _standing_lines)
+                    for line in say(result["items"] if "items" in result else [result])
+                ]
             ):
                 result = _Page(result)
                 result.more = "\n".join(lines)
@@ -2328,7 +2357,15 @@ for _operation, _path in [
         _explain += (
             "\n\n        For a blocked release, lift says what brings it back: approve (another person approves it), "
             "save (save the policy again) or release (only a new release helps). With blocking_child it is about "
-            "that child workflow. A revocation must be cleared first."
+            "that child workflow. A revocation must be cleared first. While an update waits for its review, or after it "
+            "was denied, new starts go on with the release before it, which is in standing. Without standing nothing "
+            "starts until the approval."
+        )
+    elif _operation == "find_package":
+        _explain = (
+            "Needs workflow.get. Finds a package by the package_sha256 that a workflow or its policy names, also when it "
+            "was never active. artifact_sha256 in the answer is what package plan, package blob and package download take. "
+            "Example: limacharlie workflow package find --package-sha256 HASH"
         )
     elif _operation == "preview_revocation":
         _explain = (

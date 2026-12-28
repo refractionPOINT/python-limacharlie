@@ -25,8 +25,10 @@ ActivationStatus = TypedDict("ActivationStatus", {
     'release_sha256': NotRequired['str'],
     'revision': NotRequired['str'],
     'stale_reference': NotRequired['StaleReference'],
+    'standing': NotRequired['StandingRelease'],
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
     'stop': NotRequired['Stop'],
+    'waiting_since_ms': NotRequired['int'],
     'workflow': 'str',
 })
 
@@ -1082,6 +1084,10 @@ File = TypedDict("File", {
     'path': 'str',
 })
 
+FindPackageRequest = TypedDict("FindPackageRequest", {
+    'package_sha256': 'str',
+})
+
 Finding = TypedDict("Finding", {
     'at_ms': 'int',
     'by': NotRequired['str'],
@@ -1121,8 +1127,10 @@ FleetActivation = TypedDict("FleetActivation", {
     'revision': NotRequired['str'],
     'selected_ms': NotRequired['int'],
     'stale_reference': NotRequired['StaleReference'],
+    'standing': NotRequired['StandingRelease'],
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked', 'unknown']",
     'stop': NotRequired['Stop'],
+    'waiting_since_ms': NotRequired['int'],
     'workflow': 'str',
 })
 
@@ -1430,6 +1438,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'rule': NotRequired['str'],
     'run_id': NotRequired['str'],
     'source_oid': NotRequired['str'],
+    'standing': NotRequired['bool'],
     'state': NotRequired['str'],
     'still_forbidden': NotRequired['list[StillForbidden]'],
     'still_forbidden_more': NotRequired['int'],
@@ -3461,6 +3470,15 @@ Span = TypedDict("Span", {
 StaleReference = TypedDict("StaleReference", {
     'kind': "Literal['connection', 'table', 'secret', 'ai_agent']",
     'name': 'str',
+})
+
+StandingRelease = TypedDict("StandingRelease", {
+    'lost_triggers': NotRequired["list[Literal['allow_manual', 'allow_schedule', 'allow_subflow', 'webhook_secret', 'dr_rules']]"],
+    'package_sha256': 'str',
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'release_sha256': 'str',
+    'since_ms': 'int',
+    'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
 })
 
 StartDrRunRequest = TypedDict("StartDrRunRequest", {
