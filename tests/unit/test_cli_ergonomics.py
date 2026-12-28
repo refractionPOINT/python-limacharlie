@@ -14,6 +14,7 @@ from click.testing import CliRunner
 
 from limacharlie.cli import cli
 from limacharlie import output as output_mod
+from limacharlie.errors import ApiError
 from limacharlie.sdk.hive import HiveRecord
 
 
@@ -748,6 +749,21 @@ class TestApiKeyStoreSecret:
         assert record.enabled is True
         assert record.etag is None  # creating a new secret, no conditional etag
         assert "new secret" in result.output
+        # The value is in the secret, and nowhere on the screen.
+        assert "minted-value" not in result.output and "hive://secret/k-secret" in result.output
+
+    @patch("limacharlie.sdk.hive.Hive")
+    @patch("limacharlie.commands.api_key.Client")
+    @patch("limacharlie.commands.api_key.Organization")
+    def test_a_key_that_cannot_be_stored_is_to_be_deleted(self, mock_org_cls, _client, mock_hive_cls):
+        mock_org_cls.return_value.add_api_key.return_value = {"api_key": "minted-value", "key_hash": "abc"}
+        mock_hive_cls.return_value.get_metadata.side_effect = Exception("not found")
+        mock_hive_cls.return_value.set.side_effect = ApiError("no access", status_code=403)
+        result = CliRunner().invoke(cli, [
+            "api-key", "create", "--name", "k", "--permissions", "org.get", "--store-secret", "k-secret",
+        ])
+        assert result.exit_code != 0 and "limacharlie api-key delete --key-hash abc --confirm" in result.output
+        assert "minted-value" not in result.output
 
     @patch("limacharlie.sdk.hive.Hive")
     @patch("limacharlie.commands.api_key.Client")

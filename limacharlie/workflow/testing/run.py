@@ -489,7 +489,7 @@ class Run:
         """A check of each record that the run wrote and that is there at its end"""
         keys = dict.fromkeys(
             (op["table"], op["key"])
-            for call in self.calls if call["call"] == "table_write" and call.get("result")
+            for call in self.calls if call["call"] == "table_write" and (call.get("result") or {}).get("ok")
             for op in call["ops"] if op["op"] != "delete"
         )
         return [

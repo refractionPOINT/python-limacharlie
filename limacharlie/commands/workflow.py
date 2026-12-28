@@ -1319,6 +1319,8 @@ def draft_command(ctx, project, profile_file, rules, rule_names, out):
     doc, files = collect(project, locked=False, check_suite=False)
     profile = _doc(profile_file) if profile_file else None
     started, _ = start_rules(doc.get("name", ""), [project, *rules])
+    if rule_names and "dr" not in doc.get("triggers", []):
+        raise ValueError("no rule can start this workflow: triggers in workflow.toml does not have dr")
     named = [rule if rule.startswith(("general.", "managed.", "service.")) else f"general.{rule}" for rule in rule_names]
     policy, todo = draft_policy(doc, profile, [*named, *(rule for _, rule, *_ in started if rule)], files)
     if out is not None:
