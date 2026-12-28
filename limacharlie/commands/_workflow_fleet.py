@@ -459,6 +459,7 @@ def attention(
 
 def _status_row(row):
     since = row.get("last_run_ms")
+    marks = ["not approved"] * ("standing" in row) + ["behind"] * row.get("behind", False)
     return {
         "organization": _shown(row),
         "workflow": row.get("workflow", "-"),
@@ -472,9 +473,7 @@ def _status_row(row):
             }
             if "health" in row else {}
         ),
-        "package_sha256": row.get("package_sha256", "-")[:12] + (
-            " (not approved)" if "standing" in row else " (behind)" if row.get("behind") else ""
-        ),
+        "package_sha256": row.get("package_sha256", "-")[:12] + (f" ({', '.join(marks)})" if marks else ""),
         "oid": row["oid"],
     }
 
@@ -553,8 +552,8 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
 
     After a rollout, use --workflow NAME --expect PACKAGE_SHA256: the rows on
     another package get behind: true, behind_count says how many, and the exit
-    status is 4 when there is one. So does a row whose update nobody approved
-    yet, while new starts use the package before it (standing). An organization
+    status is 4 when there is one. An update that nobody has approved yet
+    counts as behind too: standing names what runs until then. An organization
     without the workflow is not in the list. When you name the organizations with --oid or a file, and no
     group, those without it are in missing and on stderr, and the exit status
     is 4. Otherwise stderr says how many there are when the list is whole.

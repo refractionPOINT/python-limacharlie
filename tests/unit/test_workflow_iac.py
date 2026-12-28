@@ -244,7 +244,7 @@ def test_approval_only_access(sdk, send, monkeypatch, decision, reviewer):
         input=canonical(dict(loads(send.call_args.args[2]), decision="deny")),
     )
     assert result.exit_code == 4 and send.call_count == 2
-    for patch in ({"review": "awaiting_review"}, {"revision": "7"}):
+    for patch in ({"review": "awaiting_review"}, {"revision": "0"}, {"release_sha256": "b" * 64}):
         send.return_value = 200, canonical({**response, **patch})
         with pytest.raises(WorkflowsError, match="outcome_unknown"):
             sdk.add_review(
@@ -253,12 +253,15 @@ def test_approval_only_access(sdk, send, monkeypatch, decision, reviewer):
             )
 
 
-@pytest.mark.parametrize("revision, stops, goes", [("6", 0, 0), ("7", 0, 0), ("8", 1, 1), ("9", 1, 0), ("12", 1, 0)])
+# With 3 stored and 5 named, a stop makes 4.
+@pytest.mark.parametrize("revision, stops, goes", [
+    ("0", 0, 0), ("04", 0, 0), ("4", 1, 0), ("5", 1, 0), ("6", 1, 1), ("7", 1, 0), ("12", 1, 0),
+])
 def test_a_stop_with_an_old_revision(sdk, send, revision, stops, goes):
     """A denial and a revocation take effect whatever revision they name. An approval needs the current one"""
     target = dict(workflow="demo", release_sha256=ID, package_sha256=ID, proof_sha256=ID, author="apikey:author", can_review=False)
-    review = dict(release_sha256=ID, proof_sha256=ID, expected_revision="7", idempotency_key="one")
-    fence = dict(expected_generation="7", idempotency_key="one", reason="why")
+    review = dict(release_sha256=ID, proof_sha256=ID, expected_revision="5", idempotency_key="one")
+    fence = dict(expected_generation="5", idempotency_key="one", reason="why")
     for call, answer, ok in (
         (lambda: sdk.add_review(decision="approve", **review), {**target, "review": "approved", "revision": revision}, goes),
         (lambda: sdk.add_review(decision="deny", **review), {**target, "review": "denied", "revision": revision}, stops),
@@ -266,6 +269,10 @@ def test_a_stop_with_an_old_revision(sdk, send, revision, stops, goes):
         (
             lambda: sdk.revoke(selector="workflow", value="demo", **fence),
             {"revocation_id": ID, "generation": revision, "denied": True}, stops,
+        ),
+        (
+            lambda: sdk.revoke(selector="workflow", value="demo", **fence),
+            {"revocation_id": ID, "generation": revision, "denied": False}, 0,
         ),
         (
             lambda: sdk.clear_revocation(revocation_id=ID, **fence),

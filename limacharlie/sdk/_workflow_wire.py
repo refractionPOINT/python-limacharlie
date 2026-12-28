@@ -108,10 +108,11 @@ def _made(revision, expected, *, stop):
     """Check the revision that a change made
 
     A denial and a revocation take effect whatever revision the caller names, so that something can be stopped
-    at the first press. Theirs can be more than one higher. What lets something happen makes the next one.
+    at the first press. So theirs says nothing about the named one: it can even be lower, when the caller read a
+    revision that the service no longer has. What lets something happen makes the next one.
     """
-    ahead = int(revision) - int(expected)
-    _require(ahead >= 1 if stop else ahead == 1)
+    # The schema has checked that both are canonical.
+    _require(int(revision) > 0 if stop else int(revision) == int(expected) + 1)
 
 
 def _segment(value):
