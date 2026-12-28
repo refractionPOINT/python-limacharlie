@@ -162,7 +162,9 @@ credentials that own the group.
 
 ```bash
 limacharlie api-key list
-limacharlie api-key create --name ci-key --permissions '["dr.list","sensor.list"]'
+limacharlie api-key create --name ci-key --permissions dr.list,sensor.list
+# Store the key as a secret. The output then names the secret, and does not have the key.
+limacharlie api-key create --name ci-key --permissions dr.list,sensor.list --store-secret ci-key
 limacharlie api-key delete --key-hash HASH
 ```
 

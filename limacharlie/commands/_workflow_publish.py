@@ -60,7 +60,14 @@ def publish(service, directory, *, idempotency_key, package_sha256, targets, on_
         except WorkflowsError as exc:
             # An upload is good for 15 minutes, and its key gives no other one.
             old = exc.reason_code == "STATE_CHANGED" and exc.field == "idempotency_key"
+            if exc.error_code == "upload_expired":
+                raise WorkflowsError(
+                    exc.error_code, message="an upload is good for 15 minutes, which were not enough. Run the same command again"
+                ) from None
             if not old or attempt == _TRIES - 1:
+                if exc.hint is not None:
+                    # The SDK speaks of its own key, which this command makes anew when it has to.
+                    exc.hint = "Run the same command again later."
                 raise
             continue
         if not lost_by_the_service(build):

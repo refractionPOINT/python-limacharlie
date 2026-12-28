@@ -776,7 +776,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | Name | Use |
 |---|---|
 | `project(path=".", *, package=None, wheels_dir=None, children=())` | Build once, then `.run(...)`. `children`: the projects of child workflows, which then really run |
-| `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1, cause=None)` | One offline run. `cause` is the event of a start of kind `dr`, for `run.about` |
+| `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1, timeout=300, cause=None)` | One offline run. `cause` is the event of a start of kind `dr`, for `run.about`. `timeout` is in seconds of real time, at most 3600: raise it for slow fakes, such as real searches |
 | `Fakes(clock_ms=...)` | `reads`, `asks`, `effects`, `approvals`, `activities`, `children`, `signals`, `events`, `references`, `claims`, `tables`, `table_faults` |
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
 | `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal`. Without a time it comes when a step waits. One that comes before the wait is kept, at most 8 |
@@ -785,6 +785,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
 | `fakes.ok(operation, **fields)` | Answer an effect as the platform does when it worked, such as `fakes.ok("cases.create@1", case_number=7)`. Every effect has one; `help(Fakes.ok)` lists the fields. Returns the fakes |
 | `later.tables = fakes.tables` | Give a later run the records of this one |
+| `run.run_id` | What the flow reads as `w.run_id`. Each further run with the same fakes or the same tables has another one |
 | `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case, and `Fault("failed", "http_refused", response={...})` what a service answered. `Fault("failed", "unknown", response={"status": 500})` is an error of the service that `http.get@1` asked |
 | `fakes.effects[op] = Applied({"json": {"id": "7"}})` | Nobody knew the outcome until a person said that it was applied. The step's answer has only the fields that they entered, and the run refuses the fake when the flow reads another one |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
@@ -838,12 +839,14 @@ the start is held. An activity's output, real or
 faked, must match its output schema and stay within 128 KiB.
 
 `run.to_case` records reads, questions, effects, approvals, signals, references, claims, faked children, events, table seeds
-and faults, and checks the case with the tool. It asserts the final state, the
+and the faults that a fake raised, and checks the case with the tool. An activity whose own code failed has no fault in
+the case: the build runs the code, and the case holds as long as it fails in the same way. It asserts the final state, the
 output, the intents and each failure that a handler took over
 (`{"kind": "handled", "at": {...}, "equals": "not_sent"}`, with `null` for none), and the texts for people:
 `{"kind": "subject", "equals": "Isolate ws-14"}` when `[about]` gives the subject, and
-`{"kind": "approval_reason", "at": {...}, "equals": "..."}`. Add `{"kind": "table", "pointer":
-"/entity_scores/ws1/score", "equals": 3}` to check a saved record. A case that
+`{"kind": "approval_reason", "at": {...}, "equals": "..."}`. It also has a check of each record that the run
+wrote, as long as the case has room (100 checks): `{"kind": "table", "pointer":
+"/entity_scores/ws1", "equals": {"score": 3}}`. A longer pointer checks one field of it. A case that
 cancels a run with activities runs only in the regional build.
 
 When the flow reads `w.run_id` or `w.org`, the case names them:
@@ -856,7 +859,7 @@ before the suite. The suite must fit again for `limacharlie workflow test` and `
 A regional build starts at most 64 activities for the whole suite (`suite_activities` in the
 catalog). Every attempt whose code runs counts, also those of children. One that the case ends
 with a `fault` and that made no reads starts nothing. A test build with a config runs the suite twice. `limacharlie workflow test` counts them: more than 64 fail the run
-(`budget_exceeded`), more than 32 give a warning. Keep the cases that prove the flow in the
+(`budget_exceeded`), more than 32 give a warning. `validate --strict` and `publish` refuse such a suite too. Keep the cases that prove the flow in the
 suite, and test the rest of the code with pytest.
 
 `tables` holds the records that are there at the start. To say that something else

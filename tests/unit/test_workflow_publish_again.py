@@ -10,6 +10,7 @@ from click.testing import CliRunner
 from limacharlie.cli import cli
 from limacharlie.commands import workflow
 from limacharlie.commands._workflow_publish import lost_by_the_service, publish, request_key
+from limacharlie.sdk._workflow_http import _upload_expired
 from limacharlie.sdk.workflows import WorkflowsError
 from limacharlie.workflow import WorkflowProject, toolchain
 from limacharlie.workflow.testing import count as counting
@@ -104,6 +105,16 @@ def test_an_upload_that_has_expired_is_made_again():
         with pytest.raises(WorkflowsError):
             send_it(service)
         assert len(service.keys) == times
+
+
+def test_what_the_sdk_says_of_its_key_is_not_said_of_that_of_the_command():
+    busy = WorkflowsError("unavailable", 503, reason="CAPACITY_BUSY")
+    busy.hint = "Publish again later, with a new idempotency key."
+    with pytest.raises(WorkflowsError) as refused:
+        send_it(Service(busy))
+    assert refused.value.hint == "Run the same command again later."
+    with pytest.raises(WorkflowsError, match="upload_expired: .* Run the same command again"):
+        send_it(Service(_upload_expired()))
 
 
 @pytest.mark.parametrize("code, step, lost", [
