@@ -54,11 +54,6 @@
   - `omitted` in the answer of an HTTP step can be `invalid_json`, for a body that the service calls JSON and that is none.
     It was `unsupported_type`, and still is in a project of generation 6. Code that compares it needs a change after the
     upgrade.
-- **Workflows: a changed connection, Secret or AI agent no longer blocks the workflows that use it.** The service prepares a
-  new release by itself, which waits for a review if the policy requires one. `cause` in `status get`, `review target`,
-  `review list` and `release` commands says which record changed and who changed it, and `change_refusal` in `status get`,
-  `status list` and `fleet status` why a change was not taken over. stderr says both. Nobody who changed such a record can
-  approve the release. This needs the next workflow service.
 - Workflows: `image` in `run jobs` and `run events` is the sandbox image that an activity ran in.
 - Workflows: a lock or a package of a generation that this version does not have is refused with the advice to update
   limacharlie. `workflow lock` used to replace such a lock with an older one. It refuses a damaged lock too: restore the
