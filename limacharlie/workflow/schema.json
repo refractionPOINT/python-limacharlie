@@ -1345,6 +1345,9 @@
           },
           "type": "array"
         },
+        "image": {
+          "$ref": "#/$defs/hash"
+        },
         "inventory_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -3702,6 +3705,9 @@
         "finding": {
           "$ref": "#/$defs/Finding"
         },
+        "image": {
+          "$ref": "#/$defs/hash"
+        },
         "job_id": {
           "$ref": "#/$defs/s"
         },
@@ -5924,7 +5930,8 @@
             "too_large",
             "withheld",
             "unsupported_type",
-            "too_deep"
+            "too_deep",
+            "invalid_json"
           ]
         },
         "status": {
@@ -5942,6 +5949,20 @@
     "HttpSendInput": {
       "additionalProperties": false,
       "properties": {
+        "form": {
+          "additionalProperties": {
+            "$ref": "#/$defs/form_value"
+          },
+          "maxProperties": 256,
+          "minProperties": 1,
+          "propertyNames": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "object"
+        },
         "headers": {
           "additionalProperties": {
             "$ref": "#/$defs/http_header_value"
@@ -6202,6 +6223,9 @@
             "sensor_quota",
             "ticket_pair"
           ]
+        },
+        "image": {
+          "$ref": "#/$defs/hash"
         },
         "intent_sha256": {
           "$ref": "#/$defs/hash"
@@ -12301,6 +12325,76 @@
       ],
       "type": "object"
     },
+    "SearchInput2": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/search_cursor"
+        },
+        "end_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "limit": {
+          "$ref": "#/$defs/search_limit"
+        },
+        "query": {
+          "$ref": "#/$defs/search_query"
+        },
+        "start_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "stream": {
+          "$ref": "#/$defs/search_stream"
+        }
+      },
+      "required": [
+        "query",
+        "start_ms",
+        "end_ms"
+      ],
+      "type": "object"
+    },
+    "SearchMissing": {
+      "additionalProperties": false,
+      "properties": {
+        "large_events": {
+          "$ref": "#/$defs/u"
+        },
+        "large_rows": {
+          "$ref": "#/$defs/u"
+        },
+        "other": {
+          "$ref": "#/$defs/u"
+        },
+        "other_reasons": {
+          "items": {
+            "$ref": "#/$defs/search_reason"
+          },
+          "maxItems": 8,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "read_errors": {
+          "$ref": "#/$defs/u"
+        },
+        "too_slow": {
+          "$ref": "#/$defs/u"
+        },
+        "unreadable": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "large_events",
+        "large_rows",
+        "read_errors",
+        "unreadable",
+        "too_slow",
+        "other",
+        "other_reasons"
+      ],
+      "type": "object"
+    },
     "SearchRecordsRequest": {
       "additionalProperties": false,
       "properties": {
@@ -12343,6 +12437,43 @@
         "rows",
         "count",
         "partial"
+      ],
+      "type": "object"
+    },
+    "SearchResult2": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/u"
+        },
+        "cursor": {
+          "$ref": "#/$defs/search_cursor"
+        },
+        "missing": {
+          "$ref": "#/$defs/SearchMissing"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/obj"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "stopped": {
+          "enum": [
+            "end",
+            "limit",
+            "time",
+            "cut"
+          ]
+        }
+      },
+      "required": [
+        "rows",
+        "count",
+        "cursor",
+        "stopped",
+        "missing"
       ],
       "type": "object"
     },
@@ -14818,6 +14949,23 @@
       "pattern": "^[A-Za-z0-9_-]+$",
       "type": "string"
     },
+    "form_value": {
+      "oneOf": [
+        {
+          "maxLength": 65536,
+          "type": "string"
+        },
+        {
+          "items": {
+            "maxLength": 65536,
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array"
+        }
+      ]
+    },
     "frame_function": {
       "maxLength": 128,
       "minLength": 1,
@@ -15373,6 +15521,12 @@
     "s": {
       "type": "string"
     },
+    "search_cursor": {
+      "maxLength": 6144,
+      "pattern": "^[\\x21-\\x7e]*$",
+      "type": "string",
+      "x-maxBytes": 6144
+    },
     "search_limit": {
       "maximum": 100,
       "minimum": 1,
@@ -15384,6 +15538,10 @@
       "pattern": "^[^\\x00]+$",
       "type": "string",
       "x-maxBytes": 8192
+    },
+    "search_reason": {
+      "pattern": "^[a-z0-9_]{1,64}$",
+      "type": "string"
     },
     "search_stream": {
       "enum": [

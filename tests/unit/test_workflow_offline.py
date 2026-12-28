@@ -50,6 +50,15 @@ def test_a_wrong_answer_is_the_one_that_the_service_refuses():
     assert {a[0] for a in ANSWERS} >= set(EFFECTS)
 
 
+def test_a_page_of_a_search_holds_48_kib():
+    page = next(a[2] for a in ANSWERS if a[0] == "search.query@2" and a[1])
+    request = {"args": {"query": "q", "start_ms": 1, "end_ms": 2}}
+    full = [{"text": "é" * 12_000 + "x" * 565}, {"text": "x" * 24_565}]
+    assert wrong_answer("search.query@2", {**page, "rows": full}, request) is None
+    full[1]["text"] += "x"
+    assert "at most 49152 bytes of JSON, not 49153" in wrong_answer("search.query@2", {**page, "rows": full}, request)
+
+
 def test_every_effect_has_a_ready_answer():
     assert sorted(READY) == EFFECTS
     seen = set()

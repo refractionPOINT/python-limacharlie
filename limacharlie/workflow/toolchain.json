@@ -1,5 +1,88 @@
 [
   {
+    "epoch": 7,
+    "version": "1.6.0",
+    "runtime": {
+      "abi": "cp313",
+      "builder_image": {
+        "media_type": "application/vnd.docker.distribution.manifest.v2+json",
+        "sha256": "8f7dd7224e79cefed90cbf671f5a5e73cbb61ab58f75836a0119f01dcbe92548",
+        "size": 529
+      },
+      "id": "cpython-3.13-linux-amd64",
+      "image": {
+        "media_type": "application/vnd.docker.distribution.manifest.v2+json",
+        "sha256": "bd873490ad2009110a260447e87fd2c914e42b8bbc32d4c37aab80659efaa09c",
+        "size": 529
+      },
+      "protocol": 1,
+      "sdk": {
+        "media_type": "text/x-python",
+        "sha256": "833fc4f350966e9508b314beba3721d651aeb1a93b57ff5da21b8389f13bb48e",
+        "size": 10797
+      }
+    },
+    "compiler": {
+      "blob": {
+        "media_type": "text/x-python",
+        "sha256": "386221d41a2be83c0027d21a4978f312fb12e494293418d3ca34c335b9c4390f",
+        "size": 87539
+      },
+      "version": "1.0.0"
+    },
+    "catalog": {
+      "media_type": "application/json",
+      "sha256": "ad38982a0c7ff58f2fab6a06eb0e33c01c81fc9746a53a28e526ac51f5a089f9",
+      "size": 23135
+    },
+    "platforms": {
+      "darwin-amd64": {
+        "manifest": {
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.6.0/workflow-tool-darwin-amd64.json",
+          "size": 2189,
+          "sha256": "d5e6e4adef47e9a28164b0b5020ee2a70ff0fa6bfc2e334fea19ac342297db1b"
+        },
+        "binary": {
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.6.0/workflow-tool-darwin-amd64",
+          "size": 6663344
+        }
+      },
+      "darwin-arm64": {
+        "manifest": {
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.6.0/workflow-tool-darwin-arm64.json",
+          "size": 2189,
+          "sha256": "f75ddb1ba86e8258d7c95c0696ab7ca1382808e9429637b587c61453c00620df"
+        },
+        "binary": {
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.6.0/workflow-tool-darwin-arm64",
+          "size": 6203602
+        }
+      },
+      "linux-amd64": {
+        "manifest": {
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.6.0/workflow-tool-linux-amd64.json",
+          "size": 2188,
+          "sha256": "431d8d7f7be71938db39ffb127b1269e311ac831dc4a991aef4d2c3ce6f6ed21"
+        },
+        "binary": {
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.6.0/workflow-tool-linux-amd64",
+          "size": 6570144
+        }
+      },
+      "linux-arm64": {
+        "manifest": {
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.6.0/workflow-tool-linux-arm64.json",
+          "size": 2188,
+          "sha256": "ee8ed0efa1e2b95410eb253a588550f1b593dbd9899f257469f48c9cd9b61ff8"
+        },
+        "binary": {
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.6.0/workflow-tool-linux-arm64",
+          "size": 6160544
+        }
+      }
+    }
+  },
+  {
     "epoch": 6,
     "version": "1.1.0",
     "runtime": {

@@ -444,10 +444,14 @@ sent = await w.effect("send_close", i)
 ```
 
 - `method`, `path`, and the names in `params`, `query` and `headers` are literals. Data fills only
-  the values of these three, and the body (`json` or `text`, not both). A value of `params` becomes one part of the path. When it is
+  the values of these three, and the body (one of `json`, `text` and `form`). A value of `params` becomes one part of the path. When it is
   empty, has a `/` or `\` in it, or makes the part `.` or `..` (alone or before a `;`), the
   step fails with `invalid_request`, and nothing is sent. Write a fixed slash as `%2F` in the
   path: `/projects/{group}%2F{name}`. The path is ASCII: percent-encode other characters.
+- `form` sends an HTML form (`application/x-www-form-urlencoded`), as Twilio, Slack and many token services want it:
+  `"form": {"to": event.to, "tag": ["a", "b"]}`. It is a dict of 1 to 256 fields, each a text or a list of 1 to 256 texts,
+  which repeats the field. Write a number as text: `f"{n}"`. The encoded form is at most 64 KiB. The platform sets the
+  `Content-Type` header, for `json` and `text` too: leave it out.
 - The value of a header is printable ASCII, at most 1024 bytes, and with anything else in it the step fails with
   `invalid_request`. A header whose name has `access-key` in it or looks like a credential takes only fixed text.
   A value from an event can choose the account that the service acts for (`X-Account-Id`): check it in the flow first.
@@ -460,7 +464,8 @@ sent = await w.effect("send_close", i)
   not its headers, so the version has to be in a body.
 - An activity that uses `ctx.read` with `http.get@1` declares the paths it may ask, sorted, in
   `[reads.x]`: `paths = ["/v2/users/{id}"]`. It passes one of them as `path`, with its `params`.
-- The answer has `status` and the body in `json` or `text`, or in `omitted` why there is none.
+- The answer has `status` and the body in `json` or `text`, or in `omitted` why there is none. `invalid_json` there is a
+  body that the service calls JSON and that is none.
   A 404 of `http.get@1` is an answer, not a failure. Another 4xx fails the step with
   `http_refused`. In a test:
   `Fault("failed", "http_refused", response={"status": 409, "json": {...}})`.
@@ -487,6 +492,48 @@ sent = await w.effect("send_close", i)
   `service_asked_to_wait` and the time in `detail`. `timeout_s=300` fits most services.
 - An `http.send@1` without an answer has an unknown outcome and waits for a person, unless the
   connection names an `idempotency_header`: then the platform sends it again by itself.
+
+## Searching in pages
+
+`search.query@2` reads one page of a search: up to `limit` rows (1 to 100, 10 by default) and 48 KiB of them. Pass its
+`cursor` back, with the same query, window and stream, for the next one. It is empty when nothing is left. Read
+the pages in an activity, with `max_calls = 4` in `[reads.logons]`:
+
+```python
+def activity(ctx, inputs):
+    rows, count, cursor, missing = [], 0, "", 0
+    for n in range(4):                       # 4 full pages and their cursors fit in the 256 KiB of a step
+        args = {"query": inputs["query"], "start_ms": inputs["start_ms"], "end_ms": inputs["end_ms"], "limit": 50}
+        page = ctx.read("logons", args | ({"cursor": cursor} if cursor else {}), key=f"page-{n}")
+        count += len(page["rows"])
+        rows = rows or page["rows"]          # the first page with rows: 48 KiB at most, the output has 128 KiB
+        missing += sum(c for name, c in page["missing"].items() if name != "other_reasons")
+        cursor = page["cursor"]
+        if not cursor:
+            break
+    return {"count": count, "rows": rows, "complete": page["stopped"] == "end" and not missing}
+```
+
+- `stopped` says why the page ends: `end` (the whole window was read), `limit` (the page is full), `time` (the time of
+  the read was over, and the page can have few rows or none) or `cut` (the service ended the search early and it cannot go
+  on). `limit` and `time` have a `cursor`, `end` and `cut` have none.
+- `missing` counts what the page passed over, such as `large_events` and `read_errors`. Say in the result when it is not
+  complete, as above: no rows are proof of nothing then.
+- Only a search that costs nothing runs. One that would be billed fails with `search_not_free`, one that the service cannot
+  run with `query_refused`. A cursor lasts an hour, sometimes 15 minutes, and then fails with `cursor_expired`: read
+  the search from its beginning.
+- All pages together, cursors included, count for the 256 KiB that an activity may read. So 4 full pages at most: a fifth
+  ends the step with `read_limit`. Name the fields that you need in the query, so that the rows are small.
+- The output of an activity has at most 128 KiB, which is less than 3 full pages: more ends the step with
+  `output_too_large`. Return a count, a summary or the fields that the flow needs, and not every row. A page can have
+  48 KiB in a few rows, so a limit on the number of rows does not help.
+- A fake is one whole page, with `"count"` as the number of its rows:
+
+```python
+NONE = {"large_events": 0, "large_rows": 0, "read_errors": 0, "unreadable": 0, "too_slow": 0, "other": 0, "other_reasons": []}
+page = {"rows": [{"user": "a"}], "count": 1, "cursor": "", "stopped": "end", "missing": NONE}
+fakes.reads["logons"] = lambda args: page if "cursor" in args else page | {"cursor": "c", "stopped": "limit"}
+```
 
 ## Waiting
 
