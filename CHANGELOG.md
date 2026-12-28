@@ -14,6 +14,7 @@
   grants them again. A role replaces all the permissions that were granted to the user directly, and no role includes
   opt-in permissions such as `workflow.*`. Stdout and the exit code are the same as before.
 - Fixed the help of `user permissions set-role`: it said that Owner has full access to all features.
+- Workflows skill: a table keeps its records when its `columns` change. The guide said that it starts a fresh table.
 - `user permissions add` takes several permissions: `--permission a,b`, or `--permission` repeated.
 - Workflows: the next starts of a `[schedule]` with fixed hours follow the service on the days the clocks change. A local
   time that the clocks skip starts once, right after the jump: `30 2 * * *` had no start that day. One that they repeat

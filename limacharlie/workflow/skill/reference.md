@@ -710,7 +710,11 @@ if w.branch("lost_race", not res["ok"]):
 - A column name is `[a-z][a-z0-9_-]{0,63}`. A name that says it holds a secret
   (`password`, `api_key`, `access_token`, `session_id`...) is refused.
 - Columns are optional per record; unknown columns are refused. Records are
-  at most 8 KiB. Changing `columns` starts a fresh table.
+  at most 8 KiB.
+- `columns` can change while the table is in use. After a new column, records,
+  workflows and waiting runs go on. A removed column keeps its values out of
+  sight until it is added again, and a workflow that uses it is `blocked` until
+  then. A column cannot get another type: use a new name.
 - Hot keys serialize: keep one key under about 10 writes per second, or shard
   a counter by key suffix.
 
