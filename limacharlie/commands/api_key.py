@@ -134,7 +134,7 @@ register_explain("api-key.create", _EXPLAIN_CREATE)
          "key name ({data: {secret: <value>}}), so it can be referenced as "
          "hive://secret/<name>. The value is written directly without transiting "
          "intermediate files — collapses the mint -> store -> reference chain. "
-         "The output then names the secret and does not have the key value.",
+         "The output then names the secret. It still has the key value, which a later version will not print.",
 )
 @click.option(
     "--store-secret-tag", "store_secret_tags", multiple=True,
@@ -197,7 +197,7 @@ def create(ctx, name, permissions, store_secret, store_secret_tags) -> None:
                 f"a script should use the secret, hive://secret/{store_secret}.",
                 err=True,
             )
-        data = {"secret": f"hive://secret/{store_secret}", **data}
+        data = {**data, "api_key": value, "secret": f"hive://secret/{store_secret}"}
 
     _output(ctx, data)
 

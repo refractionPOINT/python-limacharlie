@@ -756,6 +756,19 @@ class TestApiKeyStoreSecret:
     @patch("limacharlie.sdk.hive.Hive")
     @patch("limacharlie.commands.api_key.Client")
     @patch("limacharlie.commands.api_key.Organization")
+    def test_secret_in_the_output_is_the_name_of_the_secret(self, mock_org_cls, _client, mock_hive_cls):
+        mock_org_cls.return_value.add_api_key.return_value = {"secret": "minted-value", "key_hash": "abc"}
+        mock_hive_cls.return_value.get_metadata.side_effect = Exception("not found")
+        result = CliRunner().invoke(cli, [
+            "--output", "json", "api-key", "create", "--name", "k", "--permissions", "org.get", "--store-secret", "k-secret",
+        ])
+        assert result.exit_code == 0 and json.loads(result.output[result.output.index("{"):]) == {
+            "secret": "hive://secret/k-secret", "key_hash": "abc", "api_key": "minted-value",
+        }
+
+    @patch("limacharlie.sdk.hive.Hive")
+    @patch("limacharlie.commands.api_key.Client")
+    @patch("limacharlie.commands.api_key.Organization")
     def test_a_key_that_cannot_be_stored_is_to_be_deleted(self, mock_org_cls, _client, mock_hive_cls):
         mock_org_cls.return_value.add_api_key.return_value = {"api_key": "minted-value", "key_hash": "abc"}
         mock_hive_cls.return_value.get_metadata.side_effect = Exception("not found")
