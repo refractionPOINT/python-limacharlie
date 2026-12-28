@@ -14,9 +14,13 @@ from pathlib import Path
 from typing import Any
 
 from .contract import LIMITS, binary, canonical, loads, sha256, validate
-from .files import check_child_configs, check_path, collect, has_no_case, lock_bytes, toml, wheels
+from .files import MissingAdapter, check_child_configs, check_path, collect, has_no_case, lock_bytes, toml, wheels
+from .generation import PINS, UPDATE, Generation, find, newest, numbered
 from .schedule import check_schedule
-from .toolchain import COMPILER, Toolchain, catalog_blob, write_file
+from .toolchain import Toolchain, read_file, write_file
+
+# The diagnostic that adds what a newer generation is for. The service has the same sentence.
+OLDER_GENERATION = "older_generation"
 
 
 def _step_name(at: Any) -> str:
@@ -252,6 +256,18 @@ def _source(manifest):
     return paths
 
 
+def package_generation(package: dict) -> Generation:
+    """The generation that a package was built for"""
+    found = find(package["manifest"])
+    if found is None:
+        raise ValueError(
+            "the package was built for a generation of the toolchain that this version of limacharlie does not have: "
+            f"{UPDATE}. If you have the latest version, the generation is no longer supported: in the project of the "
+            "package, run limacharlie workflow lock --upgrade and limacharlie workflow build again"
+        )
+    return found
+
+
 def unpack(bundle: dict) -> tuple[dict[str, bytes], dict, bytes]:
     """Check the exact package closure without interpreting any operations"""
     validate("Bundle", bundle)
@@ -292,11 +308,7 @@ def unpack(bundle: dict) -> tuple[dict[str, bytes], dict, bytes]:
         or not suite_path.endswith(".json")
     ):
         raise ValueError("invalid project")
-    if lock["compiler"] != COMPILER:
-        raise ValueError(
-            "the package was built with another version of the toolchain than the one of this limacharlie: "
-            "in its project, run limacharlie workflow lock and limacharlie workflow build again"
-        )
+    package_generation(bundle)
     check_path(suite_path)
     if lock_bytes(doc, {**files, "pylock.toml": pylock}, lock) != canonical(lock):
         raise ValueError("inconsistent project and lock")
@@ -306,7 +318,6 @@ def unpack(bundle: dict) -> tuple[dict[str, bytes], dict, bytes]:
             for key in ("adapters", "catalog", "runtime", "compiler")
         )
         or lock["children"] != m["capabilities"]["children"]
-        or m["catalog"] != catalog_blob()
         or lock["dependency_spec_sha256"] != sha256(files["pyproject.toml"])
     ):
         raise ValueError("mismatched package lock")
@@ -352,13 +363,60 @@ def junit(report: dict) -> bytes:
 class WorkflowProject:
     """Build and test a project with no account, import or live fallback
 
-    The toolchain is installed on first use: see ``Toolchain``.
+    The lock of a project, or its package, says for which generation of the
+    toolchain it is. The toolchain of that one is installed on first use: see
+    ``Toolchain``. Only :meth:`lock` changes the lock.
+
+    Args:
+        directory: The folder of the project.
+        wheels_dir: The folder with the wheels of ``pylock.toml``.
+        tool: Use this toolchain, whatever the generation.
     """
 
-    def __init__(self, directory: str | Path = ".", *, wheels_dir: str | Path | None = None):
+    def __init__(
+        self, directory: str | Path = ".", *, wheels_dir: str | Path | None = None, tool: Toolchain | None = None
+    ):
         self.root = Path(directory)
         self.wheels = Path(wheels_dir) if wheels_dir else None
-        self.tool = Toolchain()
+        self._given = tool
+        self._tools: dict[int, Toolchain] = {}
+
+    def _tool(self, generation: Generation) -> Toolchain:
+        if self._given is not None:
+            return self._given
+        if generation.epoch not in self._tools:
+            self._tools[generation.epoch] = Toolchain(generation)
+        return self._tools[generation.epoch]
+
+    def generation(self) -> Generation | None:
+        """The generation of the lock that the project has. None without a lock
+
+        Raises:
+            ValueError: The lock is damaged, or for a generation that this version does not have.
+        """
+        try:
+            return self._locked_for(read_file(self.root / "workflow.lock", 1 << 20))
+        except FileNotFoundError:
+            return None
+
+    def _locked_for(self, raw: bytes) -> Generation:
+        lock, relock = None, self._relock()
+        with contextlib.suppress(ValueError):
+            lock = loads(raw)
+        if not isinstance(lock, dict) or not lock.keys() >= set(PINS):
+            raise ValueError(
+                "workflow.lock is damaged, so it does not say which generation of the toolchain the project is for: "
+                f"restore it, or lock the project again for the newest with {relock} --upgrade"
+            )
+        found = find(lock)
+        if found is None:
+            # Never only "lock again": that would take a project that somebody moved to a newer one back.
+            raise ValueError(
+                "the project is locked for a generation of the toolchain that this version of limacharlie does not "
+                f"have: {UPDATE}. If you have the latest version, the generation is no longer supported: run "
+                f"{relock} --upgrade"
+            )
+        return found
 
     def templates(self, starters: Iterable[Any] = ()) -> list[dict]:
         """List the templates that ``init`` takes, with exact project hashes.
@@ -368,12 +426,13 @@ class WorkflowProject:
                 Without them the list has only the templates of this package.
                 A starter with the name of one of those is that one.
         """
+        pins = self._tool(newest()).pins
         out: list[dict] = [
             {
                 "id": name,
                 "source": "built-in",
                 "title": title,
-                "project_sha256": _template_hash(_template(self.tool.pins, name)),
+                "project_sha256": _template_hash(_template(pins, name)),
             }
             for name, title in TEMPLATES.items()
         ]
@@ -398,15 +457,16 @@ class WorkflowProject:
             template_sha256: The ``project_sha256`` that the template must have.
             starters: As in :meth:`templates`. Needed only for a template of the service.
         """
+        pins = self._tool(newest()).pins
         if name := built_in(template):
-            files = _template(self.tool.pins, name)
+            files = _template(pins, name)
         else:
             files = next((_service_files(s) for s in starters if s["name"] == template), None)
             if files is None:
                 raise ValueError("unknown template: see limacharlie workflow template list")
             if "workflow.toml" not in files:
                 raise ValueError(f"the template {template} of the service has no workflow.toml: it is not a project")
-            runtime = self.tool.pins["runtime"]["id"]
+            runtime = pins["runtime"]["id"]
             if toml(files["workflow.toml"]).get("runtime") != runtime:
                 raise ValueError(
                     f"this template is for another runtime than the {runtime} of this limacharlie: upgrade limacharlie"
@@ -435,15 +495,22 @@ class WorkflowProject:
                     parent.rmdir()  # only an empty folder: another may have come meanwhile
             raise
 
-    def _files(self, locked=True, check_suite=True):
+    def _files(self, generation: Generation | None = None, check_suite=True):
+        """The checked files of the project, with a lock for ``generation``. Without one, its own must be right"""
+        locked = generation is None
         doc, files = collect(self.root, locked=locked, check_suite=check_suite)
         check_schedule(doc, files)
-        lock = lock_bytes(doc, files, self.tool.pins, self._relock())
+        if generation is None:
+            generation = self._locked_for(files["workflow.lock"])
+        try:
+            lock = lock_bytes(doc, files, self._tool(generation).pins, self._relock())
+        except MissingAdapter as exc:
+            raise ValueError(f"{exc}. {generation.advice}" if generation.advice else str(exc)) from None
         if locked and files["workflow.lock"] != lock:
-            raise ValueError(self._stale_lock(files["workflow.lock"], loads(lock)))
+            raise ValueError(f"workflow.lock does not match the project and its toolchain: run {self._relock()}")
         dependencies = wheels(files["pylock.toml"], files["pyproject.toml"], doc["target"], self.wheels)
         files["workflow.lock"] = lock
-        return doc, files, dependencies
+        return generation, doc, files, dependencies
 
     def _relock(self) -> str:
         """The command that locks this project again"""
@@ -452,22 +519,24 @@ class WorkflowProject:
             command += ["--wheels-dir", str(self.wheels)]
         return shlex.join(command)
 
-    def _stale_lock(self, raw: bytes, lock: dict) -> str:
-        """Say why the lock does not match, and the command that makes it match"""
-        why = "workflow.lock does not match the project and installed pins"
-        with contextlib.suppress(ValueError, TypeError, KeyError):
-            old = loads(raw)
-            if any(canonical(old[k]) != canonical(lock[k]) for k in ("compiler", "catalog", "runtime")):
-                why = "the project was locked with another version of the toolchain than the one of this limacharlie"
-        return f"{why}: run {self._relock()}"
-
-    def lock(self) -> dict:
+    def lock(self, *, upgrade: bool = False, generation: int | None = None) -> dict:
         """Freeze the explicit toolchain and verify the existing offline Python resolution
 
-        The suite may have no case yet: the first run of a test writes one. A
-        build and a publication refuse such a suite.
+        A project keeps the generation of the lock that it has. A new one gets
+        the newest. The suite may have no case yet: the first run of a test
+        writes one. A build and a publication refuse such a suite.
+
+        Args:
+            upgrade: Move the project to the newest generation of this version.
+            generation: Move the project to this one, also back.
         """
-        doc, files, _ = self._files(locked=False, check_suite=False)
+        if upgrade and generation is not None:
+            raise ValueError("give upgrade or a generation, not both")
+        if generation is not None:
+            chosen = numbered(generation)
+        else:
+            chosen = None if upgrade else self.generation()
+        _, doc, files, _ = self._files(chosen or newest(), check_suite=False)
         suite = loads(files[doc["suite"]])
         if not has_no_case(suite):
             validate("Suite", suite)
@@ -477,16 +546,16 @@ class WorkflowProject:
 
     def vendor(self, out: Path) -> list[str]:
         """Copy only verified locked wheels to a new offline store"""
-        _, _, dependencies = self._files()
+        *_, dependencies = self._files()
         out.mkdir(parents=True, exist_ok=False, mode=0o700)
         for name, data in dependencies.items():
             write_file(out / name, data)
         return list(dependencies)
 
     def _compile(self, command, suite=None):
-        doc, files, _ = self._files(check_suite=suite is None)
+        generation, doc, files, _ = self._files(check_suite=suite is None)
         fields: dict[str, Any] = {} if suite is None else {"suite": suite}
-        result = self.tool.run(
+        result = self._tool(generation).run(
             command, files={name: base64.b64encode(b).decode() for name, b in files.items()}, **fields
         )
         if suite is not None:
@@ -511,6 +580,10 @@ class WorkflowProject:
                 or any(canonical(result.get(k)) != data[m[k]["sha256"]] for k in ("source_map", "plan"))
             ):
                 raise ValueError("compiler returned inconsistent package")
+        elif generation.advice:
+            result["diagnostics"].append(
+                {"code": OLDER_GENERATION, "severity": "warning", "message": generation.advice}
+            )
         return result
 
     def validate(self) -> dict:
@@ -530,6 +603,7 @@ class WorkflowProject:
             if d["code"] != "invalid_suite" and not (d.get("pointer") or "").startswith("/suites")
         ]
         if not any(d["severity"] == "error" for d in found):
+            found = [d for d in found if d["code"] != OLDER_GENERATION]
             found.append({
                 "code": "no_case", "severity": "error",
                 "message": f"The flow compiles, but {doc['suite']} has no case yet, and a build needs one.",
@@ -553,9 +627,10 @@ class WorkflowProject:
     def digest(self, package: dict) -> str:
         """Obtain a verified package identity from workflow-tool"""
         unpack(package)
-        if not self.tool.run("validate", package=package)["ok"]:
+        tool = self._tool(package_generation(package))
+        if not tool.run("validate", package=package)["ok"]:
             raise ValueError("package refused")
-        response = self.tool.run("digest", manifest=package["manifest"])
+        response = tool.run("digest", manifest=package["manifest"])
         if response.get("artifact_sha256") != sha256(canonical(package["manifest"])):
             raise ValueError("artifact digest mismatch")
         return response["artifact_sha256"]
@@ -583,7 +658,7 @@ class WorkflowProject:
                 raise ValueError("unknown suite/case")
             fields["case"] = case
             expected = [case]
-        report = self.tool.run(command, package=package, **fields)
+        report = self._tool(package_generation(package)).run(command, package=package, **fields)
         if report["ok"]:
             cases = report.get("reports", [])
             if (
@@ -620,10 +695,13 @@ class WorkflowProject:
         if evidence["artifact_sha256"] != sha256(canonical(package["manifest"])):
             raise ValueError("evidence does not match baseline artifact")
         fields: dict[str, Any] = {}
+        generation = package_generation(package)
         if candidate is not None:
             unpack(candidate)
             fields["candidate"] = candidate
-        result = self.tool.run("replay", package=package, evidence=evidence, **fields)
+            # The tool of a generation opens the packages of the older ones too, and answers as their own does.
+            generation = max(generation, package_generation(candidate), key=lambda g: g.epoch)
+        result = self._tool(generation).run("replay", package=package, evidence=evidence, **fields)
         if result["ok"] and result.get("comparison", {}).get("state") not in {"matched", "different"}:
             result["ok"] = False
         if not result["ok"] and activities:
@@ -643,7 +721,7 @@ class WorkflowProject:
         """Generate editor hints from project schemas and declared catalog aliases"""
         from .stubs import generate
 
-        doc, files, _ = self._files(locked, check_suite=False)
+        generation, doc, files, _ = self._files(None if locked else newest(), check_suite=False)
         if not has_no_case(suite := loads(files[doc["suite"]])):
             validate("Suite", suite)
-        write_file(out, generate(doc, files).encode())
+        write_file(out, generate(doc, files, generation).encode())

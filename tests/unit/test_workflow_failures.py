@@ -4,7 +4,7 @@ Every reason that a fake can give is decided here by hand, from the rules of the
 pass on a path that a live run does not take.
 
 CI has no native tool. There, the retries and the handlers are those of workflow_standin.py, so this shows only that the
-stand-in and the table agree. Run it with LC_TEST_WORKFLOW_TOOL to check the table against the service's own rules.
+stand-in and the table agree. Run it with LC_TEST_WORKFLOW_TOOLS to check the table against the service's own rules.
 """
 
 import sys

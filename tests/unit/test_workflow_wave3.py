@@ -1,7 +1,7 @@
 """Handoffs between runs and people, answers by reference, HTTP steps and adapter restarts. Offline only.
 
 The flow is fixtures/workflows/handoff. Its scenarios run through workflow_standin.py,
-and also through the real tool when LC_TEST_WORKFLOW_TOOL is set.
+and also through the real tool when LC_TEST_WORKFLOW_TOOLS is set.
 """
 
 import hashlib
@@ -28,6 +28,7 @@ from limacharlie.workflow import WorkflowProject, graph
 from limacharlie.workflow.contract import CATALOG, canonical, loads, validate
 from limacharlie.workflow.testing.answers import _CHECKS
 from limacharlie.workflow.files import collect
+from limacharlie.workflow.generation import newest
 from limacharlie.workflow.skills import skill_files
 from limacharlie.workflow.stubs import generate
 from limacharlie.workflow.toolchain import write_file
@@ -268,7 +269,7 @@ def asking(args, *, paths=("/users/{id}",), answer=None):
     manifest = {"activities": {"look": {"reads": ["user"]}}, "capabilities": {"reads": {"user": read}}}
     fakes = Fakes()
     fakes.reads["user"] = answer or {"status": 200, "json": {"name": "ann", "auth_token": "x"}}
-    session = _Session(SimpleNamespace(manifest=manifest, steps={}, children={}), fakes, fakes.clock_ms)
+    session = _Session(SimpleNamespace(manifest=manifest, steps={}, children={}, generation=newest()), fakes, fakes.clock_ms)
     message = {"alias": "look", "at": {"step_id": "look", "path": [], "attempt": 1}, "now_ms": fakes.clock_ms}
     try:
         return session.activity_read(message, "user", args, "k"), session

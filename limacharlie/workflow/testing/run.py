@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from ..contract import CATALOG, LIMITS, MAX_SAFE, SCHEMA, canonical, loads, sha256, validate
+from ..contract import DEFS, LIMITS, MAX_SAFE, canonical, loads, sha256, validate
 from ..diagnostics import render as render_diagnostics
 from ..files import CHILD_CONFIGS, has_no_case
 from ..flowcheck import case_request_fault
@@ -577,13 +577,13 @@ def _pointer(value: Any, pointer: str) -> Any:
     return value
 
 
-def _left_out(value: Any, parts: list[str], model: str) -> bool:
+def _left_out(value: Any, parts: list[str], model: str, defs: dict[str, Any] = DEFS) -> bool:
     """Whether an answer has nothing at a place that its model does not require"""
     shape: dict[str, Any] = {"$ref": f"#/$defs/{model}"}
     optional = False
     for part in parts:
         while "$ref" in shape:
-            shape = SCHEMA["$defs"][shape["$ref"].split("/")[-1]]
+            shape = defs[shape["$ref"].split("/")[-1]]
         if part not in shape.get("properties", {}):
             return False
         optional = optional or part not in shape.get("required", ())
@@ -595,7 +595,7 @@ def _left_out(value: Any, parts: list[str], model: str) -> bool:
     return False
 
 
-def _projected(value: Any, pointers: list[str], model: str) -> dict[str, Any]:
+def _projected(value: Any, pointers: list[str], model: str, defs: dict[str, Any] = DEFS) -> dict[str, Any]:
     """Keep only a read's declared projection, which is all a flow or activity ever sees.
 
     A field that the operation may leave out, and this answer has not, is absent
@@ -605,7 +605,7 @@ def _projected(value: Any, pointers: list[str], model: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for pointer in pointers:
         parts = [p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/")[1:]]
-        if _left_out(value, parts, model):
+        if _left_out(value, parts, model, defs):
             continue
         target = out
         for part in parts[:-1]:
@@ -752,21 +752,23 @@ class _Session:
             ) from None
         return copy.deepcopy(value)
 
-    def _conforms(self, what: str, model: str, value: Any, step_id: str) -> None:
+    def _conforms(self, what: str, model: str, value: Any, step_id: str, defs: dict[str, Any] = DEFS) -> None:
         try:
-            validate(model, value)
+            validate(model, value, defs=defs)
         except ValueError as exc:
             # The service's sentence names one field. Who writes a fake wants all that are missing at once.
-            missing = [k for k in SCHEMA["$defs"][model].get("required", ()) if k not in value] if isinstance(value, dict) else []
+            missing = [k for k in defs[model].get("required", ()) if k not in value] if isinstance(value, dict) else []
             more = f"\n  = it lacks {', '.join(missing)}" if len(missing) > 1 else ""
             raise WorkflowTestError(f"step {step_id!r}: {what} is not a {model}: {exc}{more}") from None
 
-    def _answers(self, what: str, operation: str, value: Any, request: dict[str, Any], step_id: str) -> None:
+    def _answers(self, what: str, operation: str, value: Any, request: dict[str, Any], at: dict[str, Any]) -> None:
         """Refuse a fake that the platform could not answer this request with, naming the field"""
-        op = CATALOG["operations"][operation]
+        # A flow and its children can be of different generations, and each gets the answers of its own.
+        step_id, generation = at["step_id"], _owner(self.project, at["path"])[0].generation
+        op = generation.catalog["operations"][operation]
         hint = f"\n  = hint: fakes.ok({operation!r}) answers it as the platform does" if op["kind"] == "effect" else ""
         try:
-            self._conforms(what, op["outputs"], value, step_id)
+            self._conforms(what, op["outputs"], value, step_id, generation.defs)
         except WorkflowTestError as exc:
             raise WorkflowTestError(f"{exc}{hint}") from None
         if wrong := wrong_answer(operation, value, request):
@@ -783,7 +785,7 @@ class _Session:
             value = self._fake("read", alias, message["request"], message, message["op"])
         except Fault as fault:
             return self._failed(fault, "poll" if _polls(_node(self.project, message["at"])) else "read", message)
-        self._answers(f"fakes.reads[{alias!r}]", message["op"], value, message["request"], message["at"]["step_id"])
+        self._answers(f"fakes.reads[{alias!r}]", message["op"], value, message["request"], message["at"])
         return {"result": value}
 
     def _ask(self, message):
@@ -819,7 +821,7 @@ class _Session:
         except Fault as fault:
             return self._failed(fault, "effect", message)
         if not callback:
-            self._answers(f"fakes.effects[{op!r}]", op, value, message["request"], message["at"]["step_id"])
+            self._answers(f"fakes.effects[{op!r}]", op, value, message["request"], message["at"])
         return {"result": value}
 
     def _approval(self, message):
@@ -969,11 +971,11 @@ class _Session:
         if not isinstance(key, str) or not 0 < len(key.encode()) <= 128:
             raise refuse("key is a string of 1 to 128 bytes")
         read = project.manifest["capabilities"]["reads"][alias]
-        operation = CATALOG["operations"][read["operation"]]
+        operation = project.generation.catalog["operations"][read["operation"]]
         slot = _key([step_id, at["path"]])
         done = self._reads.setdefault(slot, {})
         try:
-            validate(operation["inputs"], args)
+            validate(operation["inputs"], args, defs=project.generation.defs)
         except ValueError as exc:
             raise refuse(f"the arguments are not a {operation['inputs']}: {exc}") from None
         if wrong := _wrong_request(read["operation"], args):
@@ -994,7 +996,7 @@ class _Session:
 
         def project_answer(value):
             try:
-                return _projected(value, read["projection"], operation["outputs"])
+                return _projected(value, read["projection"], operation["outputs"], project.generation.defs)
             except LookupError as exc:
                 raise refuse(f"the projection names a field the value lacks: {exc}") from None
 
@@ -1005,7 +1007,7 @@ class _Session:
             try:
                 value, offset = self._brokered(message, alias, args, key, read["operation"])
                 what = f"fakes.reads[{alias!r}]"
-                self._answers(what, read["operation"], value, args, step_id)
+                self._answers(what, read["operation"], value, args, at)
                 size = len(canonical(value))
                 if size > LIMITS["result_bytes"]:
                     raise WorkflowTestError(
@@ -1204,10 +1206,13 @@ class Project:
     ):
         self.root = Path(directory).resolve()
         self._wheels = wheels_dir or (_DEFAULT_WHEELS[0] if _DEFAULT_WHEELS else None)
-        self._tool = tool
+        # Given for every generation. Else each package is built with the tool of its lock.
+        self._given_tool = tool
+        self._own_tool: Any = tool
         self._built: dict[str, Any] | None = None
         # The package of a local run, with the run's own case for a suite.
         self._local: dict[str, Any] | None = None
+        self._generation: Any = None
         self._schemas: dict[str, dict[str, Any]] = {}
         self._blobs: dict[str, bytes] | None = None
         self._steps: dict[str, list[dict[str, Any]]] | None = None
@@ -1222,23 +1227,30 @@ class Project:
             # A prebuilt Bundle (for example from `workflow build --out`).
             validate("Bundle", package)
             self._built = {"ok": True, "package": package}
-        if self._tool is None and package is not None:
-            from ..toolchain import Toolchain
-
-            self._tool = Toolchain()
 
     def _project(self):
         from ..project import WorkflowProject
 
-        project = WorkflowProject.__new__(WorkflowProject)
-        project.root = self.root
-        project.wheels = Path(self._wheels) if self._wheels else None
-        if self._tool is None:
+        return WorkflowProject(self.root, wheels_dir=self._wheels, tool=self._given_tool)
+
+    @property
+    def generation(self):
+        """The generation of the toolchain that the package that runs here is for"""
+        if self._generation is None:
+            from ..project import package_generation
+
+            self._generation = package_generation(self._running)
+        return self._generation
+
+    @property
+    def _tool(self):
+        """The tool of the newest generation among this flow and its children: it runs the older ones as their own does"""
+        if self._own_tool is None:
             from ..toolchain import Toolchain
 
-            self._tool = Toolchain()
-        project.tool = self._tool
-        return project
+            family = (self, *self.children.values())
+            self._own_tool = Toolchain(max((p.generation for p in family), key=lambda g: g.epoch))
+        return self._own_tool
 
     def build(self) -> dict[str, Any]:
         """Compile once; a refused compile raises with rendered diagnostics"""
@@ -1264,10 +1276,12 @@ class Project:
         """
         if self._built is not None or self._local is not None:
             return
+        from ..project import OLDER_GENERATION
+
         result = self._project().build(suite=suite)
         if not result["ok"]:
             diagnostics = result["diagnostics"]
-            if diagnostics and all(d["code"] == "invalid_suite" for d in diagnostics):
+            if diagnostics and all(d["code"] in ("invalid_suite", OLDER_GENERATION) for d in diagnostics):
                 # The flow compiles. The case is in no file, so no place there is right.
                 shown = [{k: v for k, v in d.items() if k not in ("span", "pointer")} for d in diagnostics]
                 raise WorkflowTestError("the run does not fit the workflow:\n" + render_diagnostics(shown, self.root))
@@ -1320,7 +1334,7 @@ class Project:
             self.build()
         for child in self._given:
             if not isinstance(child, Project):
-                child = Project(child, wheels_dir=self._wheels, tool=self._tool)
+                child = Project(child, wheels_dir=self._wheels, tool=self._given_tool)
             # A lock pins the child as saved, with its own suite.
             given[sha256(canonical(child.package["manifest"]))] = child
         linked: dict[str, Project] = {}

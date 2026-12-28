@@ -2,12 +2,14 @@
 
     python tools/workflow_relock.py BUNDLE
 
-BUNDLE is the directory with the published files of the toolchain, as for
-workflow_toolchain.py. Run it on Linux amd64 with CPython 3.13. It writes
-``tests/native/workflow-tool.json``, the ``workflow.lock`` of the example that
-the skill ships and of the projects in ``tests/unit/fixtures/workflows``, and the
-packages that are built from them. The project ``package`` there is left alone: it
-is a fixed example of a digest, which other SDKs share.
+BUNDLE is the directory with the published files of the newest generation of the
+toolchain, as for workflow_toolchain.py. Run it on Linux amd64 with CPython 3.13,
+after that one. It writes the ``workflow.lock`` of the example that the skill
+ships and of the projects in ``tests/unit/fixtures/workflows``, and the packages
+that are built from them. The project ``owner`` there stays on the first
+generation, so the tests always have a parent and a child of two generations,
+once there are two. Its toolchain is downloaded. The project ``package`` is left
+alone: it is a fixed example of a digest, which other SDKs share.
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 FIXTURES = ROOT / "tests/unit/fixtures/workflows"
+# The projects that stay on a generation. Every other one gets the newest.
+KEPT = {"owner": 6}
 
 
 def relock(bundle: Path, work: Path) -> None:
@@ -33,7 +37,7 @@ def relock(bundle: Path, work: Path) -> None:
 
     def build(project: WorkflowProject, name: str) -> tuple[str, str]:
         """Write the package of a project, and return the digests of the old one and the new one"""
-        project.lock()
+        project.lock(upgrade=name not in KEPT, generation=KEPT.get(name))
         result = project.build()
         if not result["ok"]:
             raise SystemExit(f"{name} does not build: {result['diagnostics']}")
@@ -47,8 +51,7 @@ def relock(bundle: Path, work: Path) -> None:
     manifest = bundle / "workflow-tool-linux-amd64.json"
     raw = manifest.read_bytes()
     Toolchain.install(manifest.with_suffix(""), manifest, sha256(raw), Path(sys.executable).resolve())
-    (ROOT / "tests/native/workflow-tool.json").write_bytes(raw)
-    WorkflowProject(ROOT / "limacharlie/workflow/skill/examples/keyed-scoring").lock()
+    WorkflowProject(ROOT / "limacharlie/workflow/skill/examples/keyed-scoring").lock(upgrade=True)
 
     first = WorkflowProject(work / "decision")
     first.init()

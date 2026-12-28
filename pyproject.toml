@@ -96,4 +96,4 @@ include = ["limacharlie*"]
 version_file = "limacharlie/_version.py"
 
 [tool.setuptools.package-data]
-"limacharlie.workflow" = ["*.json", "skill/*.md", "skill/examples/*/*", "skill/examples/*/*/*"]
+"limacharlie.workflow" = ["*.json", "generations/*.json", "skill/*.md", "skill/examples/*/*", "skill/examples/*/*/*"]

@@ -2,7 +2,7 @@
 
 The flows are the projects in fixtures/workflows (scoring, respond, enrich, its child owner, and layout),
 compiled by the real compiler. CI has no native tool, so the tool side is
-workflow_standin.py, which speaks the same protocol. With LC_TEST_WORKFLOW_TOOL
+workflow_standin.py, which speaks the same protocol. With LC_TEST_WORKFLOW_TOOLS
 set, every scenario also runs through the real tool.
 """
 
@@ -25,6 +25,7 @@ import pytest
 from limacharlie.workflow import Toolchain, WorkflowProject, skills, toolchain
 from limacharlie.workflow.contract import CATALOG, SCHEMA, canonical, loads, sha256, validate
 from limacharlie.workflow.diagnostics import render
+from limacharlie.workflow.generation import newest
 from limacharlie.workflow.testing import (
     Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
@@ -36,7 +37,7 @@ from tests.unit.test_workflow_project import BUNDLE, fake_python, manifest_doc, 
 
 STANDIN = Path(__file__).with_name("workflow_standin.py")
 PROJECTS = Path(__file__).parent / "fixtures/workflows"
-NATIVE = "LC_TEST_WORKFLOW_TOOL" in os.environ
+NATIVE = "LC_TEST_WORKFLOW_TOOLS" in os.environ
 SID = "0b7e3a52-6c1d-4a55-8f0e-6a3b5a0c9d11"
 START = {"id": "d1", "sid": SID}
 SENSOR_READ = {
@@ -1500,9 +1501,7 @@ def test_skill_example_is_locked_to_this_sdk():
     files = skills.skill_files()
     example = "examples/keyed-scoring/"
     lock = json.loads(files[example + "workflow.lock"])
-    assert lock["compiler"] == toolchain.COMPILER and lock["catalog"] == toolchain.catalog_blob()
-    published = json.loads((Path(__file__).parents[1] / "native/workflow-tool.json").read_bytes())["pins"]
-    assert lock["runtime"] == published["runtime"] and lock["adapters"].items() <= published["adapters"].items()
+    assert newest().has(lock)
     assert lock["pylock"]["sha256"] == sha256(files[example + "pylock.toml"])
     assert lock["dependency_spec_sha256"] == sha256(files[example + "pyproject.toml"])
 

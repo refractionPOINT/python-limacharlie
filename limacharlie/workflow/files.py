@@ -22,7 +22,6 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
 from .contract import LIMITS, canonical, loads, sha256, validate
-from .toolchain import catalog_blob
 
 EXCLUDED = {
     "deployment",
@@ -447,6 +446,10 @@ def check_child_configs(children, files):
         )
 
 
+class MissingAdapter(ValueError):
+    """The toolchain of the lock does not have an adapter of the project"""
+
+
 def lock_bytes(doc, files, pins, relock="limacharlie workflow lock"):
     """Derive a lock from externally verified platform pins and exact local inputs
 
@@ -477,12 +480,11 @@ def lock_bytes(doc, files, pins, relock="limacharlie workflow lock"):
     for adapter in used:
         name, _, version = adapter.partition("@")
         if name not in pins["adapters"] or pins["adapters"][name]["version"] != version:
-            raise ValueError("missing adapter pin")
+            raise MissingAdapter(f"missing adapter pin: the lock's toolchain does not have {adapter!r}")
         adapters[name] = pins["adapters"][name]
     raw = files["pylock.toml"]
     lock = dict(
         pins,
-        catalog=catalog_blob(),
         adapters=adapters,
         children=doc.get("children", {}),
         dependency_spec_sha256=sha256(files["pyproject.toml"]),

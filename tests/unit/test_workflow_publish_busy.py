@@ -13,8 +13,9 @@ from limacharlie.cli import cli
 from limacharlie.sdk import _workflow_http as http
 from limacharlie.sdk import _workflow_packages as packages
 from limacharlie.sdk.workflows import WorkflowsError
-from limacharlie.workflow import package_sha256
+from limacharlie.workflow import package_sha256, release
 from limacharlie.workflow.contract import canonical, loads
+from limacharlie.workflow.generation import PINS
 from tests.unit.test_sdk_workflows import STORAGE, _upload, directory, sdk, send, upload_env  # noqa: F401
 from tests.unit.test_workflow_project import install  # noqa: F401
 from tests.unit.test_workflow_project import project as local_project  # noqa: F401
@@ -239,38 +240,45 @@ def test_a_publication_that_found_no_room_says_how_to_go_on(publish, service, pa
     assert json.loads(publish(terminal=False).stderr)["hint"] == "Nothing was uploaded. Publish again later."
 
 
-PINS = {
-    "runtime": {"id": "cpython", "image": {"sha256": "a" * 64}},
-    "compiler": {"version": "1.0.0", "blob": {"sha256": "b" * 64}},
-    "catalog": {"sha256": "c" * 64},
-}
+OTHER = {"sha256": "d" * 64, "size": 1, "media_type": "application/json"}
 
 
-@pytest.mark.parametrize("theirs, installed, said, unsaid", [
-    (PINS, True, "has the toolchain of the service. Run limacharlie workflow lock", "pip install"),
-    ({**PINS, "catalog": {"sha256": "d" * 64}}, True, "locking again with it changes nothing. Update it with pip install --upgrade limacharlie, run limacharlie workflow lock", "has the toolchain of"),
-    (WorkflowsError("denied", 403), True, "Update it with pip install --upgrade limacharlie, run limacharlie workflow lock", "another toolchain"),
-    (PINS, False, "Update it with pip install --upgrade limacharlie, run limacharlie workflow lock", "another toolchain"),
+@pytest.mark.parametrize("mine, theirs, said", [
+    (6, 6, "The lock is for the toolchain of the service. Run {lock}, then publish again."),
+    # The region is behind the lock, or has withdrawn its generation.
+    (7, 6, "The lock is for generation 7 of the toolchain, and the service of this region has generation 6. "
+           "Run {lock} --generation 6, then publish again."),
+    (6, 7, "The lock is for generation 6 of the toolchain, and the service of this region has generation 7. "
+           "Run {lock} --generation 7, then publish again."),
+    (6, None, "does not have the toolchain of the service, so locking again with it changes nothing. Update it with pip "
+              "install --upgrade limacharlie, run {lock} --upgrade, then publish again. If you have the latest version, "
+              "the service of this region is not updated yet."),
+    (6, WorkflowsError("denied", 403), "Update it with pip install --upgrade limacharlie, run {lock} --upgrade, then publish again."),
+    # Somebody with a newer limacharlie locked it.
+    (None, 6, "Update it with pip install --upgrade limacharlie, run {lock} --upgrade, then publish again."),
 ])
 @pytest.mark.parametrize("field", ["runtime_id", "lock_sha256"])
-def test_a_lock_of_another_version_says_whether_to_update(publish, service, sdk, monkeypatch, theirs, installed, said, unsaid, field):  # noqa: F811
+def test_a_lock_of_another_version_says_what_to_do(publish, directory, request, sdk, monkeypatch, mine, theirs, said, field):  # noqa: F811
+    entry = release.table()[0]
+    table = {6: {**entry, "epoch": 6}, 7: {**entry, "epoch": 7, "catalog": OTHER}}
+    unknown = {**entry, "catalog": {**OTHER, "size": 2}}
+    monkeypatch.setattr(release, "table", lambda: list(table.values()))
+    path = directory / "workflow.lock"
+    lock = loads(path.read_bytes())
+    path.write_bytes(canonical({**lock, **{key: table.get(mine, unknown)[key] for key in PINS}}))
+
     def catalog():
         if isinstance(theirs, Exception):
             raise theirs
-        return {**theirs, "starters": []}
-
-    def toolchain(download):
-        assert download is False
-        if not installed:
-            raise ValueError("missing workflow-tool")
-        return SimpleNamespace(pins={**PINS, "adapters": {}})
+        return {**{key: table.get(theirs, unknown)[key] for key in PINS}, "starters": []}
 
     monkeypatch.setattr(sdk, "get_authoring_catalog", catalog)
-    monkeypatch.setattr(workflow, "Toolchain", toolchain)
+    # Only now: it holds the digest of the package.
+    service = request.getfixturevalue("service")
     refusal = {"error_code": "unprocessable", "reason_code": "UNSUPPORTED_VERSION", "field": field, "retryable": False}
     service.builds.append((422, canonical(refusal)))
-    text = publish().stderr
-    assert said in text and unsaid not in text and f"limacharlie {workflow.__version__}" in text
+    text = " ".join(publish().stderr.split())
+    assert said.format(lock=f"limacharlie workflow lock --project {directory}") in text
 
 
 def test_a_child_of_another_version_is_not_about_this_lock(publish, service, sdk, monkeypatch):  # noqa: F811
@@ -290,9 +298,8 @@ def test_a_lock_that_changes_nothing_says_so(local_project):  # noqa: F811
     again = lock()
     assert "workflow.lock did not change" in again and "pip install --upgrade limacharlie" in again
     assert lock("--quiet") == ""
-    for change in (lambda path: path.unlink(), lambda path: path.write_bytes(b"{}")):
-        change(local_project.root / "workflow.lock")
-        assert "did not change" not in lock()
+    (local_project.root / "workflow.lock").unlink()
+    assert lock() == ""
 
 
 @pytest.mark.parametrize("args, said", [

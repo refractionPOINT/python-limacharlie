@@ -368,6 +368,9 @@ def methods():
 
 def operations() -> str:
     """The page of the authoring skill that lists what a flow can read and change"""
+    # As the newest generation of the toolchain has them, which can be behind the schema.
+    epoch = max(entry["epoch"] for entry in json.loads((DIR / "toolchain.json").read_bytes()))
+    defs = {**DEFS, **json.loads((DIR / "generations" / f"{epoch}.json").read_bytes())["schemas"]}
     out = [
         "# Operations",
         "",
@@ -384,11 +387,11 @@ def operations() -> str:
             if name == "ai.ask@1":
                 out.append("- it is `w.ask` of a question under `[asks]`, never `w.read` (see `reference.md`)")
             for label, model in (("args", o["inputs"]), ("result", o["outputs"])):
-                if "properties" not in DEFS[model]:
+                if "properties" not in defs[model]:
                     out.append(f"- {label}: the fields of the project's own schema")
                     continue
-                fields = DEFS[model]["properties"]
-                required = DEFS[model].get("required", ())
+                fields = defs[model]["properties"]
+                required = defs[model].get("required", ())
                 out.append(f"- {label}: " + ", ".join(f"`{f}`" + ("" if f in required else "?") for f in fields))
             if o["approval"]:
                 out.append("- needs an approval")
