@@ -926,7 +926,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1, timeout=300, cause=None)` | One offline run. `cause` is the event of a start of kind `dr`, for `run.about`. `timeout` is in seconds of real time, at most 3600: raise it for slow fakes, such as real searches |
 | `Fakes(clock_ms=...)` | `reads`, `asks`, `effects`, `approvals`, `activities`, `children`, `signals`, `events`, `references`, `claims`, `tables`, `table_faults` |
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
-| `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal`. Without a time it comes when a step waits. One that comes before the wait is kept, at most 8 |
+| `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal`. Without a time it comes when a step waits, once: setting it again replaces it, `del fakes.signals[name]` removes it, and a second signal of the name needs `at`. One that comes before the wait is kept, at most 8 |
 | `fakes.claims[step_id] = {"joined": True, "run_id": "<64 hex digits>"}` | Another run owns the key. Without a fake this run owns it |
 | `fakes.references[step_id] = Fault("failed", "reference_in_use")` | Another run holds the reference. Without a fake it is bound |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |

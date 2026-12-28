@@ -254,7 +254,9 @@ class Signals:
 
     A wait with no matching fake times out at its deadline, which is how a
     test exercises the timeout branch. ``signals[name] = value`` arrives as
-    soon as a step waits for it. One with a time arrives at that time, as in a
+    soon as a step waits for it, once: setting it again replaces it, and
+    ``del signals[name]`` takes away all signals of that name. One with a time
+    arrives at that time, as in a
     real run: when no step waits for its name yet, the run keeps it for the
     next wait, and a wait takes the oldest one of its name. A run keeps at most
     8 at once, over all names. A ninth is refused, and fails the test.
@@ -264,7 +266,12 @@ class Signals:
         self._queue: dict[str, list[tuple[int | None, Any]]] = {}
 
     def __setitem__(self, name: str, value: Any) -> None:
-        self._queue.setdefault(name, []).append((None, copy.deepcopy(value)))
+        timed = [s for s in self._queue.get(name, []) if s[0] is not None]
+        self._queue[name] = [*timed, (None, copy.deepcopy(value))]
+
+    def __delitem__(self, name: str) -> None:
+        if not self._queue.pop(name, None):
+            raise KeyError(name)
 
     def at(self, offset_ms: int, name: str, value: Any) -> "Signals":
         """Deliver ``value`` on ``name`` at ``offset_ms`` after the run starts"""

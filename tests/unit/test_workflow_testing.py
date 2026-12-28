@@ -681,6 +681,22 @@ def test_a_signal_before_its_wait_is_kept():
     assert wait_at(20_001)["fault"]["status"] == "timed_out"
 
 
+def test_a_signal_that_is_set_again_replaces_the_first():
+    # A test changes the answer of its fixture. Two would make it pass on the wrong one.
+    signals = Fakes().signals
+    signals["go"] = {"n": 1}
+    signals["go"] = {"n": 2}
+    signals.at(500, "go", {"n": 3})
+    assert signals.take("go", 0, 1000) == (None, {"n": 2})
+    assert signals.take("go", 0, 1000) == (500, {"n": 3})
+    assert signals.take("go", 0, 1000) is None
+    signals["go"] = {"n": 1}
+    del signals["go"]
+    assert signals.take("go", 0, 1000) is None
+    with pytest.raises(KeyError):
+        del signals["go"]
+
+
 def test_a_case_names_the_run_that_the_flow_reads(layout, enrich):
     run = layout.run(inputs=TARGET)
     assert run.output == {"site": 7, "run": run.run_id} and run.run_id == sha256(b"local/run")

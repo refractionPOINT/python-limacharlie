@@ -36,6 +36,8 @@
 - Workflows: `connection check` says whether the service took the credential (`checked` is `signed_in`) or only the form of the
   secret was checked (`form_only`). The codes of a failed sign-in can have a cause after a dot, such as
   `token_refused.invalid_client`.
+- Workflows tests: `fakes.signals[name] = value` replaces a value that was set before, for example in a fixture. It used to add
+  a second signal, and the step took the first one. `del fakes.signals[name]` removes it.
 - Workflows: when a workflow or its policy does not exist, `status get` names the missing record, if you may read such
   records (`record` in the error).
 
