@@ -721,7 +721,7 @@ class WorkflowProject:
         """Generate editor hints from project schemas and declared catalog aliases"""
         from .stubs import generate
 
-        generation, doc, files, _ = self._files(None if locked else newest(), check_suite=False)
+        generation, doc, files, _ = self._files(None if locked else self.generation() or newest(), check_suite=False)
         if not has_no_case(suite := loads(files[doc["suite"]])):
             validate("Suite", suite)
         write_file(out, generate(doc, files, generation).encode())

@@ -692,7 +692,7 @@ first. The key is a text of 1 to 256 bytes. A run holds one key: another `w.clai
 of the first. When the queue is full the step fails with `budget_exceeded`.
 
 `claim`, `reference` and `sleep` need no entry in `workflow.toml`, but a project that was
-locked by an older version needs `limacharlie workflow lock` first.
+locked by an older version needs `limacharlie workflow lock --upgrade` first.
 
 ## Tables
 
@@ -990,6 +990,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `grant_exceeded`, `config_invalid`, `reference_invalid`, `never_starts` | From `workflow validate --policy-file F --profile-file F` and `render`: the message names the grant or the field. |
 | `rule_inputs`, `rule_not_granted` | A D&R rule that starts the workflow: correct its `inputs`, or add it to `dr_rules`. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow lock` again. |
+| `older_generation` | A warning beside the errors: the lock is for an older generation of the toolchain. If the step uses something newer, run `limacharlie workflow lock --upgrade`. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
 | `suite_version`, `invalid_suite` | Suites are version 3. Each observation is used, in time order. The message names the case and the step. |
 | `budget_exceeded` | The suite starts more activities than a build may start. Test some of the code with pytest instead. |

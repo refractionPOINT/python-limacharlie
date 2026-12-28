@@ -318,7 +318,9 @@ def test_cli_install_requires_local_python(install, tmp_path):
         (find(LOCK).epoch, digest, str(python))
     ]
     verified = CliRunner().invoke(cli, ["--output", "json", "workflow", "tool", "verify"])
-    assert verified.exit_code == 0 and json.loads(verified.output) == {**installed, "missing": []}
+    assert verified.exit_code == 0 and json.loads(verified.output) == {
+        **installed, "missing": [entry["epoch"] for entry in SHIPPED[1:]]
+    }
 
 
 def native_install(tmp_path, monkeypatch, home=None):
