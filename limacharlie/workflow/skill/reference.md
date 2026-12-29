@@ -590,7 +590,7 @@ page = await w.read("devices", args={"entry": "search_devices", "params": {"tena
 - Put versions, dates and words such as `on` in quotes: YAML takes `2026-06-01` for a date and `010` for the number 8.
 - A test doesn't know the record. `limacharlie workflow validate` compares the steps with it when the record is a YAML file beside the project or
   in a `--rules` path, and `--profile-file` or `--policy-file` names it.
-- When an entry changes, the releases that use it are prepared again. Other workflows on that connection go on.
+- When an entry changes, the workflows that use it are `blocked` until their policies are saved again. Other workflows on that connection go on.
 
 ## Searching in pages
 
