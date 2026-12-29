@@ -649,6 +649,14 @@ await w.sleep("gather", seconds=120)                               # 1 second to
 await w.sleep_until("later", event["due_ms"], timeout_s=604800)
 ```
 
+A signal has no form. Whoever answers can send any JSON value. Give it to an activity as one input:
+`await w.activity("check", "check_answer", {"answer": answer})`. A value that does not fit the input
+schema ends the run as `failed`, so require only the fields that the run cannot go on without, and let
+the activity say what happens without the others. To ask the question itself, send it with
+`notify.person@2` before the wait.
+In the policy, `monitor: {"questions": ["answer"], "channel": "soc"}` tells a feedback channel
+in fixed text that a run waits for one of these signals.
+
 A signal that comes before its step waits is kept for the run's next wait of that
 name. A run keeps at most 8, each at most 64 KiB. The next one is refused with
 `TOO_MANY_WAITING`, and a name that the run never waits for with `NO_SUCH_WAIT`.
