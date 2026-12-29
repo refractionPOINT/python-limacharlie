@@ -4,6 +4,7 @@
 
 - **Workflows: the guide for assistants shows the answer to a signal in a JSON test case.** Before, it named only some of the fields.
   Its example of a wait now ends before the run itself does, so the flow can handle that nobody answered.
+  When an answer has another form, `workflow validate --strict` and `workflow test` now show the correct one.
 
 ## 5.31.0 - December 29, 2026
 

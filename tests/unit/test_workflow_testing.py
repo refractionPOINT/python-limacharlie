@@ -1865,6 +1865,32 @@ if NATIVE:
         report = CaseSession(wf, "s/c").run()
         assert report["passed"], report
 
+    @pytest.mark.parametrize("wrong", [
+        {"kind": "signal", "offset_ms": 0, "op": "answer", "key": "answer", "value": {"reason": "Known host"}},
+        {"kind": "signal", "offset_ms": 0, "op": "answer", "key": "answer",
+         "at": {"step_id": "wait_human", "path": [], "attempt": 1}, "value": {"reason": "Known host"}},
+        {"kind": "signal", "offset_ms": 0, "op": "answer", "key": "answer",
+         "result": {"status": "ok", "value": {"reason": "Known host"}}},
+    ])
+    def test_native_wrong_signal_gets_the_correct_form(tmp_path, monkeypatch, wrong):
+        """The refusal of another form shows the one that passes, in the JSON output too"""
+        native_install(tmp_path, monkeypatch)
+        flow = (
+            '@workflow\nasync def main(w, event):\n    answer = await w.signal("wait_human", "answer", timeout_s=60)\n'
+            '    return {"reason": answer.reason}\n'
+        )
+        case = {"inputs": {"host": "h"}, "observations": [wrong], "expect": {"state": "completed", "assertions": [
+            {"kind": "output", "equals": {"reason": "Known host"}}]}}
+        wf = skill_project(tmp_path, flow, "", closed(host=TEXT), closed(reason=TEXT), {}, case=case)
+        [found] = wf._project().build()["diagnostics"]
+        assert found["code"] == "invalid_suite", found
+        shown = json.loads(re.search(r'\{"kind": "signal".*?\}\}\}', found["hint"])[0].replace("{...}", '{"reason": "Known host"}')
+                           .replace("<step>", "wait_human").replace("<name>", "answer"))
+        right = skill_project(tmp_path / "right", flow, "", closed(host=TEXT), closed(reason=TEXT), {},
+                              case={**case, "observations": [shown]})
+        report = CaseSession(right, "s/c").run()
+        assert report["passed"], report
+
     def test_native_skill_fan_out(tmp_path, monkeypatch):
         """The map of the reference compiles, and its activity and schema take what the map returns."""
         native_install(tmp_path, monkeypatch)

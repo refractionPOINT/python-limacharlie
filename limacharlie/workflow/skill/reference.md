@@ -658,7 +658,7 @@ run first, then wait:
 
 ```python
 await w.reference("link_ticket", "ticket", ticket["id"])
-reply = await w.signal("wait_for_ticket", "ticket_update", timeout_s=604800)
+reply = await w.signal("wait_for_ticket", "ticket_update", timeout_s=28800)
 ```
 
 `run answer --workflow NAME --kind ticket --reference SEC-42 --name ticket_update --value-file F`
