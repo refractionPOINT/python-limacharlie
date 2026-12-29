@@ -36,7 +36,8 @@ from limacharlie.sdk.workflows import (
 )
 from limacharlie.workflow import graph, skills
 from limacharlie.workflow.contract import canonical, loads, sha256
-from limacharlie.workflow.diagnostics import HINTS, render, render_one
+from limacharlie.workflow import toolchain
+from limacharlie.workflow.diagnostics import HINTS, explain, render, render_one
 from limacharlie.workflow.project import unpack
 from tests.unit.test_workflow_project import BUNDLE
 
@@ -1683,6 +1684,23 @@ def test_diagnostics_render_caret_and_hint():
     assert render_one({**diag, "span": span}, {"flow.py": windows}) == text
     # A diagnostic without a hint gets this SDK's advice for its code.
     assert render_one({"code": "suite_version", "message": "v2"}).endswith(f"  = hint: {HINTS['suite_version']}")
+
+
+def test_a_signal_in_the_wrong_form_is_refused_with_the_correct_one(monkeypatch):
+    refused = {"code": "invalid_suite", "severity": "error", "hint": "Compare it.",
+               "message": "Case s/c: the signal observation of step `` has a wrong or missing field."}
+    others = [{**refused, "message": refused["message"].replace("signal", "event")}, {**refused, "code": "invalid_package"},
+              {"code": "invalid_suite", "severity": "error", "message": "The suite has no case."}]
+    assert [explain(d) for d in others] == others
+    answer = {"version": 1, "ok": False, "diagnostics": [refused, *others]}
+    monkeypatch.setattr(toolchain, "_exchange", lambda *a: (4, canonical(answer)))
+    monkeypatch.setattr(toolchain.Toolchain, "_receipt", lambda self: {"python": "python3.13"})
+    tool = object.__new__(toolchain.Toolchain)
+    tool._binary = "workflow-tool"
+    shown, *rest = tool.run("validate", files={})["diagnostics"]
+    assert rest == others and {**shown, "hint": "Compare it."} == refused
+    assert '"result": {"status": "ok", "value": {...}}' in shown["hint"]
+    assert render_one(shown).endswith(f"  = hint: {shown['hint']}")
 
 
 def test_diagnostics_render_reads_project_files(tmp_path):

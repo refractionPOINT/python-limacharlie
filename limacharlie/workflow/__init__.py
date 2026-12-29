@@ -584,7 +584,7 @@ class FlowControl(Protocol):
         that bound it, without knowing the run ID::
 
             await w.reference("link_ticket", "ticket", ticket["key"])
-            reply = await w.signal("wait_for_ticket", "ticket_update", timeout_s=604800)
+            reply = await w.signal("wait_for_ticket", "ticket_update", timeout_s=28800)
 
         ``kind`` is a literal of 1 to 64 lowercase letters, digits, ``_`` and
         ``-``. ``value`` is a text of 1 to 256 bytes with no control character. The
