@@ -649,8 +649,11 @@ await w.sleep("gather", seconds=120)                               # 1 second to
 await w.sleep_until("later", event["due_ms"], timeout_s=604800)
 ```
 
-A signal has no form. Whoever answers can send any JSON value, so give it to an activity, whose
-input schema checks it. To ask the question itself, send it with `notify.person@2` before the wait.
+A signal has no form. Whoever answers can send any JSON value. Give it to an activity as one input:
+`await w.activity("check", "check_answer", {"answer": answer})`. A value that does not fit the input
+schema ends the run as `failed`, so require only the fields that the run cannot go on without, and let
+the activity say what happens without the others. To ask the question itself, send it with
+`notify.person@2` before the wait.
 In the policy, `monitor: {"questions": ["answer"], "channel": "soc"}` tells a feedback channel
 in fixed text that a run waits for one of these signals.
 
