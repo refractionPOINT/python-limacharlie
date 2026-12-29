@@ -214,7 +214,9 @@ x86_64, and the packages are for that, also when you work on a Mac.
 
 An activity has no network and writes no files. A client library such as `requests`
 or `boto3` installs, and cannot connect there: use `http.get@1`, `http.query@1` or
-`http.send@1` with a connection.
+`http.send@1` with a connection. An activity can draw with `matplotlib` from version 3.11 on. An earlier version starts a
+thread when it is imported, which the sandbox refuses. A local test may pass all the same, when `matplotlib` has kept its
+list of fonts on this computer. Version 3.11 needs Python 3.11 or later here too.
 
 When something fails, the files of the project stay as they were. The service
 builds no source code, so each package needs a wheel for the sandbox. The message
@@ -1467,7 +1469,7 @@ The SDK helpers are `release_history`, `rollback_policy` and
 `fleet status [--workflow W] [--package SHA] [--group G] [--oid OID ...]
 [--all]` (SDK `fleet_activations`) lists which release each org runs, across
 the orgs you can read with `workflow_policy.get`. Filtering is server side. An
-org whose site does not answer is listed as `unknown` with
+org whose region gave no answer that could be used is listed as `unknown` with
 `SITE_UNAVAILABLE`. With `NOT_SUPPORTED` its region cannot answer this yet: the
 org may have workflows, and nobody read them. With `NOT_OPEN` Workflows is not
 open in its region. A row also has the `profile`, its `profile_sha256`, and
@@ -1553,7 +1555,7 @@ it in `unknown` and exits 3, because its rows and numbers are missing. The `reas
 
 | `reason` | Meaning | Exit status |
 |---|---|---|
-| `SITE_UNAVAILABLE` | The region did not answer. Ask again later | 3 |
+| `SITE_UNAVAILABLE` | The region gave no answer that could be used. Ask again later | 3 |
 | `NOT_SUPPORTED` | The region cannot answer this yet. The organization may have workflows, and nobody read them | 3 |
 | `ORG_NOT_IN_REGION` | The region does not have the organization, or is deleting it | 3 |
 | `NOT_OPEN` | Workflows is not open in the region, so nothing is missing | 0 |

@@ -568,8 +568,8 @@ def _releases(page, workflow, expect, whole, named=None):
 def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_file, health, cursor, limit, all_pages):
     """Show which release each org runs, across every org you can read.
 
-    Filtering happens server side. An org whose site does not answer is listed
-    as unknown with SITE_UNAVAILABLE. NOT_SUPPORTED means that its region
+    Filtering happens server side. An org whose region gave no answer that
+    could be used is listed as unknown with SITE_UNAVAILABLE. NOT_SUPPORTED means that its region
     cannot answer this yet, so the org may have workflows, and NOT_OPEN that
     Workflows is not open there. Needs workflow_policy.get in each org. stderr
     says how many orgs are left out because you lack it. The exit status is

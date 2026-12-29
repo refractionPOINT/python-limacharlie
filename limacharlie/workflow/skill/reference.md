@@ -215,6 +215,7 @@ takes a range or `requests[socks]` and writes what the service wants. For a priv
 The service builds no source code. For a package without a wheel for the sandbox, `deps add` says so by name: take
 another package. An activity has no network and writes no files, so `requests` or `boto3` installs and cannot connect:
 see "Calls to another service".
+`matplotlib` works from 3.11 on: an earlier version starts a thread when it is imported, which the sandbox refuses.
 
 ## Reads
 

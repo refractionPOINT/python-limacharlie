@@ -1447,7 +1447,7 @@ class Workflows(Fleet, Packages):
         The service resolves the org set (explicit oids, a group's members,
         or every org the caller holds workflow_policy.get in) and filters by
         workflow and package. Items are sorted by org, then workflow. An org
-        whose site cannot answer comes back as state unknown with reason
+        whose region gave no usable answer comes back as state unknown with reason
         SITE_UNAVAILABLE, never silently omitted. With the other reasons asking
         again does not help. NOT_OPEN means that Workflows is not open in its
         region, NOT_SUPPORTED that its region cannot answer this yet (the org
