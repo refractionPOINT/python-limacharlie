@@ -68,12 +68,12 @@ needs another toolchain: run `tool install --python` again.
 
 A generation is a runtime, a compiler and a catalog of operations that belong
 together. `workflow.lock` names these three. New generations come with new
-versions of limacharlie, and one limacharlie can have several, each with its own
+versions of limacharlie. One limacharlie can have several, each with its own
 toolchain.
 
-A project keeps the generation of its lock. After an upgrade of limacharlie it
-builds and tests as before, to the same package. Nothing but `lock` changes the
-lock:
+A project keeps the generation of its lock, as long as limacharlie has that one:
+it builds and tests as before, to the same package. Nothing but `lock` changes
+the lock:
 
 ```bash
 limacharlie workflow lock --project DIR            # Follow a change in the project. The generation stays.
@@ -85,9 +85,11 @@ says so on stderr, also with `--quiet`. Run `lock --upgrade` when the project
 wants something newer, such as a new argument of a step, or when the service no
 longer builds with its generation: the refusal of `publish` says so.
 
-A lock of a generation that this limacharlie does not have is refused: upgrade
-limacharlie. The same goes for a package. A damaged lock is refused too: restore
-it, or run `lock --upgrade`.
+This limacharlie has only the newest generation, and so do the regions. A lock
+of an older one is refused: run `lock --upgrade`, then publish again. The same
+goes for a package: build it again. If somebody locked the project with a newer
+limacharlie, upgrade yours first. A damaged lock is refused too: restore it, or
+run `lock --upgrade`.
 
 #### Without downloads
 

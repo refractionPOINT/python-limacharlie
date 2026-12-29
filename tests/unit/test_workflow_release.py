@@ -88,7 +88,7 @@ def published(install, host, monkeypatch):  # noqa: F811
     files, seen, origin = host
     files["/1/tool.json"], files["/1/tool"] = manifest.read_bytes(), exe.read_bytes()
     table = {
-        "epoch": 6,
+        "epoch": 1,
         "version": "1.2.3",
         **{key: LOCK[key] for key in PINS},
         "platforms": {
@@ -247,7 +247,7 @@ def test_downloads_can_be_turned_off(published, host, monkeypatch):
         with pytest.raises(ValueError, match="LC_NO_TOOLCHAIN_DOWNLOAD turns downloads off: install it from its files: .*tool install --binary"):
             use()
     monkeypatch.delenv(release.NO_DOWNLOAD)
-    with pytest.raises(ValueError, match="missing workflow-tool of generation 6: download it with limacharlie workflow tool install, or"):
+    with pytest.raises(ValueError, match="missing workflow-tool of generation 1: download it with limacharlie workflow tool install, or"):
         Toolchain(download=False)
     assert seen == [] and installed() == {".lock"}
 
@@ -278,38 +278,6 @@ def test_installation_from_files_comes_first(published, host, install):  # noqa:
     # tool install without files goes back to the release, reusing the same executable.
     assert "this version of limacharlie" in Toolchain.install_release()[0]["trust"]["distributor"]
     assert [path for path, _ in seen] == ["/1/tool.json"] and RECEIPT not in installed()
-
-
-def test_upgrade_leaves_an_old_installation_behind(published, host, install, monkeypatch):  # noqa: F811
-    """A toolchain that an older limacharlie used is not an error: the right one is fetched"""
-    Toolchain.install(*install)
-    old = loads((toolchain._HOME / RECEIPT).read_bytes())
-    (toolchain._HOME / RECEIPT).unlink()
-    path = toolchain._HOME / "installed.json"
-    old["manifest"]["pins"]["compiler"]["blob"]["sha256"] = "0" * 64
-    old["manifest_sha256"] = sha256(canonical(old["manifest"]))
-    toolchain.write_file(path, canonical(old))
-    assert "this version of limacharlie" in Toolchain().verify()["trust"]["distributor"]
-    # The older limacharlie, in another environment, still has its own.
-    assert path.read_bytes() == canonical(old)
-    published["platforms"] = {}
-    with pytest.raises(ValueError, match="missing workflow-tool of generation 6, and this version of limacharlie has none"):
-        Toolchain()
-
-
-def test_an_installation_from_files_by_an_older_limacharlie_still_works(published, host, install):  # noqa: F811
-    """Its receipt has the same content, under the name that had room for one generation"""
-    done = Toolchain.install(*install)
-    old = toolchain._HOME / "installed.json"
-    (toolchain._HOME / RECEIPT).rename(old)
-    assert Toolchain().verify() == done and Toolchain.verify_all() == ([done], [])
-    # The next one from files comes first, and leaves it: the older limacharlie, in another environment, reads only this.
-    raw = old.read_bytes()
-    Toolchain.install(*install)
-    assert RECEIPT in installed() and old.read_bytes() == raw
-    # The published toolchain can only be used without either.
-    Toolchain.install_release()
-    assert not {RECEIPT, "installed.json"} & installed()
 
 
 def test_changed_installation_from_files_is_refused(published, host, install):  # noqa: F811
@@ -517,13 +485,13 @@ def test_project_of_another_toolchain_says_what_to_run(published, tmp_path):
     done = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "build", "--project", str(root), "--out", "x"])
     command = f"limacharlie workflow lock --project '{root}'"
     message = json.loads(done.stderr)["diagnostics"][0]["message"]
-    # Somebody may have moved it to a newer generation: never only "lock again".
+    # Somebody may have moved it to a newer generation: not only "lock again".
     assert done.exit_code == 4 and message == (
-        "the project is locked for a generation of the toolchain that this version of limacharlie does not have: update it "
-        "with pip install --upgrade limacharlie. If you have the latest version, the generation is no longer supported: run "
-        f"{command} --upgrade"
+        "the project is locked for a generation of the toolchain that this version of limacharlie does not have: run "
+        f"{command} --upgrade, then publish again. If somebody locked it with a newer limacharlie, first update yours with "
+        "pip install --upgrade limacharlie"
     )
-    with pytest.raises(ValueError, match="update it with pip install --upgrade limacharlie"):
+    with pytest.raises(ValueError, match="first update yours with pip install --upgrade limacharlie"):
         project.lock()
     project.lock(upgrade=True)
     with (root / "pyproject.toml").open("a") as f:
@@ -554,7 +522,7 @@ def test_shipped_table():
 
 def test_adding_to_the_table(tmp_path, monkeypatch):
     monkeypatch.setattr(generation, "_document", lambda epoch: DOCUMENT)
-    table = [{**SHIPPED[0], "epoch": 6}]
+    table = [{**SHIPPED[0], "epoch": 1}]
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     for name in FILL["PLATFORMS"]:
@@ -562,7 +530,7 @@ def test_adding_to_the_table(tmp_path, monkeypatch):
         exe.write_text(name)
         Path(f"{exe}.json").write_bytes(canonical(manifest_doc(exe, platform=name)))
     make, add = FILL["make"], FILL["add"]
-    made = make(bundle, 6, "1.2.3", "https://files.example.test/toolchain/1.2.3/")
+    made = make(bundle, 1, "1.2.3", "https://files.example.test/toolchain/1.2.3/")
     raw = (bundle / "workflow-tool-linux-arm64.json").read_bytes()
     assert made["platforms"]["linux-arm64"] == {
         "manifest": {
@@ -573,14 +541,14 @@ def test_adding_to_the_table(tmp_path, monkeypatch):
     }
     # Other files for a generation that is there. A new one comes beside it, never in its place.
     assert add(table, made) == [made] and made.keys() == SHIPPED[0].keys()
-    later = {**made, "epoch": 7, "catalog": {**made["catalog"], "sha256": "7" * 64}}
+    later = {**made, "epoch": 2, "catalog": {**made["catalog"], "sha256": "7" * 64}}
     assert add(table, later) == [later, *table] and add([later], made) == [later, made]
-    for entry, why in (({**later, "epoch": 6}, "other pins, which never change"), ({**made, "epoch": 7}, "the same pins")):
-        with pytest.raises(ValueError, match=f"generation 6 is in the table with {why}"):
+    for entry, why in (({**later, "epoch": 1}, "other pins, which never change"), ({**made, "epoch": 2}, "the same pins")):
+        with pytest.raises(ValueError, match=f"generation 1 is in the table with {why}"):
             add(table, entry)
     for url in ("http://files.example.test/x", "https://user@files.example.test/x", "https://files.example.test/x?y"):
         with pytest.raises(ValueError, match="plain https URL"):
-            make(bundle, 6, "1.2.3", url)
+            make(bundle, 1, "1.2.3", url)
     exe = bundle / "workflow-tool-linux-arm64"
     changes = [
         ({"platform": "linux-amd64"}, "another platform"),
@@ -591,22 +559,23 @@ def test_adding_to_the_table(tmp_path, monkeypatch):
     for change, error in changes:
         Path(f"{exe}.json").write_bytes(canonical(manifest_doc(exe, **{"platform": "linux-arm64", **change})))
         with pytest.raises(ValueError, match=error):
-            make(bundle, 6, "1.2.3", "https://files.example.test/x")
+            make(bundle, 1, "1.2.3", "https://files.example.test/x")
     for name in FILL["PLATFORMS"]:
         exe = bundle / f"workflow-tool-{name}"
         other = dict(LOCK, catalog=dict(LOCK["catalog"], size=1))
         Path(f"{exe}.json").write_bytes(canonical(manifest_doc(exe, platform=name, pins=other)))
-    with pytest.raises(ValueError, match=r"generations/6\.json has another catalog than the bundle"):
-        make(bundle, 6, "1.2.3", "https://files.example.test/x")
+    with pytest.raises(ValueError, match=r"generations/1\.json has another catalog than the bundle"):
+        make(bundle, 1, "1.2.3", "https://files.example.test/x")
 
 
-def test_a_release_needs_its_files_published(published, host, tmp_path):
+def test_a_release_needs_its_files_published(published, host, tmp_path, monkeypatch):
     """What the publication to PyPI checks first, with the files of every platform on a local server"""
+    monkeypatch.setitem(FILL["check"].__globals__, "OLDEST", 1)
     files, _, origin = host
     tool = files["/1/tool"]
 
     def check(entry, save=None):
-        return FILL["check"]([entry], {6}, save)
+        return FILL["check"]([entry], {1}, save)
 
     for name in FILL["PLATFORMS"]:
         doc = loads(files["/1/tool.json"])
@@ -617,17 +586,17 @@ def test_a_release_needs_its_files_published(published, host, tmp_path):
             "binary": {"url": f"{origin}/1/tool", "size": len(tool)},
         }
     assert check(published, tmp_path) == []
-    assert (tmp_path / "6/workflow-tool-darwin-arm64").read_bytes() == tool
-    assert (tmp_path / "6/workflow-tool-darwin-arm64.json").read_bytes() == files["/2/darwin-arm64.json"]
-    # Never a release that lacks a generation, above all not one with only the newest.
-    needs = ["generation 6 has no entry: publish its toolchain and add it before the release"]
-    assert FILL["check"]([], {6}) == needs and FILL["check"]([], set()) == needs
-    assert FILL["check"]([published], {6, 7}) == [needs[0].replace("6", "7")]
-    assert "generation 6 has no generations/6.json" in FILL["check"]([published], set())
+    assert (tmp_path / "1/workflow-tool-darwin-arm64").read_bytes() == tool
+    assert (tmp_path / "1/workflow-tool-darwin-arm64.json").read_bytes() == files["/2/darwin-arm64.json"]
+    # Never a release that lacks a generation, above all not the one from which on every lock must work.
+    needs = ["generation 1 has no entry: publish its toolchain and add it before the release"]
+    assert FILL["check"]([], {1}) == needs and FILL["check"]([], set()) == needs
+    assert FILL["check"]([published], {1, 2}) == [needs[0].replace("1", "2")]
+    assert "generation 1 has no generations/1.json" in FILL["check"]([published], set())
     other = check({**published, "catalog": {**published["catalog"], "sha256": "0" * 64}})
-    assert other[0] == "generation 6: its catalog is not the one that its entry pins" and len(other) == 5
+    assert other[0] == "generation 1: its catalog is not the one that its entry pins" and len(other) == 5
     fewer = {k: v for k, v in published["platforms"].items() if k != "darwin-arm64"}
-    assert check({**published, "platforms": fewer}) == ["generation 6: the table has no files for darwin-arm64"]
+    assert check({**published, "platforms": fewer}) == ["generation 1: the table has no files for darwin-arm64"]
     # Another manifest under the same name, as when a file was published again.
     files["/2/linux-arm64.json"] = files["/2/linux-arm64.json"][:-1] + b" "
     assert [w.split(":")[1] for w in check(published)] == [" linux-arm64"]

@@ -25,7 +25,7 @@ ARTIFACT = "546a247edacd821ccddde8f9b588f1094b405ab25415d2cbb51ab4e4af74058e"
 BUNDLE = loads(GOLDEN.read_bytes())
 SHIPPED = release.table()
 # The catalog and types of the newest generation, for which every package here is built. Tests with a table of their
-# own number it 6, so they stay as they are when a generation is added.
+# own number it 1, so they stay as they are when a generation is added.
 DOCUMENT = generation._document(SHIPPED[0]["epoch"])
 LOCK = loads(binary(BUNDLE["blobs"][BUNDLE["manifest"]["lock"]["sha256"]]))
 

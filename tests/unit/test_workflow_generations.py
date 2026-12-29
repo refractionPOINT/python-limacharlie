@@ -1,4 +1,4 @@
-"""Projects of two generations of the toolchain on one machine: 6 is the newest that is shipped, and 7 is made up."""
+"""Projects of two generations of the toolchain on one machine, both made up: 1 has the pins of the shipped one."""
 
 import base64
 import copy
@@ -22,38 +22,38 @@ from tests.unit.test_workflow_project import BUNDLE, DOCUMENT, EXPORT, LOCK, fak
 from tests.unit.test_workflow_release import HOST, certificate, host  # noqa: F401  (fixtures)
 
 SENTENCE = (
-    "This project is locked for generation 6. If the step uses something newer, move the project to the newest "
+    "This project is locked for generation 1. If the step uses something newer, move the project to the newest "
     "generation: with Update to the newest version in the console, or with `limacharlie workflow lock --upgrade` in the "
     "newest limacharlie."
 )
-ADAPTER = {"lc": {"version": "1", "blob": {"sha256": "6" * 64, "size": 6, "media_type": "application/json"}}}
-NEW_ADAPTER = {"tickets": {"version": "1", "blob": {"sha256": "7" * 64, "size": 7, "media_type": "application/json"}}}
+ADAPTER = {"lc": {"version": "1", "blob": {"sha256": "a" * 64, "size": 6, "media_type": "application/json"}}}
+NEW_ADAPTER = {"tickets": {"version": "1", "blob": {"sha256": "b" * 64, "size": 7, "media_type": "application/json"}}}
 
 
 @pytest.fixture
 def two(tmp_path, monkeypatch):
     """Both generations in the table, and a directory for the toolchains. Returns the pins of their tools"""
-    first = {**release.table()[0], "epoch": 6}
+    first = {**release.table()[0], "epoch": 1}
     document = copy.deepcopy(DOCUMENT)
     document["schemas"]["HttpSendInput"]["properties"]["added"] = {"type": "object"}
     document["schemas"]["HttpResponse"]["properties"]["omitted"]["enum"].append("added")
     document["catalog"]["operations"]["http.send@1"]["description"] += " It has one more argument."
     raw = canonical(document["catalog"])
     blob = {"sha256": sha256(raw), "size": len(raw), "media_type": "application/json"}
-    builder = {**first["runtime"]["builder_image"], "sha256": "7" * 64}
-    second = {**first, "epoch": 7, "version": "7.0.0", "catalog": blob,
+    builder = {**first["runtime"]["builder_image"], "sha256": "b" * 64}
+    second = {**first, "epoch": 2, "version": "2.0.0", "catalog": blob,
               "runtime": {**first["runtime"], "builder_image": builder}}
     # Not in order: the epoch says which is the newest.
     table = [first, second]
     monkeypatch.setattr(release, "table", lambda: table)
-    monkeypatch.setattr(generation, "_document", {6: DOCUMENT, 7: document}.__getitem__)
+    monkeypatch.setattr(generation, "_document", {1: DOCUMENT, 2: document}.__getitem__)
     monkeypatch.setattr(toolchain, "_HOME", tmp_path / "trusted")
     monkeypatch.setattr(toolchain, "_private_group", lambda gid: False)
     (tmp_path / "py").mkdir()
     fake_python(tmp_path / "py" / "python3.13")
     return {
-        6: {**LOCK, "adapters": ADAPTER},
-        7: {**LOCK, **{key: second[key] for key in PINS}, "adapters": {**ADAPTER, **NEW_ADAPTER}},
+        1: {**LOCK, "adapters": ADAPTER},
+        2: {**LOCK, **{key: second[key] for key in PINS}, "adapters": {**ADAPTER, **NEW_ADAPTER}},
     }
 
 
@@ -94,10 +94,10 @@ def both(two, tmp_path):
 
 @pytest.fixture
 def old(both, tmp_path):
-    """A project that is locked for 6"""
+    """A project that is locked for 1"""
     project = WorkflowProject(tmp_path / "sample")
     project.init()
-    project.lock(generation=6)
+    project.lock(generation=1)
     return project
 
 
@@ -121,27 +121,27 @@ def moved(package, epoch):
 
 
 def test_the_pins_are_the_key(two):
-    assert [g.epoch for g in generations()] == [7, 6] and newest().epoch == 7
-    assert find(two[6]).epoch == 6 and find(two[7]).epoch == 7
-    assert find(two[6]).id == sha256(canonical({key: two[6][key] for key in PINS}))
+    assert [g.epoch for g in generations()] == [2, 1] and newest().epoch == 2
+    assert find(two[1]).epoch == 1 and find(two[2]).epoch == 2
+    assert find(two[1]).id == sha256(canonical({key: two[1][key] for key in PINS}))
     for key in PINS:
-        assert find({**two[6], key: {}}) is None and find({k: v for k, v in two[6].items() if k != key}) is None
-    with pytest.raises(ValueError, match="does not have generation 8, only 7, 6: update it with pip install"):
-        numbered(8)
-    with pytest.raises(ValueError, match="does not have generation 5, only 7, 6$"):
-        numbered(5)
+        assert find({**two[1], key: {}}) is None and find({k: v for k, v in two[1].items() if k != key}) is None
+    with pytest.raises(ValueError, match="does not have generation 3, only 2, 1: update it with pip install"):
+        numbered(3)
+    with pytest.raises(ValueError, match="does not have generation 0, only 2, 1$"):
+        numbered(0)
 
 
 def test_the_id_is_that_of_the_service():
     """The service computes the same one from the pins. A client asks for a generation with it"""
-    assert numbered(6).id == "23ba118c85849accce4e7dd4df57874e34e15eabb2b300160d37b67449f2d063"
+    assert numbered(7).id == "61424496813b31e4190bfa7efdba5fbafbaca113db4d5a56f0f9b8fd601d977a"
 
 
 def test_a_new_project_gets_the_newest(both, tmp_path):
     root = tmp_path / "fresh"
     assert run("workflow", "init", root).exit_code == 0
     done = run("workflow", "lock", "--project", root)
-    assert done.exit_code == 0 and done.stderr == "" and lock_of(WorkflowProject(root)) == 7
+    assert done.exit_code == 0 and done.stderr == "" and lock_of(WorkflowProject(root)) == 2
 
 
 def test_lock_keeps_the_generation(old):
@@ -153,14 +153,14 @@ def test_lock_keeps_the_generation(old):
         f.write('\n[connections.native]\nadapter = "lc@1"\noperations = []\n')
     done = run("workflow", "lock", "--project", old.root)
     assert done.exit_code == 0 and done.stderr == "", done.stderr
-    assert lock_of(old) == 6 and (old.root / "workflow.lock").read_bytes() != before
+    assert lock_of(old) == 1 and (old.root / "workflow.lock").read_bytes() != before
 
 
 def test_lock_says_when_the_generation_changes(old):
     first = (old.root / "workflow.lock").read_bytes()
     for args, said, epoch in [
-        (["--upgrade"], "workflow.lock was for generation 6, and is now for generation 7 of the toolchain.\n", 7),
-        (["--generation", "6"], "workflow.lock was for generation 7, and is now for generation 6 of the toolchain.\n", 6),
+        (["--upgrade"], "workflow.lock was for generation 1, and is now for generation 2 of the toolchain.\n", 2),
+        (["--generation", "1"], "workflow.lock was for generation 2, and is now for generation 1 of the toolchain.\n", 1),
     ]:
         # Also with --quiet: nobody else sees that the project moved.
         done = CliRunner(mix_stderr=False).invoke(
@@ -170,7 +170,7 @@ def test_lock_says_when_the_generation_changes(old):
         again = run("workflow", "lock", "--project", old.root, *args)
         assert again.exit_code == 0 and "did not change" in again.stderr and "was for" not in again.stderr
     assert (old.root / "workflow.lock").read_bytes() == first
-    for args, why in ((["--upgrade", "--generation", "6"], "not both"), (["--generation", "9"], "does not have generation 9")):
+    for args, why in ((["--upgrade", "--generation", "1"], "not both"), (["--generation", "9"], "does not have generation 9")):
         done = run("workflow", "lock", "--project", old.root, *args)
         assert done.exit_code == 4 and why in done.stderr
     assert (old.root / "workflow.lock").read_bytes() == first
@@ -178,27 +178,27 @@ def test_lock_says_when_the_generation_changes(old):
 
 def test_a_given_tool_never_locks_for_another_generation(old, both, tmp_path):
     raw = (old.root / "workflow.lock").read_bytes()
-    given = WorkflowProject(old.root, tool=Toolchain(numbered(7)))
-    for asked in ({}, {"generation": 6}):
-        with pytest.raises(ValueError, match="the lock would be for generation 6, and the given tool is of another one"):
+    given = WorkflowProject(old.root, tool=Toolchain(numbered(2)))
+    for asked in ({}, {"generation": 1}):
+        with pytest.raises(ValueError, match="the lock would be for generation 1, and the given tool is of another one"):
             given.lock(**asked)
     assert (old.root / "workflow.lock").read_bytes() == raw
     given.lock(upgrade=True)
-    assert lock_of(old) == 7
+    assert lock_of(old) == 2
     # A new project gets the generation of the tool.
-    fresh = WorkflowProject(tmp_path / "fresh", tool=Toolchain(numbered(6)))
+    fresh = WorkflowProject(tmp_path / "fresh", tool=Toolchain(numbered(1)))
     fresh.init()
     fresh.lock()
-    assert lock_of(fresh) == 6
+    assert lock_of(fresh) == 1
 
 
 @pytest.mark.parametrize("command", ["list", "init"])
 @pytest.mark.parametrize("refusal", [
     None, WorkflowsError("unprocessable", 422, reason="UNSUPPORTED_VERSION", field="generation"),
-    WorkflowsError("invalid", 400), WorkflowsError("denied", 403),
+    WorkflowsError("denied", 403),
 ])
 def test_templates_of_the_service_are_those_of_the_newest_generation(both, tmp_path, monkeypatch, command, refusal):
-    """A region without it, or a service that does not know the argument yet, is asked for what it always listed"""
+    """A region without it is asked for what it lists by itself"""
     seen = []
 
     class Service:
@@ -229,7 +229,7 @@ def test_templates_of_the_service_are_those_of_the_newest_generation(both, tmp_p
 
 @pytest.mark.parametrize("raw, why, was", [
     (canonical({**LOCK, "catalog": {**LOCK["catalog"], "size": 1}}),
-     "update it with pip install --upgrade limacharlie. If you have the latest version, the generation is no longer supported",
+     "--upgrade, then publish again. If somebody locked it with a newer limacharlie, first update yours",
      "a generation that this version of limacharlie does not have"),
     (b"<<<<<<< HEAD\n", "workflow.lock is damaged", "a generation that this version of limacharlie does not have"),
     (b"{}", "workflow.lock is damaged", "a generation that this version of limacharlie does not have"),
@@ -241,19 +241,19 @@ def test_a_lock_of_no_known_generation_is_never_replaced_silently(old, raw, why,
         done = run("workflow", *command, "--project", old.root)
         assert done.exit_code == 4 and why in done.stderr and f"--project {old.root} --upgrade" in done.stderr, done.stderr
         assert path.read_bytes() == raw
-    done = run("workflow", "lock", "--project", old.root, "--generation", "6")
-    assert done.exit_code == 0 and lock_of(old) == 6
-    assert done.stderr == f"workflow.lock was for {was}, and is now for generation 6 of the toolchain.\n"
+    done = run("workflow", "lock", "--project", old.root, "--generation", "1")
+    assert done.exit_code == 0 and lock_of(old) == 1
+    assert done.stderr == f"workflow.lock was for {was}, and is now for generation 1 of the toolchain.\n"
 
 
 def test_only_lock_writes_the_lock(old):
     path = old.root / "workflow.lock"
     before = path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_ino
-    for command, tool in (["validate"], 6), (["build", "--out", old.root / "x"], 6):
+    for command, tool in (["validate"], 1), (["build", "--out", old.root / "x"], 1):
         done = run("workflow", *command, "--project", old.root)
         assert done.exit_code == 4 and f"from the tool of {tool}" in done.stdout
     old.stubs(old.root / "workflow_types.pyi")
-    with pytest.raises(WorkflowTestError, match="from the tool of 6"):
+    with pytest.raises(WorkflowTestError, match="from the tool of 1"):
         local(old.root).build()
     assert (path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_ino) == before
 
@@ -268,7 +268,7 @@ def test_a_refused_project_hears_of_the_newer_generation(old):
     assert SENTENCE in str(refused.value)
     old.lock(upgrade=True)
     for result in (old.validate(), old.build()):
-        assert [d["message"] for d in result["diagnostics"]] == ["from the tool of 7"]
+        assert [d["message"] for d in result["diagnostics"]] == ["from the tool of 2"]
 
 
 def test_an_adapter_of_the_newer_generation(old):
@@ -290,28 +290,28 @@ def test_a_package_is_opened_by_the_tool_of_its_generation(both, tmp_path, monke
             "artifact_sha256": sha256(canonical((fields.get("package") or {"manifest": fields.get("manifest")})["manifest"]))}
 
     monkeypatch.setattr(Toolchain, "run", answer)
-    here, later = WorkflowProject(tmp_path), moved(BUNDLE, 7)
+    here, later = WorkflowProject(tmp_path), moved(BUNDLE, 2)
     evidence = {**EXPORT["evidence"], "artifact_sha256": sha256(canonical(later["manifest"]))}
     here.test(BUNDLE)
     here.test(later)
     here.digest(later)
-    assert used == [("test", 6), ("test", 7), ("validate", 7), ("digest", 7)]
+    assert used == [("test", 1), ("test", 2), ("validate", 2), ("digest", 2)]
     del used[:]
     # Two packages go to one tool: that of the newest.
     here.replay(BUNDLE, EXPORT)
     here.replay(BUNDLE, EXPORT, candidate=later)
     here.replay(later, evidence, candidate=BUNDLE)
-    assert used == [("replay", 6), ("replay", 7), ("replay", 7)]
+    assert used == [("replay", 1), ("replay", 2), ("replay", 2)]
 
 
 def test_a_package_of_no_known_generation(both, monkeypatch):
-    later = moved(BUNDLE, 7)
+    later = moved(BUNDLE, 2)
     monkeypatch.setattr(release, "table", lambda first=release.table()[0]: [first])
-    with pytest.raises(ValueError, match="built for a generation .* does not have: update it with pip install --upgrade"):
+    with pytest.raises(ValueError, match="built for a generation .* does not have: in its project, run limacharlie workflow lock --upgrade"):
         unpack(later)
 
 
-@pytest.mark.parametrize("parent, child", [(6, 7), (7, 6), (6, 6)])
+@pytest.mark.parametrize("parent, child", [(1, 2), (2, 1), (1, 1)])
 def test_a_parent_and_its_child_run_in_the_tool_of_the_newest(both, tmp_path, monkeypatch, parent, child):
     inner = local(tmp_path, package=moved(BUNDLE, child))
     outer = local(tmp_path, package=moved(BUNDLE, parent))
@@ -320,7 +320,7 @@ def test_a_parent_and_its_child_run_in_the_tool_of_the_newest(both, tmp_path, mo
     assert inner._tool.generation.epoch == child
 
 
-@pytest.mark.parametrize("epoch", [6, 7])
+@pytest.mark.parametrize("epoch", [1, 2])
 def test_a_fake_answers_as_the_generation_of_its_flow(both, tmp_path, epoch):
     flow = local(tmp_path, package=moved(BUNDLE, epoch))
     session = _Session(flow, Fakes(), 0)
@@ -330,7 +330,7 @@ def test_a_fake_answers_as_the_generation_of_its_flow(both, tmp_path, epoch):
         session._answers("fakes.reads['x']", "http.get@1", {"status": 200, "omitted": omitted}, {"path": "/"}, at)
 
     answers("too_large")
-    if epoch == 7:
+    if epoch == 2:
         answers("added")
     else:
         with pytest.raises(WorkflowTestError, match="omitted must be one of"):
@@ -359,9 +359,9 @@ def test_a_project_downloads_only_its_own_toolchain(online, tmp_path):
     project = WorkflowProject(tmp_path / "sample")
     project.init()
     project.lock()
-    assert {path for path, _ in seen} == {"/7/tool", "/7/tool.json"}
-    project.lock(generation=6)
-    assert [d["message"] for d in project.build()["diagnostics"]] == ["from the tool of 6", SENTENCE]
+    assert {path for path, _ in seen} == {"/2/tool", "/2/tool.json"}
+    project.lock(generation=1)
+    assert [d["message"] for d in project.build()["diagnostics"]] == ["from the tool of 1", SENTENCE]
     assert len(seen) == 4
 
 
@@ -369,12 +369,12 @@ def test_after_tool_install_every_generation_builds_offline(online, tmp_path, mo
     served, seen = online
     done = run("workflow", "tool", "install")
     assert done.exit_code == 0, done.stderr
-    assert [g["generation"] for g in json.loads(done.stdout)["generations"]] == [7, 6]
-    assert "toolchain 7.0.0" in done.stderr and len(done.stderr.splitlines()) == 2
+    assert [g["generation"] for g in json.loads(done.stdout)["generations"]] == [2, 1]
+    assert "toolchain 2.0.0" in done.stderr and len(done.stderr.splitlines()) == 2
     served.clear()
     del seen[:]
     monkeypatch.setenv(release.NO_DOWNLOAD, "1")
-    for epoch in (6, 7):
+    for epoch in (1, 2):
         project = WorkflowProject(tmp_path / f"sample-{epoch}")
         project.init()
         project.lock(generation=epoch)
@@ -384,25 +384,25 @@ def test_after_tool_install_every_generation_builds_offline(online, tmp_path, mo
 
 
 def test_an_installation_from_files_is_for_one_generation(two, tmp_path):
-    install(tmp_path, 6, two[6])
+    install(tmp_path, 1, two[1])
     project = WorkflowProject(tmp_path / "sample")
-    with pytest.raises(ValueError, match="missing workflow-tool of generation 7.* tool install --binary"):
+    with pytest.raises(ValueError, match="missing workflow-tool of generation 2.* tool install --binary"):
         project.init()
     verified = json.loads(run("workflow", "tool", "verify").stdout)
-    assert [g["generation"] for g in verified["generations"]] == [6] and verified["missing"] == [7]
+    assert [g["generation"] for g in verified["generations"]] == [1] and verified["missing"] == [2]
     # The next one comes beside it.
-    install(tmp_path, 7, two[7])
+    install(tmp_path, 2, two[2])
     project.init()
-    project.lock(generation=6)
-    assert project.build()["diagnostics"][0]["message"] == "from the tool of 6"
+    project.lock(generation=1)
+    assert project.build()["diagnostics"][0]["message"] == "from the tool of 1"
     assert json.loads(run("workflow", "tool", "verify").stdout)["missing"] == []
     # One that is damaged is an error, not a missing one.
-    (toolchain._HOME / toolchain._receipt_name(numbered(6))).write_bytes(b"{}")
+    (toolchain._HOME / toolchain._receipt_name(numbered(1))).write_bytes(b"{}")
     assert run("workflow", "tool", "verify").exit_code == 4
 
 
 def test_a_manifest_of_another_generation_is_refused(two, tmp_path):
-    exe, manifest = files_of(tmp_path, 7, {**two[7], "catalog": {**two[7]["catalog"], "size": 1}})
+    exe, manifest = files_of(tmp_path, 2, {**two[2], "catalog": {**two[2]["catalog"], "size": 1}})
     with pytest.raises(ValueError, match="of no generation"):
         Toolchain.install(exe, manifest, sha256(manifest.read_bytes()), tmp_path / "py" / "python3.13")
 

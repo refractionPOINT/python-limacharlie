@@ -189,11 +189,13 @@ toolchain downloads and verifies it. When that is not possible, the message
 gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 
 A project keeps the generation of the toolchain that its `workflow.lock` is for,
-and only `lock` changes that file. When a project does not compile and the
-diagnostic `older_generation` comes with it, the step may use something that its
-generation does not have: `limacharlie workflow lock --upgrade` moves the project
-to the newest one. A lock that this limacharlie does not know needs a newer
-limacharlie, not a new lock.
+and only `lock` changes that file. When a command says that the project is locked
+for a generation that this limacharlie does not have, run
+`limacharlie workflow lock --upgrade`, then publish again. If somebody locked it
+with a newer limacharlie, update yours instead. When a project does not compile
+and the diagnostic `older_generation` comes with it, the step may use something
+that its generation does not have: `lock --upgrade` moves the project to the
+newest one.
 
 ## Publish and activate
 

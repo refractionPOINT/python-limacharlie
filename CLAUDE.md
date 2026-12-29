@@ -37,24 +37,33 @@ gone or has become a flag on another command.
 `limacharlie/workflow/toolchain.json` names the compilers and simulators that
 `limacharlie workflow` downloads, one entry for each generation, and
 `limacharlie/workflow/generations/N.json` has the catalog and the operation types
-of generation N. A project stays on the generation of its lock. So an entry is
-never removed and its pins never change: a release that has only the newest
-generation cannot build the projects that customers have. The release workflow
-checks the table before it publishes (`.github/workflows/workflows-toolchain.yml`).
+of generation N. The pins of an entry never change.
+
+Until Workflows is generally available, only the newest generation runs, and the
+table has only that one: the new entry takes the place of the one before. A
+project of an older one is told to run `workflow lock --upgrade`. From general
+availability on, a project stays on the generation of its lock, so an entry is
+never removed: a release that has only the newest generation could not build the
+projects that customers have. The code for several generations is there and
+tested, with generations that the tests make up.
+
+The release workflow checks the table before it publishes
+(`.github/workflows/workflows-toolchain.yml`).
 Do not wait for that: before you tag, run `python tools/workflow_toolchain.py --check`.
 
 `catalog.json` is the catalog of the newest generation in the table. Leave it on
 that one when you copy the rest of the contract, until the toolchain of the next
-generation is published. Then add that generation in one change:
+generation is published. Then change to that generation in one change:
 
 1. The maintainers of the Workflows service build and publish the matching files,
    at names that never change content.
 2. Copy `catalog.json` and `generations/N.json` from the contract, and add the
    entry from the same files:
    `python tools/workflow_toolchain.py BUNDLE --generation N --version X.Y.Z --base-url URL`.
+   Until general availability, take the entry before it and its `generations/N.json`
+   out, and set `OLDEST` in that tool to the new one.
 3. Move the example that the skill ships and the test projects to it:
-   `python tools/workflow_relock.py BUNDLE`. The project `owner` stays on
-   generation 6, so the tests always have a parent and a child of two generations.
+   `python tools/workflow_relock.py BUNDLE`.
 4. In that pull request the workflow `Workflows toolchain` must be green. It
    installs the package on Linux and macOS, downloads the published files, and
    builds and tests a project with them.

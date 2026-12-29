@@ -1633,8 +1633,8 @@ def _authoring_catalog(service, generation):
     try:
         return service.get_authoring_catalog(generation=generation)
     except WorkflowsError as exc:
-        # A region that does not build with it, or a service that does not know the argument yet.
-        if exc.status_code != 400 and exc.reason_code not in ("NOT_SUPPORTED", "UNSUPPORTED_VERSION"):
+        # A region that does not build with it.
+        if exc.reason_code not in ("NOT_SUPPORTED", "UNSUPPORTED_VERSION"):
             raise
     return service.get_authoring_catalog()
 

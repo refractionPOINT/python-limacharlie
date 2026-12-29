@@ -56,6 +56,9 @@
 - **When a permission is missing, the advice names it** and says how to get it. It used to be `auth login` or the status page,
   also when the error itself named the permission.
 - `api-key create` and `api-key delete` print their messages on stderr, so stdout has only the document with `--output json`.
+- **Workflows: only the newest generation of the toolchain runs, here and in every region.** A project or a package of an
+  older one is refused: run `limacharlie workflow lock --upgrade` in the project once, then publish it again. A toolchain that
+  5.26.0 or older installed from files has to be installed again.
 - Workflows tests: `fakes.signals[name] = value` replaces a value that was set before, for example in a fixture. It used to add
   a second signal, and the step took the first one. `del fakes.signals[name]` removes it.
 - Workflows: when a workflow or its policy does not exist, `status get` names the missing record, if you may read such

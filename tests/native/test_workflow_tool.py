@@ -372,7 +372,7 @@ def test_the_skill_reads_a_search_in_pages_that_fit(tmp_path):
 
 
 def test_a_form_and_the_pages_of_a_search(tmp_path):
-    """What generation 7 adds, and what a project of generation 6 is told about it"""
+    """A field of http.send@1 for an HTML form, and search.query@2"""
     project = WorkflowProject(tmp_path / "form")
     project.init()
     root = project.root
@@ -423,11 +423,6 @@ def test_a_form_and_the_pages_of_a_search(tmp_path):
     for code in ("query_refused", "cursor_expired", "search_not_free"):
         failed = run(testing.Fault("failed", code))
         assert (failed.state, failed.step("search").reason) == ("failed", code)
-
-    project.lock(generation=6)
-    result = project.build()
-    assert not result["ok"]
-    assert {"older_generation"} < {d["code"] for d in result["diagnostics"]}
 
 
 def test_host_read(tmp_path):

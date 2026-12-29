@@ -5,8 +5,9 @@ a generation, and its number is only its name for people. ``toolchain.json`` has
 one entry for each generation, with these pins and the files of its tool, and
 ``generations/N.json`` has its catalog and the types of its operations.
 
-A new generation is added beside the others: a project keeps the one of its lock,
-and builds to the same bytes, until somebody moves it with ``lock --upgrade``.
+The table can have several, side by side: a project keeps the one of its lock, and
+builds to the same bytes, until somebody moves it with ``lock --upgrade``. A lock
+or a package of one that is not in the table is refused.
 """
 
 from __future__ import annotations
