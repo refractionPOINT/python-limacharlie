@@ -407,8 +407,8 @@ def attention(
     query: dict[str, Any] = {
         "kinds": list(dict.fromkeys(kinds)) or None, "workflow": workflow, "since_ms": since_ms,
         "group_id": group_id, "oids": named, "cursor": cursor, "limit": limit,
-        # Without a name the service counts the kinds that every service knows.
-        **({"count_kinds": list(dict.fromkeys(kinds))} if _SANDBOX in kinds else {}),
+        # The first page counts every kind but this one, unless it is named.
+        **({"count_kinds": list(ATTENTION_KINDS)} if _SANDBOX in kinds else {}),
         **({"order": "ends_first"} if ends_first else {}), **({"by_workflow": True} if by_workflow else {}),
     }
     whole: dict[str, Any] = {}
@@ -2001,10 +2001,12 @@ def set_secret(ctx, name, values_file, value_file, group_id, oids, oids_file, cr
 def save_policies(ctx, workflow, group_id, oids, oids_file, results, dry_run, yes):
     """Save the policy of a workflow again, as it is, in many organizations.
 
-    This accepts a change in a record that the policy uses, such as the host of
-    a shared connection or an AI agent, which had blocked the release
-    (STALE_REFERENCES). The workflows that start this one are saved after it. An
-    organization without the policy, or where it is turned off, is left alone.
+    A changed connection, Secret or AI agent needs no save: the next start makes
+    a new release that uses it. Save again when a table was made again or lost a
+    column that the workflow uses, when a child workflow got a new policy or new
+    code, or when a record changed after a rollback. The workflows that start
+    this one are saved after it. An organization without the policy, or where it
+    is turned off, is left alone.
 
     A policy that requires a review waits for one again. Needs workflow.get,
     workflow_policy.get and workflow_policy.set in each organization, and a user

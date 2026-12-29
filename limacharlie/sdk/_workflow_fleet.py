@@ -199,8 +199,7 @@ class Fleet:
 
         Args:
             kinds: Only these of failed, waiting, unclear and
-                waiting_for_sandbox. By default the first three. An older
-                service refuses the last one.
+                waiting_for_sandbox. By default the first three.
             workflow: Only this workflow name.
             since_ms: Runs that failed since this time, by default in the last
                 24 hours. A run is kept for 30 days after its end. What waits

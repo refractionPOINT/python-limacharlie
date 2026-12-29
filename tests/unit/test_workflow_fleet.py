@@ -1435,15 +1435,22 @@ def test_a_page_in_another_order_is_refused(gateway, sdk, query, items):  # noqa
 
 def test_waits_for_a_sandbox_come_only_when_they_are_asked_for(gateway, sdk):  # noqa: F811
     kind = "waiting_for_sandbox"
+    counts = {"failed": 1, "waiting": 0, "unclear": 0, kind: 2}
     page = look(
-        needs(kind, 9000, 1), needs(kind, 5000, 2), orgs=[{"oid": org(1), kind: 1}], totals={kind: 2, "at_least": True},
+        needs(kind, 9000, 1), needs(kind, 5000, 2), orgs=[{"oid": org(1), **counts}], totals={**counts, "at_least": True},
         incomplete=[{"oid": org(2)}],
     )
-    gateway.attention = [page]
+    gateway.attention = [page, page]
     result = run("attention", "--since-ms", "1000", "--kind", kind)
-    assert gateway.sent("attention") == [{"since_ms": 1000, "kinds": [kind], "count_kinds": [kind]}]
+    # The numbers have every kind, as they have with any other --kind.
+    assert gateway.sent("attention") == [{"since_ms": 1000, "kinds": [kind], "count_kinds": list(fleet.ATTENTION_KINDS)}]
     assert result.exit_code == 4 and json.loads(result.stdout)["items"] == page[1]["items"]
+    assert "at least 1 failed since" in result.stderr
     assert "at least 2 waiting for a sandbox for more than 5 minutes." in result.stderr
+    run("attention", "--since-ms", "1000", "--kind", "failed", "--kind", kind)
+    assert gateway.sent("attention")[-1] == {
+        "since_ms": 1000, "kinds": ["failed", kind], "count_kinds": list(fleet.ATTENTION_KINDS),
+    }
     assert "1 organization has more waiting steps than one list reads" in result.stderr and org(2) in result.stderr
     # The older kinds are first, and a service gives this one to nobody who did not name it.
     gateway.attention = [look(needs("unclear", 1, 1), needs(kind, 9000, 1)), look(needs(kind, 9000, 1))]
