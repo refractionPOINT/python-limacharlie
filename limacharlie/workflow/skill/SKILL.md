@@ -281,7 +281,10 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   Whoever has `workflow.approve` can approve a release, also one that they saved, and decide an approval that a
   run waits for, also of a run that they started. When the policy has `approvers`, only those decide in a run.
   So never approve a release or an action without being asked: show the user `review target` or `run approval`,
-  and what stderr says with it, and let them decide.
+  and what stderr says with it, and let them decide. stderr also says when they cannot decide it, and why.
+  `--note TEXT` with a denial or a revocation says why: write what the user said, and ask them when they gave no reason.
+- A workflow that is `blocked`: `status get NAME` says on stderr what a person has to do (`remedy`). Tell the user. Save a
+  policy or publish only when they ask for it.
 - Plan for PR review: `limacharlie workflow graph --format mermaid`.
 
 ## Debugging

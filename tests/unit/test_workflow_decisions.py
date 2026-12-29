@@ -1,0 +1,248 @@
+"""A note with a denial, who may decide, and what a blocked workflow needs. Offline only."""
+
+import json
+
+import pytest
+
+from limacharlie.sdk.workflows import WorkflowsError
+from limacharlie.workflow.contract import canonical
+from tests.unit.test_sdk_workflows import _release
+from tests.unit.test_workflow_about import APPROVAL
+from tests.unit.test_workflow_waits import asked, invoke, pages
+from tests.unit.test_workflow_wave2 import cli_sdk, sdk, send  # noqa: F401
+from tests.unit.test_workflow_wave3 import RUN
+
+ID, OTHER = "a" * 64, "b" * 64
+AT = {"step_id": "act", "path": [], "attempt": 1}
+NOTE = "Not during the freeze, ask again on Monday"
+ESCALATES = 1798617600000  # 2026-12-30 08:00:00 UTC
+REVIEW = {"release_sha256": ID, "proof_sha256": OTHER, "expected_revision": "1", "idempotency_key": "k"}
+TARGET = {
+    "workflow": "contain", "release_sha256": ID, "package_sha256": ID, "proof_sha256": OTHER, "revision": "2",
+    "author": "ana@provider.example", "can_review": False,
+}
+DECISION = {
+    "run_id": ID, "job_id": ID, "at": AT, "approval_id": OTHER, "intent_sha256": ID, "expected_revision": "3",
+    "idempotency_key": "k",
+}
+WAITING = {"approval_id": OTHER, "operation": "sensor.isolate@1", "expires_at_ms": ESCALATES + 1}
+
+
+def flags(request):
+    return [part for k, v in request.items() for part in (f"--{k.replace('_', '-')}", v)]
+
+
+def refusal(status=403, code="denied", **more):
+    return status, canonical({"error_code": code, "retryable": False, **more})
+
+
+# ---- the note ----
+
+
+@pytest.mark.parametrize("word, review", [("deny", "denied"), ("revoke", "revoked")])
+def test_a_note_with_a_denied_release(cli_sdk, send, word, review):  # noqa: F811
+    said = {**TARGET, "review": review, "reviewer": "bo@provider.example", "review_note": NOTE}
+    send.return_value = pages(said)[0]
+    result = invoke("review", word, *flags(REVIEW), "--note", NOTE)
+    assert result.exit_code == 0 and json.loads(result.stdout) == said, result.stderr
+    assert asked(send)[0]["note"] == NOTE and asked(send)[0]["decision"] == word
+
+
+def test_an_approval_takes_no_note(cli_sdk, sdk, send, tmp_path):  # noqa: F811
+    refused = invoke("review", "approve", *flags(REVIEW), "--note", NOTE)
+    assert refused.exit_code == 2 and "--note" in refused.stderr
+    (tmp_path / "review.json").write_text(json.dumps({**REVIEW, "note": NOTE}))
+    refused = invoke("review", "approve", "--file", str(tmp_path / "review.json"))
+    assert refused.exit_code == 4 and "an approval takes none" in refused.stderr
+    refused = invoke("run", "decide", "--run-id", ID, "--approval-id", OTHER, "--decision", "approve", "--note", NOTE)
+    assert refused.exit_code == 4 and "--note goes with --decision deny" in refused.stderr
+    with pytest.raises(ValueError, match="an approval takes none"):
+        sdk.decide(decision="approve", note=NOTE, **DECISION)
+    assert not send.called
+
+
+def test_a_note_with_a_denied_approval(cli_sdk, sdk, send):  # noqa: F811
+    job = {**{k: DECISION[k] for k in ("job_id", "at", "approval_id", "intent_sha256")}, "revision": "3", "state": "approval"}
+    receipt = {"state": "accepted", "revision": "4", "workflow": "contain", "operation": "sensor.isolate@1"}
+    send.side_effect = [*pages({"items": [job]}), (202, canonical(receipt))]
+    result = invoke("run", "decide", "--run-id", ID, "--approval-id", OTHER, "--decision", "deny", "--note", NOTE)
+    assert result.exit_code == 0 and json.loads(result.stdout) == receipt, result.stderr
+    assert asked(send)[1]["note"] == NOTE
+
+    send.side_effect = None
+    for wrong in ("two\nlines", "x" * 513, ""):
+        send.reset_mock()
+        with pytest.raises(ValueError, match="note must be one line of 1 to 512 characters") as refused:
+            sdk.decide(decision="deny", note=wrong, **DECISION)
+        assert not send.called and "lines" not in str(refused.value)
+
+
+def test_the_note_is_in_the_history_of_the_run(cli_sdk, send):  # noqa: F811
+    event = {
+        "seq": "7", "job_id": ID, "at": AT, "state": "denied", "committed_at": "2026-12-29T15:00:00.123Z",
+        "decided_by": "bo@provider.example", "decision_note": NOTE,
+    }
+    send.return_value = pages({"items": [event]})[0]
+    shown = invoke("run", "events", "--run-id", ID)
+    assert shown.exit_code == 0 and json.loads(shown.stdout)["items"] == [event], shown.stderr
+    assert NOTE in " ".join(invoke("run", "events", "--run-id", ID, output="yaml").stdout.split())
+    from limacharlie.commands.workflow import _event_rows
+
+    assert _event_rows([event])[0]["decision_note"] == NOTE
+
+    job = {"job_id": ID, "at": AT, "revision": "4", "state": "denied", "decided_by": "bo@provider.example", "decision_note": NOTE}
+    send.return_value = pages({"items": [job]})[0]
+    shown = invoke("run", "jobs", "--run-id", ID, output="table").stdout
+    assert f"What a person said with the decision:\n  act  {NOTE} (bo@provider.example)\n" in shown
+
+
+# ---- who may decide ----
+
+
+@pytest.mark.parametrize("known, said", [
+    ({"may_decide": True}, "you can decide it"),
+    ({"may_decide": False}, "you cannot decide it"),
+    ({"may_decide": False, "cannot_decide": "not_listed"}, "you cannot decide it: the policy names others as its approvers"),
+    ({"may_decide": False, "cannot_decide": "already_voted"}, "you cannot decide it: you voted on it already"),
+    ({"may_decide": False, "cannot_decide": "unnamed"}, "you cannot decide it: the service cannot tell who you are"),
+    ({"may_decide": False, "cannot_decide": "of_a_later_service"}, "you cannot decide it: of_a_later_service"),
+    ({"may_decide": False, "cannot_decide": "not_yet"}, "you cannot decide it: the approval is not escalated to you yet"),
+    ({"may_decide": False, "cannot_decide": "not_yet", "may_decide_from_ms": ESCALATES},
+     "you can decide it from 2026-12-30 08:00:00 UTC on, when it is escalated to you"),
+])
+def test_a_list_says_who_may_decide_and_hides_nothing(cli_sdk, send, known, said):  # noqa: F811
+    run = {**RUN, "pending_approvals": [{**WAITING, **known}]}
+    send.return_value = pages({"items": [run]})[0]
+    result = invoke("run", "list", "--waits-for", "approval")
+    assert result.exit_code == 0 and json.loads(result.stdout)["items"] == [run]
+    assert result.stderr == f"Approval {OTHER}: {said}\n"
+
+    from_ms = known.get("may_decide_from_ms")
+    deciders = {
+        "entries": ["ana@provider.example"], **{k: v for k, v in known.items() if k != "may_decide_from_ms"},
+        **({"escalates_at_ms": from_ms} if from_ms else {}),
+    }
+    send.return_value = pages({**APPROVAL, "deciders": deciders})[0]
+    look = invoke("run", "approval", "--run-id", ID, "--approval-id", APPROVAL["approval_id"]).stderr
+    assert ("To decide it: limacharlie workflow run decide" in look) is (known["may_decide"] is True)
+    assert (said[1:] + "\n" in look) is (known["may_decide"] is False)
+
+
+def test_unknown_is_no_refusal(cli_sdk, send):  # noqa: F811
+    send.return_value = pages({"items": [{**RUN, "pending_approvals": [WAITING]}]})[0]
+    assert "decide" not in invoke("run", "list").stderr
+    for deciders in ({}, {"deciders": {"entries": ["ana@provider.example"]}}):
+        detail = {k: v for k, v in APPROVAL.items() if k != "deciders"}
+        send.return_value = pages({**detail, **deciders})[0]
+        look = invoke("run", "approval", "--run-id", ID, "--approval-id", APPROVAL["approval_id"]).stderr
+        assert "To decide it: limacharlie workflow run decide" in look and "cannot" not in look
+
+
+def test_the_runs_that_wait_for_the_caller(cli_sdk, send):  # noqa: F811
+    send.return_value = pages({"items": []})[0]
+    for who in ("caller", "others"):
+        send.reset_mock()
+        assert invoke("run", "list", "--waits-on", who).exit_code == 0
+        assert asked(send) == [{"waits_on": who, "state": "needs_person", "top_level": True}]
+
+
+def test_a_refused_decision_says_why(cli_sdk, sdk, send):  # noqa: F811
+    send.return_value = refusal(reason_code="DECIDER_NOT_ALLOWED", cannot_decide="already_voted")
+    with pytest.raises(WorkflowsError) as refused:
+        sdk.decide(decision="deny", **DECISION)
+    assert (refused.value.cannot_decide, refused.value.remedy) == ("already_voted", None)
+    given = {k: v for k, v in DECISION.items() if k != "at"}
+    job = {**{k: given[k] for k in ("job_id", "approval_id", "intent_sha256")}, "at": AT, "revision": "3", "state": "approval"}
+    send.side_effect = [*pages({"items": [job]}), send.return_value]
+    result = invoke("run", "decide", "--run-id", ID, "--approval-id", OTHER, "--decision", "deny")
+    said = json.loads(result.stderr.splitlines()[-1])
+    assert said["cannot_decide"] == "already_voted" and "remedy" not in said
+    assert said["hint"] == "You cannot decide it: you voted on it already."
+
+
+# ---- what a blocked workflow needs ----
+
+
+SECRET = {"stale_reference": {"kind": "secret", "name": "crm-key"}}
+BLOCKED = {"workflow": "contain", "state": "blocked", "reason": "STALE_REFERENCES", "lift": "save"}
+
+
+@pytest.mark.parametrize("more, said", [
+    ({"remedy": "restore_record", **SECRET},
+     "contain: the Secret crm-key was removed, was disabled or cannot be read. Restore it or enable it.\n"),
+    ({"remedy": "correct_record", "stale_reference": {"kind": "connection", "name": "crm"}},
+     "contain: the connection crm cannot be used as it is. Correct it.\n"),
+    ({"remedy": "save_policy", "stale_reference": {"kind": "table", "name": "notes"}},
+     "contain: the table notes changed. Save its policy again to accept the change, or change what the policy allows.\n"),
+    ({"remedy": "save_policy"}, "contain: save its policy again to accept the change, or change what the policy allows.\n"),
+    ({"remedy": "publish_version"}, "contain: its policy names another package than the published one."),
+    ({"remedy": "fix_child", "blocking_child": "lookup"}, "contain: its child workflow lookup cannot be started."),
+    ({"remedy": "restore_record", "stale_reference": {"kind": "secret", "name": "a‮ b"}}, "the Secret a\\U0000202E b was"),
+    # Unknown is not said, and the word of a later service is in the output.
+    (SECRET, ""),
+    ({"remedy": "of_a_later_service", **SECRET}, ""),
+])
+def test_what_a_person_has_to_do(cli_sdk, send, more, said):  # noqa: F811
+    status = {**BLOCKED, **more}
+    send.return_value = pages(status)[0]
+    one = invoke("status", "get", "contain")
+    assert json.loads(one.stdout) == status and said in one.stderr and bool(one.stderr) is bool(said), one.stderr
+
+
+def test_the_repair_of_a_release(cli_sdk, send):  # noqa: F811
+    live = {**_release(), "state": "blocked", "blockers": ["stale_references"], "remedy": "restore_record", **SECRET}
+    for look in (("get", "--release-sha256", live["release_sha256"]), ("current", "--workflow", "demo")):
+        send.return_value = pages(live)[0]
+        result = invoke("release", *look)
+        assert json.loads(result.stdout) == live and "demo: the Secret crm-key was removed" in result.stderr, result.stderr
+
+
+def test_the_repairs_of_many_organizations(cli_sdk, send):  # noqa: F811
+    broken = {**BLOCKED, "remedy": "restore_record", **SECRET}
+    stop = {"stop_id": "00000000-0000-4000-8000-000000000009", "at_ms": 1, "reason": "wait", "scope": "workflow"}
+    rows = [
+        *({**broken, "oid": f"00000000-0000-4000-8000-00000000000{n}"} for n in (1, 2)),
+        {"workflow": "other", "state": "blocked", "reason": "STOPPED", "stop": stop, "oid": "00000000-0000-4000-8000-000000000003"},
+    ]
+    send.return_value = pages({"items": rows, "asked": 3, "not_allowed": [], "not_allowed_count": 0})[0]
+    said = invoke("fleet", "status").stderr
+    repair = "contain in 2 organizations: the Secret crm-key was removed, was disabled or cannot be read. Restore it or enable it.\n"
+    assert said.count(repair) == 1 and 0 < said.index("other is stopped") + 1 < said.index(repair), said
+
+
+def test_many_repairs_in_a_list():
+    from limacharlie.commands._workflow_review import repair_lines
+
+    orgs = [{**BLOCKED, "remedy": "restore_record", **SECRET, "oid": str(n)} for n in range(3)]
+    assert repair_lines(orgs)[0].startswith("contain in 3 organizations: the Secret crm-key was removed")
+    many = [{**BLOCKED, "workflow": f"w{n}", "remedy": "save_policy"} for n in range(25)]
+    lines = repair_lines(many)
+    assert len(lines) == 21 and lines[-1].startswith("5 more need a repair")
+    assert len(repair_lines(many[:20])) == 20
+
+
+def test_a_refused_start_says_what_helps(sdk, cli_sdk, send, tmp_path):  # noqa: F811
+    said = "The Secret `crm-key` was removed, was disabled or cannot be read. Restore it or enable it."
+    send.return_value = refusal(
+        409, "conflict", reason_code="STALE_REFERENCES", field="connections.crm", message=said, remedy="restore_record",
+    )
+    (tmp_path / "input.json").write_text("{}")
+    result = invoke("run", "start", "contain", "--input-file", str(tmp_path / "input.json"), "--idempotency-key", "k")
+    error = json.loads(result.stderr.splitlines()[-1])
+    assert result.exit_code == 4 and (error["remedy"], error["message"]) == ("restore_record", said)
+    assert "cannot_decide" not in error
+
+
+def test_a_person_sees_the_remedy_of_a_refusal(capsys):
+    from limacharlie.commands import workflow
+
+    class Ctx:
+        class obj:
+            output_format = "table"
+
+    real, workflow._at_a_terminal = workflow._at_a_terminal, lambda: True
+    try:
+        workflow._say_error(Ctx, {}, "no", {"error_code": "conflict", "remedy": "fix_child"})
+    finally:
+        workflow._at_a_terminal = real
+    assert "  Remedy: fix_child\n" in capsys.readouterr().err

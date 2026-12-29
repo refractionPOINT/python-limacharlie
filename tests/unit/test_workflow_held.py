@@ -71,7 +71,7 @@ class Restored(Gateway):
         if path.endswith("/jobs"):
             return 200, {"items": self.jobs}
         if path.endswith("/held-decision"):
-            return 200, {"run_id": ID, "job_id": ID, **self.outcome}
+            return 200, {"run_id": ID, "job_id": ID, "workflow": "contain", "operation": "sensor.isolate@1", **self.outcome}
         return super().answer(path, form)
 
     def decide(self, oid, form):
@@ -821,6 +821,12 @@ def test_who_may_not_decide_is_told_so(gateway):
     gateway.failures = [None, None, refused(403, "denied", reason_code="DECIDER_NOT_ALLOWED")]
     result = run("send", "--run-id", ID, "--yes")
     assert result.exit_code != 0 and "one of them has to send or drop" in result.stderr
+    assert "You cannot decide it" not in result.stderr
+
+    one(gateway, held(1))
+    gateway.failures = [None, None, refused(403, "denied", reason_code="DECIDER_NOT_ALLOWED", cannot_decide="unnamed")]
+    result = run("send", "--run-id", ID, "--yes")
+    assert "You cannot decide it: the service cannot tell who you are. When the policy names" in result.stderr
 
 
 def test_several_actions_of_a_run_need_a_step(gateway):

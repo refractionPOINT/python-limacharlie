@@ -15,6 +15,7 @@ WAITING = {**RUN, "waits_for": ["approval", "unknown"]}
 COUNTS = {
     "approval": {"runs": 3}, "signal": {"runs": 2, "incomplete": True}, "outcome": {"runs": 1},
     "approval_or_outcome": {"runs": 4}, "unknown": {"runs": 1},
+    "on_caller": {"runs": 2}, "on_others": {"runs": 1, "incomplete": True}, "on_caller_or_outcome": {"runs": 3},
 }
 
 
@@ -86,6 +87,7 @@ def test_the_counts_in_words(cli_sdk, send, more):  # noqa: F811
     assert shown.exit_code == 0, shown.output
     assert "3 for an approval, at least 2 for a signal, 1 for the outcome of an action. 4 for an approval or an" in shown.stderr
     assert "1 of them wait for an approval or a signal" in shown.stderr
+    assert "2 wait for one that you may decide or of which the service cannot tell, and at least 1 only for others." in shown.stderr
 
 
 @pytest.mark.parametrize("more", [(), ("--all",)])
@@ -97,6 +99,10 @@ def test_counts_that_the_service_could_not_make(cli_sdk, send, more):  # noqa: F
     assert "could not count" not in invoke("run", "list", "--waits-for", "approval", *more).stderr
 
     nobody = {"runs": 0, "incomplete": True}
+    nothing = {kind: {"runs": 0} for kind in COUNTS}
+    send.return_value = pages({"items": [], "wait_counts": nothing})[0]
+    assert "Of those for an approval" not in invoke("run", "list", "--wait-counts", *more).stderr
+
     send.return_value = pages({"items": [], "wait_counts": {**COUNTS, "approval": nobody}})[0]
     assert "at least 0 for an approval" in invoke("run", "list", "--wait-counts", *more).stderr
 

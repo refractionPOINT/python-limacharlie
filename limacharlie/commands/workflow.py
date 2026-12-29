@@ -39,7 +39,7 @@ from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note, note_warnings
 from ._workflow_publish import publish as publish_content
-from ._workflow_review import expiry_lines, target_lines
+from ._workflow_review import cannot_text, decides_text, expiry_lines, repair_lines, target_lines
 from ._workflow_review import utc as _utc
 
 
@@ -121,7 +121,7 @@ def _below(ctx, column, title, values):
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
     rows, children, errors, answers, waits, polls, approvals, addresses = [], [], [], [], [], [], [], []
-    questions, held, unclear, sandbox = [], [], [], []
+    questions, held, unclear, sandbox, notes = [], [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         step = _step(at)
@@ -142,6 +142,9 @@ def _output_steps(ctx, page):
             children.append((step, f"at least {started} in all" if page.get("incomplete") else (
                 f"{started} in all: limacharlie workflow run list --parent-run-id {page['run_id']} --all"
             )))
+        if "decision_note" in item:
+            by = item.get("decided_by_label") or item.get("decided_by")
+            notes.append((step, output.format_line_for_reading(item["decision_note"] + (f" ({by})" if by else ""))))
         if ask := item.get("ask"):
             questions.append((step, _question(ask)))
         if address := _address(item):
@@ -172,6 +175,7 @@ def _output_steps(ctx, page):
         ("state", "Failed, then took the error route (times)", errors),
         ("child_run_id", "Child runs (limacharlie workflow run jobs --run-id ID)", children),
         ("state", "Waits for an approval until", approvals),
+        ("state", "What a person said with the decision", notes),
         ("state", "Address of the request whose outcome is not known", addresses),
         ("reason", "To enter with run reconcile --outcome applied (--answer or --answer-file)", answers),
         ("reason", "Nothing was done yet. The service tries again at", waits),
@@ -360,7 +364,7 @@ def _event_row(event):
         "committed": re.sub(r"\.\d+", "", event["committed_at"]),
         "step": _step(event["at"]),
         "state": event["state"] + (f" ({event['reason']})" if event.get("reason") else ""),
-        **{k: event[k] for k in ("detail", "failure") if k in event},
+        **{k: event[k] for k in ("detail", "failure", "decision_note") if k in event},
         **({"by": by} if (by := event.get("decided_by_label") or event.get("decided_by")) else {}),
         "attempt": event["at"]["attempt"],
         "job_id": event["job_id"],
@@ -539,6 +543,8 @@ def _approval_lines(result):
         # get_approval is asked with the run's own ID already.
         if approval is not result and "run_id" in approval:
             said.append(f"of a child run, decide it with --run-id {approval['run_id']}")
+        if approval is not result and (may := decides_text(approval, approval.get("may_decide_from_ms"))):
+            said.append(may)
         if isinstance(reason := approval.get("reason"), str):
             # In a list. An approval itself shows its reason below the table. The text comes last: it is the workflow's.
             said.append(f"reason: {output.format_line_for_reading(reason)}")
@@ -552,8 +558,12 @@ def _approval_lines(result):
 def _decide_lines(result, run_id):
     """The next command for an approval that waits: look at it, and then decide it"""
     if "approval_id" in result:
+        deciders = result.get("deciders") or {}
+        may = decides_text(deciders, deciders.get("escalates_at_ms"))
+        if may and deciders.get("may_decide") is not True:
+            return [f"{may[0].upper()}{may[1:]}"]
         return [
-            "To decide it, as somebody who did not start the run: limacharlie workflow run decide "
+            "To decide it: limacharlie workflow run decide "
             f"--run-id {run_id} --approval-id {result['approval_id']} --intent-sha256 {result['intent_sha256']} "
             "--decision approve (or deny)"
         ]
@@ -734,6 +744,8 @@ def _say_error(ctx, document, message, details=None):
         lines.append(f"  Field: {field}")
     if record := details.get("record"):
         lines.append(f"  Record: {record['kind']} {record['name']}")
+    if remedy := details.get("remedy"):
+        lines.append(f"  Remedy: {remedy}")
     if unknown := details.get("unknown_fields"):
         lines.append(f"  Unknown fields: {', '.join(unknown)}")
     if details.get("retryable"):
@@ -771,6 +783,7 @@ def _command(fn, *, discovery=False, model=None):
                     info["unknown_fields"] = exc.unknown_fields
                 if exc.record is not None:
                     info["record"] = exc.record
+                info.update({k: v for k in ("cannot_decide", "remedy") if (v := getattr(exc, k)) is not None})
                 if exc.hint is not None:
                     info["hint"] = exc.hint
                 elif too_old(exc):
@@ -807,8 +820,9 @@ def group():
     """Publish projects, render Hive records and inspect activation status.
 
     Publish a locked project, then sync the rendered workflow and workflow_policy
-    records. Writing an enabled policy activates it. Optional review accepts a
-    different user or API key with workflow.approve.
+    records. Writing an enabled policy activates it. With require_review
+    a release waits for an approval. Whoever has workflow.approve may give it,
+    also for a change that they saved.
     """
 
 
@@ -1869,6 +1883,8 @@ _RUNS_HELP = {
     "failed_until_ms": "Only runs that failed before this time, in Unix milliseconds. With --state failed_any.",
     "waits_for": "Only runs that wait for a person with this: an approval, a signal, or the outcome of an action. "
     "Sets --state needs_person.",
+    "waits_on": "caller: leave out the approvals that you may not decide now. An approval of which the service cannot tell "
+    "stays. others: only runs that wait for an approval, and for none that you may decide. Sets --state needs_person.",
     "order": "wait_oldest: the run that waits longest for a person first. wait_newest: the run that began to wait last "
     "first. Both set --state needs_person. created, the default: the newest run first.",
     "parent_run_id": "Only the runs that this run started itself, in the order of its history. Not with another filter.",
@@ -1948,6 +1964,10 @@ _DECIDE_HELP = {
         )
     },
     "intent_sha256": "What the action would do, as run approval shows it. A decision about another action is refused.",
+    "note": "Why, in one line. Only with --decision deny. Whoever can read the run sees it, and no workflow does.",
+}
+_REVIEW_HELP = {
+    "note": "Why, in one line. It is shown beside who decided. No workflow can read it.",
 }
 _FLAG_HELP = {
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
@@ -2142,6 +2162,11 @@ def _run_lines(result, counted=False):
             f"{said['outcome']} for the outcome of an action. {said['approval_or_outcome']} for an approval or an "
             "outcome: a run with both counts once there."
         )
+        if said["approval"] != "0":
+            lines.append(
+                f"Of those for an approval, {said['on_caller']} wait for one that you may decide or of which the service cannot "
+                f"tell, and {said['on_others']} only for others."
+            )
         if counts["unknown"]["runs"]:
             lines.append(
                 f"{said['unknown']} of them wait for an approval or a signal, and the service does not know which: "
@@ -2301,6 +2326,8 @@ _REASON_HELP = {
 
 
 def _refused_help(op, exc):
+    if exc.cannot_decide:
+        return f"You cannot decide it: {cannot_text(exc.cannot_decide)}."
     if help_text := _REASON_HELP.get((op, exc.reason_code)):
         return help_text
     if op == "get_approval" and exc.reason_code is not None:
@@ -2328,7 +2355,7 @@ def _remote(op, path):
         # signal_run has an option --name of its own.
         params.append(click.Argument(["positional"], required=False, metavar="[NAME]" if positional == "workflow" else "[RUN_ID]"))
     for key, field in schema["properties"].items():
-        if decision and key == "decision":
+        if decision and key == "decision" or decision == "approve" and key == "note":
             continue
         if "$ref" in field:
             field = DEFS[field["$ref"].split("/")[-1]]
@@ -2353,6 +2380,8 @@ def _remote(op, path):
             hint = _RECONCILE_HELP.get(key, hint)
         elif op == "decide":
             hint = _DECIDE_HELP.get(key, hint)
+        elif op == "add_review":
+            hint = _REVIEW_HELP.get(key, hint)
         elif op == "list_runs":
             hint = _RUNS_HELP.get(key, hint)
         elif op == "list_run_changes":
@@ -2448,13 +2477,15 @@ def _remote(op, path):
                 raise ValueError("give the answer once")
             data["answer"] = loads(answer_json.encode())
         if op == "list_runs" and (
-            {"waits_for", "wait_counts"} & data.keys() or data.get("order") in ("wait_oldest", "wait_newest")
+            {"waits_for", "waits_on", "wait_counts"} & data.keys() or data.get("order") in ("wait_oldest", "wait_newest")
         ):
             # The only state that the service takes them with.
             data.setdefault("state", "needs_person")
         if op == "list_runs" and data.get("state") in RUN_FILTERS:
             # They list top-level runs only, and the service wants the request to say so.
             data.setdefault("top_level", True)
+        if op == "decide" and "note" in data and data.get("decision") == "approve":
+            raise ValueError("--note goes with --decision deny: an approval takes none")
         if op in {"signal_run", "reconcile_run", "decide"}:
             _complete(ctx, op, data, step)
         elif op == "answer":
@@ -2508,10 +2539,13 @@ def _remote(op, path):
                 result.more = "\n".join(_change_lines(result))
             if op in {"get_activation_status", "list_activation_status"} and (
                 lines := [
-                    line for say in (_stop_lines, _standing_lines, expiry_lines)
+                    line for say in (_stop_lines, repair_lines, _standing_lines, expiry_lines)
                     for line in say(result["items"] if "items" in result else [result])
                 ]
             ):
+                result = _Page(result)
+                result.more = "\n".join(lines)
+            if op in {"get_release", "get_current_release"} and (lines := repair_lines([result])):
                 result = _Page(result)
                 result.more = "\n".join(lines)
             if op == "get_review_target" and (lines := target_lines(result)):
@@ -2600,6 +2634,7 @@ for _operation, _path in [
             "http_calls, the outside services that the release can call. stderr says who changed what since the last "
             "approval. Then supply the exact release_sha256, proof_sha256 and expected_revision. The command sets the "
             "decision. Use a stable idempotency key."
+            + ("" if _path == "review approve" else " --note says why, and is shown beside who decided.")
         )
     elif _operation == "create_replay":
         _explain = (
@@ -2631,7 +2666,10 @@ for _operation, _path in [
         _explain += (
             "\n\n        For a blocked release, lift says what brings it back: approve (somebody with "
             "workflow.approve approves it), save (save the policy again) or release (only a new release helps). With blocking_child it is about "
-            "that child workflow. A revocation must be cleared first. While an update waits for its review, or after it "
+            "that child workflow. remedy says what a person has to do, when the service can tell: restore_record or "
+            "correct_record (the record in stale_reference), save_policy, publish_version, or fix_child (look at "
+            "blocking_child first). stderr says it in words. review_note is why a reviewer denied or revoked the release. "
+            "A revocation must be cleared first. While an update waits for its review, or after it "
             "was denied, new starts go on with the release before it, which is in standing. Without standing nothing "
             "starts until the approval. expires_at_ms is when the policy expires: nothing starts from then on."
         )

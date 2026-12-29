@@ -16,18 +16,21 @@ class WorkflowRoutes:
         decision: Literal['approve', 'deny', 'revoke'],
         expected_revision: str,
         idempotency_key: str,
+        note: str | None = None,
         proof_sha256: str,
         release_sha256: str,
     ) -> m.ReviewTarget:
         """Add review with workflow.approve.
 
-        A user or API key can review another identity's release. Check
-        can_review and use the exact proof and revision from get_review_target.
+        Whoever has workflow.approve can review a release, also one that they
+        saved. Check can_review and use the exact proof and revision from
+        get_review_target.
 
         Args:
             decision: Decision.
             expected_revision: Decimal revision observed before this operation. Refresh on conflict.
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
+            note: Why, in one line of 1-512 characters. Only with deny or revoke: an approval takes none.
             proof_sha256: Proof sha256.
             release_sha256: Release sha256.
 
@@ -42,6 +45,7 @@ class WorkflowRoutes:
             "decision": decision,
             "expected_revision": expected_revision,
             "idempotency_key": idempotency_key,
+            **({"note": note} if note is not None else {}),
             "proof_sha256": proof_sha256,
             "release_sha256": release_sha256,
         })
@@ -482,6 +486,7 @@ class WorkflowRoutes:
         idempotency_key: str,
         intent_sha256: str,
         job_id: str,
+        note: str | None = None,
         run_id: str,
     ) -> m.Receipt:
         """Decide with workflow.run.get, workflow.approve.
@@ -494,6 +499,7 @@ class WorkflowRoutes:
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
             intent_sha256: Intent sha256.
             job_id: Job id.
+            note: Why, in one line of 1-512 characters. Only with deny: an approval takes none.
             run_id: Run id.
 
         Returns:
@@ -511,6 +517,7 @@ class WorkflowRoutes:
             "idempotency_key": idempotency_key,
             "intent_sha256": intent_sha256,
             "job_id": job_id,
+            **({"note": note} if note is not None else {}),
             "run_id": run_id,
         })
 
@@ -1040,8 +1047,9 @@ class WorkflowRoutes:
     ) -> m.ReviewTarget:
         """Get review target with workflow.approve.
 
-        A user or API key can review another identity's release. Check
-        can_review and use the exact proof and revision from get_review_target.
+        Whoever has workflow.approve can review a release, also one that they
+        saved. Check can_review and use the exact proof and revision from
+        get_review_target.
 
         Args:
             release_sha256: Release sha256.
@@ -1571,6 +1579,7 @@ class WorkflowRoutes:
         until_ms: int | None = None,
         wait_counts: bool | None = None,
         waits_for: list[Literal['approval', 'signal', 'outcome']] | None = None,
+        waits_on: Literal['caller', 'others'] | None = None,
         workflow: str | None = None,
     ) -> m.RunPage:
         """List runs with workflow.run.get.
@@ -1593,6 +1602,7 @@ class WorkflowRoutes:
             until_ms: Only runs created before this time, in Unix milliseconds.
             wait_counts: Also count the runs that wait, for each kind of wait. Needs state needs_person. Ask with the first page alone.
             waits_for: Only runs that wait for a person with one of these. Needs state needs_person.
+            waits_on: caller leaves out the approvals that the caller may not decide now. others lists the runs that wait for an approval and for none that the caller may decide. Needs state needs_person and top_level.
             workflow: Workflow.
 
         Returns:
@@ -1620,6 +1630,7 @@ class WorkflowRoutes:
             **({"until_ms": until_ms} if until_ms is not None else {}),
             **({"wait_counts": wait_counts} if wait_counts is not None else {}),
             **({"waits_for": waits_for} if waits_for is not None else {}),
+            **({"waits_on": waits_on} if waits_on is not None else {}),
             **({"workflow": workflow} if workflow is not None else {}),
         })
 

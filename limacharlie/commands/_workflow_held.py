@@ -22,6 +22,7 @@ from ..workflow.contract import canonical, sha256, validate
 from . import _workflow_fleet as fleet
 from . import workflow as cli
 from ._output_helpers import note
+from ._workflow_review import cannot_text
 
 _ORGS = fleet._options(
     click.option("--group", "group_id", help="The members of this organization group."),
@@ -313,6 +314,8 @@ def _one(ctx, decision, run_id, step, job_id, effect_id, reason, dry_run, yes):
                 exc.hint = f"Nothing was done. Send it again in some minutes: {again}"
             elif exc.reason_code == "DECIDER_NOT_ALLOWED":
                 exc.hint = "When the policy names approvers, one of them has to send or drop an action that was approved."
+                if exc.cannot_decide:
+                    exc.hint = f"You cannot decide it: {cannot_text(exc.cannot_decide)}. {exc.hint}"
             raise
     page = cli._Page(result)
     # A dropped step has failed, and that is what was asked for.

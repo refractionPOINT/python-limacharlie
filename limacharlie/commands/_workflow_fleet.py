@@ -33,7 +33,7 @@ from ..workflow.contract import canonical, sha256, validate
 from ..workflow.toolchain import read_file, write_file
 from . import workflow as cli
 from ._output_helpers import note
-from ._workflow_review import expiry_lines
+from ._workflow_review import expiry_lines, repair_lines
 
 # Organizations that are read or written at the same time.
 _AT_ONCE = 8
@@ -602,7 +602,8 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
 
     A result with a cursor is not complete: pass it back with --cursor, or
     use --all. For a blocked release lift says what brings it back: approve,
-    save (the policy again) or release (a new one). If a site stops answering in the middle of an org, --all asks
+    save (the policy again) or release (a new one), and remedy what a person
+    has to do, when the service can tell. stderr says it in words. If a site stops answering in the middle of an org, --all asks
     again for some seconds, then lists the org as unknown and goes on. If a
     later page fails, it prints what it read with the error and the cursor to
     resume from, and exits 4, or 3 if an org is unknown. With a user API key or a login, every org of
@@ -634,7 +635,10 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
     # The column is there when a row has something in it.
     shown = "connections" if any("connection_problems" in row for row in page["items"]) else "runs"
     page.rows = [_status_row({**row, "health": shown} if health else row) for row in page["items"]]
-    lines = cli._stop_lines(page["items"]) + cli._standing_lines(page["items"]) + expiry_lines(page["items"]) + _sign_in_lines(page["items"])
+    lines = [
+        line for say in (cli._stop_lines, repair_lines, cli._standing_lines, expiry_lines, _sign_in_lines)
+        for line in say(page["items"])
+    ]
     if not all_pages and "cursor" in page:
         lines.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(page['cursor'])}")
     # An organization can be unknown on more than one page.

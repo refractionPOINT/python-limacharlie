@@ -1,4 +1,4 @@
-"""What stderr says about a release that waits for a review: who changed what, and what its calls can do."""
+"""What stderr says about decisions: what a release that waits for a review does, who may decide, and what a blocked one needs."""
 
 from __future__ import annotations
 
@@ -33,6 +33,68 @@ def expiry_lines(items):
     if len(items) > 1:
         return [f"The policies of {len(ends)} of these expire within 30 days: see expires_at_ms"] if ends else []
     return [f"The policy expires{_at(item['expires_at_ms'])}, and nothing starts from then on" for item in ends]
+
+
+# Why somebody may not decide an approval, as the service names it.
+_CANNOT = {
+    "not_listed": "the policy names others as its approvers",
+    "not_yet": "the approval is not escalated to you yet",
+    "already_voted": "you voted on it already",
+    "unnamed": "the service cannot tell who you are",
+}
+
+
+def cannot_text(why):
+    """The reason in words, or the word of a later service itself"""
+    return _CANNOT.get(why) or _line(why)
+
+
+def decides_text(approval, from_ms=None):
+    """Whether the caller may decide an approval, or None when the service does not know, which does not mean no"""
+    may, why = approval.get("may_decide"), approval.get("cannot_decide")
+    if may is True:
+        return "you can decide it"
+    if may is None and why is None:
+        return None
+    if why == "not_yet" and from_ms is not None:
+        return f"you can decide it from {utc(from_ms)} on, when it is escalated to you"
+    return "you cannot decide it" + (f": {cannot_text(why)}" if why else "")
+
+
+_KINDS = {"secret": "Secret", "ai_agent": "AI agent"}
+# How many different repairs of a list are said. The rest is in the rows.
+_MOST_REPAIRS = 20
+
+
+def _repair(item):
+    """What a person has to do before a workflow runs again, or None for what this version does not know"""
+    record = item.get("stale_reference")
+    what = f"the {_KINDS.get(record['kind'], _line(record['kind']))} {_line(record['name'])}" if record else None
+    child = f"child workflow {_line(item['blocking_child'])}" if "blocking_child" in item else "child workflow"
+    return {
+        "restore_record": f"{what or 'a record that it uses'} was removed, was disabled or cannot be read. Restore it or enable it",
+        "correct_record": f"{what or 'a record that it uses'} cannot be used as it is. Correct it",
+        "save_policy": (f"{what} changed. Save" if what else "save") + " its policy again to accept the change, or change "
+        "what the policy allows",
+        "publish_version": "its policy names another package than the published one. Publish that version again, or save the "
+        "policy with the published one",
+        "fix_child": f"its {child} cannot be started. Look at the status of that one first, and at allow_subflow of its policy",
+    }.get(item["remedy"])
+
+
+def repair_lines(items):
+    """One line for each thing that a person has to repair in a list of activations"""
+    found = {}
+    for item in items:
+        if "remedy" in item and (repair := _repair(item)):
+            found.setdefault((item.get("workflow", "a workflow"), repair), set()).add(item.get("oid"))
+    lines = [
+        f"{workflow}" + (f" in {len(orgs)} organizations" if len(orgs) > 1 else "") + f": {repair}."
+        for (workflow, repair), orgs in found.items()
+    ]
+    if (more := len(lines) - _MOST_REPAIRS) > 0:
+        lines[_MOST_REPAIRS:] = [f"{more} more need a repair: see remedy in the output as JSON"]
+    return lines
 
 
 def _history_lines(target):

@@ -24,6 +24,8 @@ ActivationStatus = TypedDict("ActivationStatus", {
     'rebuild_by_ms': NotRequired['int'],
     'rebuild_required': NotRequired['bool'],
     'release_sha256': NotRequired['str'],
+    'remedy': NotRequired["Literal['restore_record', 'correct_record', 'save_policy', 'publish_version', 'fix_child']"],
+    'review_note': NotRequired['str'],
     'revision': NotRequired['str'],
     'stale_reference': NotRequired['StaleReference'],
     'standing': NotRequired['StandingRelease'],
@@ -124,6 +126,7 @@ AddReviewRequest = TypedDict("AddReviewRequest", {
     'decision': "Literal['approve', 'deny', 'revoke']",
     'expected_revision': 'str',
     'idempotency_key': 'str',
+    'note': NotRequired['str'],
     'proof_sha256': 'str',
     'release_sha256': 'str',
 })
@@ -890,10 +893,12 @@ DecideRequest = TypedDict("DecideRequest", {
     'idempotency_key': 'str',
     'intent_sha256': 'str',
     'job_id': 'str',
+    'note': NotRequired['str'],
     'run_id': 'str',
 })
 
 Deciders = TypedDict("Deciders", {
+    'cannot_decide': NotRequired["Literal['not_listed', 'not_yet', 'already_voted', 'unnamed']"],
     'entries': 'list[str]',
     'escalates_at_ms': NotRequired['int'],
     'escalation_entries': NotRequired['list[str]'],
@@ -991,11 +996,13 @@ EntityResult = TypedDict("EntityResult", {
 })
 
 Error = TypedDict("Error", {
+    'cannot_decide': NotRequired["Literal['not_listed', 'not_yet', 'already_voted', 'unnamed']"],
     'error_code': "Literal['invalid', 'denied', 'not_found', 'conflict', 'budget_exceeded', 'unavailable', 'incomplete', 'outcome_unknown', 'unprocessable']",
     'field': NotRequired['str'],
     'message': NotRequired['str'],
     'reason_code': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'record': NotRequired['MissingRecord'],
+    'remedy': NotRequired["Literal['restore_record', 'correct_record', 'save_policy', 'publish_version', 'fix_child']"],
     'retry_after_ms': NotRequired['int'],
     'retryable': 'bool',
 })
@@ -1013,6 +1020,7 @@ Event = TypedDict("Event", {
     'committed_at': 'str',
     'decided_by': NotRequired['str'],
     'decided_by_label': NotRequired['str'],
+    'decision_note': NotRequired['str'],
     'denied_at': NotRequired['Occurrence'],
     'denied_run_id': NotRequired['str'],
     'detail': NotRequired['str'],
@@ -1157,6 +1165,7 @@ FleetActivation = TypedDict("FleetActivation", {
     'rebuild_by_ms': NotRequired['int'],
     'rebuild_required': NotRequired['bool'],
     'release_sha256': NotRequired['str'],
+    'remedy': NotRequired["Literal['restore_record', 'correct_record', 'save_policy', 'publish_version', 'fix_child']"],
     'revision': NotRequired['str'],
     'selected_ms': NotRequired['int'],
     'stale_reference': NotRequired['StaleReference'],
@@ -1559,11 +1568,14 @@ HeldActionPosition = TypedDict("HeldActionPosition", {
 
 HeldDecision = TypedDict("HeldDecision", {
     'approval_id': NotRequired['str'],
+    'content_restricted': NotRequired['bool'],
     'job_id': 'str',
+    'operation': 'str',
     'outcome': "Literal['sends', 'asks_approval', 'dropped']",
     'revision': 'str',
     'run_id': 'str',
     'state': 'str',
+    'workflow': 'str',
 })
 
 HeldDecisionResult = TypedDict("HeldDecisionResult", {
@@ -1700,6 +1712,7 @@ Job = TypedDict("Job", {
     'child_workflow': NotRequired['str'],
     'decided_by': NotRequired['str'],
     'decided_by_label': NotRequired['str'],
+    'decision_note': NotRequired['str'],
     'denied_at': NotRequired['Occurrence'],
     'denied_run_id': NotRequired['str'],
     'detail': NotRequired['str'],
@@ -1868,6 +1881,7 @@ ListRunsRequest = TypedDict("ListRunsRequest", {
     'until_ms': NotRequired['int'],
     'wait_counts': NotRequired['bool'],
     'waits_for': NotRequired["list[Literal['approval', 'signal', 'outcome']]"],
+    'waits_on': NotRequired["Literal['caller', 'others']"],
     'workflow': NotRequired['str'],
 })
 
@@ -2573,7 +2587,10 @@ PathItem = TypedDict("PathItem", {
 
 PendingApproval = TypedDict("PendingApproval", {
     'approval_id': 'str',
+    'cannot_decide': NotRequired["Literal['not_listed', 'not_yet', 'already_voted', 'unnamed']"],
     'expires_at_ms': 'int',
+    'may_decide': NotRequired['bool'],
+    'may_decide_from_ms': NotRequired['int'],
     'operation': 'str',
     'reason': NotRequired['str'],
     'run_id': NotRequired['str'],
@@ -2833,14 +2850,17 @@ ReasonPart = TypedDict("ReasonPart", {
 
 Receipt = TypedDict("Receipt", {
     'artifact_sha256': NotRequired['str'],
+    'content_restricted': NotRequired['bool'],
     'kept': NotRequired['bool'],
     'key': NotRequired['str'],
+    'operation': NotRequired['str'],
     'outcome': NotRequired["Literal['started', 'queued', 'pending']"],
     'release_sha256': NotRequired['str'],
     'revision': NotRequired['str'],
     'run_id': NotRequired['str'],
     'source_oid': NotRequired['str'],
     'state': 'str',
+    'workflow': NotRequired['str'],
 })
 
 RecentRun = TypedDict("RecentRun", {
@@ -2948,6 +2968,7 @@ Release = TypedDict("Release", {
     'proof_sha256': 'str',
     'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'release_sha256': 'str',
+    'remedy': NotRequired["Literal['restore_record', 'correct_record', 'save_policy', 'publish_version', 'fix_child']"],
     'reviews': NotRequired['list[ReviewDecision]'],
     'revision': 'str',
     'stale_reference': NotRequired['StaleReference'],
@@ -2980,6 +3001,7 @@ ReleaseDetails = TypedDict("ReleaseDetails", {
 
 ReleaseGate = TypedDict("ReleaseGate", {
     'approved': 'bool',
+    'review_note': NotRequired['str'],
     'reviewer': NotRequired['str'],
     'reviewer_label': NotRequired['str'],
     'revoked': 'bool',
@@ -2995,6 +3017,7 @@ ReleaseHistoryEntry = TypedDict("ReleaseHistoryEntry", {
     'profile': 'str',
     'release_sha256': 'str',
     'review': NotRequired["Literal['awaiting_review', 'approved', 'denied', 'revoked']"],
+    'review_note': NotRequired['str'],
     'reviewer': NotRequired['str'],
     'reviewer_label': NotRequired['str'],
     'selected_ms': 'int',
@@ -3030,6 +3053,7 @@ ReleaseSummary = TypedDict("ReleaseSummary", {
     'proof_sha256': 'str',
     'release_sha256': 'str',
     'review': "Literal['awaiting_review', 'approved', 'denied', 'revoked']",
+    'review_note': NotRequired['str'],
     'reviewer': NotRequired['str'],
     'reviewer_label': NotRequired['str'],
     'revision': 'str',
@@ -3126,6 +3150,7 @@ Retry = TypedDict("Retry", {
 ReviewDecision = TypedDict("ReviewDecision", {
     'decided_ms': 'int',
     'decision': "Literal['approve', 'deny', 'revoke']",
+    'note': NotRequired['str'],
     'reviewer': 'str',
     'reviewer_label': NotRequired['str'],
     'revision': 'str',
@@ -3150,6 +3175,7 @@ ReviewTarget = TypedDict("ReviewTarget", {
     'proof_sha256': 'str',
     'release_sha256': 'str',
     'review': "Literal['awaiting_review', 'approved', 'denied', 'revoked']",
+    'review_note': NotRequired['str'],
     'reviewer': NotRequired['str'],
     'reviewer_label': NotRequired['str'],
     'revision': 'str',
@@ -3988,6 +4014,9 @@ WaitCount = TypedDict("WaitCount", {
 WaitCounts = TypedDict("WaitCounts", {
     'approval': 'WaitCount',
     'approval_or_outcome': 'WaitCount',
+    'on_caller': 'WaitCount',
+    'on_caller_or_outcome': 'WaitCount',
+    'on_others': 'WaitCount',
     'outcome': 'WaitCount',
     'signal': 'WaitCount',
     'unknown': 'WaitCount',

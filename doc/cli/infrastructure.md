@@ -111,10 +111,10 @@ The five [Workflows](workflows.md) hives are opt-in. Use their flags even
 with `--all` or `--all-available`. Publish the locked package separately.
 `--hive-workflow` writes version 3 drafts with package IDs and non-secret
 profiles. `--hive-workflow-policy` selects the matching package and profile.
-Writing an enabled policy activates it. If `require_review` is true, another
-user or API key with `workflow.approve` must approve it. Provision referenced
-Secrets separately. The usual sync options, including `--force`, apply.
-Check the selected records before pruning.
+Writing an enabled policy activates it. If `require_review` is true, a user or
+API key with `workflow.approve` must approve it, which can be the one who saved
+it. Provision referenced Secrets separately. The usual sync options, including
+`--force`, apply. Check the selected records before pruning.
 
 Record failures from any hive include `error_code`, `reason_code` and
 `field` when supplied. In the SDK these are attributes of a printable
