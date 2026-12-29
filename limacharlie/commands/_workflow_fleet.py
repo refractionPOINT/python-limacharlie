@@ -25,7 +25,7 @@ import click
 
 from .. import output
 from ..discovery import register_explain
-from ..sdk._workflow_fleet import ATTENTION_KINDS, FLEET_ORGS
+from ..sdk._workflow_fleet import ATTENTION_DEFAULT, ATTENTION_KINDS, FLEET_ORGS
 from ..sdk._workflow_wire import _oid
 from ..sdk._workflow_fleet import NOTHING_DONE, NOTHING_DONE_YET, RESULTS
 from ..sdk.workflows import WorkflowsError
@@ -267,6 +267,13 @@ def _fails(page, selected):
 
 
 def _attention_row(row, ends_first=False):
+    if row["kind"] == _START_LIMIT:
+        # It is about a workflow: there is no run.
+        return {
+            "kind": row["kind"], "since (UTC)": cli._utc(row["at_ms"]).removesuffix(" UTC"), "subject": "-",
+            "workflow": row["workflow"], "state": "; ".join(map(cli._limit_shown, row["limits"])),
+            "organization": _shown(row), "run_id": "-",
+        }
     until = f" (until {cli._utc(row['expires_at_ms'])})" if "expires_at_ms" in row and not ends_first else ""
     # at_ms of a run that waits is not when its wait began, which can be hours later.
     since = row.get("waiting_since_ms") if row["kind"] == "waiting" else row["at_ms"]
@@ -313,8 +320,11 @@ def _attention_lines(page, missing):
             "failed": f"failed since {cli._utc(page['since_ms'])}", "waiting": "waiting for a person",
             "unclear": "with an outcome that nobody knows",
             "waiting_for_sandbox": "waiting for a sandbox for more than 5 minutes",
+            "start_limit": "with alerts that wait for an hourly limit",
         }
-        if counted := [f"{few}{totals[kind]} {said}" for kind, said in words.items() if kind in totals]:
+        # This one counts workflows, and the others count runs.
+        of = {_START_LIMIT: " workflow" if totals.get(_START_LIMIT) == 1 else " workflows"}
+        if counted := [f"{few}{totals[kind]}{of.get(kind, '')} {said}" for kind, said in words.items() if kind in totals]:
             lines.append(", ".join(counted) + "." + _not_counted(missing))
         if waits := _waits_line(page.get("orgs", ()), missing):
             lines.append(waits)
@@ -328,17 +338,23 @@ def _attention_lines(page, missing):
 _OPTION_REFUSED = (("invalid", None), ("invalid", "order"), ("invalid", "by_workflow"))
 # What a list with one of the two options says where it cannot be complete: the flag and the kind of its runs.
 _FIRST = {"ends_first": ("--ends-first", "waiting"), "by_workflow": ("--by-workflow", "failed")}
-_SANDBOX = "waiting_for_sandbox"
+_SANDBOX, _START_LIMIT = "waiting_for_sandbox", "start_limit"
+# What an organization that is not whole has too many of, and what may be missing then, by the kinds that need no option.
+_PARTLY = {
+    _SANDBOX: ("waiting steps", "a run that waits for a sandbox"),
+    _START_LIMIT: ("workflows with waiting alerts", "one of them"),
+}
 
 
-def _not_whole(rows, flag, kind):
-    """The organizations with more runs than a region reads for such a list"""
+def _not_whole(rows, flag, kinds):
+    """The organizations with more rows than a region reads for such a list"""
     if flag is None:
+        many, one = (" or ".join(words) for words in zip(*(_PARTLY[kind] for kind in kinds)))
         return (
-            f"{_orgs(len(rows))} {'has' if len(rows) == 1 else 'have'} more waiting steps than one list reads, and a run that "
-            f"waits for a sandbox may be missing: {_names(rows)}. To see more of them, repeat this for one organization with "
-            "--oid."
+            f"{_orgs(len(rows))} {'has' if len(rows) == 1 else 'have'} more {many} than one list reads, and {one} may be "
+            f"missing: {_names(rows)}. To see more of them, repeat this for one organization with --oid."
         )
+    (kind,) = kinds
     missing = "a wait that ends sooner" if kind == "waiting" else "a workflow that fails"
     return (
         f"{_orgs(len(rows))} {'has' if len(rows) == 1 else 'have'} more runs than one list reads, and {missing} may be "
@@ -368,9 +384,10 @@ def attention(
     for an approval or an answer, and unclear those with a change of which
     nobody knows whether it happened, however old. waiting_for_sandbox are those
     with a Python step that has waited for a sandbox for more than 5 minutes.
-    They go on by themselves, so they are listed and counted only with
-    --kind waiting_for_sandbox. Needs workflow.run.get in
-    each organization. stderr says how many are left out because you lack it.
+    start_limit are workflows, not runs: their alerts wait for a place in an
+    hourly limit of the policy, or expired while they waited. Both go on by
+    themselves, so they are listed and counted only when --kind names them.
+    Needs workflow.run.get in each organization. stderr says how many are left out because you lack it.
     The exit status is then 4 if you named organizations or a group, or if
     nothing is left to ask. Members of a group that you cannot access at all
     are not mentioned.
@@ -404,11 +421,12 @@ def attention(
             raise ValueError("--since is at most 30 days")
         since_ms = int(time.time() * 1000) - seconds * 1000
     named = _selected(oids, oids_file)
+    asked_for = [kind for kind in _PARTLY if kind in kinds]
     query: dict[str, Any] = {
         "kinds": list(dict.fromkeys(kinds)) or None, "workflow": workflow, "since_ms": since_ms,
         "group_id": group_id, "oids": named, "cursor": cursor, "limit": limit,
-        # The first page counts every kind but this one, unless it is named.
-        **({"count_kinds": list(ATTENTION_KINDS)} if _SANDBOX in kinds else {}),
+        # The first page counts every kind but these two, unless one is named.
+        **({"count_kinds": [*ATTENTION_DEFAULT, *asked_for]} if asked_for else {}),
         **({"order": "ends_first"} if ends_first else {}), **({"by_workflow": True} if by_workflow else {}),
     }
     whole: dict[str, Any] = {}
@@ -421,7 +439,7 @@ def attention(
             again = {(row["oid"], row["run_id"]) for row in page["items"]} if ends_first else set()
             items = [row for row in whole.get("items", ()) if (row["oid"], row["run_id"]) not in again] + page["items"]
             unknown.update({row["oid"]: row for row in page["unknown"]})
-            if option is not None or _SANDBOX in kinds:
+            if option is not None or asked_for:
                 partly.update({row["oid"]: row for row in page.get("incomplete", ())})
             whole = {**page, **whole, "items": items}
             whole.pop("cursor", None)
@@ -458,7 +476,7 @@ def attention(
             )
     if partly:
         result.failed = True
-        problems.append(_not_whole(result["incomplete"], *((flag, only) if option is not None else (None, _SANDBOX))))
+        problems.append(_not_whole(result["incomplete"], *((flag, (only,)) if option is not None else (None, asked_for))))
     unread, closed = _split(result["unknown"])
     if unread:
         result.failed = True

@@ -65,14 +65,25 @@ def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send): 
     send.return_value = 200, canonical({**HEALTH, **more})
     result = invoke("health", "get", "triage")
     assert result.exit_code == 0 and json.loads(result.stdout) == {**HEALTH, **more}
-    assert "12 starts waited for that, and 0 were dropped" in result.stderr
+    assert "In the last hour 12 waited, and 0 were dropped" in result.stderr
     assert "slow to send their request: 3" in result.stderr and f"Warning: {warning['message']}" in result.stderr
     send.return_value = 200, canonical({"items": [HEALTH, {**HEALTH, "workflow": "zeta", "starts_dropped_last_hour": "2"}]})
     said = invoke("health", "list").stderr
-    assert said.startswith("zeta: ") and "0 starts waited for that, and 2 were dropped" in said
+    assert said.startswith("zeta: ") and "In the last hour 0 waited, and 2 were dropped" in said
     send.return_value = 200, canonical({**HEALTH, "sandbox_waits": {"runs": 3, "since_ms": 1_800_000_000_000, "at_least": True}})
     said = invoke("health", "get", "triage").stderr
     assert "for more than 5 minutes: at least 3, the first since 2027-01-15 08:00:00 UTC. They go on by themselves" in said
+    limits = [
+        {"limit": "max_starts_per_hour", "waiting": 7, "since_ms": 1_800_000_000_000, "expired_last_hour": 2},
+        {"limit": "max_events_per_source_hour", "waiting": 0, "sources": 1000},
+    ]
+    send.return_value = 200, canonical({**HEALTH, "starts_waiting_for_limit": limits})
+    result = invoke("health", "get", "triage")
+    assert json.loads(result.stdout)["starts_waiting_for_limit"] == limits
+    assert result.stderr == (
+        "Alerts that wait for an hourly limit of the policy. max_starts_per_hour: 7 waiting since 2027-01-15 08:00:00 UTC, "
+        "2 expired; max_events_per_source_hour: 0 waiting, 1000+ source organizations over it\n"
+    )
     # An older service says none of it.
     send.return_value = 200, canonical(HEALTH)
     assert not invoke("health", "get", "triage").stderr

@@ -1019,6 +1019,9 @@
         "oid": {
           "$ref": "#/$defs/oid"
         },
+        "start_limit": {
+          "$ref": "#/$defs/u"
+        },
         "unclear": {
           "$ref": "#/$defs/u"
         },
@@ -1054,8 +1057,17 @@
             "failed",
             "waiting",
             "unclear",
-            "waiting_for_sandbox"
+            "waiting_for_sandbox",
+            "start_limit"
           ]
+        },
+        "limits": {
+          "items": {
+            "$ref": "#/$defs/StartsWaitingForLimit"
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "type": "array"
         },
         "oid": {
           "$ref": "#/$defs/oid"
@@ -1089,9 +1101,6 @@
         "oid",
         "kind",
         "workflow",
-        "run_id",
-        "release_sha256",
-        "state",
         "at_ms"
       ],
       "type": "object"
@@ -4437,10 +4446,11 @@
               "failed",
               "waiting",
               "unclear",
-              "waiting_for_sandbox"
+              "waiting_for_sandbox",
+              "start_limit"
             ]
           },
-          "maxItems": 4,
+          "maxItems": 5,
           "minItems": 1,
           "type": "array"
         },
@@ -4452,7 +4462,8 @@
             "failed",
             "waiting",
             "unclear",
-            "waiting_for_sandbox"
+            "waiting_for_sandbox",
+            "start_limit"
           ]
         },
         "limit": {
@@ -5354,6 +5365,14 @@
         "starts_last_hour": {
           "$ref": "#/$defs/dec"
         },
+        "starts_waiting_for_limit": {
+          "items": {
+            "$ref": "#/$defs/StartsWaitingForLimit"
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "type": "array"
+        },
         "state": {
           "enum": [
             "ok",
@@ -5534,6 +5553,9 @@
           "$ref": "#/$defs/oid"
         },
         "standing": {
+          "$ref": "#/$defs/b"
+        },
+        "starts_wait": {
           "$ref": "#/$defs/b"
         },
         "state": {
@@ -13797,6 +13819,35 @@
       "required": [
         "name",
         "files"
+      ],
+      "type": "object"
+    },
+    "StartsWaitingForLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "expired_last_hour": {
+          "$ref": "#/$defs/u"
+        },
+        "limit": {
+          "enum": [
+            "max_starts_per_hour",
+            "max_events_per_hour",
+            "max_events_per_source_hour"
+          ]
+        },
+        "since_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "sources": {
+          "$ref": "#/$defs/u"
+        },
+        "waiting": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "limit",
+        "waiting"
       ],
       "type": "object"
     },

@@ -1,6 +1,7 @@
 """What the `workflow fleet` commands do in many organizations. Offline only, with a small stand-in for the gateway."""
 
 import csv
+import hashlib
 import json
 import os
 import re
@@ -1253,7 +1254,7 @@ def test_nothing_is_counted_on_request(gateway, sdk):  # noqa: F811
     assert sdk.fleet_attention(count_kinds=[]) == plain and gateway.sent("attention") == [{"count_kinds": []}]
     assert fleet._attention_lines(plain, 0) == []
     for wrong in (["other"], ["failed", "failed"]):
-        with pytest.raises(ValueError, match="count_kinds are failed, waiting, unclear and waiting_for_sandbox"):
+        with pytest.raises(ValueError, match="count_kinds are failed, waiting, unclear, waiting_for_sandbox and start_limit"):
             sdk.fleet_attention(count_kinds=wrong)
 
 
@@ -1444,15 +1445,16 @@ def test_waits_for_a_sandbox_come_only_when_they_are_asked_for(gateway, sdk):  #
     )
     gateway.attention = [page, page]
     result = run("attention", "--since-ms", "1000", "--kind", kind)
-    # The numbers have every kind, as they have with any other --kind.
-    assert gateway.sent("attention") == [{"since_ms": 1000, "kinds": [kind], "count_kinds": list(fleet.ATTENTION_KINDS)}]
+    # The numbers have the usual kinds too, as they have with any other --kind.
+    counted = ["failed", "waiting", "unclear", kind]
+    assert gateway.sent("attention") == [{"since_ms": 1000, "kinds": [kind], "count_kinds": counted}]
     assert result.exit_code == 4 and json.loads(result.stdout)["items"] == page[1]["items"]
     assert "at least 1 failed since" in result.stderr
     assert "at least 2 waiting for a sandbox for more than 5 minutes." in result.stderr
     assert "1 organization has more waiting steps than one list reads" in result.stderr and org(2) in result.stderr
     mixed = run("attention", "--since-ms", "1000", "--kind", "failed", "--kind", kind)
     assert gateway.sent("attention")[-1] == {
-        "since_ms": 1000, "kinds": ["failed", kind], "count_kinds": list(fleet.ATTENTION_KINDS),
+        "since_ms": 1000, "kinds": ["failed", kind], "count_kinds": counted,
     }
     assert mixed.exit_code == 4 and mixed.stderr == result.stderr
     # The older kinds are first, and a service gives this one to nobody who did not name it.
@@ -1460,6 +1462,53 @@ def test_waits_for_a_sandbox_come_only_when_they_are_asked_for(gateway, sdk):  #
     assert len(sdk.fleet_attention(kinds=[kind, "unclear"])["items"]) == 2
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.fleet_attention()
+
+
+LIMITS = [{"limit": "max_starts_per_hour", "waiting": 7, "since_ms": 5000, "expired_last_hour": 2}]
+
+
+def over(at, n, workflow="contain"):
+    """A workflow whose alerts wait for an hourly limit"""
+    return {"oid": org(n), "name": f"Tenant {n}", "kind": "start_limit", "workflow": workflow, "at_ms": at, "limits": LIMITS}
+
+
+def test_workflows_whose_alerts_wait_for_a_limit_have_no_run(gateway, sdk):  # noqa: F811
+    kind = "start_limit"
+    counts = {"failed": 1, "waiting": 0, "unclear": 0, kind: 1}
+    page = look(
+        over(9000, 1), orgs=[{"oid": org(1), **counts}], totals={**counts, "at_least": False}, incomplete=[{"oid": org(2)}],
+    )
+    gateway.attention = [page, page]
+    result = run("attention", "--since-ms", "1000", "--kind", kind)
+    assert gateway.sent("attention") == [
+        {"since_ms": 1000, "kinds": [kind], "count_kinds": ["failed", "waiting", "unclear", kind]}
+    ]
+    assert result.exit_code == 4 and json.loads(result.stdout)["items"] == [over(9000, 1)]
+    assert "1 workflow with alerts that wait for an hourly limit." in result.stderr
+    assert "1 organization has more workflows with waiting alerts than one list reads, and one of them may be missing" in result.stderr
+    table = run("attention", "--since-ms", "1000", "--kind", kind, output="table")
+    assert "7 waiting since 1970-01-01 00:00:05 UTC, 2 expired" in " ".join(table.stdout.split())
+    counts["waiting_for_sandbox"] = 0
+    gateway.attention = [look(
+        orgs=[{"oid": org(1), **counts}], totals={**counts, "at_least": False}, incomplete=[{"oid": org(2)}],
+    )]
+    both = run("attention", "--since-ms", "1000", "--kind", kind, "--kind", "waiting_for_sandbox")
+    assert gateway.sent("attention")[-1]["count_kinds"] == list(fleet.ATTENTION_KINDS)
+    assert "has more waiting steps or workflows with waiting alerts than one list reads" in both.stderr
+
+
+def test_the_order_of_workflows_at_a_limit_is_by_the_hash_of_their_name(gateway, sdk):  # noqa: F811
+    names = sorted(("contain", "triage", "close"), key=lambda name: hashlib.sha256(name.encode()).hexdigest())
+    assert names != sorted(names)
+    rows = [over(5000, 1, name) for name in names]
+    gateway.attention = [look(*rows)]
+    assert sdk.fleet_attention(kinds=["start_limit"])["items"] == rows
+    run_id = {**over(5000, 1), "run_id": ID}
+    without = {k: v for k, v in needs("failed", 5000, 1).items() if k != "run_id"}
+    for kinds, items in ((["start_limit"], rows[::-1]), (["start_limit"], [run_id]), (["failed"], [without]), (None, rows)):
+        gateway.attention = [look(*items)]
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            sdk.fleet_attention(kinds=kinds)
 
 
 def test_a_page_names_only_organizations_that_were_asked_for(gateway, sdk):  # noqa: F811
