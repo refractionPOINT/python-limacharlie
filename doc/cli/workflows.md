@@ -1011,8 +1011,9 @@ limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" 
 limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --decision deny --note "Not during the freeze"
 ```
 
-A denial can say why with `--note`, one line of at most 512 characters. `run events` and `run jobs` show it as
-`decision_note` beside `decided_by`, and no workflow can read it. An approval takes none.
+A denial can say why with `--note`, one line of at most 512 characters. `run events` shows it as
+`decision_note` beside `decided_by`, and so does `run jobs` until the workflow goes on after the denial. No workflow can read
+it. An approval takes none.
 
 Each of the `pending_approvals` of a run, and `deciders` of `run approval`, say in `may_decide` whether you can decide now.
 When you cannot, `cannot_decide` says why, and so does the refusal of a decision (`DECIDER_NOT_ALLOWED`):

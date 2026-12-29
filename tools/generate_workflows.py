@@ -108,7 +108,10 @@ STEP_HINTS = {
     "step_id": "Another step of the same job, instead of the job's current one.",
 }
 
-DENIAL_NOTE = "Why, in one line of 1-512 characters. Only with a denial or a revocation: an approval takes none."
+DENIAL_NOTES = {
+    "add_review": "Why, in one line of 1-512 characters. Only with deny or revoke: an approval takes none.",
+    "decide": "Why, in one line of 1-512 characters. Only with deny: an approval takes none.",
+}
 
 HELD_HINTS = {
     "decision": "send lets the action go out, maybe for the second time. drop ends the step without sending it.",
@@ -353,8 +356,8 @@ def methods():
                     hint = "The same text as id."
                 elif op in {"answer", "answer_webhook"} and k in ANSWER_HINTS:
                     hint = ANSWER_HINTS[k]
-                elif op in {"add_review", "decide"} and k == "note":
-                    hint = DENIAL_NOTE
+                elif op in DENIAL_NOTES and k == "note":
+                    hint = DENIAL_NOTES[op]
                 elif op == "decide_held_action" and k in HELD_HINTS:
                     hint = HELD_HINTS[k]
                 elif op == "get_step_io" and k in STEP_HINTS:

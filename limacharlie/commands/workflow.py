@@ -2161,10 +2161,11 @@ def _run_lines(result, counted=False):
             f"{said['outcome']} for the outcome of an action. {said['approval_or_outcome']} for an approval or an "
             "outcome: a run with both counts once there."
         )
-        lines.append(
-            f"Of those for an approval, {said['on_caller']} wait for one that you may decide or of which the service cannot "
-            f"tell, and {said['on_others']} only for others."
-        )
+        if said["approval"] != "0":
+            lines.append(
+                f"Of those for an approval, {said['on_caller']} wait for one that you may decide or of which the service cannot "
+                f"tell, and {said['on_others']} only for others."
+            )
         if counts["unknown"]["runs"]:
             lines.append(
                 f"{said['unknown']} of them wait for an approval or a signal, and the service does not know which: "

@@ -99,6 +99,10 @@ def test_counts_that_the_service_could_not_make(cli_sdk, send, more):  # noqa: F
     assert "could not count" not in invoke("run", "list", "--waits-for", "approval", *more).stderr
 
     nobody = {"runs": 0, "incomplete": True}
+    nothing = {kind: {"runs": 0} for kind in COUNTS}
+    send.return_value = pages({"items": [], "wait_counts": nothing})[0]
+    assert "Of those for an approval" not in invoke("run", "list", "--wait-counts", *more).stderr
+
     send.return_value = pages({"items": [], "wait_counts": {**COUNTS, "approval": nobody}})[0]
     assert "at least 0 for an approval" in invoke("run", "list", "--wait-counts", *more).stderr
 

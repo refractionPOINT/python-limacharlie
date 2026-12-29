@@ -29,7 +29,7 @@ class WorkflowRoutes:
             decision: Decision.
             expected_revision: Decimal revision observed before this operation. Refresh on conflict.
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
-            note: Why, in one line of 1-512 characters. Only with a denial or a revocation: an approval takes none.
+            note: Why, in one line of 1-512 characters. Only with deny or revoke: an approval takes none.
             proof_sha256: Proof sha256.
             release_sha256: Release sha256.
 
@@ -498,7 +498,7 @@ class WorkflowRoutes:
             idempotency_key: Stable caller key bound to this exact request. Never change it on an ambiguous outcome.
             intent_sha256: Intent sha256.
             job_id: Job id.
-            note: Why, in one line of 1-512 characters. Only with a denial or a revocation: an approval takes none.
+            note: Why, in one line of 1-512 characters. Only with deny: an approval takes none.
             run_id: Run id.
 
         Returns:

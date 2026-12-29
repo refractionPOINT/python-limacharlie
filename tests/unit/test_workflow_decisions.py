@@ -197,6 +197,19 @@ def test_the_repair_of_a_release(cli_sdk, send):  # noqa: F811
         assert json.loads(result.stdout) == live and "demo: the Secret crm-key was removed" in result.stderr, result.stderr
 
 
+def test_the_repairs_of_many_organizations(cli_sdk, send):  # noqa: F811
+    broken = {**BLOCKED, "remedy": "restore_record", **SECRET}
+    stop = {"stop_id": "00000000-0000-4000-8000-000000000009", "at_ms": 1, "reason": "wait", "scope": "workflow"}
+    rows = [
+        *({**broken, "oid": f"00000000-0000-4000-8000-00000000000{n}"} for n in (1, 2)),
+        {"workflow": "other", "state": "blocked", "reason": "STOPPED", "stop": stop, "oid": "00000000-0000-4000-8000-000000000003"},
+    ]
+    send.return_value = pages({"items": rows, "asked": 3, "not_allowed": [], "not_allowed_count": 0})[0]
+    said = invoke("fleet", "status").stderr
+    repair = "contain in 2 organizations: the Secret crm-key was removed, was disabled or cannot be read. Restore it or enable it.\n"
+    assert said.count(repair) == 1 and 0 < said.index("other is stopped") + 1 < said.index(repair), said
+
+
 def test_many_repairs_in_a_list():
     from limacharlie.commands._workflow_review import repair_lines
 

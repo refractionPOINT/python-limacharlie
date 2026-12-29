@@ -4,7 +4,7 @@
 
 - **Workflows: say why you deny.** `workflow review deny`, `workflow review revoke` and `workflow run decide --decision deny` take
   `--note`, one line of at most 512 characters. The note is beside who decided: `review_note` in `review target`, `review list`,
-  `release get` and `status get`, and `decision_note` in `run events` and `run jobs`. No workflow can read it. An approval takes
+  `release get` and `status get`, and `decision_note` in `run events`. No workflow can read it. An approval takes
   none. In the SDK: `note` of `add_review` and `decide`.
 - **Workflows: which approvals are yours.** `run list`, `run get` and `run approval` say whether you can decide an approval, and
   when you cannot, why: the policy names others, the approval is escalated to you only later, you voted already, or the service
