@@ -248,8 +248,8 @@ the folder `wheels` in the project. It is no part of the source. For another fol
 give each of them, and `deps`, `--wheels-dir DIR`. `vendor --project demo --out NEW`
 copies the locked wheels to a new folder.
 
-Activities in `workflow test` run in the Python of this computer. Install the same
-versions there: `deps add` prints the command.
+Activities in `workflow test` run in the Python of this computer, with the versions
+that are locked. There is nothing to install: see [Test locally with pytest](#test-locally-with-pytest).
 
 You can also write `pylock.toml` yourself, with one entry for each package, sorted
 by name, and the names of the packages that it needs:
@@ -284,9 +284,31 @@ program. The errors are those that it gets on the platform, so code that catches
 them goes on in the same way. When one of them made the step fail, the failure says what to
 use instead. Fakes, fixtures and the test itself can do all of this.
 
-The packages of `pylock.toml` have to be installed in your Python in the same
-versions. With another version of one, the command stops before the first test and prints
-what to install.
+The tests run with the packages of `pylock.toml`, in the versions of the lock. When your
+Python doesn't have exactly these, the first test after a change of the lock installs them into
+a folder of their own under `~/.limacharlie.d/workflow-packages`. Only the tests see it, and the
+packages of limacharlie stay as they are.
+
+- The wheels come from the folder `wheels`, or from the index by their hash, and nothing is
+  built from source. On a Mac, or with another Python than 3.13, some packages need another
+  wheel of the same version. The command names these, because the lock has no hash of them.
+  For a package of your own that has only a wheel for the platform, install a wheel for your
+  computer into your Python yourself.
+- A folder that no test used for 30 days is removed.
+- `--no-install` tests with what your Python has. It stops when a package there has another
+  version than the lock, and a package that is missing fails where it is imported.
+- The test runner is the one of your Python. When the lock has `pytest`, `pluggy` or `iniconfig`
+  in another version, the command stops and says what to install.
+
+When you start `pytest` yourself, or in an editor, it doesn't see the folder. `workflow test`
+prints it as `packages_dir`. It is another one after each change of the lock.
+
+```
+pytest -p limacharlie.workflow.testing.plugin --workflow-packages PACKAGES_DIR
+```
+
+Give an editor the same folder as one more place to search for modules, in VS Code with
+`python.analysis.extraPaths`.
 
 ```python
 from limacharlie.workflow.testing import Fakes, project

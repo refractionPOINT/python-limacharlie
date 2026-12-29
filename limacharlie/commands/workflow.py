@@ -10,7 +10,7 @@ import shlex
 import sys
 import textwrap
 import time
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import timezone
 from pathlib import Path
 
@@ -1220,9 +1220,10 @@ def _explain_diagnostics(ctx, result, root):
 )
 @click.option("--wheels-dir", type=Path, help="Folder with the wheels of pylock.toml, of the project and its children. "
               "Without it, wheels in each project.")
+@click.option("--no-install", is_flag=True, help="Test with the packages that this Python has, and install none.")
 @click.argument("pytest_args", nargs=-1, type=click.UNPROCESSED)
 @_command
-def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, pytest_args):
+def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, no_install, pytest_args):
     """Run the project's pytest tests and every JSON suite case, offline.
 
     Flows run in the installed workflow-tool's simulator (the regional build's)
@@ -1231,8 +1232,13 @@ def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, pyt
     (limacharlie.workflow.testing). Nothing is uploaded. Extra arguments go to
     pytest, for example: workflow test -- -k keyed --cov=. An activity can open
     no connection and write no file here, as on the platform. The packages
-    of pylock.toml must be installed in this Python in the same versions. A suite case that
-    calls a child workflow without faking it runs the project given with
+    of pylock.toml come into a folder of their own, in the versions of the
+    lock, unless this Python has them. The packages of limacharlie stay as
+    they are. A folder that no test used for 30 days is removed. pytest started
+    by hand and an editor do not see it. The result names it as packages_dir:
+    give it to pytest as --workflow-packages, and to an editor as one more
+    folder to search for modules. It is another one after the lock changed. A
+    suite case that calls a child workflow without faking it runs the project given with
     --child. Without one it is reported as "not decided locally" and the
     command does not succeed: the regional build runs the real child. A suite
     that starts more activities than a build may start fails too. Local
@@ -1255,10 +1261,10 @@ def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, pyt
 
                 write_file(junit, harness_report({"ok": False}))
             raise
-    return _run_pytest(project, case, junit, no_suite, list(pytest_args), children, wheels_dir)
+    return _run_pytest(ctx, project, case, junit, no_suite, list(pytest_args), children, wheels_dir, no_install)
 
 
-def _run_pytest(project, case, junit, no_suite, extra, children=(), wheels_dir=None):
+def _run_pytest(ctx, project, case, junit, no_suite, extra, children=(), wheels_dir=None, no_install=False):
     import importlib.util
     import subprocess
     import sys
@@ -1270,9 +1276,11 @@ def _run_pytest(project, case, junit, no_suite, extra, children=(), wheels_dir=N
     root = Path(project).resolve()
     if not (root / "workflow.toml").is_file():
         raise ValueError(_NO_PROJECT)
-    from ..workflow.dependencies import wrong_install
+    from ..workflow.dependencies import KEPT, other_versions
+    from ..workflow.testpackages import packages
 
-    if wrong := wrong_install([root, *(child.resolve() for child in children)]):
+    roots = [root, *(child.resolve() for child in children)]
+    if wrong := other_versions(roots, only=None if no_install else KEPT):
         raise ValueError(wrong)
     if not no_suite:
         # Install it here if needed: pytest would hide the line that says so.
@@ -1294,9 +1302,16 @@ def _run_pytest(project, case, junit, no_suite, extra, children=(), wheels_dir=N
     if junit is not None:
         args.extend(["--junitxml", str(Path(junit).resolve())])
     args.extend(extra)
-    # pytest's report goes to stderr so stdout carries only this command's result.
-    code = subprocess.call(args, cwd=root, stdout=2)
+    with nullcontext() if no_install else packages(
+        roots, wheels_dir and wheels_dir.resolve(), lambda text: note(ctx, text)
+    ) as folder:
+        if folder:
+            args[5:5] = ["--workflow-packages", str(folder)]
+        # pytest's report goes to stderr so stdout carries only this command's result.
+        code = subprocess.call(args, cwd=root, stdout=2)
     result = {"ok": code == 0, "pytest_exit_code": code, "project": str(root)}
+    if folder:
+        result["packages_dir"] = str(folder)
     if code == NOT_DECIDED_EXIT:
         # Nothing failed, but a case needs the regional build, or a fake, to say anything.
         result["not_decided_locally"] = True

@@ -30,6 +30,7 @@ import pytest
 
 from ..contract import LIMITS, canonical, loads
 from ..diagnostics import render as render_diagnostics
+from ..testpackages import use
 from .explain import why_failed
 from .fakes import ASK, ASKS_AGAIN, Fakes, Fault
 from .run import (
@@ -101,6 +102,13 @@ def _undecided(report) -> bool:
     return report.failed and getattr(report, "workflow_not_decided", False)
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_load_initial_conftests(early_config):
+    # Before any file of the project is imported. limacharlie and pytest are loaded already.
+    if folder := early_config.known_args_namespace.workflow_packages:
+        use(Path(folder).resolve(strict=True))
+
+
 def pytest_configure(config):
     _TRIED.clear()
     _ISOLATED.clear()
@@ -117,6 +125,11 @@ def pytest_addoption(parser):
         "--workflow-wheels-dir",
         default=None,
         help="Directory with the locked wheels of the project and its children, also for project() in the tests.",
+    )
+    group.addoption(
+        "--workflow-packages",
+        default=None,
+        help="Folder with the packages of pylock.toml: the packages_dir that limacharlie workflow test prints.",
     )
     group.addoption(
         "--workflow-child",

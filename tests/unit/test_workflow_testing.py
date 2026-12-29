@@ -30,7 +30,7 @@ from click.testing import CliRunner
 from limacharlie.cli import cli
 from limacharlie.workflow import Toolchain, WorkflowProject, skills, toolchain
 from limacharlie.workflow.contract import CATALOG, SCHEMA, canonical, loads, sha256, validate
-from limacharlie.workflow.dependencies import wrong_install
+from limacharlie.workflow.dependencies import other_versions
 from limacharlie.workflow.diagnostics import render
 from limacharlie.workflow.generation import newest
 from limacharlie.workflow.testing import (
@@ -394,9 +394,9 @@ def test_which_packages_a_test_may_run_with(tmp_path):
     good = _locks(tmp_path / "good", pytest=here, **{"not-here": "3.1"})
     old, new = _locks(tmp_path / "old", **{"not-here": "3.0"}), _locks(tmp_path / "new", pytest="1.0")
     # A package that is not here fails at its import, or nothing in this test needs it.
-    assert wrong_install([good, good, tmp_path]) is None
-    assert f"{good} locks not-here 3.1 and {old} locks not-here 3.0" in wrong_install([good, old])
-    assert "or fake the child in this test" in wrong_install([good, old])
+    assert other_versions([good, good, tmp_path]) is None
+    assert f"{good} locks not-here 3.1 and {old} locks not-here 3.0" in other_versions([good, old])
+    assert "or fake the child in this test" in other_versions([good, old])
     said = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "test", "--project", str(new)])
     assert said.exit_code != 0 and "python -m pip install pytest==1.0" in said.stderr
 

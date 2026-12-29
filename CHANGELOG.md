@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Workflows: `workflow test` installs the packages of the workflow by itself.** They come in the versions of `pylock.toml` into a
+  folder that only the tests see, so the packages of limacharlie stay as they are. Before, it asked you to install them, and
+  packages such as `requests` or `pyyaml` then broke a version that limacharlie needs. `--no-install` tests with what your Python
+  has. For `pytest` started by hand there is `--workflow-packages`, with the `packages_dir` that `workflow test` prints.
+
 ## 5.30.0 - December 29, 2026
 
 - **Workflows: say why you deny.** `workflow review deny`, `workflow review revoke` and `workflow run decide --decision deny` take

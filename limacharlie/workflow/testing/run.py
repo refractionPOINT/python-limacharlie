@@ -1544,9 +1544,9 @@ class Project:
     def _check_install(self) -> None:
         """Refuse to run activities with other versions of their packages than the lock has"""
         if self._install is None:
-            from ..dependencies import wrong_install
+            from ..dependencies import other_versions
 
-            self._install = wrong_install(p.root for p in (self, *self.children.values())) or ""
+            self._install = other_versions(p.root for p in (self, *self.children.values())) or ""
         if self._install:
             raise WorkflowTestError(self._install)
 

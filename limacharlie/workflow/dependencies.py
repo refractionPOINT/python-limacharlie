@@ -19,7 +19,7 @@ import sys
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from copy import copy
 from email.parser import BytesParser
@@ -61,6 +61,8 @@ PLATFORMS = [f"manylinux_2_{n}_x86_64" for n in range(GLIBC, 4, -1)] + [
     f"manylinux{n}_x86_64" for n in ("2014", "2010", "1")
 ]
 WHERE = "CPython 3.13 on Linux x86_64"
+# What runs the tests is loaded before the packages of a project, so its version is the one of this Python.
+KEPT = frozenset({"limacharlie", "pytest", "pluggy", "iniconfig"})
 # What the service takes of all the wheels together, unpacked.
 FILES, FILE_BYTES, UNPACKED = 32768, 128 << 20, 384 << 20
 # pip has no option for the values of markers. It runs in a process of its own, without the project's files on its path.
@@ -74,12 +76,14 @@ runpy.run_module("pip", run_name="__main__", alter_sys=True)
 """
 
 
-def _pip() -> list[str]:
-    """The command that runs pip: of this Python, or one that uv provides"""
+def _pip(*, for_this_computer: bool = False) -> list[str]:
+    """The command that runs pip: of this Python, or one that uv provides. It chooses for the sandbox, or for this computer"""
+    how = ["-m", "pip"] if for_this_computer else ["-c", _PIP]
     if find_spec("pip"):
-        return [sys.executable, "-c", _PIP]
+        return [sys.executable, *how]
     if uv := shutil.which("uv"):
-        return [uv, "run", "--quiet", "--no-project", "--with", "pip", "python", "-c", _PIP]
+        same = ["--python", sys.executable] if for_this_computer else []
+        return [uv, "run", "--quiet", "--no-project", *same, "--with", "pip", "python", *how]
     raise ValueError(
         f"this needs pip or uv, and neither is there: run {sys.executable} -m ensurepip, or install uv"
     )
@@ -572,37 +576,69 @@ def _locked(raw: bytes) -> dict[str, tuple[str, str, str]]:
         ) from None
 
 
-def wrong_install(roots: Iterable[Path]) -> str | None:
-    """Why the activities of these projects would run with other packages here than in the sandbox
+class _TwoVersions(ValueError):
+    """Two projects lock another version of the same package"""
 
-    A package that is not installed at all is no such reason: importing it fails and says so.
 
-    Args:
-        roots: The folders of a workflow and of the children that run with it.
-    """
+def _pins(roots: Iterable[Path]) -> dict[str, str]:
+    """The version of each package that these projects lock. One Python can have only one of them"""
     pinned: dict[str, tuple[str, Path]] = {}
     for root in dict.fromkeys(roots):
         lock = root / "pylock.toml"
         for name, (version, _, _) in (_locked(read_file(lock, LIMITS["source_bytes"])) if lock.is_file() else {}).items():
             before, where = pinned.setdefault(name, (version, root))
             if before != version:
-                return (
+                raise _TwoVersions(
                     f"{where} locks {name} {before} and {root} locks {name} {version}, and one Python has only one of them. "
                     "Lock the same version in both, or fake the child in this test: the regional build runs each with its own."
                 )
+    return {name: version for name, (version, _) in pinned.items()}
+
+
+def _here(name: str, version: str) -> tuple[str | None, bool]:
+    """The version of a package that this Python has, and whether it is this one"""
+    try:
+        here = installed_version(name)
+    except PackageNotFoundError:
+        return None, False
+    return here, SpecifierSet(f"=={version}").contains(here, prereleases=True)
+
+
+def locked_here(roots: Iterable[Path]) -> bool:
+    """Whether this Python has every package that these projects lock, in the version of the lock"""
+    return all(_here(name, version)[1] for name, version in _pins(roots).items())
+
+
+def other_versions(roots: Iterable[Path], only: Container[str] | None = None) -> str | None:
+    """Why the activities of these projects would run with other packages here than in the sandbox
+
+    A package that is not installed at all is no such reason: importing it fails and says so.
+
+    Args:
+        roots: The folders of a workflow and of the children that run with it.
+        only: Look only at these packages.
+    """
     wrong, install = [], []
-    for name, (version, _) in pinned.items():
-        with suppress(PackageNotFoundError):
-            here = installed_version(name)
-            if SpecifierSet(f"=={version}").contains(here, prereleases=True):
-                continue
+    try:
+        pins = _pins(roots)
+    except _TwoVersions as exc:
+        return str(exc)
+    for name, version in pins.items():
+        here, same = _here(name, version)
+        if same or only is not None and name not in only:
+            continue
+        if here is not None:
             wrong.append(f"{name} {here} (the lock has {version})")
         install.append(f"{name}=={version}")
     if not wrong:
         return None
+    get = "Install what the lock has" if only is not None else (
+        "limacharlie workflow test gets what the lock has. For pytest itself, give it --workflow-packages with the "
+        "packages_dir that workflow test prints, or install them here"
+    )
     return (
         f"This Python has other versions than the lock: {', '.join(wrong)}. A test with them says nothing about the run on "
-        f"the platform. Install what the lock has: python -m pip install {shlex.join(install)}"
+        f"the platform. {get}: python -m pip install {shlex.join(install)}"
     )
 
 
@@ -775,10 +811,14 @@ class Dependencies:
                 found[name] = Wheel(directory / file)
         return found
 
+    def pinned(self) -> list[dict[str, Any]]:
+        """The wheels that pylock.toml pins"""
+        _, sources = collect(self.root, locked=False, check_suite=False)
+        return wheel_specs(sources["pylock.toml"], sources["pyproject.toml"], TARGET, self.folder)
+
     def fetch(self) -> dict[str, Any]:
         """Get the wheels that pylock.toml pins, and nothing else. The hash in it decides, whatever the index sends"""
-        _, sources = collect(self.root, locked=False, check_suite=False)
-        pinned = wheel_specs(sources["pylock.toml"], sources["pyproject.toml"], TARGET, self.folder)
+        pinned = self.pinned()
         missing = [wheel for wheel in pinned if not self._has(self.folder, wheel)]
         if missing:
             with self._new_wheels() as directory:
@@ -806,11 +846,9 @@ class Dependencies:
             if self._has(folder, wheel):
                 shutil.copyfile(folder / wheel["name"], directory / wheel["name"])
                 return
-        only = directory / "only.txt"
-        only.write_text(f"{name}=={version} --hash=sha256:{wheel['hashes']['sha256']}\n")
         why = ""
         try:
-            _run_pip(["--dest", str(directory), "--no-deps", "--require-hashes", "--requirement", str(only)], self.index)
+            self.from_index(directory, wheel)
         except ValueError as exc:
             why = f". {exc}"
         if not self._has(directory, wheel):
@@ -818,6 +856,13 @@ class Dependencies:
                 f"{name} {version}: did not get the wheel {wheel['name']} with the sha256 that pylock.toml pins. If it is "
                 f"your own, name its folder with --find-links{why}"
             )
+
+    def from_index(self, directory: Path, wheel: dict[str, Any]) -> None:
+        """Download the very wheel that the lock pins, wherever else it is"""
+        name, version, _, _ = parse_wheel_filename(wheel["name"])
+        only = directory / "only.txt"
+        only.write_text(f"{name}=={version} --hash=sha256:{wheel['hashes']['sha256']}\n")
+        _run_pip(["--dest", str(directory), "--no-deps", "--require-hashes", "--requirement", str(only)], self.index)
 
 
 def write_all(root: Path, changed: dict[str, bytes], finish: Callable[[], Any]) -> Any:
