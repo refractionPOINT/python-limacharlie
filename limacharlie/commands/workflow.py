@@ -39,7 +39,7 @@ from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note, note_warnings
 from ._workflow_publish import publish as publish_content
-from ._workflow_review import activation_lines, target_lines
+from ._workflow_review import expiry_lines, target_lines
 from ._workflow_review import utc as _utc
 
 
@@ -810,9 +810,9 @@ toolchain downloads and verifies it. Without internet access use tool install
 with its files. Use schema NAME for exact request
 shapes. Use render offline for two v3 records, publish for regional verification,
 then sync push --hive-workflow --hive-workflow-policy. Writing the enabled policy
-activates it. Inspect status get or status list. If require_review is true, another
-user or API key with workflow.approve can use review target, then review approve
-or review deny. Retain the same idempotency key on an uncertain submission.""",
+activates it. Inspect status get or status list. If require_review is true, a user or
+API key with workflow.approve can use review target, then review approve or review
+deny. Retain the same idempotency key on an uncertain submission.""",
 )
 
 
@@ -2498,7 +2498,7 @@ def _remote(op, path):
                 result.more = "\n".join(_change_lines(result))
             if op in {"get_activation_status", "list_activation_status"} and (
                 lines := [
-                    line for say in (_stop_lines, _standing_lines, activation_lines)
+                    line for say in (_stop_lines, _standing_lines, expiry_lines)
                     for line in say(result["items"] if "items" in result else [result])
                 ]
             ):
@@ -2589,7 +2589,7 @@ for _operation, _path in [
             "Use review target first. Check can_review (approve) or can_deny (deny, revoke), author, package and "
             "http_calls, the outside services that the release can call. stderr says who changed what since the last "
             "approval. Then supply the exact release_sha256, proof_sha256 and expected_revision. The command sets the "
-            "decision. Use a stable idempotency key. The release author can't approve."
+            "decision. Use a stable idempotency key."
         )
     elif _operation == "create_replay":
         _explain = (
@@ -2619,8 +2619,8 @@ for _operation, _path in [
         )
     elif _operation in ("get_activation_status", "list_activation_status"):
         _explain += (
-            "\n\n        For a blocked release, lift says what brings it back: approve (another person approves it), "
-            "save (save the policy again) or release (only a new release helps). With blocking_child it is about "
+            "\n\n        For a blocked release, lift says what brings it back: approve (somebody with "
+            "workflow.approve approves it), save (save the policy again) or release (only a new release helps). With blocking_child it is about "
             "that child workflow. A revocation must be cleared first. While an update waits for its review, or after it "
             "was denied, new starts go on with the release before it, which is in standing. Without standing nothing "
             "starts until the approval. expires_at_ms is when the policy expires: nothing starts from then on."

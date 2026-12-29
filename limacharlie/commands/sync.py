@@ -443,8 +443,8 @@ Without --force, push only adds or updates; it never removes.
 Workflows hives are opt-in. Publish the package first. --hive-workflow
 writes drafts with workflow.set. --hive-workflow-policy writes policies
 with workflow_policy.set. Writing an enabled policy activates it. If
-require_review is true, a different user or API key with workflow.approve
-can review the release. Provision referenced Secrets separately.
+require_review is true, a user or API key with workflow.approve reviews the
+release. Provision referenced Secrets separately.
 
 Use --hive-acl to sync ACL scope membership. Writing scope membership or
 adding/removing acl: tags requires acl.set on the syncing identity, in

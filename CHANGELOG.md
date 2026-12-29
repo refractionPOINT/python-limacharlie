@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Workflows: whoever has `workflow.approve` can approve a release, also one that they saved.** The service used to refuse the
+  approval of the author. Give the permission only to those who should approve. Nothing changed for an approval that a run
+  waits for: whoever started the run or gave it input can't decide it.
 - **Workflows: connections to AWS and Google Cloud.** A `workflow_connection` record takes `kind: aws` (`region`, `service`,
   and optional `role_arn` and `external_id`) and `kind: google_service_account` (`scope`, and optional `subject`). The
   platform signs each request. `workflow connection check` signs in, and `review target` shows the `action` of a call to

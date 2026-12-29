@@ -32,12 +32,6 @@
         "blocking_child": {
           "$ref": "#/$defs/id"
         },
-        "cause": {
-          "$ref": "#/$defs/ReleaseCause"
-        },
-        "change_refusal": {
-          "$ref": "#/$defs/ChangeRefusal"
-        },
         "disabled_because": {
           "enum": [
             "turned_off",
@@ -55,9 +49,6 @@
         },
         "lift": {
           "$ref": "#/$defs/release_lift"
-        },
-        "needs_save": {
-          "$ref": "#/$defs/b"
         },
         "package_sha256": {
           "$ref": "#/$defs/hash"
@@ -2874,23 +2865,6 @@
       ],
       "type": "object"
     },
-    "ChangeRefusal": {
-      "additionalProperties": false,
-      "properties": {
-        "field": {
-          "$ref": "#/$defs/path"
-        },
-        "message": {
-          "$ref": "#/$defs/s",
-          "maxLength": 1024,
-          "minLength": 1
-        }
-      },
-      "required": [
-        "message"
-      ],
-      "type": "object"
-    },
     "ChangeUndo": {
       "additionalProperties": false,
       "properties": {
@@ -2913,83 +2887,6 @@
       "required": [
         "state",
         "obligation_id"
-      ],
-      "type": "object"
-    },
-    "ChangedField": {
-      "additionalProperties": false,
-      "properties": {
-        "after": {
-          "$ref": "#/$defs/s"
-        },
-        "before": {
-          "$ref": "#/$defs/s"
-        },
-        "field": {
-          "$ref": "#/$defs/s",
-          "maxLength": 512,
-          "minLength": 1
-        },
-        "hidden": {
-          "$ref": "#/$defs/b"
-        }
-      },
-      "required": [
-        "field"
-      ],
-      "type": "object"
-    },
-    "ChangedRecord": {
-      "additionalProperties": false,
-      "properties": {
-        "at_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "by": {
-          "$ref": "#/$defs/s"
-        },
-        "by_label": {
-          "$ref": "#/$defs/person_label"
-        },
-        "child": {
-          "$ref": "#/$defs/id"
-        },
-        "fields": {
-          "items": {
-            "$ref": "#/$defs/ChangedField"
-          },
-          "maxItems": 64,
-          "type": "array"
-        },
-        "kind": {
-          "enum": [
-            "connection",
-            "table",
-            "secret",
-            "ai_agent"
-          ]
-        },
-        "last_writer": {
-          "$ref": "#/$defs/b"
-        },
-        "name": {
-          "$ref": "#/$defs/s",
-          "maxLength": 1024,
-          "minLength": 1
-        },
-        "notes": {
-          "items": {
-            "$ref": "#/$defs/s"
-          },
-          "maxItems": 4,
-          "minItems": 1,
-          "type": "array"
-        }
-      },
-      "required": [
-        "kind",
-        "name",
-        "fields"
       ],
       "type": "object"
     },
@@ -3129,47 +3026,6 @@
         "reason",
         "expected_generation",
         "idempotency_key"
-      ],
-      "type": "object"
-    },
-    "ClearedStop": {
-      "additionalProperties": false,
-      "properties": {
-        "at_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "by": {
-          "$ref": "#/$defs/s"
-        },
-        "by_label": {
-          "$ref": "#/$defs/person_label"
-        },
-        "cleared_by": {
-          "$ref": "#/$defs/s"
-        },
-        "cleared_by_label": {
-          "$ref": "#/$defs/person_label"
-        },
-        "cleared_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "reason": {
-          "$ref": "#/$defs/s"
-        },
-        "scope": {
-          "enum": [
-            "org",
-            "workflow",
-            "artifact",
-            "bindings"
-          ]
-        }
-      },
-      "required": [
-        "scope",
-        "reason",
-        "at_ms",
-        "cleared_ms"
       ],
       "type": "object"
     },
@@ -4404,9 +4260,6 @@
         "lift": {
           "$ref": "#/$defs/release_lift"
         },
-        "needs_save": {
-          "$ref": "#/$defs/b"
-        },
         "oid": {
           "$ref": "#/$defs/oid"
         },
@@ -5335,7 +5188,6 @@
               "max_events_per_hour",
               "max_events_per_source_hour",
               "run_budget",
-              "record_changes_per_hour",
               "queue_full"
             ]
           },
@@ -5436,7 +5288,6 @@
               "max_events_per_hour",
               "max_events_per_source_hour",
               "run_budget",
-              "record_changes_per_hour",
               "queue_full"
             ]
           },
@@ -5511,8 +5362,7 @@
             "max_starts_per_hour",
             "max_events_per_hour",
             "max_events_per_source_hour",
-            "run_budget",
-            "record_changes_per_hour"
+            "run_budget"
           ]
         },
         "since_ms": {
@@ -5551,9 +5401,6 @@
       "properties": {
         "at": {
           "$ref": "#/$defs/Occurrence"
-        },
-        "cause": {
-          "$ref": "#/$defs/ReleaseCause"
         },
         "count": {
           "$ref": "#/$defs/u"
@@ -5604,7 +5451,6 @@
             "max_events_per_hour",
             "max_events_per_source_hour",
             "run_budget",
-            "record_changes_per_hour",
             "queue_full"
           ]
         },
@@ -7970,53 +7816,6 @@
       },
       "required": [
         "items"
-      ],
-      "type": "object"
-    },
-    "NewRecord": {
-      "additionalProperties": false,
-      "properties": {
-        "at_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "by": {
-          "$ref": "#/$defs/s"
-        },
-        "by_label": {
-          "$ref": "#/$defs/person_label"
-        },
-        "child": {
-          "$ref": "#/$defs/id"
-        },
-        "kind": {
-          "enum": [
-            "connection",
-            "table",
-            "secret",
-            "ai_agent"
-          ]
-        },
-        "made_by": {
-          "$ref": "#/$defs/s"
-        },
-        "made_by_label": {
-          "$ref": "#/$defs/person_label"
-        },
-        "made_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "name": {
-          "$ref": "#/$defs/s",
-          "maxLength": 1024,
-          "minLength": 1
-        },
-        "yours": {
-          "$ref": "#/$defs/b"
-        }
-      },
-      "required": [
-        "kind",
-        "name"
       ],
       "type": "object"
     },
@@ -10905,37 +10704,6 @@
       ],
       "type": "object"
     },
-    "RecordEditor": {
-      "additionalProperties": false,
-      "properties": {
-        "at_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "by": {
-          "$ref": "#/$defs/s"
-        },
-        "by_label": {
-          "$ref": "#/$defs/person_label"
-        },
-        "kind": {
-          "enum": [
-            "connection",
-            "table",
-            "secret",
-            "ai_agent",
-            "workflow"
-          ]
-        },
-        "name": {
-          "$ref": "#/$defs/s"
-        },
-        "yours": {
-          "$ref": "#/$defs/b"
-        }
-      },
-      "required": [],
-      "type": "object"
-    },
     "RecordMetadata": {
       "additionalProperties": false,
       "properties": {
@@ -11231,52 +10999,6 @@
       ],
       "type": "object"
     },
-    "ReleaseCause": {
-      "additionalProperties": false,
-      "properties": {
-        "at_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "editors": {
-          "items": {
-            "$ref": "#/$defs/RecordEditor"
-          },
-          "maxItems": 32,
-          "minItems": 1,
-          "type": "array"
-        },
-        "editors_more": {
-          "$ref": "#/$defs/u"
-        },
-        "records": {
-          "items": {
-            "$ref": "#/$defs/ChangedRecord"
-          },
-          "maxItems": 32,
-          "type": "array"
-        },
-        "records_more": {
-          "$ref": "#/$defs/u"
-        },
-        "replaced_sha256": {
-          "$ref": "#/$defs/hash"
-        },
-        "saved": {
-          "$ref": "#/$defs/b"
-        },
-        "since_sha256": {
-          "$ref": "#/$defs/hash"
-        }
-      },
-      "required": [
-        "replaced_sha256",
-        "since_sha256",
-        "at_ms",
-        "saved",
-        "records"
-      ],
-      "type": "object"
-    },
     "ReleaseDetails": {
       "additionalProperties": false,
       "properties": {
@@ -11315,9 +11037,6 @@
         },
         "bindings_sha256": {
           "$ref": "#/$defs/hash"
-        },
-        "cause": {
-          "$ref": "#/$defs/ReleaseCause"
         },
         "config": {
           "$ref": "#/$defs/obj"
@@ -11398,16 +11117,10 @@
         "author_label": {
           "$ref": "#/$defs/person_label"
         },
-        "cause": {
-          "$ref": "#/$defs/ReleaseCause"
-        },
         "deselected_ms": {
           "$ref": "#/$defs/u"
         },
         "live": {
-          "$ref": "#/$defs/b"
-        },
-        "needs_save": {
           "$ref": "#/$defs/b"
         },
         "package_sha256": {
@@ -11529,9 +11242,6 @@
         "can_review": {
           "$ref": "#/$defs/b"
         },
-        "cause": {
-          "$ref": "#/$defs/ReleaseCause"
-        },
         "frozen_ms": {
           "$ref": "#/$defs/u"
         },
@@ -11543,9 +11253,6 @@
         },
         "lift": {
           "$ref": "#/$defs/release_lift"
-        },
-        "needs_save": {
-          "$ref": "#/$defs/b"
         },
         "package_sha256": {
           "$ref": "#/$defs/hash"
@@ -11974,17 +11681,6 @@
         "can_review": {
           "$ref": "#/$defs/b"
         },
-        "cause": {
-          "$ref": "#/$defs/ReleaseCause"
-        },
-        "cleared_stops": {
-          "items": {
-            "$ref": "#/$defs/ClearedStop"
-          },
-          "maxItems": 16,
-          "minItems": 1,
-          "type": "array"
-        },
         "constant_tags": {
           "items": {
             "$ref": "#/$defs/sensor_tag"
@@ -12006,20 +11702,6 @@
           "maxItems": 128,
           "minItems": 0,
           "type": "array"
-        },
-        "needs_save": {
-          "$ref": "#/$defs/b"
-        },
-        "new_records": {
-          "items": {
-            "$ref": "#/$defs/NewRecord"
-          },
-          "maxItems": 32,
-          "minItems": 1,
-          "type": "array"
-        },
-        "new_records_more": {
-          "$ref": "#/$defs/u"
         },
         "package_sha256": {
           "$ref": "#/$defs/hash"
@@ -12058,9 +11740,6 @@
         },
         "revision": {
           "$ref": "#/$defs/dec"
-        },
-        "unreviewed": {
-          "$ref": "#/$defs/UnreviewedChanges"
         },
         "workflow": {
           "$ref": "#/$defs/s"
@@ -14867,44 +14546,6 @@
       },
       "required": [
         "kind"
-      ],
-      "type": "object"
-    },
-    "UnreviewedChanges": {
-      "additionalProperties": false,
-      "properties": {
-        "editors": {
-          "items": {
-            "$ref": "#/$defs/RecordEditor"
-          },
-          "maxItems": 32,
-          "minItems": 1,
-          "type": "array"
-        },
-        "editors_more": {
-          "$ref": "#/$defs/u"
-        },
-        "off_by": {
-          "$ref": "#/$defs/s"
-        },
-        "off_by_label": {
-          "$ref": "#/$defs/person_label"
-        },
-        "off_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "on_by": {
-          "$ref": "#/$defs/s"
-        },
-        "on_by_label": {
-          "$ref": "#/$defs/person_label"
-        },
-        "on_ms": {
-          "$ref": "#/$defs/epoch"
-        }
-      },
-      "required": [
-        "editors"
       ],
       "type": "object"
     },

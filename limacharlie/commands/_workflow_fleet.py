@@ -33,7 +33,7 @@ from ..workflow.contract import canonical, sha256, validate
 from ..workflow.toolchain import read_file, write_file
 from . import workflow as cli
 from ._output_helpers import note
-from ._workflow_review import activation_lines
+from ._workflow_review import expiry_lines
 
 # Organizations that are read or written at the same time.
 _AT_ONCE = 8
@@ -621,7 +621,7 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
     # The column is there when a row has something in it.
     shown = "connections" if any("connection_problems" in row for row in page["items"]) else "runs"
     page.rows = [_status_row({**row, "health": shown} if health else row) for row in page["items"]]
-    lines = cli._stop_lines(page["items"]) + cli._standing_lines(page["items"]) + activation_lines(page["items"]) + _sign_in_lines(page["items"])
+    lines = cli._stop_lines(page["items"]) + cli._standing_lines(page["items"]) + expiry_lines(page["items"]) + _sign_in_lines(page["items"])
     if not all_pages and "cursor" in page:
         lines.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(page['cursor'])}")
     # An organization can be unknown on more than one page.

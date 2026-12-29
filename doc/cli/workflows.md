@@ -825,16 +825,12 @@ request (for example the `at` of a job), copy only the fields that you know.
 
 ### Optional release review
 
-Review defaults to off. When required, a user or API key other than the
-release author can inspect and decide with **only** `workflow.approve`. A user
-and all of that user's API keys are one person. An organization API key is its
-own. When the author of the release is not known,
-nobody can approve it: `can_review` is false and `blockers` says why. Write the
-policy again with a change to record its author.
+Review defaults to off. When required, a user or API key can inspect and decide with
+**only** `workflow.approve`. The permission decides, so whoever saved the policy may approve
+the release too when they have it. Give it only to those who should approve.
 Use the release ID from activation status. Check the target's author,
 package and `can_review`, then use the exact proof and revision returned.
-`can_deny` says whether you may deny or revoke it: a person who last changed a revocation of
-the release may still deny it, but not approve it. `http_calls` lists each call to an outside service
+`can_deny` says whether you may deny or revoke it. `http_calls` lists each call to an outside service
 that the release can make: the connection, host, method and path, and the `token_host` to which
 an OAuth connection sends its client's secret, or that gives a connection to AWS or Google its temporary
 credential. A call to AWS has the `action` that it names. `role_arn`, `scope` and `subject` are those of the connection. A call of a step also has its fixed `headers` and its
