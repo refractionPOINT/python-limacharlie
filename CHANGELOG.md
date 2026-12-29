@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.31.1 - December 29, 2026
 
 - **Workflows: the guide for assistants shows the answer to a signal in a JSON test case.** Before, it named only some of the fields.
 
