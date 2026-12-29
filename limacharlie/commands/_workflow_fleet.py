@@ -435,9 +435,12 @@ def attention(
     failure = None
     try:
         for page in cli._get_workflows(ctx).fleet_attention_pages(max_pages=1000 if all_pages else 1, **query):
-            # A run comes again when its wait ended between two pages: the later row has the end of its next wait.
-            again = {(row["oid"], row["run_id"]) for row in page["items"]} if ends_first else set()
-            items = [row for row in whole.get("items", ()) if (row["oid"], row["run_id"]) not in again] + page["items"]
+            items = whole.get("items", [])
+            if ends_first:
+                # A run comes again when its wait ended between two pages: the later row has the end of its next wait.
+                again = {(row["oid"], row["run_id"]) for row in page["items"]}
+                items = [row for row in items if (row["oid"], row["run_id"]) not in again]
+            items = items + page["items"]
             unknown.update({row["oid"]: row for row in page["unknown"]})
             if option is not None or asked_for:
                 partly.update({row["oid"]: row for row in page.get("incomplete", ())})

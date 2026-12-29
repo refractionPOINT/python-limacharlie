@@ -1488,6 +1488,10 @@ def test_workflows_whose_alerts_wait_for_a_limit_have_no_run(gateway, sdk):  # n
     assert "1 organization has more workflows with waiting alerts than one list reads, and one of them may be missing" in result.stderr
     table = run("attention", "--since-ms", "1000", "--kind", kind, output="table")
     assert "7 waiting since 1970-01-01 00:00:05 UTC, 2 expired" in " ".join(table.stdout.split())
+    more = look(over(8000, 1), over(8000, 2), later=True)
+    gateway.attention = [look(over(9000, 2), orgs=[{"oid": org(1), **counts}], totals={**counts, "at_least": False}, cursor="c1"), more]
+    walk = run("attention", "--since-ms", "1000", "--kind", kind, "--all")
+    assert walk.exit_code == 0 and json.loads(walk.stdout)["items"] == [over(9000, 2), over(8000, 1), over(8000, 2)]
     counts["waiting_for_sandbox"] = 0
     gateway.attention = [look(
         orgs=[{"oid": org(1), **counts}], totals={**counts, "at_least": False}, incomplete=[{"oid": org(2)}],
