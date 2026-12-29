@@ -644,7 +644,7 @@ fakes.reads["logons"] = lambda args: page if "cursor" in args else page | {"curs
 ## Waiting
 
 ```python
-answer = await w.signal("wait_human", "answer", timeout_s=86400)   # run signal --run-id ID --name answer --value-file F
+answer = await w.signal("wait_human", "answer", timeout_s=28800)   # run signal --run-id ID --name answer --value-file F
 await w.sleep("gather", seconds=120)                               # 1 second to 30 days
 await w.sleep_until("later", event["due_ms"], timeout_s=604800)
 ```
@@ -658,7 +658,7 @@ run first, then wait:
 
 ```python
 await w.reference("link_ticket", "ticket", ticket["id"])
-reply = await w.signal("wait_for_ticket", "ticket_update", timeout_s=604800)
+reply = await w.signal("wait_for_ticket", "ticket_update", timeout_s=28800)
 ```
 
 `run answer --workflow NAME --kind ticket --reference SEC-42 --name ticket_update --value-file F`
@@ -667,7 +667,8 @@ then gives the value to the wait. The kind is a literal: 1 to 64 lowercase lette
 holds the same name the step fails with `reference_in_use`. A run holds at most 32, until it
 ends. An answer never decides an approval.
 
-A run ends after 24 hours, whatever the `timeout_s` of its steps. In the policy,
+A run ends after 24 hours, whatever the `timeout_s` of its steps, and then no
+`except NoAnswer:` runs: let the wait end earlier. In the policy,
 `limits: {run_seconds: 604800}` allows more, up to 30 days. Tests always have the
 24 hours.
 
@@ -1072,10 +1073,13 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 - Every effect needs that `intent` assertion: `at` is the `w.effect` step, not
   the `w.intent`, and `equals` is the whole request.
 - `ctx.read`: a `read` at the activity's step, with its `"key"`.
-- `w.ask`: `kind` `read`, `op` `ai.ask@1`, `request` `{"data": {...}}`, and `value` the answer.
-- Approval: `kind` `approval` at its step, `op` and `request` as the effect,
-  `value` true or false. Signal: `kind` `signal`, `op` and `"key"` both the name
-  of the signal, no `request`.
+- `w.ask`: `kind` `read`, `op` `ai.ask@1`, `request` `{"data": {...}}`, and the answer is the `value` in `result`.
+- Approval: `kind` `approval` at its step, `op` and `request` as the effect, and
+  `"result": {"status": "ok", "value": true}`, or false for a denial.
+- Signal: at its step, without `request`, and `op` and `key` are both its name. The answer is in `result`, like that of a read:
+  `{"kind": "signal", "at": {"step_id": "wait_human", "path": [], "attempt": 1}, "offset_ms": 0, "op": "answer",
+  "key": "answer", "result": {"status": "ok", "value": {"reason": "Known host"}}}`.
+  When nobody answers: `"result": {"status": "timed_out", "code": "deadline"}`.
 - `kind` and `op` both `reference`, `claim` or `collect` at its step, no `request`: what another
   run did. A reference is `failed` with `reference_in_use`. A claim has the `value`
   `{"joined": true, "run_id": "<64 hex digits>"}`. A collect has the list of inputs it took.
