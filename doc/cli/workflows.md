@@ -1418,9 +1418,11 @@ refused at once, as the starts of people, webhooks and API keys always are.
 `starts_waiting_for_limit` in `health get` and `health list` has one entry for each limit that holds alerts now or let some
 expire: `limit`, `waiting`, `since_ms`, `expired_last_hour` (this clock hour and the one before) and, for
 `max_events_per_source_hour`, `sources`, the source organizations that are over it (counting stops at 1,000). stderr says it in
-words. The limit itself need not be reached: after an outage, its places are kept for new alerts, and older ones take what is
-left. `state` stays `ok` while alerts only wait, and is `alerting` once one expires. To let them in sooner, raise the limit for
-a while.
+words. To let them in sooner, raise the limit for a while.
+
+`state` is `alerting` from the first alert that has to wait because the limit is reached, as for every other limit. Alerts can
+also wait while the limit is not reached: after an outage, its places are kept for new alerts, and older ones take what is left.
+Then `state` stays `ok`, and becomes `alerting` once one of them expires.
 
 The event `workflow_limit_reached` has `starts_wait: true` when alerts wait and are not refused, and `workflow_starts_late` has
 the `reason` `start_limit` for them. `fleet attention --kind start_limit` lists such workflows of all organizations.
