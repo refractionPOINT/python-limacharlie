@@ -278,10 +278,10 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   show the `--dry-run` of `held send` or `held drop`, say that a sent action may happen a second time and that a host
   stays isolated after a drop (`--reconnect-file F` keeps the command for each), and never add `--yes` yourself.
 - Reviews: `limacharlie workflow review list` lists releases awaiting review.
-  Whoever has `workflow.approve` can approve a release, also one that they saved. So never approve one
-  without being asked: show the user `review target` and what stderr says with it. An approval that
-  a run waits for is stricter: nobody decides it for a run that they started or gave input to.
-  A user's API keys count as that user; an org API key is its own person.
+  Whoever has `workflow.approve` can approve a release, also one that they saved, and decide an approval that a
+  run waits for, also of a run that they started. When the policy has `approvers`, only those decide in a run.
+  So never approve a release or an action without being asked: show the user `review target` or `run approval`,
+  and what stderr says with it, and let them decide.
 - Plan for PR review: `limacharlie workflow graph --format mermaid`.
 
 ## Debugging

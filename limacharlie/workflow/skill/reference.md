@@ -340,8 +340,8 @@ action can no longer be asked for or sent in that run or its children: the step 
 `denied_by_person`. It stays the same action with another version of what you read, with another
 `operation_key`, and through another connection of a LimaCharlie service. For an outside service another
 account is another action; a test takes each connection name for one account. The approver is a user or an org API key with
-`workflow.approve` that neither started the run nor gave it input. A user's
-API keys count as that user; an org API key is its own person.
+`workflow.approve`, also who started the run or gave it input. `approvers` in the policy names who may decide, when not
+everybody with the permission should. With several votes a user's API keys count as that user; an org API key is its own person.
 
 An approval can stay open for hours, so some operations take the version of what you read and refuse when it is
 another one by then. Nothing is changed in that case.
