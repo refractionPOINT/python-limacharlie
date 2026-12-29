@@ -70,6 +70,9 @@ def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send): 
     send.return_value = 200, canonical({"items": [HEALTH, {**HEALTH, "workflow": "zeta", "starts_dropped_last_hour": "2"}]})
     said = invoke("health", "list").stderr
     assert said.startswith("zeta: ") and "0 starts waited for that, and 2 were dropped" in said
+    send.return_value = 200, canonical({**HEALTH, "sandbox_waits": {"runs": 3, "since_ms": 1_800_000_000_000, "at_least": True}})
+    said = invoke("health", "get", "triage").stderr
+    assert "for more than 5 minutes: at least 3, the first since 2027-01-15 08:00:00 UTC. They go on by themselves" in said
     # An older service says none of it.
     send.return_value = 200, canonical(HEALTH)
     assert not invoke("health", "get", "triage").stderr

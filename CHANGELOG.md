@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Workflows: runs that wait for a sandbox.** `workflow fleet attention --kind waiting_for_sandbox` lists the runs with a Python
+  step that has waited for a sandbox for more than 5 minutes, and counts them. They go on by themselves, so they are in the list
+  only when you ask for them. `workflow health get` says how many of one workflow there are, and the list of steps of a run since
+  when a step waits. In the SDK: `kinds` and `count_kinds` of `fleet_attention`. This needs the next service: an older one refuses
+  the kind.
+
 ## 5.28.0 - December 29, 2026
 
 - **Workflows: whoever has `workflow.approve` can approve a release, also one that they saved, and decide an approval that a run

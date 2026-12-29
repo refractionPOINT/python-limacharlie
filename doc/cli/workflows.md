@@ -1486,7 +1486,7 @@ command reads the whole list first and says how many there are. When it cannot r
 nothing was changed anywhere. The result has each organization, also those where you lack the permission or whose region
 did not answer, and the exit status is then not 0.
 
-To see what needs a person:
+To see what needs attention:
 
 ```bash
 limacharlie workflow fleet attention --all
@@ -1494,6 +1494,7 @@ limacharlie workflow fleet attention --kind waiting --workflow contain-host --gr
 limacharlie workflow fleet attention --since 7d --all --output json
 limacharlie workflow fleet attention --ends-first
 limacharlie workflow fleet attention --by-workflow --since 7d --all
+limacharlie workflow fleet attention --kind waiting_for_sandbox
 ```
 
 `failed` are the runs that failed in the last 24 hours, or since `--since` (up to 30 days). `waiting` are the runs that
@@ -1514,6 +1515,12 @@ it in `unknown` and exits 3, because its rows and numbers are missing. The `reas
 | `NOT_OPEN` | Workflows is not open in the region, so nothing is missing | 0 |
 
 The command needs `workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
+
+`--kind waiting_for_sandbox` lists the runs with a Python step that has waited for a sandbox for more than 5 minutes, and
+counts them. They go on by themselves, so they are in the list only when you ask for them. `workflow health get` has their number for one
+workflow in `sandbox_waits`, and `sandbox_wait_since_ms` of a run and of its step says since when. An organization with more waiting
+steps than a region reads is in `incomplete`, and the exit status is 4. A region with an older service refuses the
+kind, and its organizations are then in `unknown`.
 
 Two options put the most urgent rows first:
 

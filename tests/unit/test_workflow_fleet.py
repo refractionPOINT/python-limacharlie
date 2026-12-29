@@ -1251,7 +1251,7 @@ def test_nothing_is_counted_on_request(gateway, sdk):  # noqa: F811
     assert sdk.fleet_attention(count_kinds=[]) == plain and gateway.sent("attention") == [{"count_kinds": []}]
     assert fleet._attention_lines(plain, 0) == []
     for wrong in (["other"], ["failed", "failed"]):
-        with pytest.raises(ValueError, match="count_kinds are failed, waiting and unclear"):
+        with pytest.raises(ValueError, match="count_kinds are failed, waiting, unclear and waiting_for_sandbox"):
             sdk.fleet_attention(count_kinds=wrong)
 
 
@@ -1431,6 +1431,25 @@ def test_a_page_in_another_order_is_refused(gateway, sdk, query, items):  # noqa
     gateway.attention = [look(*items)]
     with pytest.raises(WorkflowsError, match="invalid_response"):
         sdk.fleet_attention(**query)
+
+
+def test_waits_for_a_sandbox_come_only_when_they_are_asked_for(gateway, sdk):  # noqa: F811
+    kind = "waiting_for_sandbox"
+    page = look(
+        needs(kind, 9000, 1), needs(kind, 5000, 2), orgs=[{"oid": org(1), kind: 1}], totals={kind: 2, "at_least": True},
+        incomplete=[{"oid": org(2)}],
+    )
+    gateway.attention = [page]
+    result = run("attention", "--since-ms", "1000", "--kind", kind)
+    assert gateway.sent("attention") == [{"since_ms": 1000, "kinds": [kind], "count_kinds": [kind]}]
+    assert result.exit_code == 4 and json.loads(result.stdout)["items"] == page[1]["items"]
+    assert "at least 2 waiting for a sandbox for more than 5 minutes." in result.stderr
+    assert "1 organization has more waiting steps than one list reads" in result.stderr and org(2) in result.stderr
+    # The older kinds are first, and a service gives this one to nobody who did not name it.
+    gateway.attention = [look(needs("unclear", 1, 1), needs(kind, 9000, 1)), look(needs(kind, 9000, 1))]
+    assert len(sdk.fleet_attention(kinds=[kind, "unclear"])["items"]) == 2
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention()
 
 
 def test_a_page_names_only_organizations_that_were_asked_for(gateway, sdk):  # noqa: F811
