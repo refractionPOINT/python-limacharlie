@@ -9,7 +9,6 @@ from .. import output
 
 _KINDS = {"ai_agent": "AI agent", "secret": "Secret"}
 _SCOPES = {"org": "Every workflow", "workflow": "The workflow", "artifact": "This version", "bindings": "What this release binds"}
-_REFUSALS_SHOWN = 10
 
 
 def _line(text):
@@ -42,7 +41,7 @@ def _joined(values):
 
 
 def cause_lines(cause):
-    """Which records changed since the last approval, and who may not approve the release for that"""
+    """Which records changed, so that the service made a release by itself, and who may not approve it for that"""
     lines = []
     for record in cause["records"]:
         fields = ", ".join(_line(change["field"]) for change in record["fields"])
@@ -64,17 +63,16 @@ def cause_lines(cause):
 
 
 def refused_lines(items):
-    """What keeps an activation from going on with a record that changed, in the words of the service"""
+    """What keeps an activation from going on with a record that changed"""
     refused = [item for item in items if isinstance(item.get("change_refusal"), dict)]
-    lines = [
-        f"{item['workflow']} is {item['state'].replace('_', ' ')}"
-        + (f" because of the {record_name(item['stale_reference'])}" if "stale_reference" in item else "")
-        + f": {_line(item['change_refusal']['message'])}"
-        for item in refused[:_REFUSALS_SHOWN]
+    if len(items) > 1:
+        return [f"{len(refused)} of these cannot go on with a record that changed: see change_refusal"] if refused else []
+    return [
+        f"{item['workflow']} cannot go on with "
+        + (f"the {record_name(item['stale_reference'])}" if "stale_reference" in item else "a record")
+        + f" as it is now: {_line(item['change_refusal']['message'])}"
+        for item in refused
     ]
-    if more := len(refused) - len(lines):
-        lines.append(f"{more} more cannot go on with a record that changed: see change_refusal")
-    return lines
 
 
 def save_lines(items):

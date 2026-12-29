@@ -1988,11 +1988,9 @@ def set_secret(ctx, name, values_file, value_file, group_id, oids, oids_file, cr
 def save_policies(ctx, workflow, group_id, oids, oids_file, results, dry_run, yes):
     """Save the policy of a workflow again, as it is, in many organizations.
 
-    This accepts a change in a record that the policy uses, which had blocked
-    the release (STALE_REFERENCES). With require_review every change of a
-    connection, a Secret or an AI agent does that. Without it the service takes
-    most of them over by itself, but not a table that was deleted and made
-    again. The workflows that start this one are saved after it. An
+    This accepts a change in a record that the policy uses, such as the host of
+    a shared connection or an AI agent, which had blocked the release
+    (STALE_REFERENCES). The workflows that start this one are saved after it. An
     organization without the policy, or where it is turned off, is left alone.
 
     A policy that requires a review waits for one again. Needs workflow.get,

@@ -851,17 +851,8 @@ The target also says what happened since the last approval, and stderr says it i
 
 | Field | What it has |
 |---|---|
-| `cause` | Which `records` changed: a connection, a Secret, a table or an AI agent, each with its fields before and after, and who changed it. Nobody in `editors` can approve the release. They can deny it |
-| `new_records` | The records that this workflow did not use before, and who made them |
 | `policy_saves` | Who saved the policy, and what that changed |
-| `unreviewed` | What was changed while no review was required, and who turned the review off and on |
 | `approval_taken_back` | Who took back the approval of an earlier release |
-| `cleared_stops` | The revocations that were lifted: who stopped it and why, and who lifted that |
-| `needs_save` | Nobody can approve the release as it is. Somebody has to save the policy again, and somebody else can approve after that |
-
-Whoever changed a connection or a table that the workflow uses, whatever part of it, can't approve its releases until
-somebody else has approved one with that change. Of a Secret and an AI agent only the last person who wrote the record is known,
-and that one can't approve. Their API keys count as the person.
 
 ```bash
 limacharlie workflow review target --release-sha256 "$RELEASE"
@@ -1416,32 +1407,6 @@ prints its idempotency key on stderr before it is sent; reuse it with
 `change_records(ops=[...], idempotency_key=...)` applies up to 32 ops on up
 to 4 tables atomically.
 
-### When a connection, a Secret or an AI agent changes
-
-| The policy | What happens |
-|---|---|
-| without `require_review` | The service makes a new release with the record as it is now, by itself. New starts use it. `cause` in the status says which record changed, who changed it and when |
-| with `require_review` | No new release. The workflow is `blocked` with the reason `STALE_REFERENCES`, and starts nothing |
-
-A blocked workflow starts again in one of two ways:
-
-- Somebody saves the policy again, unchanged, and another person approves the release that this makes. For many
-  organizations use `fleet save-policies`.
-- Somebody changes the record back. Then the release from before goes on.
-
-`change_refusal` in the status names the record and says what to do. `status get` and `status list` print its message
-on stderr. `fleet status` has only the name of the record: ask in that organization, with
-`limacharlie --oid OID workflow status get --workflow NAME`.
-
-These need a saved policy also without `require_review`:
-
-- the policy does not allow what the record is now, such as a host outside `http_hosts`: change the policy or the record
-- an AI agent whose questions now go to another provider or region, or are paid with another key
-- a table that was deleted and made again, or that lost a column that the workflow uses
-
-A new value in a Secret, a tag and a comment change no release. A record that is turned off or deleted blocks the workflow
-until it is back.
-
 ### History, rollback and fleet
 
 `history NAME` lists the releases the policy retains (`keep_releases`,
@@ -1470,8 +1435,8 @@ it only to compare, not to decide that an org needs a write. When a child
 workflow is what keeps this one `blocked` or `revoked`, `blocking_child` names
 it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_reference` names the record (`kind` and
 `name`) that changed, was removed or was disabled since the release was prepared: enable or restore it, or save the
-policy again to accept the change. What a changed record does is [below](#when-a-connection-a-secret-or-an-ai-agent-changes).
-With the state `disabled`, `disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status get` and `status list` have
+policy again to accept the change. With the state `disabled`,
+`disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status get` and `status list` have
 these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says.
 
 `expires_at_ms` is when the policy expires, and nothing starts from then on. stderr says it in the last 30 days.
@@ -1693,8 +1658,7 @@ limacharlie workflow fleet save-policies --workflow contain-host --group "$GROUP
   is not there is `not_found`, unless you add `--create`. One that somebody changed in the meantime is `conflict`, and
   is left alone. It needs `secret.get.mtd` and `secret.set`.
 - `save-policies` writes the policy of a workflow back as it is, then those of the workflows that start it. That
-  accepts a change in a record that they use, after which the release was `blocked` with `STALE_REFERENCES`. Without
-  `require_review` most changes of a connection, a Secret or an AI agent need no save. A policy
+  accepts a change in a record that they use, after which the release was `blocked` with `STALE_REFERENCES`. A policy
   with `require_review` waits for a review again. When a child waits for its review and no release of it goes on
   meanwhile, its parent fails with `CHILD_NOT_READY`: approve the child, then send the command again. When one goes on,
   the parent keeps it, with a warning: send the command again after the approval. It needs `workflow.get`, `workflow_policy.get` and
