@@ -79,13 +79,17 @@ def _remove_unused(home: Path) -> None:
                 shutil.rmtree(gone, ignore_errors=True)
 
 
+def _this_python() -> list[str]:
+    return [sys.implementation.cache_tag, sysconfig.get_config_var("EXT_SUFFIX")]
+
+
 def _fits(wheel: dict[str, Any]) -> bool:
     return not parse_wheel_filename(wheel["name"])[3].isdisjoint(sys_tags())
 
 
 def _install(home: Path, pins: list[tuple[Dependencies, dict[str, Any]]], say: Callable[[str], None]) -> Path:
     """Fill a new folder with these wheels, or where one does not fit this computer with the same version from the index"""
-    wheels, others = [], []
+    wheels, others = [], {}
     new = Path(tempfile.mkdtemp(dir=home, prefix=".new-"))
     try:
         with tempfile.TemporaryDirectory(dir=home, prefix=".new-") as got:
@@ -93,23 +97,15 @@ def _install(home: Path, pins: list[tuple[Dependencies, dict[str, Any]]], say: C
                 if _fits(wheel):
                     dependencies._fetch_one(Path(got), wheel)
                     wheels.append(str(Path(got) / wheel["name"]))
-                    continue
-                name, version, _, _ = parse_wheel_filename(wheel["name"])
-                # An index without the wheel of the lock can have a stranger's package of that name.
-                try:
-                    dependencies.from_index(Path(got), wheel)
-                except ValueError as exc:
-                    raise ValueError(
-                        f"{name} {version}: the wheel in pylock.toml is for {WHERE}, and pip did not get it from the index, so "
-                        f"another wheel there could be a stranger's. If {name} is your own, build a wheel of it for this "
-                        f"computer and install that: {shlex.join([sys.executable, '-m', 'pip', 'install'])} FILE. pip said: {exc}"
-                    ) from None
-                others.append(f"{name}=={version}")
+                else:
+                    name, version, _, _ = parse_wheel_filename(wheel["name"])
+                    others[name] = f"{name}=={version}", (wheel["name"], wheel["hashes"]["sha256"])
             done = subprocess.run(
                 [
-                    *_pip(for_this_computer=True), "install", "--disable-pip-version-check", "--no-input", "--progress-bar", "off", "--no-user",
-                    "--target", str(new), "--no-deps", "--only-binary", ":all:", *([] if others else ["--no-index"]), "--",
-                    *wheels, *others,
+                    *_pip({name: wheel for name, (_, wheel) in others.items()}), "install", "--disable-pip-version-check",
+                    "--no-input", "--progress-bar", "off", "--no-user", "--target", str(new), "--no-deps",
+                    "--only-binary", ":all:", *([] if others else ["--no-index"]), "--",
+                    *wheels, *(asked for asked, _ in others.values()),
                 ],
                 env={**os.environ, "PIP_REQUIRE_VIRTUALENV": "0"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", check=False,
@@ -118,8 +114,12 @@ def _install(home: Path, pins: list[tuple[Dependencies, dict[str, Any]]], say: C
             said = _without_login(done.stdout)
             errors = re.findall(r"^ERROR: (.+)", said, re.MULTILINE) or said.splitlines()[-10:]
             raise ValueError(
-                "cannot get the packages of pylock.toml for the tests:\n" + "\n".join(errors[:10]) + "\nWith --no-install the "
-                "tests run with the packages that this Python has. What it lacks then fails where it is imported."
+                "cannot get the packages of pylock.toml for the tests:\n" + "\n".join(errors[:10]) + (
+                    f"\nThe wheel in pylock.toml is for {WHERE}. Another wheel of the same version is taken only from an index "
+                    "that has the wheel of the lock too, because elsewhere it could be a stranger's. If the package is your own, "
+                    "build its wheel for this computer and install it: "
+                    f"{shlex.join([sys.executable, '-m', 'pip', 'install'])} FILE" if others else ""
+                )
             )
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
@@ -129,7 +129,7 @@ def _install(home: Path, pins: list[tuple[Dependencies, dict[str, Any]]], say: C
         "limacharlie.")
     if others:
         say(f"The wheel in pylock.toml is for {WHERE}, so these are other wheels of the same version, and nothing compared their "
-            f"hash: {', '.join(others)}.")
+            f"hash: {', '.join(asked for asked, _ in others.values())}.")
     return new
 
 
@@ -161,7 +161,7 @@ def packages(roots: Iterable[Path], wheels_dir: Path | None, say: Callable[[str]
     secure_makedirs(str(_HOME))
     key = {
         "wheels": sorted(wheel["hashes"]["sha256"] for _, wheel in pins.values()),
-        "python": [sys.implementation.cache_tag, sysconfig.get_config_var("EXT_SUFFIX")],
+        "python": _this_python(),
         "platform": sysconfig.get_platform(),
     }
     folder = _HOME / sha256(canonical(key))

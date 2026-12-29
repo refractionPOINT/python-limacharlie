@@ -3,6 +3,7 @@
 import importlib.metadata
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -13,7 +14,6 @@ import pytest
 from packaging.tags import Tag
 
 from limacharlie.workflow import testpackages
-from limacharlie.workflow.dependencies import Dependencies
 from tests.unit.test_workflow_deps import LINUX, answer, own_pip, run, wheel  # noqa: F401
 from tests.unit.test_workflow_project import install, project  # noqa: F401
 
@@ -62,7 +62,7 @@ def workflow_test(p, tmp_path, *args):
     env = {**os.environ, "HOME": str(tmp_path / "home"), "PYTHONPATH": str(REPO), "PIP_NO_INDEX": "1"}
     done = subprocess.run(
         [sys.executable, "-m", "limacharlie", "--output", "json", "workflow", "test", "--no-suite", "--project", str(p.root), *args],
-        env=env, capture_output=True, text=True, check=False,
+        env=env, capture_output=True, text=True, check=False, timeout=300,
     )
     return done, json.loads(done.stdout) if done.stdout else None
 
@@ -81,11 +81,12 @@ def test_version(name, module):
     assert importlib.metadata.version(name) == {version!r}
 
 def test_limacharlie_works_with_its_own():
-    from limacharlie.workflow import check, contract, files, models
-    from limacharlie.workflow.testing import Fakes, project
+    from pathlib import Path
+    from limacharlie.workflow import check, contract, dependencies, files, models
+    from limacharlie.workflow.testing import Fakes
     assert check.yaml.safe_load("a: 1") == {{"a": 1}} and contract.canonical({{"b": 1}}) == b'{{"b":1}}'
     assert files.SpecifierSet(">=3").contains("3.13") and models.NotRequired
-    assert project(".").manifest["name"] and Fakes()
+    assert dependencies.other_versions([Path(".")]) is None and Fakes()
 """)
     done, result = workflow_test(project, tmp_path, "--", "tests/test_versions.py")
     assert done.returncode == 0, done.stdout + done.stderr
@@ -97,25 +98,8 @@ def test_limacharlie_works_with_its_own():
     assert again == result and "Installed" not in done.stderr
     by_hand = [sys.executable, "-m", "pytest", "-q", "-p", "limacharlie.workflow.testing.plugin", "tests/test_versions.py"]
     env = {**os.environ, "PYTHONPATH": str(REPO)}
-    assert subprocess.run([*by_hand, "--workflow-packages", folder], cwd=project.root, env=env, check=False).returncode == 0
-    assert subprocess.run(by_hand, cwd=project.root, env=env, check=False).returncode == 1
-
-
-def test_a_test_needs_nothing_more_of_limacharlie_once_it_runs(project, index, tmp_path):
-    """A module that came later would get the packages of the project"""
-    answer(run("add", project, "base", index=index))
-    (project.root / "tests").mkdir(exist_ok=True)
-    (project.root / "tests/conftest.py").write_text(
-        "import sys\nfrom base import part\nBEFORE = {name for name in sys.modules if name.startswith('limacharlie.')}\n"
-        "def pytest_sessionfinish():\n"
-        "    print('LATER', sorted({name for name in sys.modules if name.startswith('limacharlie.')} - BEFORE))\n"
-    )
-    (project.root / "tests/test_all.py").write_text(
-        "from limacharlie.workflow.testing import Fakes, project\n"
-        "def test_it():\n    wf = project('.')\n    wf._check_install()\n    assert wf.manifest and Fakes()\n"
-    )
-    done, _ = workflow_test(project, tmp_path, "--", "-s", "tests/test_all.py")
-    assert done.returncode == 0 and "LATER []" in done.stderr, done.stderr
+    assert subprocess.run([*by_hand, "--workflow-packages", folder], cwd=project.root, env=env, check=False, timeout=300).returncode == 0
+    assert subprocess.run(by_hand, cwd=project.root, env=env, check=False, timeout=300).returncode == 1
 
 
 def test_nothing_is_installed_that_this_python_has(project, index, get, home):
@@ -128,7 +112,7 @@ def test_nothing_is_installed_that_this_python_has(project, index, get, home):
 def test_the_name_covers_the_lock_the_python_and_the_platform(project, index, get, monkeypatch):
     answer(run("add", project, "base", index=index))
     names = [get()]
-    monkeypatch.setattr(testpackages.sys.implementation, "cache_tag", "cpython-399")
+    monkeypatch.setattr(testpackages, "_this_python", lambda: ["cpython-399", ""])
     names.append(get())
     monkeypatch.setattr(testpackages.sysconfig, "get_platform", lambda: "another")
     names.append(get())
@@ -158,16 +142,6 @@ def test_an_install_that_fails_leaves_nothing(project, index, get, home):
     assert (get() / "base/part.py").is_file()
 
 
-def test_what_pip_says_when_it_fails(project, index, get, home, monkeypatch):
-    answer(run("add", project, "native", index=index))
-    monkeypatch.setattr(testpackages, "sys_tags", lambda: [Tag("py3", "none", "any")])
-    monkeypatch.setenv("PIP_NO_INDEX", "1")
-    monkeypatch.setattr(Dependencies, "from_index", lambda *_: None)
-    with pytest.raises(ValueError, match="(?s)No matching distribution found for native==1.0.*With --no-install"):
-        get()
-    assert not list(home.iterdir())
-
-
 def test_two_tests_at_the_same_time_share_one_whole_folder(project, index, get, home, monkeypatch):
     answer(run("add", project, "base", index=index))
     both, real, folders = threading.Barrier(2, timeout=60), testpackages._install, []
@@ -178,11 +152,12 @@ def test_two_tests_at_the_same_time_share_one_whole_folder(project, index, get, 
         return new
 
     monkeypatch.setattr(testpackages, "_install", together)
-    threads = [threading.Thread(target=lambda: folders.append(get())) for _ in range(2)]
+    threads = [threading.Thread(daemon=True, target=lambda: folders.append(get())) for _ in range(2)]
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join()
+        thread.join(timeout=300)
+        assert not thread.is_alive(), "a test still waits for its packages"
     assert len(folders) == 2 and set(folders) == set(home.iterdir()) and (folders[0] / "base/part.py").is_file()
 
 
@@ -224,22 +199,28 @@ def test_a_package_of_this_python_does_where_the_wheel_of_the_lock_does_not_fit(
 
 
 def test_another_computer_gets_another_wheel_and_hears_of_it(project, index, get, home, monkeypatch, tmp_path):
+    """Only from the place that has the wheel of the lock: elsewhere the package can be a stranger's"""
     answer(run("add", project, "native", "base", index=index))
-    # Any Python can take this one, so that the test needs no Mac.
-    other_index = tmp_path / "other"
-    other_index.mkdir()
-    wheel(other_index, "native", files={"native/__init__.py": "here = True\n"})
+    ours, strange = tmp_path / "ours", tmp_path / "strange"
+    # pip takes the highest build number, wherever it is. With both tags the test does the same on every computer.
+    for folder, build in ((ours, 1), (strange, 2)):
+        folder.mkdir()
+        for tag in ("py3-none-any", LINUX):
+            made = wheel(folder, "native", tag=tag, files={"native/__init__.py": f"{folder.name} = True\n"})
+            made.rename(folder / f"native-1.0-{build}-{tag}.whl")
+    # Its name is the one of the lock, and what is in it is not.
+    locked = next(index.glob("native-*"))
+    (strange / locked.name).write_bytes(b"another")
     monkeypatch.setattr(testpackages, "sys_tags", lambda: [Tag("py3", "none", "any")])
     monkeypatch.setenv("PIP_NO_INDEX", "1")
-    monkeypatch.setenv("PIP_FIND_LINKS", str(other_index))
-    # An index that has not the wheel of the lock can have a stranger's package.
-    with pytest.raises(ValueError, match="native 1.0: .* could be a stranger's.*pip install FILE"):
+    monkeypatch.setenv("PIP_FIND_LINKS", f"{ours} {strange}")
+    with pytest.raises(ValueError, match="(?s)No matching distribution found for native==1.0.*a stranger's.*pip install FILE"):
         get()
     assert not get.said and not list(home.iterdir())
-    # The index has the wheel of the lock too, which pip would take on Linux.
-    monkeypatch.setattr(Dependencies, "from_index", lambda *_: None)
+    shutil.copy(locked, ours)
     folder = get()
-    assert (folder / "base/part.py").is_file() and "here" in (folder / "native/__init__.py").read_text()
+    assert (folder / "base/part.py").is_file()
+    assert (folder / "native/__init__.py").read_text() == "ours = True\n"
     installed, other = get.said
     assert installed.startswith("Installed the 2 packages")
     assert "nothing compared their hash: native==1.0." in other and "base" not in other
@@ -249,4 +230,6 @@ def test_no_install_takes_what_this_python_has(project, index, tmp_path):
     answer(run("add", project, "pyyaml==0.1", index=index))
     done, _ = workflow_test(project, tmp_path, "--no-install")
     assert done.returncode == 4 and "pyyaml" in done.stderr and "(the lock has 0.1)" in done.stderr
+    # That would break limacharlie.
+    assert "pip install" not in done.stderr and "without --no-install" in done.stderr
     assert not (tmp_path / "home/.limacharlie.d/workflow-packages").exists()

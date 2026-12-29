@@ -578,7 +578,7 @@ def test_without_pip_uv_runs_it(monkeypatch):
     monkeypatch.setattr(dependencies.shutil, "which", lambda name: "/bin/uv")
     assert dependencies._pip()[:6] == ["/bin/uv", "run", "--quiet", "--no-project", "--with", "pip"]
     # What a test runs must be for the Python that runs it, and uv would take one of its own.
-    assert dependencies._pip(for_this_computer=True)[4:] == ["--python", sys.executable, "--with", "pip", "python", "-m", "pip"]
+    assert dependencies._pip({})[4:] == ["--python", sys.executable, "--with", "pip", "python", "-c", dependencies._PIP_HERE, "{}"]
     monkeypatch.setattr(dependencies.shutil, "which", lambda name: None)
     with pytest.raises(ValueError, match=f"run {sys.executable} -m ensurepip, or install uv"):
         dependencies._pip()

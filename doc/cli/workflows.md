@@ -292,6 +292,7 @@ packages of limacharlie stay as they are.
 - The wheels come from the folder `wheels`, or from the index by their hash, and nothing is
   built from source. On a Mac, or with another Python than 3.13, some packages need another
   wheel of the same version. The command names these, because the lock has no hash of them.
+  It takes one only from an index that has the wheel of the lock too.
   For a package of your own that has only a wheel for the platform, install a wheel for your
   computer into your Python yourself.
 - A folder that no test used for 30 days is removed.

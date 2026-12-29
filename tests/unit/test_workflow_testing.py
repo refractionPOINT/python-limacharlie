@@ -386,7 +386,7 @@ def test_a_test_runs_with_the_packages_of_the_lock_only(tool, tmp_path):
         with pytest.raises(WorkflowTestError) as refused:
             wf.run(inputs=START, fakes=scoring_fakes())
         assert f"other versions than the lock: pytest {here} (the lock has 1.0)." in str(refused.value)
-        assert str(refused.value).endswith("python -m pip install pytest==1.0 not-here==3.1")
+        assert "limacharlie workflow test gets what the lock has" in str(refused.value)
 
 
 def test_which_packages_a_test_may_run_with(tmp_path):

@@ -9,6 +9,7 @@ only wheels are taken, and of a wheel only its metadata is read.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -74,15 +75,53 @@ markers.default_environment = lambda: {SANDBOX!r}
 sys.argv[0] = "pip"
 runpy.run_module("pip", run_name="__main__", alter_sys=True)
 """
+# Nor one for this: a package of the first argument comes only from a place that has the very wheel of the lock too.
+# pip takes all its places for one, so a stranger's wheel on a public index could stand in for the one of a private index.
+_PIP_HERE = """
+import hashlib, json, os, runpy, sys
+sys.path[:] = [p for p in sys.path if p]
+from pip._internal.index.package_finder import PackageFinder
+from pip._internal.utils.hashes import Hashes
+locked = json.loads(sys.argv.pop(1))
+real = PackageFinder.evaluate_links
+
+def is_locked(link, name, sha256):
+    if link.filename != name:
+        return False
+    if link.is_file and not link.has_hash:
+        with open(link.file_path, "rb") as file:
+            return hashlib.sha256(file.read()).hexdigest() == sha256
+    return link.is_hash_allowed(Hashes({"sha256": [sha256]}))
+
+def evaluate_links(self, link_evaluator, links):
+    links = list(links)
+    wheel = locked.get(link_evaluator._canonical_name)
+    if wheel:
+        places = {}
+        for link in links:
+            place = str(link.comes_from or (os.path.dirname(link.file_path) if link.is_file else link.url))
+            places.setdefault(place, []).append(link)
+        links = [link for place in places.values() if any(is_locked(one, *wheel) for one in place) for link in place]
+    return real(self, link_evaluator, links)
+
+PackageFinder.evaluate_links = evaluate_links
+sys.argv[0] = "pip"
+runpy.run_module("pip", run_name="__main__", alter_sys=True)
+"""
 
 
-def _pip(*, for_this_computer: bool = False) -> list[str]:
-    """The command that runs pip: of this Python, or one that uv provides. It chooses for the sandbox, or for this computer"""
-    how = ["-m", "pip"] if for_this_computer else ["-c", _PIP]
+def _pip(here: dict[str, tuple[str, str]] | None = None) -> list[str]:
+    """The command that runs pip: of this Python, or one that uv provides. It chooses for the sandbox
+
+    Args:
+        here: Choose for this computer instead. Has the wheel of the lock and its sha256 for the packages that come from
+            an index.
+    """
+    how = ["-c", _PIP] if here is None else ["-c", _PIP_HERE, json.dumps(here)]
     if find_spec("pip"):
         return [sys.executable, *how]
     if uv := shutil.which("uv"):
-        same = ["--python", sys.executable] if for_this_computer else []
+        same = [] if here is None else ["--python", sys.executable]
         return [uv, "run", "--quiet", "--no-project", *same, "--with", "pip", "python", *how]
     raise ValueError(
         f"this needs pip or uv, and neither is there: run {sys.executable} -m ensurepip, or install uv"
@@ -632,13 +671,13 @@ def other_versions(roots: Iterable[Path], only: Container[str] | None = None) ->
         install.append(f"{name}=={version}")
     if not wrong:
         return None
-    get = "Install what the lock has" if only is not None else (
-        "limacharlie workflow test gets what the lock has. For pytest itself, give it --workflow-packages with the "
-        "packages_dir that workflow test prints, or install them here"
-    )
+    # The packages of a project would break those of limacharlie here. What runs pytest cannot come from anywhere else.
+    get = "limacharlie workflow test gets what the lock has, without --no-install. pytest started by hand takes it with " \
+        "--workflow-packages and the packages_dir that workflow test prints" if only is None else \
+        f"Install what the lock has: python -m pip install {shlex.join(install)}"
     return (
         f"This Python has other versions than the lock: {', '.join(wrong)}. A test with them says nothing about the run on "
-        f"the platform. {get}: python -m pip install {shlex.join(install)}"
+        f"the platform. {get}"
     )
 
 
@@ -846,9 +885,11 @@ class Dependencies:
             if self._has(folder, wheel):
                 shutil.copyfile(folder / wheel["name"], directory / wheel["name"])
                 return
+        only = directory / "only.txt"
+        only.write_text(f"{name}=={version} --hash=sha256:{wheel['hashes']['sha256']}\n")
         why = ""
         try:
-            self.from_index(directory, wheel)
+            _run_pip(["--dest", str(directory), "--no-deps", "--require-hashes", "--requirement", str(only)], self.index)
         except ValueError as exc:
             why = f". {exc}"
         if not self._has(directory, wheel):
@@ -856,13 +897,6 @@ class Dependencies:
                 f"{name} {version}: did not get the wheel {wheel['name']} with the sha256 that pylock.toml pins. If it is "
                 f"your own, name its folder with --find-links{why}"
             )
-
-    def from_index(self, directory: Path, wheel: dict[str, Any]) -> None:
-        """Download the very wheel that the lock pins, wherever else it is"""
-        name, version, _, _ = parse_wheel_filename(wheel["name"])
-        only = directory / "only.txt"
-        only.write_text(f"{name}=={version} --hash=sha256:{wheel['hashes']['sha256']}\n")
-        _run_pip(["--dest", str(directory), "--no-deps", "--require-hashes", "--requirement", str(only)], self.index)
 
 
 def write_all(root: Path, changed: dict[str, bytes], finish: Callable[[], Any]) -> Any:

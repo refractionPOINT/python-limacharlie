@@ -56,6 +56,8 @@ class _MockHandler(BaseHTTPRequestHandler):
     lock = threading.Lock()
 
     def do_POST(self):
+        # A socket that closes with something unread resets the connection, and the answer can be lost.
+        self.rfile.read(int(self.headers["Content-Length"]))
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
