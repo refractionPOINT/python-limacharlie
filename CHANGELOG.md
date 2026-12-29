@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.32.0 - December 29, 2026
 
 - **Workflows: alerts that wait for an hourly limit.** Above `max_starts_per_hour` and the two limits for events, starts of D&R
   rules wait for a place instead of being refused. `workflow health get` says how many wait and how many expired, for each limit
