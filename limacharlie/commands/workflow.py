@@ -2814,7 +2814,10 @@ def rollback(ctx, name, to, back):
     Writes the old release's package, profile and grants with today's live
     controls (paused, the max_* limits, queue, source_orgs, monitor,
     approvers), conditional on the live record. Nothing is uploaded or rebuilt. Prints the activation
-    status after. A release older than the policy's keep_releases is gone:
+    status after. When a record that the old release uses changed since, the
+    service makes a new release of that version with the record as it is now,
+    which waits for a review if the old policy requires one. It refuses the
+    rollback when the old version can't use the record. A release older than the policy's keep_releases is gone:
     re-publish that commit instead. If the write fails, the error names the
     release that was chosen: try again with --to, because --back counts from
     the release that is live by then. Needs workflow_policy.get and
@@ -2823,18 +2826,30 @@ def rollback(ctx, name, to, back):
     if (to is None) == (back is None):
         raise ValueError("give exactly one of --to or --back")
     result = _get_workflows(ctx).rollback_policy(name, to=to, back=back)
-    if result["status"]["state"] == "unknown":
+    status, chosen = result["status"], result["release"]
+    if status["state"] == "unknown":
         click.echo(
             f"The policy was written, but its status could not be read. Check it with: workflow status get "
             f"--workflow {name}",
             err=True,
         )
+    else:
+        made = status.get("release_sha256", chosen["release_sha256"])
+        if made != chosen["release_sha256"] and status.get("package_sha256") == chosen["package_sha256"]:
+            click.echo(
+                f"A record that this version uses changed since, so it has a new release: {made}"
+                + (". It waits for a review" if status["state"] == "awaiting_review" else ""),
+                err=True,
+            )
+        for say in (_stop_lines, _standing_lines, activation_lines):
+            for line in say([status]):
+                click.echo(line, err=True)
     return {
         "workflow": name,
-        "release_sha256": result["release"]["release_sha256"],
-        "package_sha256": result["release"]["package_sha256"],
+        "release_sha256": chosen["release_sha256"],
+        "package_sha256": chosen["package_sha256"],
         "write": result["write"],
-        "status": result["status"],
+        "status": status,
     }
 
 

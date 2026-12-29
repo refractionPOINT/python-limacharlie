@@ -1349,6 +1349,10 @@ class Workflows(Fleet, Packages):
         Nothing is uploaded or rebuilt: the engine accepts an intent whose
         release is still in the policy's retained history. A release outside
         it is refused with PACKAGE_MISMATCH; re-publish that commit instead.
+        When a record that the release uses changed since, the engine makes a
+        new release of that version with the record as it is now: status has
+        its release_sha256. It refuses the write when that version can't use
+        the record.
 
         Args:
             workflow: Policy name.
