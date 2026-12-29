@@ -12,14 +12,12 @@ from limacharlie.errors import ValidationError
 from limacharlie.sdk.configs import Configs
 from limacharlie.sdk.hive import Hive, HiveRecord
 from limacharlie.workflow.clouds import check_clouds
-from limacharlie.workflow.contract import CATALOG, DEFS
 from limacharlie.workflow.generation import newest
 from limacharlie.workflow.reads import not_text
 from limacharlie.workflow.testing import Fakes, Fault
 from limacharlie.workflow.testing.http import wrong_template, wrong_values
 from limacharlie.workflow.testing.run import _Session, _Stop, WorkflowTestError
 
-OPERATION = {"inputs": "HttpQueryInput", "outputs": "HttpResponse", "kind": "read", "refusals": ["http_refused"]}
 VENDOR = yaml.safe_load("""
 host: api.vendor.example
 kind: bearer
@@ -166,17 +164,13 @@ def test_the_form_of_a_request():
 
 @pytest.fixture
 def ask():
-    """ctx.read of an activity that may ask for one entry, in a generation with the operation"""
-    generation = newest()
-    catalog = {**generation.catalog, "operations": {**generation.catalog["operations"], "http.query@1": OPERATION}}
+    """ctx.read of an activity that may ask for one entry"""
     reads = {"devices": {
         "operation": "http.query@1", "binding": "vendor", "projection": ["/json/n"], "max_calls": 3, "entries": ["search_devices"],
     }}
     manifest = {"activities": {"look": {"reads": ["devices"]}}, "capabilities": {"reads": reads}}
     fakes = Fakes()
-    project = SimpleNamespace(
-        manifest=manifest, steps={}, children={}, generation=SimpleNamespace(catalog=catalog, defs={**generation.defs, **DEFS}),
-    )
+    project = SimpleNamespace(manifest=manifest, steps={}, children={}, generation=newest())
     session = _Session(project, fakes, fakes.clock_ms)
     message = {"alias": "look", "at": {"step_id": "look", "path": [], "attempt": 1}, "now_ms": fakes.clock_ms}
     return fakes, lambda args, key="k": session.activity_read(message, "devices", args, key)
@@ -192,8 +186,7 @@ def test_an_activity_asks_for_an_entry_that_it_lists(ask):
     assert "list 'form_search' in the entries of this read in workflow.toml" in str(stop.value.error)
 
 
-def test_a_declared_read_fails_as_a_read(monkeypatch):
-    monkeypatch.setitem(CATALOG["operations"], "http.query@1", OPERATION)
+def test_a_declared_read_fails_as_a_read():
     for operation in ("http.get@1", "http.query@1"):
         failed = Fault("failed", "unknown", response={"status": 503}).result("read", operation)
         assert json.dumps(failed) == '{"status": "failed", "code": "unknown", "value": {"status": 503}}'
