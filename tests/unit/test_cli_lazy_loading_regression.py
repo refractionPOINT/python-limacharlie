@@ -477,17 +477,12 @@ class TestHelpOutput:
 class TestDocstrings:
     """Verify all groups and commands have non-empty docstrings/help text."""
 
-    # Commands that currently lack docstrings (pre-existing).
-    _TOP_LEVEL_WITHOUT_HELP = {"api", "completion"}
-
     @pytest.mark.parametrize(
         "group_name",
         sorted(EXPECTED_TOP_LEVEL_COMMANDS),
     )
     def test_top_level_has_help(self, group_name: str):
-        """Top-level commands with existing docstrings must keep them."""
-        if group_name in self._TOP_LEVEL_WITHOUT_HELP:
-            pytest.skip(f"{group_name!r} has no docstring (pre-existing)")
+        """Every top-level command has a help text."""
         cmd = cli.commands[group_name]
         help_text = cmd.help or ""
         assert help_text.strip(), (

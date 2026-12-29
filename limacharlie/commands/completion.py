@@ -37,6 +37,7 @@ register_explain("completion", _EXPLAIN_COMPLETION)
 @click.command("completion")
 @click.argument("shell", type=click.Choice(["bash", "zsh", "fish"]))
 def cmd(shell: str) -> None:
+    """Print the script that completes commands with the TAB key."""
     # Import the root CLI group to generate completions for.
     from ..cli import cli as root_cli
 

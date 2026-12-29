@@ -214,6 +214,7 @@ def cmd(ctx: click.Context, endpoint: str, method: str | None, raw_field: tuple[
         field: tuple[str, ...], use_json: bool, input_file: str | None,
         content_type_override: str | None, target: str,
         include_status: bool, silent: bool, no_auth: bool, header: tuple[str, ...]) -> None:
+    """Send an authenticated request to the LimaCharlie API."""
     # --- Validate mutual exclusivity ---
     if input_file and (raw_field or field):
         raise click.UsageError("--input cannot be combined with -f/--raw-field or -F/--field.")

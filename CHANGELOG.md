@@ -11,6 +11,7 @@
   a save, such as a table that was made again or lost a column. This is a change of the service, and the texts say it.
 - Workflows: the service leaves the folders named `tests` of Python packages out of what it builds, and a build says so with the
   warning `tests_left_out`. A step that needs a file from one fails with the `detail_code` `not_in_package`.
+- `limacharlie --help` says what `api` and `completion` do.
 
 ## 5.28.0 - December 29, 2026
 

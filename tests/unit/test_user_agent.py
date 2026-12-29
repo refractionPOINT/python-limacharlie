@@ -76,23 +76,13 @@ class TestUserAgentOSDetection:
             os_part = parts[2]
             assert '-' in os_part or os_part == 'linux'
 
-    def test_macos_detection(self):
-        if platform.system().lower() != 'darwin':
-            pytest.skip("Test only runs on macOS")
-
-        result = build_user_agent("lc-py-api", "5.0.0")
-        parts = result.split(';')
-        os_part = parts[2]
-        assert 'macos' in os_part.lower() or 'darwin' in os_part.lower()
-
-    def test_windows_detection(self):
-        if platform.system().lower() != 'windows':
-            pytest.skip("Test only runs on Windows")
-
-        result = build_user_agent("lc-py-api", "5.0.0")
-        parts = result.split(';')
-        os_part = parts[2]
-        assert 'windows' in os_part.lower()
+    @pytest.mark.parametrize("system", ["Darwin", "Windows"])
+    def test_macos_and_windows_detection(self, system):
+        # Neither has an os-release file, for which Python raises this error.
+        with mock.patch('platform.freedesktop_os_release', side_effect=OSError("no os-release"), create=True):
+            with mock.patch('platform.system', return_value=system):
+                result = build_user_agent("lc-py-api", "5.0.0")
+        assert result.split(';')[2] == system.lower()
 
     def test_os_detection_fallback(self):
         with mock.patch('platform.freedesktop_os_release', side_effect=Exception("Mock error"), create=True):
