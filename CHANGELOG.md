@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Workflows: the guide for assistants shows the answer to a signal in a JSON test case.** Before, it named only some of the fields.
+
 ## 5.31.0 - December 29, 2026
 
 - **Workflows: `workflow test` installs the packages of the workflow by itself.** They come in the versions of `pylock.toml` into a

@@ -1074,8 +1074,11 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 - `ctx.read`: a `read` at the activity's step, with its `"key"`.
 - `w.ask`: `kind` `read`, `op` `ai.ask@1`, `request` `{"data": {...}}`, and `value` the answer.
 - Approval: `kind` `approval` at its step, `op` and `request` as the effect,
-  `value` true or false. Signal: `kind` `signal`, `op` and `"key"` both the name
-  of the signal, no `request`.
+  `value` true or false.
+- Signal: at its step, without `request`, and `op` and `key` are both its name. The answer is in `result`, like that of a read:
+  `{"kind": "signal", "at": {"step_id": "wait_human", "path": [], "attempt": 1}, "offset_ms": 0, "op": "answer",
+  "key": "answer", "result": {"status": "ok", "value": {"reason": "Known host"}}}`.
+  When nobody answers: `"result": {"status": "timed_out", "code": "deadline"}`.
 - `kind` and `op` both `reference`, `claim` or `collect` at its step, no `request`: what another
   run did. A reference is `failed` with `reference_in_use`. A claim has the `value`
   `{"joined": true, "run_id": "<64 hex digits>"}`. A collect has the list of inputs it took.
