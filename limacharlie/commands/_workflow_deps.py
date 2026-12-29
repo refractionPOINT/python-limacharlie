@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from pathlib import Path
 
 import click
@@ -80,8 +79,7 @@ def _change(ctx, project, wheels_dir, index, *names, **how):
             "service use http.get@1, http.query@1 or http.send@1 with a connection."
         )
     if result["dependencies"]:
-        cli.note(ctx, f"Locked for {WHERE}. For workflow test, install the same versions in this Python too: "
-                      f"python -m pip install {shlex.join(result['dependencies'])}")
+        cli.note(ctx, f"Locked for {WHERE}. limacharlie workflow test uses these versions, so there is nothing to install.")
         cli.note(ctx, "Commit pyproject.toml, pylock.toml and workflow.lock. The wheels need no place in Git: "
                       "limacharlie workflow deps fetch gets them again.")
     return {**result, "dependency_spec_sha256": lock["dependency_spec_sha256"], "generation": generation.epoch}

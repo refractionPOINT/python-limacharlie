@@ -3,6 +3,8 @@
 Nothing here is skipped: without the tool these tests fail. README.md says how to get it.
 """
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,7 +12,9 @@ import pytest
 from limacharlie.workflow import WorkflowProject, testing
 from limacharlie.workflow.contract import canonical, loads, sha256
 from limacharlie.workflow.testing.count import LIMIT, Count, count
+from tests.unit.test_workflow_deps import wheel
 from tests.unit.test_workflow_project import ARTIFACT, BUNDLE, EXPORT, GOLDEN, OPERATIONS, native_install
+from tests.unit.test_workflow_testpackages import OURS
 
 
 @pytest.fixture(autouse=True)
@@ -454,3 +458,45 @@ async def decide(w: Flow, event: dict) -> dict:
     result = project.build()
     assert result["ok"], result["diagnostics"]
     assert result["plan"]["nodes"][0]["use"] == "read"
+
+
+@pytest.mark.parametrize("version", ["0.1", "999.0"], ids=["older", "newer"])
+def test_a_whole_test_with_other_versions_than_limacharlie_has(tmp_path, monkeypatch, version):
+    """The tool and the plugin run on the packages of limacharlie, and the step on those of the lock"""
+    native_install(tmp_path, monkeypatch, home=tmp_path / ".limacharlie.d" / "workflow-tool")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[2]))
+    monkeypatch.setenv("PIP_NO_INDEX", "1")
+    index = tmp_path / "index"
+    index.mkdir()
+    for name, module in OURS.items():
+        wheel(index, name, version, files={f"{module}/__init__.py": f"which = {version!r}\n"})
+    project = WorkflowProject(tmp_path / "sample")
+    project.init(template="activity@1")
+
+    def workflow(*args):
+        command = [sys.executable, "-m", "limacharlie", "--output", "json", "workflow", *args]
+        done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=300)
+        assert done.returncode == 0, done.stdout + done.stderr
+        return loads(done.stdout.encode()), done.stderr
+
+    workflow("deps", "add", "--project", str(project.root), *(f"{name}=={version}" for name in OURS), "--no-index", "--find-links", str(index))
+    code = project.root / "decisions/classify.py"
+    code.write_text(
+        "import packaging, rfc8785, typing_extensions, yaml\n\n"
+        f"assert {{m.which for m in (packaging, rfc8785, typing_extensions, yaml)}} == {{{version!r}}}\n\n" + code.read_text()
+    )
+    # A module of limacharlie that came later would get the packages of the project.
+    (project.root / "tests/conftest.py").write_text(
+        "import sys\nBEFORE = {name for name in sys.modules if name.startswith('limacharlie.')}\n\n"
+        "def pytest_sessionfinish():\n"
+        "    print('LATER', sorted({name for name in sys.modules if name.startswith('limacharlie.')} - BEFORE))\n"
+    )
+    (project.root / "tests/test_all.py").write_text(
+        "from limacharlie.workflow.testing import Fakes, project\n\n"
+        "def test_it():\n    wf = project('.')\n    wf._check_install()\n    assert wf.manifest and Fakes()\n"
+    )
+    workflow("lock", "--project", str(project.root))
+    result, said = workflow("test", "--project", str(project.root), "--", "-s")
+    assert result["packages_dir"].startswith(str(tmp_path / ".limacharlie.d/workflow-packages"))
+    assert "LATER []" in said, said

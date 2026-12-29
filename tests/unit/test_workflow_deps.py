@@ -210,7 +210,7 @@ def test_what_a_note_on_stderr_says(project, index, monkeypatch, tmp_path):
     (tmp_path / "requirements.txt").write_text("graph\nauth\n")
     said = run("add", project, "-r", tmp_path / "requirements.txt", index=index)
     assert answer(said) and "An activity has no network: graph can be imported there, and cannot connect" in said.output
-    assert "python -m pip install auth==1.0 graph==1.0" in said.output
+    assert "limacharlie workflow test uses these versions, so there is nothing to install." in said.output
     # Once is enough.
     assert "no network" not in run("add", project, "app", index=index).output
 
@@ -577,6 +577,8 @@ def test_without_pip_uv_runs_it(monkeypatch):
     monkeypatch.setattr(dependencies, "find_spec", lambda name: None)
     monkeypatch.setattr(dependencies.shutil, "which", lambda name: "/bin/uv")
     assert dependencies._pip()[:6] == ["/bin/uv", "run", "--quiet", "--no-project", "--with", "pip"]
+    # What a test runs must be for the Python that runs it, and uv would take one of its own.
+    assert dependencies._pip({})[4:] == ["--python", sys.executable, "--with", "pip", "python", "-c", dependencies._PIP_HERE, "{}"]
     monkeypatch.setattr(dependencies.shutil, "which", lambda name: None)
     with pytest.raises(ValueError, match=f"run {sys.executable} -m ensurepip, or install uv"):
         dependencies._pip()

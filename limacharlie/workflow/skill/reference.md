@@ -212,8 +212,9 @@ limacharlie workflow deps fetch --project NAME                      # after a gi
 need, and puts the wheels in the folder `wheels`, where the other commands find them. Commit `pyproject.toml`,
 `pylock.toml` and `workflow.lock`, not `wheels`. `pyproject.toml` takes only exact versions and no extras: `deps add`
 takes a range or `requests[socks]` and writes what the service wants. For a private wheel use
-`deps add shared-code --no-index --find-links DIR`: with an index a stranger's package of that name could come instead. Install the same versions in your own Python for
-`workflow test`, which stops when one is another version. Both commands print how.
+`deps add shared-code --no-index --find-links DIR`: with an index a stranger's package of that name could come instead.
+`workflow test` installs the locked versions by itself, into a folder that only the tests see (`packages_dir` in its result).
+Never install them into the Python of limacharlie. `pytest` started by hand needs `--workflow-packages PACKAGES_DIR`.
 
 The service builds no source code. For a package without a wheel for the sandbox, `deps add` says so by name: take
 another package. An activity has no network and writes no files, so `requests` or `boto3` installs and cannot connect:

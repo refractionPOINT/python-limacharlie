@@ -18,6 +18,7 @@ else:
     import tomli as tomllib
 
 from packaging.requirements import Requirement
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
@@ -317,8 +318,6 @@ def _wheel_specs(pylock, project, target, directory=None):
     deps = spec.get("project", spec)
     if not isinstance(deps, dict) or deps.get("dynamic") or spec.get("build-system"):
         raise ValueError("pyproject.toml must have static dependencies, and no build-system")
-    from packaging.specifiers import InvalidSpecifier, SpecifierSet
-
     for where, record in [("pylock.toml", lock), ("pyproject.toml", deps), *((p.get("name"), p) for p in packages)]:
         python = record.get("requires-python", "")
         try:

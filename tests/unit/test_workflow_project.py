@@ -500,7 +500,7 @@ def test_cli_child_needs_the_project_of_the_parent(project, tmp_path, monkeypatc
     ran = []
     monkeypatch.setattr(workflow, "_run_pytest", lambda *args: ran.append(args) or {"ok": True})
     _cli("test", "--project", str(project.root), "--child", "x", "--child", "y")
-    assert ran[0][0] == project.root and ran[0][5] == (Path("x"), Path("y"))
+    assert ran[0][1] == project.root and ran[0][6] == (Path("x"), Path("y"))
 
 
 @pytest.mark.parametrize(
