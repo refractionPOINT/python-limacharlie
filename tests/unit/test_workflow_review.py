@@ -147,14 +147,23 @@ def test_what_an_activation_says(said):
         "stale_reference": {"kind": "connection", "name": "crm"},
         "change_refusal": {"field": "connections.crm", "message": "The policy does not allow the host b.test."},
     }
-    assert status(refused) == (
-        "demo cannot go on with the connection crm as it is now: The policy does not allow the host b.test.\n"
-    )
+    assert status(refused) == "demo is blocked because of the connection crm: The policy does not allow the host b.test.\n"
     page = {"items": [refused, {**STATUS, "needs_save": True}, {"workflow": "other", "state": "ready"}]}
     assert said("ActivationStatusPage", page, "status", "list") == (
-        "1 of these cannot go on with a record that changed: see change_refusal\n"
+        "demo is blocked because of the connection crm: The policy does not allow the host b.test.\n"
         "1 of these cannot be approved until somebody saves the policy again: see needs_save\n"
     )
+
+
+def test_a_long_list_of_refusals_ends(said):
+    refused = [
+        {"workflow": f"w{number}", "state": "blocked", "change_refusal": {"message": "Save the policy again."}}
+        for number in range(12)
+    ]
+    assert said("ActivationStatusPage", {"items": refused}, "status", "list").splitlines() == [
+        *(f"w{number} is blocked: Save the policy again." for number in range(10)),
+        "2 more cannot go on with a record that changed: see change_refusal",
+    ]
 
 
 @pytest.mark.parametrize("checked, words", [

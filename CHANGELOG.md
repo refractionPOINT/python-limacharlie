@@ -24,8 +24,15 @@
   `access_token` or `client_secret`. `withheld_fields` in the answer names them. A step that needs one names it in its
   `projection`, and a reviewer sees that. LimaCharlie's own operations never get such a value: a step that would write it into
   a table or a tag ends with the reason `credential_in_data`. Tests with fakes do the same.
-- **Workflows: `review target` says on stderr what a reviewer has to know**: who saved the policy since the last approval,
-  who took an approval back, and which calls look like a risk.
+- **Workflows: a changed connection, Secret or AI agent.** Without `require_review` the service makes a new release by itself,
+  and nobody has to save the policy. With `require_review` it doesn't: the workflow is `blocked` with `STALE_REFERENCES`
+  and starts nothing until somebody saves the policy again, unchanged, and another person approves. Changing the record
+  back also helps. `status get` and `status list` say so on stderr, with the record and the message of the service
+  (`change_refusal`). Whoever changed a connection or a table that the workflow uses can't approve its releases until
+  somebody else has approved one.
+- **Workflows: `review target` says on stderr what a reviewer has to know**: who changed which record, which records are new,
+  who saved the policy, turned the review off, took an approval back or lifted a revocation, and which calls look like a
+  risk. `needs_save` says that nobody can approve the release until somebody saves the policy again.
 - Workflows: `status get`, `status list` and `fleet status` have `expires_at_ms`, and stderr says when a policy expires within
   30 days. `fleet status` and `fleet attention` show the reason beside the state of a run.
 - Workflows: `connection check` says whether the service took the credential (`checked` is `signed_in`) or only the form of the

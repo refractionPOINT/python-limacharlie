@@ -2589,7 +2589,9 @@ for _operation, _path in [
             "Use review target first. Check can_review (approve) or can_deny (deny, revoke), author, package and "
             "http_calls, the outside services that the release can call. stderr says who changed what since the last "
             "approval. Then supply the exact release_sha256, proof_sha256 and expected_revision. The command sets the "
-            "decision. Use a stable idempotency key. The release author can't approve."
+            "decision. Use a stable idempotency key. The release author can't approve, and neither can anybody in "
+            "cause.editors: whoever changed a connection or table that the workflow uses, until somebody else has "
+            "approved. With needs_save nobody can, until somebody saves the policy again."
         )
     elif _operation == "create_replay":
         _explain = (
@@ -2623,7 +2625,11 @@ for _operation, _path in [
             "save (save the policy again) or release (only a new release helps). With blocking_child it is about "
             "that child workflow. A revocation must be cleared first. While an update waits for its review, or after it "
             "was denied, new starts go on with the release before it, which is in standing. Without standing nothing "
-            "starts until the approval. expires_at_ms is when the policy expires: nothing starts from then on."
+            "starts until the approval. When a connection, Secret or AI agent changes, the service makes a new release by "
+            "itself, and cause says which record changed. With require_review it doesn't: the state is blocked "
+            "(STALE_REFERENCES) until somebody saves the policy again, unchanged, and another person approves, or until "
+            "the record is changed back. change_refusal names the record and says what to do. "
+            "expires_at_ms is when the policy expires: nothing starts from then on."
         )
     elif _operation == "find_package":
         _explain = (

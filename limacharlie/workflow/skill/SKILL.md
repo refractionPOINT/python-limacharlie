@@ -220,6 +220,10 @@ newest one.
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
    (read `reason`). With `require_review`, `standing` is the release that new
    starts use until somebody approves the update: without it nothing starts.
+   When a connection, a Secret or an AI agent changes, the service makes a new release by itself. With `require_review`
+   it doesn't: the workflow is `blocked` (`STALE_REFERENCES`) and starts nothing until somebody saves the policy again,
+   unchanged, and another person approves, or changes the record back. `change_refusal` names the record: show the user
+   its message, and don't save the policy or change the record without asking.
 
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),
@@ -281,6 +285,7 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   A person or an org API key can review or decide, but nobody approves their
   own work: not a release they wrote, nor a run they started or gave input to.
   A user's API keys count as that user; an org API key is its own person.
+  Whoever changed a connection or a table that the workflow uses can't approve either, until somebody else has.
 - Plan for PR review: `limacharlie workflow graph --format mermaid`.
 
 ## Debugging

@@ -288,8 +288,10 @@ The AI has no tools and does not remember the last question.
   that one run may use. Before a question goes out, the service counts one token for each byte that it sends
   (your instructions, the schema, the data and the prompt of the record), 2048 more, and `max_output_tokens`.
   A question that does not fit in what is left fails with `ai_limit_reached`. `workflow policy draft` writes a start.
-- The release pins the agent's record. When somebody changes it, the release is `blocked` until the policy is
-  written again: a reviewed flow never gets another model without a new release.
+- The release pins the agent's record. When somebody changes it, the service makes a new release by itself. With
+  `require_review` it doesn't: the workflow is `blocked` until somebody saves the policy again and another person
+  approves, so a reviewed flow never gets another model without an approval. A change of where the questions go or who
+  pays needs a saved policy in any case.
 
 | `reason` | What happened |
 |---|---|
@@ -590,7 +592,8 @@ page = await w.read("devices", args={"entry": "search_devices", "params": {"tena
 - Put versions, dates and words such as `on` in quotes: YAML takes `2026-06-01` for a date and `010` for the number 8.
 - A test doesn't know the record. `limacharlie workflow validate` compares the steps with it when the record is a YAML file beside the project or
   in a `--rules` path, and `--profile-file` or `--policy-file` names it.
-- When an entry changes, the workflows that use it are `blocked` until their policies are saved again. Other workflows on that connection go on.
+- When an entry changes, the workflows that use it get a new release by themselves. With `require_review` they are `blocked` until somebody
+  saves the policy again and another person approves. Other workflows on that connection go on.
 
 ## Searching in pages
 
