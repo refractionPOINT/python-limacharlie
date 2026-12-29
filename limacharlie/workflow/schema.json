@@ -1018,6 +1018,9 @@
         },
         "waiting_for": {
           "$ref": "#/$defs/AttentionWaits"
+        },
+        "waiting_for_sandbox": {
+          "$ref": "#/$defs/u"
         }
       },
       "required": [
@@ -1041,7 +1044,8 @@
           "enum": [
             "failed",
             "waiting",
-            "unclear"
+            "unclear",
+            "waiting_for_sandbox"
           ]
         },
         "oid": {
@@ -4395,10 +4399,11 @@
             "enum": [
               "failed",
               "waiting",
-              "unclear"
+              "unclear",
+              "waiting_for_sandbox"
             ]
           },
-          "maxItems": 3,
+          "maxItems": 4,
           "minItems": 1,
           "type": "array"
         },
@@ -4409,7 +4414,8 @@
           "enum": [
             "failed",
             "waiting",
-            "unclear"
+            "unclear",
+            "waiting_for_sandbox"
           ]
         },
         "limit": {
@@ -5292,6 +5298,9 @@
             ]
           },
           "type": "object"
+        },
+        "sandbox_waits": {
+          "$ref": "#/$defs/SandboxWaits"
         },
         "slow_handoffs_last_hour": {
           "$ref": "#/$defs/dec"
@@ -6523,6 +6532,9 @@
         },
         "revision": {
           "$ref": "#/$defs/dec"
+        },
+        "sandbox_wait_since_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "state": {
           "$ref": "#/$defs/s"
@@ -12080,6 +12092,9 @@
         "run_id": {
           "$ref": "#/$defs/s"
         },
+        "sandbox_wait_since_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "source_oid": {
           "$ref": "#/$defs/oid"
         },
@@ -12610,6 +12625,24 @@
         "operation",
         "fields",
         "observed_at_ms"
+      ],
+      "type": "object"
+    },
+    "SandboxWaits": {
+      "additionalProperties": false,
+      "properties": {
+        "at_least": {
+          "$ref": "#/$defs/b"
+        },
+        "runs": {
+          "$ref": "#/$defs/u"
+        },
+        "since_ms": {
+          "$ref": "#/$defs/epoch"
+        }
+      },
+      "required": [
+        "runs"
       ],
       "type": "object"
     },
@@ -13744,6 +13777,9 @@
           "$ref": "#/$defs/s"
         },
         "failure": {
+          "$ref": "#/$defs/s"
+        },
+        "operation": {
           "$ref": "#/$defs/s"
         },
         "output": {

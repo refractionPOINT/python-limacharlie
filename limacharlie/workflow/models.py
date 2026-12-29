@@ -284,13 +284,14 @@ AttentionCounts = TypedDict("AttentionCounts", {
     'unclear': NotRequired['int'],
     'waiting': NotRequired['int'],
     'waiting_for': NotRequired['AttentionWaits'],
+    'waiting_for_sandbox': NotRequired['int'],
 })
 
 AttentionItem = TypedDict("AttentionItem", {
     'about': NotRequired['RunAbout'],
     'at_ms': 'int',
     'expires_at_ms': NotRequired['int'],
-    'kind': "Literal['failed', 'waiting', 'unclear']",
+    'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox']",
     'oid': 'str',
     'reason': NotRequired['str'],
     'release_sha256': 'str',
@@ -1182,9 +1183,9 @@ FleetActivationStatusRequest = TypedDict("FleetActivationStatusRequest", {
 FleetAttentionRequest = TypedDict("FleetAttentionRequest", {
     'after': NotRequired['AttentionPosition'],
     'by_workflow': NotRequired['bool'],
-    'count_kinds': NotRequired["list[Literal['failed', 'waiting', 'unclear']]"],
+    'count_kinds': NotRequired["list[Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox']]"],
     'counts': NotRequired['bool'],
-    'kind': "Literal['failed', 'waiting', 'unclear']",
+    'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox']",
     'limit': 'int',
     'oids': 'list[str]',
     'order': NotRequired["Literal['newest', 'ends_first']"],
@@ -1424,6 +1425,7 @@ Health = TypedDict("Health", {
     'rebuild_required': NotRequired['bool'],
     'recent_runs': NotRequired['list[RecentRun]'],
     'refusals_last_hour': 'dict[str, str]',
+    'sandbox_waits': NotRequired['SandboxWaits'],
     'slow_handoffs_last_hour': NotRequired['str'],
     'starts_dropped_last_hour': NotRequired['str'],
     'starts_held_last_hour': NotRequired['str'],
@@ -1718,6 +1720,7 @@ Job = TypedDict("Job", {
     'resend': NotRequired['Resend'],
     'restore_hold': NotRequired['RestoreHold'],
     'revision': 'str',
+    'sandbox_wait_since_ms': NotRequired['int'],
     'state': 'str',
     'timing': NotRequired['JobTiming'],
     'voted': NotRequired['bool'],
@@ -3236,6 +3239,7 @@ Run = TypedDict("Run", {
     'revision': 'str',
     'rule': NotRequired['str'],
     'run_id': 'str',
+    'sandbox_wait_since_ms': NotRequired['int'],
     'source_oid': NotRequired['str'],
     'started_by': NotRequired['str'],
     'started_by_label': NotRequired['str'],
@@ -3381,6 +3385,12 @@ Sample = TypedDict("Sample", {
     'operation': 'str',
     'release_sha256': 'str',
     'workflow': 'str',
+})
+
+SandboxWaits = TypedDict("SandboxWaits", {
+    'at_least': NotRequired['bool'],
+    'runs': 'int',
+    'since_ms': NotRequired['int'],
 })
 
 Schedule = TypedDict("Schedule", {
@@ -3692,6 +3702,7 @@ StepIO = TypedDict("StepIO", {
 StepSide = TypedDict("StepSide", {
     'branch': NotRequired['str'],
     'failure': NotRequired['str'],
+    'operation': NotRequired['str'],
     'output': NotRequired['Any'],
     'output_omitted': NotRequired["Literal['too_large', 'not_selected', 'withheld']"],
     'reason': NotRequired['str'],

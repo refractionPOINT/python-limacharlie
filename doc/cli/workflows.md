@@ -226,6 +226,12 @@ bytes, a `.pth` file, or a module that another package or the project has too, o
 that hides one of them. `workflow validate` says this too. All wheels together
 may have 128 MiB, 384 MiB unpacked, and 128 packages.
 
+The service leaves the folders named `tests` of these packages out of what it builds, because each file makes every
+step start later. Your own folders stay, and so does one that the rest of its package imports from. The build then has
+the warning `tests_left_out`. A step that needs a file from such a folder passes here and fails on the platform with the
+`detail_code` `not_in_package`: copy what your code needs into the project. The warning `not_compiled` names large packages
+whose steps start later. They work as they are.
+
 **Git:** commit `pyproject.toml`, `pylock.toml` and `workflow.lock`, and not
 `wheels`. After a clone, and in CI, this gets the same wheels again:
 
@@ -710,6 +716,15 @@ or to build that got no clear answer, or any other refusal, is never repeated fo
 you. To resume an interrupted upload, use the identical project, target set and
 key while the slots are valid. The service verifies the size and digest of
 each uploaded object. A 202 response acknowledges submission only.
+
+When a connection, a Secret or an AI agent that a workflow uses changes, you don't have to save its policy. The next
+start, or the next look at its status, makes a new release that uses the changed record. With `require_review` that
+release waits for an approval first, and nothing starts until then. A run under way keeps what it started with: it ends
+`blocked` at its next call through a changed connection, and nothing goes out. A release that somebody denied or revoked
+is not replaced.
+
+Save the policy again when a table was made again or lost a column that the workflow uses, when a child workflow got a
+new policy or new code, or when a record changed after a rollback.
 
 Any Hive client can write the draft followed by the policy. Editing the
 draft alone leaves the active selection unchanged. **Writing an enabled
@@ -1430,7 +1445,7 @@ open in its region. A row also has the `profile`, its `profile_sha256`, and
 it only to compare, not to decide that an org needs a write. When a child
 workflow is what keeps this one `blocked` or `revoked`, `blocking_child` names
 it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_reference` names the record (`kind` and
-`name`) that changed, was removed or was disabled since the release was prepared: enable or restore it, or save the
+`name`) that was removed or disabled, or a table that was made again or lost a column: enable or restore it, or save the
 policy again to accept the change. With the state `disabled`,
 `disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status get` and `status list` have
 these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says.
@@ -1486,7 +1501,7 @@ command reads the whole list first and says how many there are. When it cannot r
 nothing was changed anywhere. The result has each organization, also those where you lack the permission or whose region
 did not answer, and the exit status is then not 0.
 
-To see what needs a person:
+To see what needs attention:
 
 ```bash
 limacharlie workflow fleet attention --all
@@ -1494,6 +1509,7 @@ limacharlie workflow fleet attention --kind waiting --workflow contain-host --gr
 limacharlie workflow fleet attention --since 7d --all --output json
 limacharlie workflow fleet attention --ends-first
 limacharlie workflow fleet attention --by-workflow --since 7d --all
+limacharlie workflow fleet attention --kind waiting_for_sandbox
 ```
 
 `failed` are the runs that failed in the last 24 hours, or since `--since` (up to 30 days). `waiting` are the runs that
@@ -1514,6 +1530,11 @@ it in `unknown` and exits 3, because its rows and numbers are missing. The `reas
 | `NOT_OPEN` | Workflows is not open in the region, so nothing is missing | 0 |
 
 The command needs `workflow.run.get`. In the SDK these are `fleet_attention` and `fleet_attention_pages`.
+
+`--kind waiting_for_sandbox` lists the runs with a Python step that has waited for a sandbox for more than 5 minutes, and
+counts them. They go on by themselves, so they are in the list only when you ask for them. `workflow health get` has their number for one
+workflow in `sandbox_waits`, and `sandbox_wait_since_ms` of a run and of its step says since when. An organization with more waiting
+steps than a region reads is in `incomplete`, and the exit status is 4.
 
 Two options put the most urgent rows first:
 
@@ -1640,7 +1661,7 @@ status is then 3 or 4, as above.
 In the SDK these are `fleet_stop`, `fleet_lift`, `fleet_stop_changes`, `fleet_stop_changes_pages`, `fleet_stop_status` and
 `fleet_stop_status_pages`.
 
-To change a key, or to accept a changed record, in many organizations:
+To change a key, or to save the policies again, in many organizations:
 
 ```bash
 limacharlie workflow fleet set-secret --name vendor-key --values keys.csv --results done.csv
@@ -1653,8 +1674,9 @@ limacharlie workflow fleet save-policies --workflow contain-host --group "$GROUP
   reads it from stdin. The value is never an option and never printed. Delete the file when you are done. A Secret that
   is not there is `not_found`, unless you add `--create`. One that somebody changed in the meantime is `conflict`, and
   is left alone. It needs `secret.get.mtd` and `secret.set`.
-- `save-policies` writes the policy of a workflow back as it is, then those of the workflows that start it. That
-  accepts a change in a record that they use, after which the release was `blocked` with `STALE_REFERENCES`. A policy
+- `save-policies` writes the policy of a workflow back as it is, then those of the workflows that start it. A changed
+  connection, Secret or AI agent doesn't need that. A table that was made again or lost a column does, and so does a child
+  workflow with a new policy or new code. A policy
   with `require_review` waits for a review again. When a child waits for its review and no release of it goes on
   meanwhile, its parent fails with `CHILD_NOT_READY`: approve the child, then send the command again. When one goes on,
   the parent keeps it, with a warning: send the command again after the approval. It needs `workflow.get`, `workflow_policy.get` and

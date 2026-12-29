@@ -312,6 +312,7 @@ def _attention_lines(page, missing):
         words = {
             "failed": f"failed since {cli._utc(page['since_ms'])}", "waiting": "waiting for a person",
             "unclear": "with an outcome that nobody knows",
+            "waiting_for_sandbox": "waiting for a sandbox for more than 5 minutes",
         }
         if counted := [f"{few}{totals[kind]} {said}" for kind, said in words.items() if kind in totals]:
             lines.append(", ".join(counted) + "." + _not_counted(missing))
@@ -327,10 +328,17 @@ def _attention_lines(page, missing):
 _OPTION_REFUSED = (("invalid", None), ("invalid", "order"), ("invalid", "by_workflow"))
 # What a list with one of the two options says where it cannot be complete: the flag and the kind of its runs.
 _FIRST = {"ends_first": ("--ends-first", "waiting"), "by_workflow": ("--by-workflow", "failed")}
+_SANDBOX = "waiting_for_sandbox"
 
 
 def _not_whole(rows, flag, kind):
     """The organizations with more runs than a region reads for such a list"""
+    if flag is None:
+        return (
+            f"{_orgs(len(rows))} {'has' if len(rows) == 1 else 'have'} more waiting steps than one list reads, and a run that "
+            f"waits for a sandbox may be missing: {_names(rows)}. To see more of them, repeat this for one organization with "
+            "--oid."
+        )
     missing = "a wait that ends sooner" if kind == "waiting" else "a workflow that fails"
     return (
         f"{_orgs(len(rows))} {'has' if len(rows) == 1 else 'have'} more runs than one list reads, and {missing} may be "
@@ -354,11 +362,14 @@ def _not_whole(rows, flag, kind):
 def attention(
     ctx, kinds, workflow, since, since_ms, ends_first, by_workflow, group_id, oids, oids_file, cursor, limit, all_pages,
 ):
-    """List the runs that need a person, in every organization that you can read.
+    """List the runs that need attention, in every organization that you can read.
 
     failed are the runs that failed since --since. waiting are those that wait
     for an approval or an answer, and unclear those with a change of which
-    nobody knows whether it happened, however old. Needs workflow.run.get in
+    nobody knows whether it happened, however old. waiting_for_sandbox are those
+    with a Python step that has waited for a sandbox for more than 5 minutes.
+    They go on by themselves, so they are listed and counted only with
+    --kind waiting_for_sandbox. Needs workflow.run.get in
     each organization. stderr says how many are left out because you lack it.
     The exit status is then 4 if you named organizations or a group, or if
     nothing is left to ask. Members of a group that you cannot access at all
@@ -396,6 +407,8 @@ def attention(
     query: dict[str, Any] = {
         "kinds": list(dict.fromkeys(kinds)) or None, "workflow": workflow, "since_ms": since_ms,
         "group_id": group_id, "oids": named, "cursor": cursor, "limit": limit,
+        # The first page counts every kind but this one, unless it is named.
+        **({"count_kinds": list(ATTENTION_KINDS)} if _SANDBOX in kinds else {}),
         **({"order": "ends_first"} if ends_first else {}), **({"by_workflow": True} if by_workflow else {}),
     }
     whole: dict[str, Any] = {}
@@ -408,7 +421,7 @@ def attention(
             again = {(row["oid"], row["run_id"]) for row in page["items"]} if ends_first else set()
             items = [row for row in whole.get("items", ()) if (row["oid"], row["run_id"]) not in again] + page["items"]
             unknown.update({row["oid"]: row for row in page["unknown"]})
-            if option is not None:
+            if option is not None or _SANDBOX in kinds:
                 partly.update({row["oid"]: row for row in page.get("incomplete", ())})
             whole = {**page, **whole, "items": items}
             whole.pop("cursor", None)
@@ -445,7 +458,7 @@ def attention(
             )
     if partly:
         result.failed = True
-        problems.append(_not_whole(result["incomplete"], flag, only))
+        problems.append(_not_whole(result["incomplete"], *((flag, only) if option is not None else (None, _SANDBOX))))
     unread, closed = _split(result["unknown"])
     if unread:
         result.failed = True
@@ -1988,10 +2001,12 @@ def set_secret(ctx, name, values_file, value_file, group_id, oids, oids_file, cr
 def save_policies(ctx, workflow, group_id, oids, oids_file, results, dry_run, yes):
     """Save the policy of a workflow again, as it is, in many organizations.
 
-    This accepts a change in a record that the policy uses, such as the host of
-    a shared connection or an AI agent, which had blocked the release
-    (STALE_REFERENCES). The workflows that start this one are saved after it. An
-    organization without the policy, or where it is turned off, is left alone.
+    A changed connection, Secret or AI agent needs no save: the next start makes
+    a new release that uses it. Save again when a table was made again or lost a
+    column that the workflow uses, when a child workflow got a new policy or new
+    code, or when a record changed after a rollback. The workflows that start
+    this one are saved after it. An organization without the policy, or where it
+    is turned off, is left alone.
 
     A policy that requires a review waits for one again. Needs workflow.get,
     workflow_policy.get and workflow_policy.set in each organization, and a user

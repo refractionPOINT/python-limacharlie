@@ -1,5 +1,21 @@
 # Changelog
 
+## 5.29.0 - December 29, 2026
+
+- **Workflows: a new environment for Python steps.** Packages come compiled and compressed, so steps start faster. It is the only
+  one that runs from now on, here and in every region: run `limacharlie workflow lock --upgrade` in each project once, then publish
+  it again.
+- **Workflows: runs that wait for a sandbox.** `workflow fleet attention --kind waiting_for_sandbox` lists the runs with a Python
+  step that has waited for a sandbox for more than 5 minutes, and counts them. They go on by themselves, so they are in the list
+  only when you ask for them. `workflow health get` says how many of one workflow there are, and the list of steps of a run since
+  when a step waits. In the SDK: `kinds` and `count_kinds` of `fleet_attention`.
+- **Workflows: a changed connection, Secret or AI agent needs no save of the policy any more.** The next start makes a new release
+  that uses it, and with `require_review` that release waits for an approval first. `fleet save-policies` stays for what still needs
+  a save, such as a table that was made again or lost a column. This is a change of the service, and the texts say it.
+- Workflows: the service leaves the folders named `tests` of Python packages out of what it builds, and a build says so with the
+  warning `tests_left_out`. A step that needs a file from one fails with the `detail_code` `not_in_package`.
+- `limacharlie --help` says what `api` and `completion` do.
+
 ## 5.28.0 - December 29, 2026
 
 - **Workflows: whoever has `workflow.approve` can approve a release, also one that they saved, and decide an approval that a run

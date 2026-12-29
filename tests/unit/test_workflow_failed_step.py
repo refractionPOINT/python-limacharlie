@@ -293,6 +293,14 @@ def test_cli_shows_when_a_refused_write_goes_out_again(cli_sdk, send):  # noqa: 
     assert "send_ticket  2027-01-15 08:01:00 UTC (rate_limited, tries so far: 3)" in shown.output
 
 
+def test_cli_shows_since_when_a_step_waits_for_a_sandbox(cli_sdk, send):  # noqa: F811
+    waits = {**JOB, "state": "runner", "reason": "waiting_for_sandbox", "answer_fields": [], "sandbox_wait_since_ms": 1_800_000_000_000}
+    send.return_value = 200, canonical({"items": [waits]})
+    shown = CliRunner().invoke(cli, ["--output", "table", "workflow", "run", "jobs", "--run-id", "c" * 64])
+    assert shown.exit_code == 0, shown.output
+    assert "goes on by itself, since:\n  send_ticket  2027-01-15 08:00:00 UTC" in shown.output
+
+
 def test_cli_lists_the_runs_behind_the_failure_counts(cli_sdk, send):  # noqa: F811
     send.return_value = 200, canonical({"items": []})
     result = invoke("run", "list", "--state", "failed_any", "--top-level", "--failed-from-ms", "5", "--failed-until-ms", "9")

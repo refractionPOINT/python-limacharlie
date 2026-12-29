@@ -121,7 +121,7 @@ def _below(ctx, column, title, values):
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
     rows, children, errors, answers, waits, polls, approvals, addresses = [], [], [], [], [], [], [], []
-    questions, held, unclear = [], [], []
+    questions, held, unclear, sandbox = [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         step = _step(at)
@@ -161,6 +161,8 @@ def _output_steps(ctx, page):
             held.append((step, f"{_utc(hold['ends_ms'])}{asks}"))
         if item.get("reason") == "restored_unclear":
             unclear.append((step, "look at its target"))
+        if "sandbox_wait_since_ms" in item:
+            sandbox.append((step, _utc(item["sandbox_wait_since_ms"])))
         if item.get("reason") == "not_ready" and "next_check_ms" in item:
             polls.append((step, f"{_utc(item['next_check_ms'])} (check {at['attempt']})"))
         if count := (item.get("branches") or {}).get("error"):
@@ -174,6 +176,7 @@ def _output_steps(ctx, page):
         ("reason", "To enter with run reconcile --outcome applied (--answer or --answer-file)", answers),
         ("reason", "Nothing was done yet. The service tries again at", waits),
         ("reason", "The answer was not ready. The step asks again at", polls),
+        ("reason", "Waits for a sandbox, and goes on by itself, since", sandbox),
         ("reason", "May have been done before a restore. Waits for workflow held send or held drop until", held),
         ("reason", "Unclear since a restore: the action may have been done", unclear),
         ("state", "Last question of the step to an AI (run events has all of them)", questions),
@@ -268,6 +271,13 @@ def _health_lines(result):
             )
         if (slow := health.get("slow_handoffs_last_hour", "0")) != "0":
             lines.append(f"{of}Steps that waited in the last hour because the service was slow to send their request: {slow}")
+        if (waits := health.get("sandbox_waits")) and (waits["runs"] or waits.get("at_least")):
+            few = "at least " if waits.get("at_least") else ""
+            since = f", the first since {_utc(waits['since_ms'])}" if "since_ms" in waits else ""
+            lines.append(
+                f"{of}Runs with a Python step that has waited for a sandbox for more than 5 minutes: {few}{waits['runs']}{since}. "
+                "They go on by themselves"
+            )
         if problems := health.get("connection_problems"):
             more = f". workflow health get {health['workflow']} says which" if "items" in result else ""
             lines.append(f"{of}{_sign_in_shown(problems)}{more}")

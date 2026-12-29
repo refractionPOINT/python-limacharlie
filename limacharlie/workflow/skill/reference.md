@@ -160,6 +160,9 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
 - The entry is `def activity(ctx, inputs)`. `ctx.read(alias, args, key=...)`
   reads a declared projection. `args` is JSON. A number past 9007199254740991 in it
   fails the step with `number_too_large`, without a retry: send a large ID as text.
+- `class` is the size of the sandbox: `small` (1 GiB of memory, half a core), `standard` (2 GiB, one core) or `large` (4 GiB, two
+  cores). `small` may use up to one core while there is room, so the same code can take twice as long in another run: set
+  `timeout_seconds` for half a core.
 - `ctx.log(level, message, fields)` logs. The level is `debug`, `info`, `warning`
   or `error`, and the message at most 16384 bytes. `fields` has at most 64 texts,
   numbers, booleans or None: no lists or dicts. A field name is at most 64
@@ -215,6 +218,8 @@ takes a range or `requests[socks]` and writes what the service wants. For a priv
 The service builds no source code. For a package without a wheel for the sandbox, `deps add` says so by name: take
 another package. An activity has no network and writes no files, so `requests` or `boto3` installs and cannot connect:
 see "Calls to another service".
+Folders named `tests` of the packages are left out of the build, with the warning `tests_left_out`. A step that needs a file
+from one passes a test here and fails on the platform with the `detail_code` `not_in_package`: copy what it needs into the project.
 `matplotlib` works from 3.11 on: an earlier version starts a thread when it is imported, which the sandbox refuses.
 
 ## Reads
@@ -289,8 +294,8 @@ The AI has no tools and does not remember the last question.
   that one run may use. Before a question goes out, the service counts one token for each byte that it sends
   (your instructions, the schema, the data and the prompt of the record), 2048 more, and `max_output_tokens`.
   A question that does not fit in what is left fails with `ai_limit_reached`. `workflow policy draft` writes a start.
-- The release pins the agent's record. When somebody changes it, the release is `blocked` until the policy is
-  written again: a reviewed flow never gets another model without a new release.
+- The release pins the agent's record. When somebody changes it, the next start makes a new release that uses it. With
+  `require_review` that release waits for an approval first, so a reviewed flow never gets another model unseen.
 
 | `reason` | What happened |
 |---|---|
@@ -591,7 +596,7 @@ page = await w.read("devices", args={"entry": "search_devices", "params": {"tena
 - Put versions, dates and words such as `on` in quotes: YAML takes `2026-06-01` for a date and `010` for the number 8.
 - A test doesn't know the record. `limacharlie workflow validate` compares the steps with it when the record is a YAML file beside the project or
   in a `--rules` path, and `--profile-file` or `--policy-file` names it.
-- When an entry changes, the workflows that use it are `blocked` until their policies are saved again. Other workflows on that connection go on.
+- When an entry changes, the next start of a workflow that uses it makes a new release, which waits for an approval with `require_review`. Other workflows on that connection keep theirs.
 
 ## Searching in pages
 
@@ -1177,14 +1182,14 @@ workflow records put|merge|incr|delete|get|list --table T --key K ...
 workflow history NAME           workflow rollback NAME --back N | --to SHA
 workflow fleet status [--workflow W] [--package P] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
 workflow fleet status --workflow W --expect PACKAGE_SHA256 --all   # which organizations run another package: exit 4
-workflow fleet attention [--kind failed|waiting|unclear] [--since 24h] [--all]   # runs that need a person, in all organizations
+workflow fleet attention [--kind failed|waiting|unclear|waiting_for_sandbox] [--since 24h] [--all]   # runs that need attention, in all organizations
 workflow fleet attention --ends-first | --by-workflow [--since 7d]   # the wait that ends first at the top | one row for each workflow that failed
 workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G | --all-orgs [--dry-run] [--yes] [--reconnect-file F]
 workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G | --all-orgs [--all] [--reconnect-file F]   # what a stop leaves behind, isolated hosts first; `limacharlie --output csv` for a file
 workflow fleet stop-status --stop-id ID [--group G | --oid O ...] [--all]   # where a stop holds or was lifted, by whom and why
 workflow fleet lift --stop-id ID --reason R --group G | --all-orgs [--dry-run] [--yes]
 workflow fleet set-secret --name S --values KEYS.csv | --value-file F --group G [--results DONE.csv] [--yes]
-workflow fleet save-policies --workflow W --group G [--results DONE.csv] [--yes]   # accept a changed shared record
+workflow fleet save-policies --workflow W --group G [--results DONE.csv] [--yes]   # after a table was made again or lost a column; a changed connection, Secret or agent needs no save
 workflow usage --period YYYY-MM | YYYY-MM-DD [--workflow W]    # one UTC month or day
 workflow usage --period YYYY-MM --by source [--workflow W]    # with every source org, a month only
 workflow review list            workflow webhook sign NAME ... [--key K] [--delay S] [--flush]

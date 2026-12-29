@@ -62,8 +62,7 @@ class TestDefaultConfigDir:
 
     def test_windows_uses_appdata(self, monkeypatch):
         """On Windows, uses %APPDATA%/limacharlie."""
-        if sys.platform != "win32":
-            pytest.skip("Windows-only test")
+        monkeypatch.setattr("limacharlie.paths.sys.platform", "win32")
         monkeypatch.setenv("APPDATA", "/fake/appdata")
         result = _default_config_dir()
         assert result == os.path.join("/fake/appdata", "limacharlie")
