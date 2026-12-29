@@ -19,7 +19,7 @@ def test_contract_provenance():
         "schema": "ab8372a389cc477ad3f3a9fe5283668a2356e2733dd6433ab917b6aa45e58c53",
         "routes": "333149b4c1711033b6360a2ad796e7b6448812fa40546bb5084d1506b088f9d9",
         "vectors": "fb8af4029bc455cac481e3a6db9060dbfc158f58eaea5e3424eef1381f5bdbca",
-        "catalog": "60e251de21df6b38af1078a42d8e4afb7a33a774da97261d83eb417446559ba7",
+        "catalog": "15b5d68caf1f20462460dc01b44003d3c840b49b95e440c6c377849595e99240",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))

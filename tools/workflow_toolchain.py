@@ -45,7 +45,7 @@ TABLE = ROOT / "limacharlie/workflow/toolchain.json"
 FOLDER = ROOT / "limacharlie/workflow/generations"
 PLATFORMS = ("darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64")
 # The first generation that a release must have. A lock of an older one is refused.
-OLDEST = 7
+OLDEST = 8
 
 
 def _fits(generation: Generation) -> bool:
