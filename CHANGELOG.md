@@ -13,8 +13,8 @@
 - **Workflows: what makes a blocked workflow run again.** `status get`, `status list`, `release get` and `fleet status` say what a
   person has to do (`remedy`), such as to restore a Secret, to correct a connection or to save the policy. A refused start has the same word.
 - Workflows: the receipt of `run decide`, `held send` and `held drop` names the `workflow` and the `operation`.
-- Workflows: `run approval` no longer says that somebody else has to decide. Whoever has `workflow.approve` can, also for a run that
-  they started.
+- Workflows: `run approval` and `workflow --help` no longer say that somebody else has to decide. Whoever has `workflow.approve`
+  can, also for a run that they started or a change that they saved.
 
 ## 5.29.0 - December 29, 2026
 

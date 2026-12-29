@@ -820,8 +820,9 @@ def group():
     """Publish projects, render Hive records and inspect activation status.
 
     Publish a locked project, then sync the rendered workflow and workflow_policy
-    records. Writing an enabled policy activates it. Optional review accepts a
-    different user or API key with workflow.approve.
+    records. Writing an enabled policy activates it. With require_review
+    a release waits for an approval. Whoever has workflow.approve may give it,
+    also for a change that they saved.
     """
 
 

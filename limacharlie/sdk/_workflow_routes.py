@@ -22,8 +22,9 @@ class WorkflowRoutes:
     ) -> m.ReviewTarget:
         """Add review with workflow.approve.
 
-        A user or API key can review another identity's release. Check
-        can_review and use the exact proof and revision from get_review_target.
+        Whoever has workflow.approve can review a release, also one that they
+        saved. Check can_review and use the exact proof and revision from
+        get_review_target.
 
         Args:
             decision: Decision.
@@ -1046,8 +1047,9 @@ class WorkflowRoutes:
     ) -> m.ReviewTarget:
         """Get review target with workflow.approve.
 
-        A user or API key can review another identity's release. Check
-        can_review and use the exact proof and revision from get_review_target.
+        Whoever has workflow.approve can review a release, also one that they
+        saved. Check can_review and use the exact proof and revision from
+        get_review_target.
 
         Args:
             release_sha256: Release sha256.

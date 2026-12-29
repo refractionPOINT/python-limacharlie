@@ -235,8 +235,9 @@ def methods():
         if op in {"get_review_target", "add_review"}:
             out.extend([
                 "",
-                "        A user or API key can review another identity's release. Check",
-                "        can_review and use the exact proof and revision from get_review_target.",
+                "        Whoever has workflow.approve can review a release, also one that they",
+                "        saved. Check can_review and use the exact proof and revision from",
+                "        get_review_target.",
             ])
         if op in {"get_activation_status", "list_activation_status"}:
             out.extend([
