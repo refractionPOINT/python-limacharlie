@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.31.0 - December 29, 2026
 
 - **Workflows: `workflow test` installs the packages of the workflow by itself.** They come in the versions of `pylock.toml` into a
   folder that only the tests see, so the packages of limacharlie stay as they are. Before, it asked you to install them, and
