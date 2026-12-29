@@ -58,6 +58,8 @@ RUN_HINTS = {
     "from_ms": "Only runs created at this time or later, in Unix milliseconds.",
     "until_ms": "Only runs created before this time, in Unix milliseconds.",
     "waits_for": "Only runs that wait for a person with one of these. Needs state needs_person.",
+    "waits_on": "caller leaves out the approvals that the caller may not decide now. others lists the runs that wait for "
+    "an approval and for none that the caller may decide. Needs state needs_person and top_level.",
     "wait_counts": "Also count the runs that wait, for each kind of wait. Needs state needs_person. Ask with the "
     "first page alone.",
     "order": "wait_oldest or wait_newest list the runs by when their wait began, and need state needs_person. created, "
@@ -105,6 +107,8 @@ SUMMARIES = {
 STEP_HINTS = {
     "step_id": "Another step of the same job, instead of the job's current one.",
 }
+
+DENIAL_NOTE = "Why, in one line of 1-512 characters. Only with a denial or a revocation: an approval takes none."
 
 HELD_HINTS = {
     "decision": "send lets the action go out, maybe for the second time. drop ends the step without sending it.",
@@ -349,6 +353,8 @@ def methods():
                     hint = "The same text as id."
                 elif op in {"answer", "answer_webhook"} and k in ANSWER_HINTS:
                     hint = ANSWER_HINTS[k]
+                elif op in {"add_review", "decide"} and k == "note":
+                    hint = DENIAL_NOTE
                 elif op == "decide_held_action" and k in HELD_HINTS:
                     hint = HELD_HINTS[k]
                 elif op == "get_step_io" and k in STEP_HINTS:

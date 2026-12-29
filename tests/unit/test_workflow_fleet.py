@@ -16,7 +16,9 @@ from click.testing import CliRunner
 from limacharlie.cli import cli
 from limacharlie.client import Client
 from limacharlie.commands import _workflow_fleet as fleet
+from limacharlie.config import _reset_config_cache
 from limacharlie.oauth_simple import SimpleOAuthManager
+from limacharlie.paths import _reset_path_cache
 from limacharlie.sdk import _workflow_http as http
 from limacharlie.sdk.organization import Organization
 from limacharlie.sdk.workflows import Workflows, WorkflowsError
@@ -1704,7 +1706,12 @@ def account(monkeypatch, tmp_path):
     monkeypatch.setattr(Client, "mint_jwt", lambda self, *, oid=None, **_: minted.append(oid) or "test-only")
     monkeypatch.setattr(Client, "refresh_jwt", lambda self, **_: minted.append(self.oid) or setattr(self, "_jwt", "test-only"))
     made.minted = minted
-    return made
+    # An earlier test may have read the login of the person who runs the tests.
+    for forget in (_reset_path_cache, _reset_config_cache):
+        forget()
+    yield made
+    for forget in (_reset_path_cache, _reset_config_cache):
+        forget()
 
 
 NO_ORG = "name an organization of yours: limacharlie --oid ID workflow"

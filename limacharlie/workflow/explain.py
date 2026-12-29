@@ -25,6 +25,7 @@ _WORDS = {
     "key": "a string of 1 to 128 characters",
     "runkey": "a string of 1 to 256 bytes without control characters",
     "decider": "an email address or key:<id>, the ID of an API key",
+    "finding_note": "one line of 1 to 512 characters without control characters",
     "record_key": "a string of 1 to 256 bytes without control characters",
     "table_ttl": "0 (rows never expire, needs max_records) or a whole number from 60 to 31536000",
 }

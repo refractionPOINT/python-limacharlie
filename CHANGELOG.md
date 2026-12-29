@@ -1,5 +1,21 @@
 # Changelog
 
+## 5.30.0 - December 29, 2026
+
+- **Workflows: say why you deny.** `workflow review deny`, `workflow review revoke` and `workflow run decide --decision deny` take
+  `--note`, one line of at most 512 characters. The note is beside who decided: `review_note` in `review target`, `review list`,
+  `release get` and `status get`, and `decision_note` in `run events` and `run jobs`. No workflow can read it. An approval takes
+  none. In the SDK: `note` of `add_review` and `decide`.
+- **Workflows: which approvals are yours.** `run list`, `run get` and `run approval` say whether you can decide an approval, and
+  when you cannot, why: the policy names others, the approval is escalated to you only later, you voted already, or the service
+  cannot tell who you are (`may_decide`, `cannot_decide`). Approvals of others stay in the list. `run list --waits-on caller`
+  leaves them out, `--waits-on others` lists only runs that wait for them, and `--wait-counts` counts both.
+- **Workflows: what makes a blocked workflow run again.** `status get`, `status list` and `fleet status` say what a person has to
+  do (`remedy`), such as to restore a Secret, to correct a connection or to save the policy. A refused start has the same word.
+- Workflows: the receipt of `run decide`, `held send` and `held drop` names the `workflow` and the `operation`.
+- Workflows: `run approval` no longer says that somebody else has to decide. Whoever has `workflow.approve` can, also for a run that
+  they started.
+
 ## 5.29.0 - December 29, 2026
 
 - **Workflows: a new environment for Python steps.** Packages come compiled and compressed, so steps start faster. It is the only

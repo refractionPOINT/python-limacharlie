@@ -413,6 +413,9 @@ def _prepare(op, oid, request):
             _require(len(canonical(request[name])) <= most, f"workflow {name} too large")
     if op == "search_records" and "key" in request:
         _key(request["key"])
+    if op in ("add_review", "decide") and "note" in request:
+        # It has no condition, and a note would read like one.
+        _require(request["decision"] != "approve", "a note goes with a denial: an approval takes none")
     if op == "answer":
         _key(request["reference"])
     if op == "answer_webhook":

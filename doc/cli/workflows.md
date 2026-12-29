@@ -872,7 +872,8 @@ limacharlie workflow review approve --release-sha256 "$RELEASE" \
 ```
 
 Use `review deny` or `review revoke` with the same flags and a separate key
-for a different decision. Refresh the target on conflict. Approval needs
+for a different decision. Both take `--note`, one line of at most 512 characters that says why. It is shown as `review_note`
+beside `reviewer`, and `status get` has it while the release is denied or revoked. An approval takes no note. Refresh the target on conflict. Approval needs
 no further Hive write. `review list` (SDK `list_reviews`) is the queue of
 releases awaiting review; it needs `workflow.get` and `workflow_policy.get`.
 Filter by workflow or pass `--state` for another review state.
@@ -981,9 +982,14 @@ limacharlie workflow run list --waits-for approval --waits-for outcome --all
 limacharlie workflow run list --wait-counts --limit 1
 ```
 
-Both options set `--state needs_person` by themselves. A run with a wait of `unknown` kind is in the list
+`--waits-on caller` leaves out the approvals that you may not decide now, and `--waits-on others` lists the runs that wait
+for an approval and for none that you may decide. An approval of which the service cannot tell is in the first list. A signal
+and an outcome are listed as `--waits-for` says, so with `--waits-for approval` no run is in both lists.
+
+These options set `--state needs_person` by themselves. A run with a wait of `unknown` kind is in the list
 for `approval` and in the one for `signal`. `wait_counts` has the number of `runs` for each kind, and
-`approval_or_outcome` counts a run with both once. `incomplete` there means that there are at least that
+`approval_or_outcome` counts a run with both once. `on_caller` and `on_others` split the number for `approval` as
+`--waits-on` does, and `on_caller_or_outcome` is for `--waits-on caller` with both kinds. `incomplete` there means that there are at least that
 many, so 0 with `incomplete` does not say that there are none. Without `wait_counts` in the answer, the service
 could not count this time, and the list is good all the same. The counts follow `--workflow`, `--release-sha256`, `--source-oid`, `--from-ms` and `--until-ms`, but not
 `--waits-for` or `--limit`. In a region whose service is older, the command fails with
@@ -1002,7 +1008,23 @@ approve, and `run decide` decides it:
 ```bash
 limacharlie workflow run approval --run-id "$RUN_ID" --approval-id "$APPROVAL_ID"
 limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --decision approve
+limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --decision deny --note "Not during the freeze"
 ```
+
+A denial can say why with `--note`, one line of at most 512 characters. `run events` and `run jobs` show it as
+`decision_note` beside `decided_by`, and no workflow can read it. An approval takes none.
+
+Each of the `pending_approvals` of a run, and `deciders` of `run approval`, say in `may_decide` whether you can decide now.
+When you cannot, `cannot_decide` says why, and so does the refusal of a decision (`DECIDER_NOT_ALLOWED`):
+
+| `cannot_decide` | Why |
+|---|---|
+| `not_listed` | The policy names others as its `approvers` |
+| `not_yet` | The approval is escalated to you later: at `may_decide_from_ms`, or `escalates_at_ms` in `deciders` |
+| `already_voted` | You voted on it already, with any of your keys |
+| `unnamed` | The service cannot tell who you are |
+
+Without `may_decide` the service does not know, which does not mean no. stderr says all this in words.
 
 `run decide` reads the job, its revision and what the action would do from the run, which needs `workflow.run.get`. In
 the SDK, `waiting_approval` returns these for `decide`. With `--intent-sha256`, as `run approval` prints the command, a
@@ -1011,7 +1033,7 @@ decision about another action than the one that you looked at is refused. When t
 the service does not say which it is: the approval no longer waits, or you may not see it. In a terminal,
 the values of the action (`fields`) are below the table, and nothing of them is cut. `reason` is why the workflow asks:
 its `text`, and in `parts` which pieces of it are values of the run. `deciders` says who may decide when the policy names
-its `approvers`, and `may_decide` whether you can now. `filled_headers` of an `http.send@1` names the headers whose value
+its `approvers`. `filled_headers` of an `http.send@1` names the headers whose value
 the run fills. For a signal see `run signal`, and for an action whose outcome
 nobody knows see [below](#say-what-happened-when-nobody-knows).
 
@@ -1445,8 +1467,18 @@ open in its region. A row also has the `profile`, its `profile_sha256`, and
 it only to compare, not to decide that an org needs a write. When a child
 workflow is what keeps this one `blocked` or `revoked`, `blocking_child` names
 it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_reference` names the record (`kind` and
-`name`) that was removed or disabled, or a table that was made again or lost a column: enable or restore it, or save the
-policy again to accept the change. With the state `disabled`,
+`name`) that was removed or disabled, or a table that was made again or lost a column. `remedy` says what a person has to do, and stderr says it in words:
+
+| `remedy` | What makes the workflow run again |
+|---|---|
+| `restore_record` | Restore the record of `stale_reference`, or enable it |
+| `correct_record` | Correct that record: it cannot be used as it is |
+| `save_policy` | Save the policy again to accept the change, or change what it allows |
+| `publish_version` | The policy names another package than the published one. Publish that version again, or save the policy with the published one |
+| `fix_child` | Look at the status of the workflow in `blocking_child` first, and at `allow_subflow` of its policy |
+
+Without `remedy` the service cannot tell, or something else blocks the workflow: see `lift` and `reason`. A refused start has
+`remedy` in its error too. With the state `disabled`,
 `disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status get` and `status list` have
 these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says.
 

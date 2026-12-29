@@ -65,6 +65,12 @@
         "release_sha256": {
           "$ref": "#/$defs/hash"
         },
+        "remedy": {
+          "$ref": "#/$defs/remedy"
+        },
+        "review_note": {
+          "$ref": "#/$defs/finding_note"
+        },
         "revision": {
           "$ref": "#/$defs/dec"
         },
@@ -428,6 +434,9 @@
         },
         "idempotency_key": {
           "$ref": "#/$defs/key"
+        },
+        "note": {
+          "$ref": "#/$defs/finding_note"
         },
         "proof_sha256": {
           "$ref": "#/$defs/hash"
@@ -3317,6 +3326,9 @@
         "job_id": {
           "$ref": "#/$defs/hash"
         },
+        "note": {
+          "$ref": "#/$defs/finding_note"
+        },
         "run_id": {
           "$ref": "#/$defs/hash"
         }
@@ -3336,6 +3348,14 @@
     "Deciders": {
       "additionalProperties": false,
       "properties": {
+        "cannot_decide": {
+          "enum": [
+            "not_listed",
+            "not_yet",
+            "already_voted",
+            "unnamed"
+          ]
+        },
         "entries": {
           "items": {
             "$ref": "#/$defs/decider"
@@ -3703,6 +3723,14 @@
     "Error": {
       "additionalProperties": false,
       "properties": {
+        "cannot_decide": {
+          "enum": [
+            "not_listed",
+            "not_yet",
+            "already_voted",
+            "unnamed"
+          ]
+        },
         "error_code": {
           "enum": [
             "invalid",
@@ -3731,6 +3759,9 @@
         },
         "record": {
           "$ref": "#/$defs/MissingRecord"
+        },
+        "remedy": {
+          "$ref": "#/$defs/remedy"
         },
         "retry_after_ms": {
           "$ref": "#/$defs/u"
@@ -3790,6 +3821,9 @@
         },
         "decided_by_label": {
           "$ref": "#/$defs/person_label"
+        },
+        "decision_note": {
+          "$ref": "#/$defs/finding_note"
         },
         "denied_at": {
           "$ref": "#/$defs/Occurrence"
@@ -4293,6 +4327,9 @@
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "remedy": {
+          "$ref": "#/$defs/remedy"
         },
         "revision": {
           "$ref": "#/$defs/dec"
@@ -5835,8 +5872,14 @@
         "approval_id": {
           "$ref": "#/$defs/hash"
         },
+        "content_restricted": {
+          "$ref": "#/$defs/b"
+        },
         "job_id": {
           "$ref": "#/$defs/hash"
+        },
+        "operation": {
+          "$ref": "#/$defs/s"
         },
         "outcome": {
           "enum": [
@@ -5853,11 +5896,16 @@
         },
         "state": {
           "$ref": "#/$defs/s"
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
         }
       },
       "required": [
         "run_id",
         "job_id",
+        "workflow",
+        "operation",
         "outcome",
         "state",
         "revision"
@@ -6467,6 +6515,9 @@
         "decided_by_label": {
           "$ref": "#/$defs/person_label"
         },
+        "decision_note": {
+          "$ref": "#/$defs/finding_note"
+        },
         "denied_at": {
           "$ref": "#/$defs/Occurrence"
         },
@@ -7028,6 +7079,12 @@
           "minItems": 1,
           "type": "array",
           "uniqueItems": true
+        },
+        "waits_on": {
+          "enum": [
+            "caller",
+            "others"
+          ]
         },
         "workflow": {
           "$ref": "#/$defs/s"
@@ -9519,7 +9576,21 @@
         "approval_id": {
           "$ref": "#/$defs/hash"
         },
+        "cannot_decide": {
+          "enum": [
+            "not_listed",
+            "not_yet",
+            "already_voted",
+            "unnamed"
+          ]
+        },
         "expires_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "may_decide": {
+          "$ref": "#/$defs/b"
+        },
+        "may_decide_from_ms": {
           "$ref": "#/$defs/epoch"
         },
         "operation": {
@@ -10537,11 +10608,17 @@
         "artifact_sha256": {
           "$ref": "#/$defs/hash"
         },
+        "content_restricted": {
+          "$ref": "#/$defs/b"
+        },
         "kept": {
           "$ref": "#/$defs/b"
         },
         "key": {
           "$ref": "#/$defs/runkey"
+        },
+        "operation": {
+          "$ref": "#/$defs/s"
         },
         "outcome": {
           "enum": [
@@ -10564,6 +10641,9 @@
         },
         "state": {
           "$ref": "#/$defs/s"
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
         }
       },
       "required": [
@@ -10959,6 +11039,9 @@
         "release_sha256": {
           "$ref": "#/$defs/hash"
         },
+        "remedy": {
+          "$ref": "#/$defs/remedy"
+        },
         "reviews": {
           "items": {
             "$ref": "#/$defs/ReviewDecision"
@@ -11104,6 +11187,9 @@
         "approved": {
           "$ref": "#/$defs/b"
         },
+        "review_note": {
+          "$ref": "#/$defs/finding_note"
+        },
         "reviewer": {
           "$ref": "#/$defs/s"
         },
@@ -11154,6 +11240,9 @@
             "denied",
             "revoked"
           ]
+        },
+        "review_note": {
+          "$ref": "#/$defs/finding_note"
         },
         "reviewer": {
           "$ref": "#/$defs/s"
@@ -11285,6 +11374,9 @@
             "denied",
             "revoked"
           ]
+        },
+        "review_note": {
+          "$ref": "#/$defs/finding_note"
         },
         "reviewer": {
           "$ref": "#/$defs/s",
@@ -11639,6 +11731,9 @@
             "revoke"
           ]
         },
+        "note": {
+          "$ref": "#/$defs/finding_note"
+        },
         "reviewer": {
           "$ref": "#/$defs/s"
         },
@@ -11742,6 +11837,9 @@
             "denied",
             "revoked"
           ]
+        },
+        "review_note": {
+          "$ref": "#/$defs/finding_note"
         },
         "reviewer": {
           "$ref": "#/$defs/s",
@@ -14828,6 +14926,15 @@
         "approval_or_outcome": {
           "$ref": "#/$defs/WaitCount"
         },
+        "on_caller": {
+          "$ref": "#/$defs/WaitCount"
+        },
+        "on_caller_or_outcome": {
+          "$ref": "#/$defs/WaitCount"
+        },
+        "on_others": {
+          "$ref": "#/$defs/WaitCount"
+        },
         "outcome": {
           "$ref": "#/$defs/WaitCount"
         },
@@ -14843,7 +14950,10 @@
         "signal",
         "outcome",
         "approval_or_outcome",
-        "unknown"
+        "unknown",
+        "on_caller",
+        "on_others",
+        "on_caller_or_outcome"
       ],
       "type": "object"
     },
@@ -15955,6 +16065,16 @@
         "approve",
         "save",
         "release"
+      ],
+      "type": "string"
+    },
+    "remedy": {
+      "enum": [
+        "restore_record",
+        "correct_record",
+        "save_policy",
+        "publish_version",
+        "fix_child"
       ],
       "type": "string"
     },
