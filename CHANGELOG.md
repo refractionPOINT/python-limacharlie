@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.28.0 - December 29, 2026
 
 - **Workflows: whoever has `workflow.approve` can approve a release, also one that they saved, and decide an approval that a run
   waits for, also of a run that they started or gave input.** The service used to refuse both. Give the permission only to those
