@@ -30,10 +30,6 @@
   back also helps. `status get` and `status list` say so on stderr, with the record and the message of the service
   (`change_refusal`). Whoever changed a connection or a table that the workflow uses can't approve its releases until
   somebody else has approved one.
-- **Workflows: `workflow rollback` also goes back after a record changed.** When a connection, a Secret, a table or an AI agent
-  is not as it was in the earlier version, the service makes a new release of that version with the record as it is now.
-  stderr names that release, and says when it waits for a review. When the earlier version can't use the record, the policy
-  stays as it is and the message says what to do.
 - **Workflows: `review target` says on stderr what a reviewer has to know**: who changed which record, which records are new,
   who saved the policy, turned the review off, took an approval back or lifted a revocation, and which calls look like a
   risk. `needs_save` says that nobody can approve the release until somebody saves the policy again.

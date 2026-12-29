@@ -1454,16 +1454,8 @@ cannot be read, the policy is still written, and the state is `unknown` with
 the reason. When the write itself fails, the error names the chosen
 `release_sha256`: try again with `--to`, because `--back` counts from the
 release that is live now. A release
-older than `keep_releases` must be re-published from its commit.
-
-When a record that the earlier version uses changed since, the service makes a new release of that version with the record as
-it is now. `status` has its `release_sha256`, and stderr says it. With `require_review` that release waits for a review, and
-whoever changed the record can't approve it. The rollback is refused, and the policy stays as it is, when the earlier version
-can't use what is there now: a record is gone or turned off, a table lost a column that it uses, a connection goes to a host
-that the policy of then does not allow, or a child workflow can't be started. The message names it. Restore the record, or
-publish the earlier version again from its commit, with a policy that fits.
-
-The SDK helpers are `release_history`, `rollback_policy` and
+older than `keep_releases` must be re-published from its commit. The SDK
+helpers are `release_history`, `rollback_policy` and
 `rollback_policy_document`.
 
 `fleet status [--workflow W] [--package SHA] [--group G] [--oid OID ...]

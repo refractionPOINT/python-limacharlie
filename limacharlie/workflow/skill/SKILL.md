@@ -224,8 +224,6 @@ newest one.
    it doesn't: the workflow is `blocked` (`STALE_REFERENCES`) and starts nothing until somebody saves the policy again,
    unchanged, and another person approves, or changes the record back. `change_refusal` names the record: show the user
    its message, and don't save the policy or change the record without asking.
-   `limacharlie workflow rollback NAME --back 1` also works after a record changed: it makes a new release of the
-   earlier version, which waits for a review again if the policy requires one.
 
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),

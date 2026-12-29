@@ -1165,27 +1165,6 @@ def test_cli_rollback(monkeypatch, rollback_sdk):
     assert invoke("rollback", "score", "--back", "1", "--to", OLD).exit_code == 4
 
 
-@pytest.mark.parametrize("status, said", [
-    ({"state": "ready", "release_sha256": OLD, "package_sha256": OLD}, ""),
-    ({"state": "ready", "release_sha256": "e" * 64, "package_sha256": OLD},
-     f"A record that this version uses changed since, so it has a new release: {'e' * 64}\n"),
-    ({"state": "awaiting_review", "release_sha256": "e" * 64, "package_sha256": OLD},
-     f"A record that this version uses changed since, so it has a new release: {'e' * 64}. It waits for a review\n"),
-    # Somebody saved another version in the meantime.
-    ({"state": "ready", "release_sha256": ID, "package_sha256": ID}, ""),
-    ({"state": "blocked", "release_sha256": OLD, "package_sha256": OLD, "change_refusal": {"message": "Save it again."}},
-     "score is blocked: Save it again.\n"),
-])
-def test_cli_rollback_after_a_record_changed(monkeypatch, rollback_sdk, status, said):
-    sdk, _ = rollback_sdk
-    monkeypatch.setattr(sdk, "get_activation_status", lambda workflow: {"workflow": workflow, **status})
-    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
-    result = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "rollback", "score", "--back", "1"])
-    assert result.exit_code == 0 and result.stderr == said
-    out = loads(result.stdout)
-    assert out["release_sha256"] == OLD and out["status"] == {"workflow": "score", **status}
-
-
 def test_release_history_pages(sdk, send):
     page = {"workflow": "score", "items": _history()[:1], "cursor": "n"}
     last = {"workflow": "score", "items": _history()[1:]}
