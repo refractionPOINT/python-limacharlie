@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.29.0 - December 29, 2026
 
 - **Workflows: a new environment for Python steps.** Packages come compiled and compressed, so steps start faster. It is the only
   one that runs from now on, here and in every region: run `limacharlie workflow lock --upgrade` in each project once, then publish
