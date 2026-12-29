@@ -160,6 +160,9 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
 - The entry is `def activity(ctx, inputs)`. `ctx.read(alias, args, key=...)`
   reads a declared projection. `args` is JSON. A number past 9007199254740991 in it
   fails the step with `number_too_large`, without a retry: send a large ID as text.
+- `class` is the size of the sandbox: `small` (1 GiB of memory, half a core), `standard` (2 GiB, one core) or `large` (4 GiB, two
+  cores). `small` may use up to one core while there is room, so the same code can take twice as long in another run: set
+  `timeout_seconds` for half a core.
 - `ctx.log(level, message, fields)` logs. The level is `debug`, `info`, `warning`
   or `error`, and the message at most 16384 bytes. `fields` has at most 64 texts,
   numbers, booleans or None: no lists or dicts. A field name is at most 64
