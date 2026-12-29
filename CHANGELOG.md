@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Workflows: a new environment for Python steps.** Packages come compiled and compressed, so steps start faster. It is the only
+  one that runs from now on, here and in every region: run `limacharlie workflow lock --upgrade` in each project once, then publish
+  it again.
 - **Workflows: runs that wait for a sandbox.** `workflow fleet attention --kind waiting_for_sandbox` lists the runs with a Python
   step that has waited for a sandbox for more than 5 minutes, and counts them. They go on by themselves, so they are in the list
   only when you ask for them. `workflow health get` says how many of one workflow there are, and the list of steps of a run since
