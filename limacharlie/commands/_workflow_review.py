@@ -87,7 +87,7 @@ def repair_lines(items):
     found = {}
     for item in items:
         if "remedy" in item and (repair := _repair(item)):
-            found.setdefault((item["workflow"], repair), set()).add(item.get("oid"))
+            found.setdefault((item.get("workflow", "a workflow"), repair), set()).add(item.get("oid"))
     lines = [
         f"{workflow}" + (f" in {len(orgs)} organizations" if len(orgs) > 1 else "") + f": {repair}."
         for (workflow, repair), orgs in found.items()

@@ -121,7 +121,7 @@ def _below(ctx, column, title, values):
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
     rows, children, errors, answers, waits, polls, approvals, addresses = [], [], [], [], [], [], [], []
-    questions, held, unclear, sandbox = [], [], [], []
+    questions, held, unclear, sandbox, notes = [], [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         step = _step(at)
@@ -142,6 +142,9 @@ def _output_steps(ctx, page):
             children.append((step, f"at least {started} in all" if page.get("incomplete") else (
                 f"{started} in all: limacharlie workflow run list --parent-run-id {page['run_id']} --all"
             )))
+        if "decision_note" in item:
+            by = item.get("decided_by_label") or item.get("decided_by")
+            notes.append((step, output.format_line_for_reading(item["decision_note"] + (f" ({by})" if by else ""))))
         if ask := item.get("ask"):
             questions.append((step, _question(ask)))
         if address := _address(item):
@@ -172,6 +175,7 @@ def _output_steps(ctx, page):
         ("state", "Failed, then took the error route (times)", errors),
         ("child_run_id", "Child runs (limacharlie workflow run jobs --run-id ID)", children),
         ("state", "Waits for an approval until", approvals),
+        ("state", "What a person said with the decision", notes),
         ("state", "Address of the request whose outcome is not known", addresses),
         ("reason", "To enter with run reconcile --outcome applied (--answer or --answer-file)", answers),
         ("reason", "Nothing was done yet. The service tries again at", waits),
@@ -2537,6 +2541,9 @@ def _remote(op, path):
                     for line in say(result["items"] if "items" in result else [result])
                 ]
             ):
+                result = _Page(result)
+                result.more = "\n".join(lines)
+            if op in {"get_release", "get_current_release"} and (lines := repair_lines([result])):
                 result = _Page(result)
                 result.more = "\n".join(lines)
             if op == "get_review_target" and (lines := target_lines(result)):

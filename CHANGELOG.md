@@ -10,8 +10,8 @@
   when you cannot, why: the policy names others, the approval is escalated to you only later, you voted already, or the service
   cannot tell who you are (`may_decide`, `cannot_decide`). Approvals of others stay in the list. `run list --waits-on caller`
   leaves them out, `--waits-on others` lists only runs that wait for them, and `--wait-counts` counts both.
-- **Workflows: what makes a blocked workflow run again.** `status get`, `status list` and `fleet status` say what a person has to
-  do (`remedy`), such as to restore a Secret, to correct a connection or to save the policy. A refused start has the same word.
+- **Workflows: what makes a blocked workflow run again.** `status get`, `status list`, `release get` and `fleet status` say what a
+  person has to do (`remedy`), such as to restore a Secret, to correct a connection or to save the policy. A refused start has the same word.
 - Workflows: the receipt of `run decide`, `held send` and `held drop` names the `workflow` and the `operation`.
 - Workflows: `run approval` no longer says that somebody else has to decide. Whoever has `workflow.approve` can, also for a run that
   they started.

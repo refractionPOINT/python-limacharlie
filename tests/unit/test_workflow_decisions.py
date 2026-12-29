@@ -6,6 +6,7 @@ import pytest
 
 from limacharlie.sdk.workflows import WorkflowsError
 from limacharlie.workflow.contract import canonical
+from tests.unit.test_sdk_workflows import _release
 from tests.unit.test_workflow_about import APPROVAL
 from tests.unit.test_workflow_waits import asked, invoke, pages
 from tests.unit.test_workflow_wave2 import cli_sdk, sdk, send  # noqa: F401
@@ -88,6 +89,11 @@ def test_the_note_is_in_the_history_of_the_run(cli_sdk, send):  # noqa: F811
     from limacharlie.commands.workflow import _event_rows
 
     assert _event_rows([event])[0]["decision_note"] == NOTE
+
+    job = {"job_id": ID, "at": AT, "revision": "4", "state": "denied", "decided_by": "bo@provider.example", "decision_note": NOTE}
+    send.return_value = pages({"items": [job]})[0]
+    shown = invoke("run", "jobs", "--run-id", ID, output="table").stdout
+    assert f"What a person said with the decision:\n  act  {NOTE} (bo@provider.example)\n" in shown
 
 
 # ---- who may decide ----
@@ -181,6 +187,14 @@ def test_what_a_person_has_to_do(cli_sdk, send, more, said):  # noqa: F811
     send.return_value = pages(status)[0]
     one = invoke("status", "get", "contain")
     assert json.loads(one.stdout) == status and said in one.stderr and bool(one.stderr) is bool(said), one.stderr
+
+
+def test_the_repair_of_a_release(cli_sdk, send):  # noqa: F811
+    live = {**_release(), "state": "blocked", "blockers": ["stale_references"], "remedy": "restore_record", **SECRET}
+    for look in (("get", "--release-sha256", live["release_sha256"]), ("current", "--workflow", "demo")):
+        send.return_value = pages(live)[0]
+        result = invoke("release", *look)
+        assert json.loads(result.stdout) == live and "demo: the Secret crm-key was removed" in result.stderr, result.stderr
 
 
 def test_many_repairs_in_a_list():
