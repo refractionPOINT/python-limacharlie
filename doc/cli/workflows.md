@@ -1409,6 +1409,22 @@ minute late, `late_ms` is the longest of these waits, and `too_old` starts were 
 last hour, `starts_held_last_hour` and `starts_dropped_last_hour`, and `slow_handoffs_last_hour`: the steps that waited
 because the service was slow to send their request.
 
+#### Alerts above an hourly limit
+
+When a workflow reaches `max_starts_per_hour`, `max_events_per_hour` or `max_events_per_source_hour` of its policy, further
+starts of D&R rules wait for a place in the next hours, up to `max_start_delay_seconds`. Then they expire. With 0 they are
+refused at once, as the starts of people, webhooks and API keys always are.
+
+`starts_waiting_for_limit` in `health get` and `health list` has one entry for each limit that holds alerts now or let some
+expire: `limit`, `waiting`, `since_ms`, `expired_last_hour` (this clock hour and the one before) and, for
+`max_events_per_source_hour`, `sources`, the source organizations that are over it (counting stops at 1,000). stderr says it in
+words. The limit itself need not be reached: after an outage, its places are kept for new alerts, and older ones take what is
+left. `state` stays `ok` while alerts only wait, and is `alerting` once one expires. To let them in sooner, raise the limit for
+a while.
+
+The event `workflow_limit_reached` has `starts_wait: true` when alerts wait and are not refused, and `workflow_starts_late` has
+the `reason` `start_limit` for them. `fleet attention --kind start_limit` lists such workflows of all organizations.
+
 ### Connections that cannot sign in
 
 A workflow whose connections cannot sign in stays `ready`, and `state` of its health stays as it is. `connection_problems`
@@ -1566,6 +1582,7 @@ limacharlie workflow fleet attention --since 7d --all --output json
 limacharlie workflow fleet attention --ends-first
 limacharlie workflow fleet attention --by-workflow --since 7d --all
 limacharlie workflow fleet attention --kind waiting_for_sandbox
+limacharlie workflow fleet attention --kind start_limit
 ```
 
 `failed` are the runs that failed in the last 24 hours, or since `--since` (up to 30 days). `waiting` are the runs that
@@ -1591,6 +1608,10 @@ The command needs `workflow.run.get`. In the SDK these are `fleet_attention` and
 counts them. They go on by themselves, so they are in the list only when you ask for them. `workflow health get` has their number for one
 workflow in `sandbox_waits`, and `sandbox_wait_since_ms` of a run and of its step says since when. An organization with more waiting
 steps than a region reads is in `incomplete`, and the exit status is 4.
+
+`--kind start_limit` lists workflows, not runs: alerts of D&R rules wait for a place in an hourly limit of the policy, or
+expired while they waited, in this clock hour or the one before. See "Alerts above an hourly limit". Such a row has `limits`,
+and no `run_id`, `release_sha256` or `state`. It too is in the list only when you ask for it.
 
 Two options put the most urgent rows first:
 

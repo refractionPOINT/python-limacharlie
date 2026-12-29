@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Workflows: alerts that wait for an hourly limit.** Above `max_starts_per_hour` and the two limits for events, starts of D&R
+  rules wait for a place instead of being refused. `workflow health get` says how many wait and how many expired, for each limit
+  (`starts_waiting_for_limit`), and `workflow fleet attention --kind start_limit` lists such workflows of all organizations.
+- Workflows: the guide for assistants says that a signal has no form. Several fields are one value: `{"answer": answer}`.
+
 ## 5.31.1 - December 29, 2026
 
 - **Workflows: the guide for assistants shows the answer to a signal in a JSON test case.** Before, it named only some of the fields.

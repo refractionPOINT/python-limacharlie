@@ -284,6 +284,7 @@ AttentionCounts = TypedDict("AttentionCounts", {
     'at_least': NotRequired['bool'],
     'failed': NotRequired['int'],
     'oid': 'str',
+    'start_limit': NotRequired['int'],
     'unclear': NotRequired['int'],
     'waiting': NotRequired['int'],
     'waiting_for': NotRequired['AttentionWaits'],
@@ -294,14 +295,15 @@ AttentionItem = TypedDict("AttentionItem", {
     'about': NotRequired['RunAbout'],
     'at_ms': 'int',
     'expires_at_ms': NotRequired['int'],
-    'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox']",
+    'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox', 'start_limit']",
+    'limits': NotRequired['list[StartsWaitingForLimit]'],
     'oid': 'str',
     'reason': NotRequired['str'],
-    'release_sha256': 'str',
-    'run_id': 'str',
+    'release_sha256': NotRequired['str'],
+    'run_id': NotRequired['str'],
     'runs': NotRequired['int'],
     'runs_at_least': NotRequired['bool'],
-    'state': 'str',
+    'state': NotRequired['str'],
     'waiting_since_ms': NotRequired['int'],
     'workflow': 'str',
 })
@@ -1192,9 +1194,9 @@ FleetActivationStatusRequest = TypedDict("FleetActivationStatusRequest", {
 FleetAttentionRequest = TypedDict("FleetAttentionRequest", {
     'after': NotRequired['AttentionPosition'],
     'by_workflow': NotRequired['bool'],
-    'count_kinds': NotRequired["list[Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox']]"],
+    'count_kinds': NotRequired["list[Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox', 'start_limit']]"],
     'counts': NotRequired['bool'],
-    'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox']",
+    'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox', 'start_limit']",
     'limit': 'int',
     'oids': 'list[str]',
     'order': NotRequired["Literal['newest', 'ends_first']"],
@@ -1440,6 +1442,7 @@ Health = TypedDict("Health", {
     'starts_held_last_hour': NotRequired['str'],
     'starts_last_day': NotRequired['str'],
     'starts_last_hour': 'str',
+    'starts_waiting_for_limit': NotRequired['list[StartsWaitingForLimit]'],
     'state': "Literal['ok', 'alerting']",
     'thresholds': 'HealthThresholds',
     'triggers': NotRequired['list[StartTrigger]'],
@@ -1488,6 +1491,7 @@ HealthEventBody = TypedDict("HealthEventBody", {
     'run_id': NotRequired['str'],
     'source_oid': NotRequired['str'],
     'standing': NotRequired['bool'],
+    'starts_wait': NotRequired['bool'],
     'state': NotRequired['str'],
     'state_before': NotRequired["Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']"],
     'still_forbidden': NotRequired['list[StillForbidden]'],
@@ -3703,6 +3707,14 @@ Starter = TypedDict("Starter", {
     'purpose': NotRequired['str'],
     'title': NotRequired['str'],
     'uses': NotRequired['list[str]'],
+})
+
+StartsWaitingForLimit = TypedDict("StartsWaitingForLimit", {
+    'expired_last_hour': NotRequired['int'],
+    'limit': "Literal['max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour']",
+    'since_ms': NotRequired['int'],
+    'sources': NotRequired['int'],
+    'waiting': 'int',
 })
 
 Step = TypedDict("Step", {

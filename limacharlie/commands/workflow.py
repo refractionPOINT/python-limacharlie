@@ -261,6 +261,18 @@ def _sign_in_shown(problems):
     return f"1 connection cannot sign in: {why}" if count == 1 else f"{count} connections cannot sign in. One of them: {why}"
 
 
+def _limit_shown(entry):
+    """The alerts that one hourly limit holds back, in words"""
+    said = [f"{entry['waiting']} waiting"]
+    if "since_ms" in entry:
+        said[0] += f" since {_utc(entry['since_ms'])}"
+    if expired := entry.get("expired_last_hour"):
+        said.append(f"{expired} expired")
+    if sources := entry.get("sources"):
+        said.append(f"{sources}{'+' if sources >= 1000 else ''} source organizations over it")
+    return f"{entry['limit']}: {', '.join(said)}"
+
+
 def _health_lines(result):
     """What stderr says about the numbers of one workflow, or of a list of them"""
     lines = []
@@ -270,9 +282,11 @@ def _health_lines(result):
         held, dropped = (health.get(f"starts_{what}_last_hour", "0") for what in ("held", "dropped"))
         if held != "0" or dropped != "0":
             lines.append(
-                f"{of}The region starts only so many runs a minute. In the last hour {held} starts waited for that, and "
+                f"{of}Starts can wait for the pace of the region or for an hourly limit. In the last hour {held} waited, and "
                 f"{dropped} were dropped because they would have waited longer than max_start_delay_seconds of the policy."
             )
+        if limits := health.get("starts_waiting_for_limit"):
+            lines.append(f"{of}Alerts that wait for an hourly limit of the policy. {'; '.join(map(_limit_shown, limits))}")
         if (slow := health.get("slow_handoffs_last_hour", "0")) != "0":
             lines.append(f"{of}Steps that waited in the last hour because the service was slow to send their request: {slow}")
         if (waits := health.get("sandbox_waits")) and (waits["runs"] or waits.get("at_least")):

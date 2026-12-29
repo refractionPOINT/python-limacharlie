@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Iterator
+from hashlib import sha256
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -14,8 +15,8 @@ from ._workflow_http import WorkflowsError, _request
 from ._workflow_wire import _oid, _require, _text
 from .organization import Organization
 
-ATTENTION_KINDS = ("failed", "waiting", "unclear", "waiting_for_sandbox")
-# Those of a request that names none. A run that waits for a sandbox goes on by itself.
+ATTENTION_KINDS = ("failed", "waiting", "unclear", "waiting_for_sandbox", "start_limit")
+# Those of a request that names none. A run that waits for a sandbox goes on by itself, as do alerts that wait for a limit.
 ATTENTION_DEFAULT = ATTENTION_KINDS[:3]
 FLEET_ORGS = 10_000
 # Why nothing was done in an organization, for certain: the same call does not help, or it works later. With any other
@@ -176,10 +177,14 @@ class Fleet:
         One kind follows the other: ``failed``, then ``waiting`` (for an
         approval or an answer), then ``unclear`` (a change whose outcome a
         person must settle), then ``waiting_for_sandbox`` (a Python step has
-        waited for a sandbox for more than 5 minutes), each with the newest
-        first. The last one is listed and counted only when you name it: such
-        a run goes on by itself. It can be waiting or unclear too, and then
-        has a row in both. Organizations without
+        waited for a sandbox for more than 5 minutes), then ``start_limit``,
+        each with the newest first. The last two are listed and counted only
+        when you name them. A run that waits for a sandbox goes on by itself.
+        It can be waiting or unclear too, and then has a row in both. A row of
+        ``start_limit`` is about a workflow and not a run: alerts wait for a
+        place in an hourly limit of its policy, or expired while they waited,
+        in this clock hour or the one before. It has ``limits``, and no
+        ``run_id``, ``release_sha256`` or ``state``. Organizations without
         the permission are left out, and the first page says how many: with
         ``asked`` 0 an empty list says nothing about any organization.
 
@@ -194,12 +199,14 @@ class Fleet:
         reads a bounded number of runs for such a list. The organizations that
         have more are in ``incomplete``: their rows are right, but others may
         be missing, also one that belongs at the top. The same holds for the
-        kind ``waiting_for_sandbox``. Add up ``incomplete`` over all pages, as
+        kinds ``waiting_for_sandbox`` and ``start_limit``. Add up ``incomplete`` over all pages, as
         ``unknown``.
 
         Args:
-            kinds: Only these of failed, waiting, unclear and
-                waiting_for_sandbox. By default the first three.
+            kinds: Only these of failed, waiting, unclear,
+                waiting_for_sandbox and start_limit. By default the first
+                three. A region with an older service refuses a kind that it
+                does not know, and its organizations are then in unknown.
             workflow: Only this workflow name.
             since_ms: Runs that failed since this time, by default in the last
                 24 hours. A run is kept for 30 days after its end. What waits
@@ -247,7 +254,7 @@ class Fleet:
         if kinds is not None:
             _require(
                 0 < len(kinds) == len(set(kinds)) and set(kinds) <= set(ATTENTION_KINDS),
-                "kinds are failed, waiting, unclear and waiting_for_sandbox, each at most once",
+                "kinds are failed, waiting, unclear, waiting_for_sandbox and start_limit, each at most once",
             )
             body["kinds"] = list(kinds)
         if workflow is not None:
@@ -270,7 +277,7 @@ class Fleet:
         if count_kinds is not None:
             _require(
                 len(count_kinds) == len(set(count_kinds)) and set(count_kinds) <= set(ATTENTION_KINDS),
-                "count_kinds are failed, waiting, unclear and waiting_for_sandbox, each at most once",
+                "count_kinds are failed, waiting, unclear, waiting_for_sandbox and start_limit, each at most once",
             )
             body["count_kinds"] = list(count_kinds)
         if ends_first:
@@ -289,9 +296,15 @@ class Fleet:
             for row in out["items"]:
                 _named(row, "AttentionItem")
                 _require(row["kind"] in wanted and (workflow is None or row["workflow"] == workflow))
+                if row["kind"] == "start_limit":
+                    # The row has no run. In the order, the hash of the workflow's name stands for it.
+                    _require(row["limits"] and not {"run_id", "release_sha256", "state"} & row.keys())
+                    last = sha256(row["workflow"].encode()).hexdigest()
+                else:
+                    _require(row["release_sha256"] and row["state"])
+                    last = row["run_id"]
                 position = (
-                    wanted.index(row["kind"]), row["expires_at_ms"] if ends_first else -row["at_ms"], row["oid"],
-                    row["run_id"],
+                    wanted.index(row["kind"]), row["expires_at_ms"] if ends_first else -row["at_ms"], row["oid"], last,
                 )
                 if by_workflow:
                     _require(row["runs"] > 0 and (row["oid"], row["workflow"]) not in groups)
