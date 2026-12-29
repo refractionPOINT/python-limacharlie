@@ -18,6 +18,7 @@ from ..errors import (
     AuthenticationError,
     LimaCharlieError,
     PermissionDeniedError,
+    ValidationError,
 )
 from . import _home_orgs
 
@@ -516,6 +517,7 @@ class Hive:
 
         req: dict[str, Any] = {}
         if record.data is not None:
+            self._check_text(record)
             req["data"] = json.dumps(record.data)
 
         if record.etag is not None:
@@ -609,6 +611,13 @@ class Hive:
             raise RestartOutcomeUnknown()  # an empty answer, or one about something else
         return reply
 
+    def _check_text(self, record: HiveRecord) -> None:
+        """Refuse a connection of Workflows in which YAML took a text for a date or a number, and say where"""
+        if self._hive_name == "workflow_connection":
+            from ..workflow.reads import not_text
+            if wrong := not_text(record.data):
+                raise ValidationError(f"{record.name}: {wrong}")
+
     def _record_action(self, record_name: str, action: str) -> str:
         return f"hive/{self._hive_name}/{self._partition_key}/{urlescape(record_name, safe='')}/{action}"
 
@@ -632,6 +641,7 @@ class Hive:
         Returns:
             dict: Validation result.
         """
+        self._check_text(record)
         req = {"data": json.dumps(record.data)}
 
         if record.etag is not None:

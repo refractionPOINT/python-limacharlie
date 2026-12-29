@@ -33,6 +33,7 @@ from ..workflow.contract import canonical, sha256, validate
 from ..workflow.toolchain import read_file, write_file
 from . import workflow as cli
 from ._output_helpers import note
+from ._workflow_review import expiry_lines
 
 # Organizations that are read or written at the same time.
 _AT_ONCE = 8
@@ -276,7 +277,7 @@ def _attention_row(row, ends_first=False):
         "since (UTC)": "-" if since is None else cli._utc(since).removesuffix(" UTC"),
         "subject": cli._about_shown(row),
         "workflow": row["workflow"],
-        "state": row["state"] + until,
+        "state": _ended(row, "state", "reason") + until,
         "organization": _shown(row),
         "run_id": row["run_id"],
     }
@@ -476,16 +477,22 @@ def _sign_in_lines(items):
     return lines
 
 
+def _ended(row, state, reason):
+    """A state with its reason, as far as the row has them"""
+    why = f" ({row[reason]})" if row.get(reason) else ""
+    return f"{row.get(state, '')}{why}"
+
+
 def _status_row(row):
     since = row.get("last_run_ms")
     marks = ["not approved"] * ("standing" in row) + ["behind"] * row.get("behind", False)
     return {
         "organization": _shown(row),
         "workflow": row.get("workflow", "-"),
-        "state": row["state"] + (f" ({row['reason']})" if row.get("reason") else ""),
+        "state": _ended(row, "state", "reason"),
         **(
             {
-                "last run (UTC)": f"{cli._utc(since).removesuffix(' UTC')} {row.get('last_state', '')}".rstrip()
+                "last run (UTC)": f"{cli._utc(since).removesuffix(' UTC')} {_ended(row, 'last_state', 'last_reason')}".rstrip()
                 if since else "needs workflow.run.get" if row.get("health_withheld")
                 else "not known" if row["state"] == "unknown" else "-",
                 "alerts": row.get("open_alerts", "-"),
@@ -509,7 +516,8 @@ def _releases(page, workflow, expect, whole, named=None):
     An organization that only one release reaches looks healthy everywhere else. named are the organizations
     that the caller listed, when the list is of these only.
     """
-    rows = [row for row in page["items"] if row.get("package_sha256")]
+    # A policy that is off or expired names its last package, and nothing runs from it.
+    rows = [row for row in page["items"] if row.get("package_sha256") and row["state"] != "disabled"]
     if expect is None:
         count = len({_running(row) for row in rows})
         if workflow and count > 1:
@@ -560,8 +568,8 @@ def _releases(page, workflow, expect, whole, named=None):
 def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_file, health, cursor, limit, all_pages):
     """Show which release each org runs, across every org you can read.
 
-    Filtering happens server side. An org whose site does not answer is listed
-    as unknown with SITE_UNAVAILABLE. NOT_SUPPORTED means that its region
+    Filtering happens server side. An org whose region gave no answer that
+    could be used is listed as unknown with SITE_UNAVAILABLE. NOT_SUPPORTED means that its region
     cannot answer this yet, so the org may have workflows, and NOT_OPEN that
     Workflows is not open there. Needs workflow_policy.get in each org. stderr
     says how many orgs are left out because you lack it. The exit status is
@@ -613,7 +621,7 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
     # The column is there when a row has something in it.
     shown = "connections" if any("connection_problems" in row for row in page["items"]) else "runs"
     page.rows = [_status_row({**row, "health": shown} if health else row) for row in page["items"]]
-    lines = cli._stop_lines(page["items"]) + cli._standing_lines(page["items"]) + _sign_in_lines(page["items"])
+    lines = cli._stop_lines(page["items"]) + cli._standing_lines(page["items"]) + expiry_lines(page["items"]) + _sign_in_lines(page["items"])
     if not all_pages and "cursor" in page:
         lines.append(f"There is more: add --all, or repeat the command with --cursor={shlex.quote(page['cursor'])}")
     # An organization can be unknown on more than one page.

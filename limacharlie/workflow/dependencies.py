@@ -23,6 +23,8 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from copy import copy
 from email.parser import BytesParser
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as installed_version
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
@@ -149,7 +151,9 @@ def _failure(said: str) -> str:
     if any("No sources permitted for" in line for line in skipped):
         return (
             f"{name}{needs} has only source code and no wheel. The service builds nothing: it needs a wheel for {WHERE}. "
-            "Use another package or version, or build that wheel yourself and name its folder with --find-links"
+            "Use another package or version, or build that wheel yourself and name its folder with --find-links. If it is the "
+            "client library of a service, a wheel does not help: a step has no network, so call the service with http.get@1, "
+            "http.query@1 or http.send@1"
         )
     # An index without the package answers 404.
     broken = re.search(r"Could not fetch URL (\S+): (?!404 )(.+?)(?: - skipping)?$", said, re.MULTILINE)
@@ -566,6 +570,40 @@ def _locked(raw: bytes) -> dict[str, tuple[str, str, str]]:
             "pylock.toml cannot be read, so it does not say which wheels the project has. After a merge conflict, restore "
             "the file from Git and run the command again. To choose every package again, without it, use deps add --upgrade"
         ) from None
+
+
+def wrong_install(roots: Iterable[Path]) -> str | None:
+    """Why the activities of these projects would run with other packages here than in the sandbox
+
+    A package that is not installed at all is no such reason: importing it fails and says so.
+
+    Args:
+        roots: The folders of a workflow and of the children that run with it.
+    """
+    pinned: dict[str, tuple[str, Path]] = {}
+    for root in dict.fromkeys(roots):
+        lock = root / "pylock.toml"
+        for name, (version, _, _) in (_locked(read_file(lock, LIMITS["source_bytes"])) if lock.is_file() else {}).items():
+            before, where = pinned.setdefault(name, (version, root))
+            if before != version:
+                return (
+                    f"{where} locks {name} {before} and {root} locks {name} {version}, and one Python has only one of them. "
+                    "Lock the same version in both, or fake the child in this test: the regional build runs each with its own."
+                )
+    wrong, install = [], []
+    for name, (version, _) in pinned.items():
+        with suppress(PackageNotFoundError):
+            here = installed_version(name)
+            if SpecifierSet(f"=={version}").contains(here, prereleases=True):
+                continue
+            wrong.append(f"{name} {here} (the lock has {version})")
+        install.append(f"{name}=={version}")
+    if not wrong:
+        return None
+    return (
+        f"This Python has other versions than the lock: {', '.join(wrong)}. A test with them says nothing about the run on "
+        f"the platform. Install what the lock has: python -m pip install {shlex.join(install)}"
+    )
 
 
 class Dependencies:

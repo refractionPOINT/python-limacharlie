@@ -820,7 +820,7 @@ def test_who_may_not_decide_is_told_so(gateway):
     one(gateway, held(1))
     gateway.failures = [None, None, refused(403, "denied", reason_code="DECIDER_NOT_ALLOWED")]
     result = run("send", "--run-id", ID, "--yes")
-    assert result.exit_code != 0 and "somebody else has to send or drop it" in result.stderr
+    assert result.exit_code != 0 and "one of them has to send or drop" in result.stderr
 
 
 def test_several_actions_of_a_run_need_a_step(gateway):

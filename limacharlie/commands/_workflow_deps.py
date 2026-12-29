@@ -10,13 +10,9 @@ import click
 from ..workflow.dependencies import WHERE, Dependencies, Index, write_all
 from ..workflow.generation import newest
 from ..workflow.project import WorkflowProject
+from ..workflow.sandbox import CLIENT_PACKAGES
 from . import workflow as cli
 
-# What nearly every library that calls another service is made on, and some that are made on nothing.
-_CLIENTS = {
-    "aiohttp", "dnspython", "grpcio", "httplib2", "httpx", "ldap3", "paramiko", "pycurl", "requests", "slack-sdk", "urllib3",
-    "websockets",
-}
 _INDEX = (
     click.option("--index-url", metavar="URL", help="Index to take packages from, instead of the one that pip is set to."),
     click.option("--extra-index-url", metavar="URL", multiple=True, help="Another index beside it. Repeatable."),
@@ -45,7 +41,7 @@ def _callers(result):
 
     def calls(name, seen):
         seen.add(name)
-        return name in _CLIENTS or any(calls(other, seen) for other in needs[name] if other not in seen)
+        return name in CLIENT_PACKAGES or any(calls(other, seen) for other in needs[name] if other not in seen)
 
     direct = [pin.partition("==")[0] for pin in result["dependencies"]]
     return [name for name in direct if name in result["added"] and calls(name, set())]
@@ -81,7 +77,7 @@ def _change(ctx, project, wheels_dir, index, *names, **how):
     if callers := _callers(result):
         say(
             f"An activity has no network: {', '.join(callers)} can be imported there, and cannot connect. To call another "
-            "service use http.get@1 or http.send@1 with a connection."
+            "service use http.get@1, http.query@1 or http.send@1 with a connection."
         )
     if result["dependencies"]:
         cli.note(ctx, f"Locked for {WHERE}. For workflow test, install the same versions in this Python too: "

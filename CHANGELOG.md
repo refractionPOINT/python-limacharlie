@@ -1,5 +1,67 @@
 # Changelog
 
+## 5.28.0 - December 29, 2026
+
+- **Workflows: whoever has `workflow.approve` can approve a release, also one that they saved, and decide an approval that a run
+  waits for, also of a run that they started or gave input.** The service used to refuse both. Give the permission only to those
+  who should approve. `approvers` in the policy still limits who may decide in a run.
+- **Workflows: connections to AWS and Google Cloud.** A `workflow_connection` record takes `kind: aws` (`region`, `service`,
+  and optional `role_arn` and `external_id`) and `kind: google_service_account` (`scope`, and optional `subject`). The
+  platform signs each request. `workflow connection check` signs in, and `review target` shows the `action` of a call to
+  AWS and the role, scope or user of the connection.
+- **Workflows: a search that a service wants as a `POST` can be a read**, with `http.query@1`. The `workflow_connection`
+  record declares it in `reads`: the path, what is always sent, and what a step may give. Such a call needs no approval.
+  `review target` says which calls these are and who changed the connection last. `validate` compares the steps with the
+  record when it is beside the project.
+- `hive set`, `hive validate` and `sync push` refuse a `workflow_connection` record in which YAML took a text of `reads` for a
+  date, a number or a boolean, and say which value needs quotes.
+- **Workflows: `validate` warns about code that a sandbox stops**: a call in an activity that opens a connection, starts a
+  thread or a process, or searches where a step of the flow could wait longer. Each warning has the file, the line and what
+  to do instead. `--strict` doesn't count these.
+- Workflows: `validate` checks connections to AWS and Google, and the calls that use them, when their records are beside
+  the project or in a `--rules` path.
+- Workflows: an answer of type `application/xml` arrives as `text`, at every connection.
+- Workflows: when the code of a step fails, `run get` also says what to do about it, if the service knows (`hint` in `failure`
+  of `run jobs`). A step whose code ended its own process says so.
+- **Workflows: credentials in the answer of an outside service are withheld from a step**, by the name of the field, such as
+  `access_token` or `client_secret`. `withheld_fields` in the answer names them. A step that needs one names it in its
+  `projection`, and a reviewer sees that. LimaCharlie's own operations never get such a value: a step that would write it into
+  a table or a tag ends with the reason `credential_in_data`. Tests with fakes do the same.
+- **Workflows: `review target` says on stderr what a reviewer has to know**: who saved the policy since the last approval,
+  who took an approval back, and which calls look like a risk.
+- Workflows: `status get`, `status list` and `fleet status` have `expires_at_ms`, and stderr says when a policy expires within
+  30 days. `fleet status` and `fleet attention` show the reason beside the state of a run.
+- Workflows: `connection check` says whether the service took the credential (`checked` is `signed_in`) or only the form of the
+  secret was checked (`form_only`). The codes of a failed sign-in can have a cause after a dot, such as
+  `token_refused.invalid_client`.
+- Workflows: a publish that a region refuses because it has an older toolchain than the lock says first to try again in a few
+  minutes: the region may be in the middle of an update. `deps add` says for a package without a wheel that a step has no
+  network, so the client library of a service would not help there.
+- **Workflows: `workflow test` refuses what the sandbox refuses.** The code of a step cannot open a connection, look up a host
+  name, or start a thread or a program, and gets the same errors as on the platform. The failure says what to use instead.
+  Such a step used to pass here and fail in a run. Fakes, fixtures and tests can still do all of it.
+- **Workflows: `workflow test` stops when a package of `pylock.toml` is installed in another version**, and prints the command
+  that installs the right ones.
+- **Workflows: a failed suite case says what it expected and what the run gave**, for each difference. It said only which kind
+  of assertion failed. Values that look like a credential are not shown.
+- **Workflows: `run start --wait SECONDS`** waits until the run has ended and prints it. The exit status is 0 only when it
+  completed.
+- Workflows: `run get` of a run that ended says how to see what its steps took and returned, and what that needs. `run io` says
+  why the values are not there, and `policy draft` names the setting.
+- Workflows: `workflow validate` prints `ok` and the diagnostics, without the plan and the source map, which `workflow graph` and
+  `workflow build` have. stderr names the rules in the project and in `--rules` that start the workflow.
+- Workflows: an answer about a policy that has just expired is no longer refused as `invalid_response`.
+- **When a permission is missing, the advice names it** and says how to get it. It used to be `auth login` or the status page,
+  also when the error itself named the permission.
+- `api-key create` and `api-key delete` print their messages on stderr, so stdout has only the document with `--output json`.
+- **Workflows: only the newest generation of the toolchain runs, here and in every region.** A project or a package of an
+  older one is refused: run `limacharlie workflow lock --upgrade` in the project once, then publish it again. A toolchain that
+  5.26.0 or older installed from files has to be installed again.
+- Workflows tests: `fakes.signals[name] = value` replaces a value that was set before, for example in a fixture. It used to add
+  a second signal, and the step took the first one. `del fakes.signals[name]` removes it.
+- Workflows: when a workflow or its policy does not exist, `status get` names the missing record, if you may read such
+  records (`record` in the error).
+
 ## 5.27.0 - December 28, 2026
 
 - **A D&R rule can start a workflow of another organization.** `dr set`, `dr import`, `hive set`, `hive validate`,

@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..contract import CATALOG, canonical, sha256
+from ..reads import HTTP_READS
 
 _TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,](\d+))?(Z|[+-]\d\d:\d\d)")
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -180,10 +181,10 @@ def _http(operation):
         bodies = [k for k in ("json", "text", "omitted") if k in value]
         if len(bodies) > 1:
             return f"{' and '.join(bodies)} must not be there together: an answer has one of json, text and omitted"
-        if 200 <= status < 300 or operation == "http.get@1" and status == 404:
+        if 200 <= status < 300 or operation in HTTP_READS and status == 404:
             return None
         fault = "http_refused" if 400 <= status < 500 and status not in (408, 429) else "unknown"
-        said = ' and response={"status": %d}' % status if fault == "unknown" and operation == "http.get@1" else ""
+        said = ' and response={"status": %d}' % status if fault == "unknown" and operation in HTTP_READS else ""
         return f"status must be one of a success; give another answer as a failure with the code {fault}{said}"
 
     return check
@@ -523,6 +524,7 @@ _CHECKS: dict[str, Callable[..., str | None]] = {
     "entity.resolve@1": _entity,
     "event.around@2": _event_around,
     "http.get@1": _http("http.get@1"),
+    "http.query@1": _http("http.query@1"),
     "http.send@1": _http("http.send@1"),
     "jira.inspect@1": _ticket_plan,
     "jira.sync@1": _ticket_sync,

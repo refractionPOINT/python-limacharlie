@@ -98,7 +98,7 @@ EFFECTS = table("effect", refusals=SEND_REFUSALS, rows={
 })
 ACTIVITIES = table("activity", refusals=RECORD_REFUSALS, rows={
     ("failed", TRIED_AGAIN): ("failed", None, 3),
-    ("failed", ("oom", "timeout", "import_error", "output_too_large", "number_too_large", "read_limit", "conflict",
+    ("failed", ("oom", "timeout", "import_error", "output_too_large", "number_too_large", "read_limit", "credential_in_data", "conflict",
                 "gateway_refused", "request_refused", *RECORD_REFUSALS)): ("failed", None, 1),
 })
 # The same faults of a read, when the code of an activity makes it.

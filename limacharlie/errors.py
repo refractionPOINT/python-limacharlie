@@ -433,6 +433,31 @@ def _refusal_text(status_code: int, body: Any) -> str | None:
     return f"{text} ({', '.join(details)})" if details else text
 
 
+# "unauthorized: missing permission audit.get" of the gateway, and "lc_error_code:UNAUTHORIZED - access to OID requires
+# secret.set" of the record store, which comes with the status 400.
+_LACKS = re.compile(r"(?:unauthorized: )?missing (?:permission|one of permissions) ([^()]+)|"
+                    r"lc_error_code:UNAUTHORIZED - [^()]*? requires ([^()]+)")
+_PERMISSION = re.compile(r"\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+")
+
+
+def permission_suggestion(body: Any) -> str | None:
+    """Say how to get the permission that an answer names as missing; None when it names none"""
+    error = body.get("error") if isinstance(body, dict) else None
+    found = _LACKS.match(error) if isinstance(error, str) else None
+    names = _PERMISSION.findall(found[1] or found[2]) if found else []
+    if not names:
+        return None
+    one_of = " or " in error or "missing one of" in error
+    named = f"the permission {names[0]}" if len(names) == 1 else (
+        f"{'one of ' if one_of else ''}the permissions {', '.join(names)}"
+    )
+    return (
+        f"The API key or user needs {named}. An API key keeps the permissions it was created with, so create one that has "
+        "more with 'limacharlie api-key create'. A user gets a permission from an administrator of the organization, "
+        "with 'limacharlie user permissions add'."
+    )
+
+
 def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieError:
     """Create the appropriate exception from an HTTP status code.
 
@@ -451,16 +476,20 @@ def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieErr
     refusal = _refusal_text(status_code, body) or (past_expiry(body) if status_code == 400 else None)
     body_str = refusal or (str(body) if body else "No response body")
 
+    lacks = permission_suggestion(body) if status_code in (400, 401, 403) else None
+
     err: LimaCharlieError
     if status_code == 401:
         err = AuthenticationError(
             f"Authentication failed: {body_str}",
             code=status_code,
+            suggestion=lacks,
         )
     elif status_code == 403:
         err = PermissionDeniedError(
             f"Permission denied: {body_str}",
             code=status_code,
+            suggestion=lacks,
         )
     elif status_code == 404:
         err = NotFoundError(
@@ -483,7 +512,9 @@ def error_from_status_code(status_code: int, body: Any = None) -> LimaCharlieErr
             f"API error ({status_code}): {body_str}",
             status_code=status_code,
             response_body=body,
-            suggestion=_REFUSED_RECORD if refusal and status_code == 400 else size_limit_suggestion(status_code, body),
+            suggestion=lacks or (
+                _REFUSED_RECORD if refusal and status_code == 400 else size_limit_suggestion(status_code, body)
+            ),
         )
     err.response_body = body
     return err

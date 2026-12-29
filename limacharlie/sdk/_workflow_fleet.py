@@ -178,8 +178,8 @@ class Fleet:
         ``asked`` 0 an empty list says nothing about any organization.
 
         The ``reason`` of an organization in ``unknown`` says what its missing
-        rows and numbers mean. SITE_UNAVAILABLE: its region did not answer, so
-        ask again. NOT_SUPPORTED: its region cannot answer this yet. It may
+        rows and numbers mean. SITE_UNAVAILABLE: its region gave no
+        answer that could be used, so ask again. NOT_SUPPORTED: its region cannot answer this yet. It may
         have runs that need a person, and nobody read them. ORG_NOT_IN_REGION:
         its region does not have it. NOT_OPEN: Workflows is not open in its
         region, so nothing is missing.

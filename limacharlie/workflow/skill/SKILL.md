@@ -95,7 +95,7 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Ask an AI agent of the organization | `await w.ask("step", "alias", data={...})`, answered in the form of your schema. An answer is an opinion: approve what matters |
 | Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(..., reason="Isolate {host}", facts={"host": ...})` when reviewed |
 | Say in one line what a run is about | `subject` of `[about]` in `workflow.toml` |
-| Call another service | the operations `http.get@1` (a read) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
+| Call another service | the operations `http.get@1` (a read), `http.query@1` (a search that is sent as a `POST`) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
 | Wait | `await w.signal(...)`, `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
 | Go on when a person denies, or nobody answers | `try:` / `except Denied:` / `except NoAnswer:` |
 | Go on, or tell somebody, when a step fails | `try:` / `except Failed as failure:`, with `raise` at its end when the run should fail |
@@ -189,11 +189,13 @@ toolchain downloads and verifies it. When that is not possible, the message
 gives the `limacharlie workflow tool install` command to run (see the CLI docs).
 
 A project keeps the generation of the toolchain that its `workflow.lock` is for,
-and only `lock` changes that file. When a project does not compile and the
-diagnostic `older_generation` comes with it, the step may use something that its
-generation does not have: `limacharlie workflow lock --upgrade` moves the project
-to the newest one. A lock that this limacharlie does not know needs a newer
-limacharlie, not a new lock.
+and only `lock` changes that file. When a command says that the project is locked
+for a generation that this limacharlie does not have, run
+`limacharlie workflow lock --upgrade`, then publish again. If somebody locked it
+with a newer limacharlie, update yours instead. When a project does not compile
+and the diagnostic `older_generation` comes with it, the step may use something
+that its generation does not have: `lock --upgrade` moves the project to the
+newest one.
 
 ## Publish and activate
 
@@ -224,7 +226,7 @@ Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of 
 `dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
 `cases.create@1` (`ext-cases/create_case`), `cases.note@2` (`ext-cases/add_case_note`),
 `notify.person@1` and `notify.person@2` (`ext-feedback/send_notification`): without it the policy is refused
-with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1` and `http.send@1`
+with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1`, `http.query@1` and `http.send@1`
 may call. `ai_agents` lists the `ai_agent` records that `w.ask` may use, and `limits.ai_tokens` says how
 many tokens one run may use. Live controls
 (`paused`, `max_active`, `max_starts_per_hour`, `max_events_per_hour`,
@@ -235,7 +237,8 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
 
 ## Operate
 
-- Start: `limacharlie workflow run start NAME --input-file e.json --key HOST --delay 15m [--flush]`.
+- Start: `limacharlie workflow run start NAME --input-file e.json --key HOST --delay 15m [--flush]`. With
+  `--wait 600` it waits for the end and exits with 0 only when the run completed.
   The receipt's `outcome` is `started`, `queued` (added to the run that owns
   the key) or `pending` (waiting for capacity).
 - Answer a run that waits: `limacharlie workflow run signal --run-id ID --name NAME --value-file F`,
@@ -275,9 +278,10 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   show the `--dry-run` of `held send` or `held drop`, say that a sent action may happen a second time and that a host
   stays isolated after a drop (`--reconnect-file F` keeps the command for each), and never add `--yes` yourself.
 - Reviews: `limacharlie workflow review list` lists releases awaiting review.
-  A person or an org API key can review or decide, but nobody approves their
-  own work: not a release they wrote, nor a run they started or gave input to.
-  A user's API keys count as that user; an org API key is its own person.
+  Whoever has `workflow.approve` can approve a release, also one that they saved, and decide an approval that a
+  run waits for, also of a run that they started. When the policy has `approvers`, only those decide in a run.
+  So never approve a release or an action without being asked: show the user `review target` or `run approval`,
+  and what stderr says with it, and let them decide.
 - Plan for PR review: `limacharlie workflow graph --format mermaid`.
 
 ## Debugging
@@ -292,8 +296,9 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   (the step waits for a child run that needs resolution) and `cancelled`. When
   the step has a `child_run_id`, repeat with that run ID (`run list
   --parent-run-id ID --all` lists all the runs that a run started). Then `run graph`
-  (per-step counts), `run io` (step values, only inside the policy's inspect
-  window), `run events`.
+  (per-step counts), `run io` (what a step took and returned: needs
+  `workflow.evidence.get`, and `inspect_step_values: true` with `inspect_seconds` in the
+  policy when the run began), `run events`.
 - A run in `needs_resolution` has not failed: a person has to say whether an action happened. `run list --state
   needs_person` lists it, `--state failed_any` and a D&R rule on `workflow_run_failed` do not. Add
   `workflow_run_unclear` to that rule.

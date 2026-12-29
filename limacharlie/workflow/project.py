@@ -15,7 +15,7 @@ from typing import Any
 
 from .contract import LIMITS, binary, canonical, loads, sha256, validate
 from .files import MissingAdapter, check_child_configs, check_path, collect, has_no_case, lock_bytes, toml, wheels, wheels_folder
-from .generation import PINS, UPDATE, Generation, find, newest, numbered
+from .generation import PINS, Generation, find, newest, numbered
 from .schedule import check_schedule
 from .toolchain import Toolchain, read_file, write_file
 
@@ -261,9 +261,9 @@ def package_generation(package: dict) -> Generation:
     found = find(package["manifest"])
     if found is None:
         raise ValueError(
-            "the package was built for a generation of the toolchain that this version of limacharlie does not have: "
-            f"{UPDATE}. If you have the latest version, the generation is no longer supported: in the project of the "
-            "package, run limacharlie workflow lock --upgrade and limacharlie workflow build again"
+            "the package was built for a generation of the toolchain that this version of limacharlie does not have: in "
+            "its project, run limacharlie workflow lock --upgrade, then build or publish again. If a newer limacharlie "
+            "built it, first update yours with pip install --upgrade limacharlie"
         )
     return found
 
@@ -410,11 +410,11 @@ class WorkflowProject:
             )
         found = find(lock)
         if found is None:
-            # Never only "lock again": that would take a project that somebody moved to a newer one back.
+            # Not only "lock again": that would take a project that somebody moved to a newer one back.
             raise ValueError(
                 "the project is locked for a generation of the toolchain that this version of limacharlie does not "
-                f"have: {UPDATE}. If you have the latest version, the generation is no longer supported: run "
-                f"{relock} --upgrade"
+                f"have: run {relock} --upgrade, then publish again. If somebody locked it with a newer limacharlie, "
+                "first update yours with pip install --upgrade limacharlie"
             )
         return found
 
@@ -607,9 +607,9 @@ class WorkflowProject:
         return result
 
     def _refused_wheels(self, files: dict[str, bytes]) -> str | None:
-        """Why the build would refuse a wheel that the lock pins. The builder of generation 6 has other rules"""
-        generation, folder = self.generation(), wheels_folder(self.root, self.wheels)
-        if generation is None or generation.epoch < 7 or folder is None:
+        """Why the build would refuse a wheel that the lock pins"""
+        folder = wheels_folder(self.root, self.wheels)
+        if folder is None:
             return None
         from .dependencies import check_wheels
 

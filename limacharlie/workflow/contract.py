@@ -24,6 +24,11 @@ LIMITS = CATALOG["limits"]
 MAX_SAFE = (1 << 53) - 1
 
 
+def _fits(pattern, value):
+    # Of a pattern with an end, all of the value: "$" alone would let a line break follow.
+    return (re.fullmatch if pattern.endswith("$") else re.search)(pattern, value)
+
+
 def sha256(data: bytes) -> str:
     """Hash exact bytes as lowercase SHA-256"""
     return hashlib.sha256(data).hexdigest()
@@ -300,7 +305,7 @@ def _shape(s, value, path, later=False, defs=DEFS):
         if (
             s.get("minLength", 0) <= len(value) <= s.get("maxLength", math.inf)
             and len(value.encode()) <= s.get("x-maxBytes", math.inf)
-            and ("pattern" not in s or re.fullmatch(s["pattern"], value))
+            and ("pattern" not in s or _fits(s["pattern"], value))
         ):
             if s.get("contentEncoding") == "base64":
                 binary(value)

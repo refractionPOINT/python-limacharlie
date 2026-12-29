@@ -12,9 +12,11 @@ Run this from a checkout of the SDK version that ships the table. It refuses
 files that this SDK would refuse to install, and changes nothing then. Nothing is
 uploaded or downloaded.
 
-The new entry comes beside the others. A project keeps the generation of its
-lock, so an entry is never taken out, and its pins never change. Only its files
-can be replaced, by others with the same pins.
+The new entry comes beside the others. The pins of an entry never change. Only
+its files can be replaced, by others with the same pins. Until Workflows is
+generally available, only the newest generation runs: take the entry before it
+out by hand, with its ``generations/N.json``, and set ``OLDEST``. From then on a
+project keeps the generation of its lock, and an entry is never taken out.
 
 ``--check`` downloads the files of every generation and platform as an
 installation does. It fails when a generation has no entry or no files, or when
@@ -42,8 +44,8 @@ from limacharlie.workflow.generation import PINS, Generation  # noqa: E402
 TABLE = ROOT / "limacharlie/workflow/toolchain.json"
 FOLDER = ROOT / "limacharlie/workflow/generations"
 PLATFORMS = ("darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64")
-# The first generation that was released. Every lock from it on must go on working.
-OLDEST = 6
+# The first generation that a release must have. A lock of an older one is refused.
+OLDEST = 8
 
 
 def _fits(generation: Generation) -> bool:

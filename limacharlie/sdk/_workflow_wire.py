@@ -544,6 +544,13 @@ def _authoring(out):
         )
 
 
+# What is said about a policy or a run holds after that expires, also when it does on the way here.
+_OUTLIVES = {
+    "ActivationStatus", "ActivationStatusPage", "AttentionPage", "FleetActivationPage", "Health", "HealthPage", "Release",
+    "ReviewTarget",
+}
+
+
 def _drop_expired(op, out, now_ms):
     if op in ("search_records", "list_replays"):
         # A row may expire between the read and this check: it is gone, the
@@ -743,7 +750,7 @@ def _verify(op, oid, req, out):
         # An approval and a sample may show lists and objects too, such as the
         # tags of a sensor or the query of a request.
         _scalars(out["fields"])
-    if op not in {"close_read_session", "delete_evidence", "search_records", "list_replays"}:
+    if model not in _OUTLIVES and op not in {"close_read_session", "delete_evidence", "search_records", "list_replays"}:
         for row in [out, *rows]:
             if "expires_at_ms" in row:
                 _require(row["expires_at_ms"] > time.time() * 1000, "expired workflow response")

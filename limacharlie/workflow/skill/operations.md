@@ -114,10 +114,18 @@ Read the sensor's events closest to a detection, up to 10 minutes on each side. 
 
 ### `http.get@1`
 
-GET a path of a host the policy lists, with the credential of a shared connection. A 404 is an answer, with its status.
+GET a path of a host the policy lists, with the credential of a shared connection. A 404 is an answer, with its status. A redirect is refused.
 
 - args: `headers`?, `params`?, `path`, `query`?
-- result: `content_type`?, `json`?, `omitted`?, `status`, `text`?
+- result: `content_type`?, `json`?, `omitted`?, `status`, `text`?, `withheld_fields`?, `withheld_more`?
+- can refuse with: `address_refused`, `capacity_busy`, `http_refused`, `invalid_request`, `no_ipv4_address`, `redirect_refused`
+
+### `http.query@1`
+
+POST a search or another read that a shared connection lists under reads. The step gives only what the entry leaves free. Sent again when no answer comes. A 404 is an answer, with its status.
+
+- args: `entry`, `form`?, `headers`?, `json`?, `params`?, `query`?
+- result: `content_type`?, `json`?, `omitted`?, `status`, `text`?, `withheld_fields`?, `withheld_more`?
 - can refuse with: `address_refused`, `capacity_busy`, `http_refused`, `invalid_request`, `no_ipv4_address`, `redirect_refused`
 
 ### `ioc.prevalence@1`
@@ -335,7 +343,7 @@ Change a case status, severity, assignees, classification, summary, conclusion o
 POST, PUT, PATCH or DELETE json, text or a form to a host the policy lists, with a shared connection's credential. A lost reply is resent only if the connection has an idempotency_header.
 
 - args: `form`?, `headers`?, `json`?, `method`, `params`?, `path`, `query`?, `text`?
-- result: `content_type`?, `json`?, `omitted`?, `status`, `text`?
+- result: `content_type`?, `json`?, `omitted`?, `status`, `text`?, `withheld_fields`?, `withheld_more`?
 - can refuse with: `address_refused`, `capacity_busy`, `http_refused`, `invalid_request`, `no_ipv4_address`, `rate_limited`
 
 ### `jira.sync@1`

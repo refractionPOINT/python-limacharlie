@@ -68,12 +68,12 @@ needs another toolchain: run `tool install --python` again.
 
 A generation is a runtime, a compiler and a catalog of operations that belong
 together. `workflow.lock` names these three. New generations come with new
-versions of limacharlie, and one limacharlie can have several, each with its own
+versions of limacharlie. One limacharlie can have several, each with its own
 toolchain.
 
-A project keeps the generation of its lock. After an upgrade of limacharlie it
-builds and tests as before, to the same package. Nothing but `lock` changes the
-lock:
+A project keeps the generation of its lock, as long as limacharlie has that one:
+it builds and tests as before, to the same package. Nothing but `lock` changes
+the lock:
 
 ```bash
 limacharlie workflow lock --project DIR            # Follow a change in the project. The generation stays.
@@ -85,9 +85,11 @@ says so on stderr, also with `--quiet`. Run `lock --upgrade` when the project
 wants something newer, such as a new argument of a step, or when the service no
 longer builds with its generation: the refusal of `publish` says so.
 
-A lock of a generation that this limacharlie does not have is refused: upgrade
-limacharlie. The same goes for a package. A damaged lock is refused too: restore
-it, or run `lock --upgrade`.
+This limacharlie has only the newest generation, and so do the regions. A lock
+of an older one is refused: run `lock --upgrade`, then publish again. The same
+goes for a package: build it again. If somebody locked the project with a newer
+limacharlie, upgrade yours first. A damaged lock is refused too: restore it, or
+run `lock --upgrade`.
 
 #### Without downloads
 
@@ -211,8 +213,10 @@ x86_64, and the packages are for that, also when you work on a Mac.
 - `deps remove NAME` removes a package and what only it needed.
 
 An activity has no network and writes no files. A client library such as `requests`
-or `boto3` installs, and cannot connect there: use `http.get@1` or `http.send@1` with a
-connection.
+or `boto3` installs, and cannot connect there: use `http.get@1`, `http.query@1` or
+`http.send@1` with a connection. An activity can draw with `matplotlib` from version 3.11 on. An earlier version starts a
+thread when it is imported, which the sandbox refuses. A local test may pass all the same, when `matplotlib` has kept its
+list of fonts on this computer. Version 3.11 needs Python 3.11 or later here too.
 
 When something fails, the files of the project stay as they were. The service
 builds no source code, so each package needs a wheel for the sandbox. The message
@@ -267,6 +271,16 @@ effects, approvals, signals, keyed events and tables come from in-memory
 fakes; an unfaked read or effect fails the test with its step ID. Nothing is
 uploaded and nothing reaches the network. Run it only on code you trust: it
 imports your activity modules.
+
+The code of an activity meets the limits of the sandbox here too: it cannot open
+a connection, look up a host name, write a file, or start a thread or another
+program. The errors are those that it gets on the platform, so code that catches
+them goes on in the same way. When one of them made the step fail, the failure says what to
+use instead. Fakes, fixtures and the test itself can do all of this.
+
+The packages of `pylock.toml` have to be installed in your Python in the same
+versions. With another version of one, the command stops before the first test and prints
+what to install.
 
 ```python
 from limacharlie.workflow.testing import Fakes, project
@@ -331,6 +345,9 @@ def test_low_priority_waits_then_scores():
   attempt.
 - `trigger` of a test or a suite case takes `rule`, the D&R rule of a start of
   kind `dr`.
+- When a suite case fails, the output has a line for each difference between what
+  its `expect` says and what the run gave, such as `output /score: expected 5, got
+  2`. Values that look like a credential are shown as `[redacted]`.
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
   "suite/case")` turns a test into a version 3 suite case for the build gate,
   and checks it with the tool. A run that replaced an activity's code with a
@@ -475,7 +492,10 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
   know, such as the hosts of an HTTP connection and the permissions of the API key.
   With `--rules`, `dr_rules` has the rules there that start the workflow. A file in the form of `dr set` has no
   rule name: give it with `--rule-name my-rule`, or `--rule-name managed.my-rule`.
-- `validate` fails for each missing operation, extension, activity class, table,
+- `policy draft` does not let anybody see what the steps of a run take and return. For that,
+  add `inspect_step_values: true` and `inspect_seconds` to the policy.
+- `validate` prints `ok` and the `diagnostics`, and on stderr the rules here or in `--rules` that start the
+  workflow. The plan is in `workflow graph`. It fails for each missing operation, extension, activity class, table,
   connection and target, and for a profile whose config does not fit its schema.
   `render` writes its file and reports the same as warnings, in `diagnostics`.
 - Both compare the policy with the steps of the flow. A name in `monitor.questions` that no `w.signal` waits for is
@@ -485,7 +505,19 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
 - `validate` refuses a fixed value in a `cases.create@1` request that Cases refuses: another `severity` than
   `critical`, `high`, `medium`, `low` or `info`, or a `detection` without its `detect_id` (1 to 128 bytes). A local run
   refuses the same.
-- `--strict` makes every warning an error, on `validate` and on `render`. Use it in CI. `validate --strict` also counts
+- `validate` warns about code of your activities that a sandbox stops (`sandbox_limit`), with file and line:
+  - a call that opens a connection, such as `requests.get` or `boto3.client`. A step has no network: use an HTTP step with
+    a connection.
+  - a call that starts a thread or a process, such as `threading.Thread` or `subprocess.run`. Do the work in the step
+    itself, or start one activity for each item with `w.map`.
+  - a search with `search.query@1`. In an activity it waits 2 minutes at most for its turn, and a step `w.read` of the
+    flow waits as long as the run has time.
+
+  An import alone gives no warning, and a file that no activity uses gives none.
+- With the records of its connections beside the project, or in a `--rules PATH`, `validate` also says what the service
+  will refuse about a connection to AWS or Google and about the calls that use it.
+- `--strict` makes every warning an error, on `validate` and on `render`, except `sandbox_limit`, because code can catch
+  what a sandbox stops and go on. Use it in CI. `validate --strict` also counts
   the activities that the test suite starts, because a build refuses a suite that starts more than 64. The suite runs only
   when the flow could start more than that: stderr says so, and the project's code runs then. When the toolchain or pytest
   is missing, a note says that nobody counted.
@@ -793,23 +825,30 @@ request (for example the `at` of a job), copy only the fields that you know.
 
 ### Optional release review
 
-Review defaults to off. When required, a user or API key other than the
-release author can inspect and decide with **only** `workflow.approve`. A user
-and all of that user's API keys are one person. An organization API key is its
-own. When the author of the release is not known,
-nobody can approve it: `can_review` is false and `blockers` says why. Write the
-policy again with a change to record its author.
+Review defaults to off. When required, a user or API key can inspect and decide with
+**only** `workflow.approve`. The permission decides, so whoever saved the policy may approve
+the release too when they have it. Give it only to those who should approve.
 Use the release ID from activation status. Check the target's author,
 package and `can_review`, then use the exact proof and revision returned.
-`can_deny` says whether you may deny or revoke it: a person who last changed a revocation of
-the release may still deny it, but not approve it. `http_calls` lists each call to an outside service
+`can_deny` says whether you may deny or revoke it. `http_calls` lists each call to an outside service
 that the release can make: the connection, host, method and path, and the `token_host` to which
-an OAuth connection sends its client's secret. A call of a step also has its fixed `headers` and its
+an OAuth connection sends its client's secret, or that gives a connection to AWS or Google its temporary
+credential. A call to AWS has the `action` that it names. `role_arn`, `scope` and `subject` are those of the connection. A call of a step also has its fixed `headers` and its
 `query`, where an entry without a `value` is filled by the run. A call that the code of an activity
 makes has the `activity`, and `code_chooses` names what the code chooses by itself. `filled_headers` names the headers
 whose value the run fills. For an international name, `host` and `token_host` have the `xn--` form that is called, and
 `host_readable` and `token_host_readable` the same name in its own letters: read it beside the first, never instead. An empty
 list says that the release makes no such call. When `http_calls` is absent, they were not recorded.
+`credential_fields` names the fields of an answer that the workflow reads although they look like a credential.
+`declared_read` marks a POST that the connection declares as a read: it runs without approval and may be sent more than
+once. `changed_by` says who last changed that connection, and `path_unclear` that the path does not say that it reads.
+
+The target also says what happened since the last approval, and stderr says it in words:
+
+| Field | What it has |
+|---|---|
+| `policy_saves` | Who saved the policy, and what that changed |
+| `approval_taken_back` | Who took back the approval of an earlier release |
 
 ```bash
 limacharlie workflow review target --release-sha256 "$RELEASE"
@@ -853,9 +892,17 @@ non-secret `config` and child release IDs. Inspect the results with
 `builds report` and the frozen selection with `release details`.
 
 Start a ready workflow with `run start demo --input-file event.json
---idempotency-key "$RUN_KEY"`. Follow the receipt with `run get`,
-`run jobs`, `run events`, `run graph` (per-step counts) and `run io`
-(step values, only inside the policy's inspect window). When a run failed
+--idempotency-key "$RUN_KEY"`. With `--wait 600` the command waits until the run has
+ended, at most that many seconds, and prints the run with `ok`. The exit status is 0
+when the run completed, and 4 when it did not, or when the time was up first
+(`wait` says why: `wait_timeout`, `unavailable`, `limit_reached` or `refused`). The run
+goes on then. When the run waits for a person, stderr names the command for it, and the wait goes on.
+
+Follow the receipt with `run get`,
+`run jobs`, `run events`, `run graph` (per-step counts) and `run io`, which
+shows what a step took and returned. `run io` needs the permission
+`workflow.evidence.get`, and a policy that had `inspect_step_values: true` and
+`inspect_seconds` when the run began: it works for that many seconds from the begin. When a run failed
 because a value is missing or does not fit its schema, the `detail` of the step
 that failed names that value, in `run events` and `run jobs` (add `--output
 json` or `-W`: a table cuts it). For some refusals the `detail` is a fixed
@@ -1306,13 +1353,18 @@ because the service was slow to send their request.
 A workflow whose connections cannot sign in stays `ready`, and `state` of its health stays as it is. `connection_problems`
 says it, in `health get`, `health list` and `fleet status --health`, and stderr says it in words. `count` is how many
 connections cannot sign in, and `code` is one of their codes: `credential_incomplete` (the secret is not what the kind of the
-connection needs) or `token_refused` (the token service refused the client). A later service may have more codes: they are
+connection needs) or `token_refused` (the token service refused the client). A cause can follow after a dot, such as
+`token_refused.invalid_client`, so compare the part before the dot. A later service may have more codes: they are
 shown as they are. The field is not there when every connection can sign in, or when the service could not read it.
 In `health get` and `health list` it needs `workflow_policy.get`.
 
 `health get` names up to 4 of the connections in `monitor_warnings`, with what to correct. The field is what the last call
 showed. After you corrected a secret, `health list` and `fleet status` still count the connection until the next call, or
 until `connection check` or `health get` looks at it. After `token_refused` only a call or `connection check` can tell.
+
+When `connection check` finds nothing wrong, `checked` says what that stands on. With `signed_in` the service took the
+credential. With `form_only` the secret has the right form, and nobody asked the service: that is all a check can say about
+a fixed key, so only a call can tell whether the service takes it.
 
 While an update waits for its review, this and `rebuild_required` are about the release before it, which new starts use.
 
@@ -1370,7 +1422,7 @@ helpers are `release_history`, `rollback_policy` and
 `fleet status [--workflow W] [--package SHA] [--group G] [--oid OID ...]
 [--all]` (SDK `fleet_activations`) lists which release each org runs, across
 the orgs you can read with `workflow_policy.get`. Filtering is server side. An
-org whose site does not answer is listed as `unknown` with
+org whose region gave no answer that could be used is listed as `unknown` with
 `SITE_UNAVAILABLE`. With `NOT_SUPPORTED` its region cannot answer this yet: the
 org may have workflows, and nobody read them. With `NOT_OPEN` Workflows is not
 open in its region. A row also has the `profile`, its `profile_sha256`, and
@@ -1379,8 +1431,15 @@ it only to compare, not to decide that an org needs a write. When a child
 workflow is what keeps this one `blocked` or `revoked`, `blocking_child` names
 it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_reference` names the record (`kind` and
 `name`) that changed, was removed or was disabled since the release was prepared: enable or restore it, or save the
-policy again to accept the change. With the state `disabled`, `disabled_because` is `turned_off`, or `expired`
-with the time in `expired_at_ms`. `status get` and `status list` have these fields too.
+policy again to accept the change. With the state `disabled`,
+`disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status get` and `status list` have
+these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says.
+
+`expires_at_ms` is when the policy expires, and nothing starts from then on. stderr says it in the last 30 days.
+The event `workflow_policy_expiring` comes 7 days before, with the same `expires_at_ms`. At the end comes
+`workflow_activation_changed`, with the state `disabled` and `disabled_because` `expired`. That event also has the state before it, in
+`state_before`.
+
 A page can be empty and still have a `cursor`: only a page
 without one is the last. `--all` follows them. If the site of an org that a
 page ended inside does not answer, `--all` asks again after 1, 2 and 4 seconds,
@@ -1449,7 +1508,7 @@ it in `unknown` and exits 3, because its rows and numbers are missing. The `reas
 
 | `reason` | Meaning | Exit status |
 |---|---|---|
-| `SITE_UNAVAILABLE` | The region did not answer. Ask again later | 3 |
+| `SITE_UNAVAILABLE` | The region gave no answer that could be used. Ask again later | 3 |
 | `NOT_SUPPORTED` | The region cannot answer this yet. The organization may have workflows, and nobody read them | 3 |
 | `ORG_NOT_IN_REGION` | The region does not have the organization, or is deleting it | 3 |
 | `NOT_OPEN` | Workflows is not open in the region, so nothing is missing | 0 |
@@ -1702,7 +1761,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   `first_divergence` is the first step that differs, and `divergence` says how
   the recorded run and the new version each ended it. An `output` there holds
   only the members that `capture_fields` select; `output_omitted` says that some
-  were left out. `missing` names the values that the recording lacks. The reason
+  were left out, and `withheld` that `[redacted]` stands for a credential in it. `missing` names the values that the
+  recording lacks. With the reason `withheld` it was a credential, which no recording has. The reason
   `after_divergence` stands for a step that the recorded run never reached: what
   the new version would do there is not known.
   `replays list [--run-id ID] [--workflow NAME]` returns the replays that the

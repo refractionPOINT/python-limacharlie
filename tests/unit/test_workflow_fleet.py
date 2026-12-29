@@ -1543,6 +1543,11 @@ def test_an_organization_on_another_release_is_behind(gateway, monkeypatch):
     result = run(*asked)
     assert result.exit_code == 0 and json.loads(result.stdout)["behind_count"] == 0
     assert "contain is not in 3 of the 5 organizations that were asked" in result.stderr
+    # A policy that is off still names its last package, and nothing runs from that.
+    rows.append({
+        "oid": org(4), "workflow": "contain", "package_sha256": OLD, "state": "disabled", "disabled_because": "turned_off",
+    })
+    assert run(*asked).exit_code == 0 and "2 packages" not in run("status", "--workflow", "contain", "--group", GROUP).stderr
 
 
 def test_an_organization_whose_update_waits_still_runs_the_package_before(gateway, monkeypatch):

@@ -41,6 +41,9 @@
         "expired_at_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "expires_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "intent_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -836,6 +839,28 @@
       ],
       "type": "object"
     },
+    "ApprovalTakenBack": {
+      "additionalProperties": false,
+      "properties": {
+        "at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "by": {
+          "$ref": "#/$defs/s"
+        },
+        "by_label": {
+          "$ref": "#/$defs/person_label"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "release_sha256",
+        "at_ms"
+      ],
+      "type": "object"
+    },
     "Artifact": {
       "additionalProperties": false,
       "properties": {
@@ -1021,6 +1046,9 @@
         },
         "oid": {
           "$ref": "#/$defs/oid"
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
@@ -3328,6 +3356,75 @@
       ],
       "type": "object"
     },
+    "DeclaredRead": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/s",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "body": {
+          "enum": [
+            "json",
+            "form"
+          ]
+        },
+        "fixed": {
+          "maxProperties": 64,
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/http_name"
+          },
+          "type": "object"
+        },
+        "free": {
+          "items": {
+            "$ref": "#/$defs/http_name"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "headers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ReadHeader"
+          },
+          "maxProperties": 8,
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/http_header_name"
+          },
+          "type": "object"
+        },
+        "name": {
+          "$ref": "#/$defs/id"
+        },
+        "path": {
+          "$ref": "#/$defs/http_path"
+        },
+        "query": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ReadParameter"
+          },
+          "maxProperties": 32,
+          "minProperties": 1,
+          "propertyNames": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ],
+      "type": "object"
+    },
     "Definition": {
       "additionalProperties": false,
       "properties": {
@@ -3627,6 +3724,9 @@
         },
         "reason_code": {
           "$ref": "#/$defs/reason"
+        },
+        "record": {
+          "$ref": "#/$defs/MissingRecord"
         },
         "retry_after_ms": {
           "$ref": "#/$defs/u"
@@ -4142,8 +4242,14 @@
         "expired_at_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "expires_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "health_withheld": {
           "$ref": "#/$defs/b"
+        },
+        "last_reason": {
+          "$ref": "#/$defs/s"
         },
         "last_run_ms": {
           "$ref": "#/$defs/epoch"
@@ -5102,6 +5208,9 @@
         "events_last_hour": {
           "$ref": "#/$defs/dec"
         },
+        "expires_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "failure_alert_configured": {
           "$ref": "#/$defs/b"
         },
@@ -5299,11 +5408,23 @@
         "detail_code": {
           "$ref": "#/$defs/s"
         },
+        "disabled_because": {
+          "enum": [
+            "turned_off",
+            "expired"
+          ]
+        },
         "effect_id": {
           "$ref": "#/$defs/hash"
         },
         "event_id": {
           "$ref": "#/$defs/hash"
+        },
+        "expired_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "expires_at_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "failed_step": {
           "$ref": "#/$defs/id"
@@ -5371,6 +5492,17 @@
         },
         "state": {
           "$ref": "#/$defs/s"
+        },
+        "state_before": {
+          "enum": [
+            "ready",
+            "awaiting_review",
+            "paused",
+            "disabled",
+            "denied",
+            "revoked",
+            "blocked"
+          ]
         },
         "still_forbidden": {
           "items": {
@@ -5505,7 +5637,8 @@
             "workflow_run_unclear_cleared",
             "workflow_rebuild_required",
             "workflow_message_undelivered",
-            "workflow_restored"
+            "workflow_restored",
+            "workflow_policy_expiring"
           ]
         },
         "oid": {
@@ -5782,22 +5915,55 @@
     "HttpEndpoint": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "$ref": "#/$defs/s"
+        },
         "activity": {
           "$ref": "#/$defs/id"
+        },
+        "body": {
+          "enum": [
+            "json",
+            "form"
+          ]
+        },
+        "changed_by": {
+          "$ref": "#/$defs/s"
+        },
+        "changed_by_label": {
+          "$ref": "#/$defs/person_label"
+        },
+        "changed_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "code_chooses": {
           "items": {
             "enum": [
+              "body",
               "headers",
               "query"
             ]
           },
-          "maxItems": 2,
+          "maxItems": 3,
           "minItems": 0,
           "type": "array"
         },
         "connection": {
           "$ref": "#/$defs/s"
+        },
+        "credential_fields": {
+          "items": {
+            "$ref": "#/$defs/withheld_path"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "declared_read": {
+          "$ref": "#/$defs/b"
+        },
+        "entry": {
+          "$ref": "#/$defs/id"
         },
         "filled_headers": {
           "items": {
@@ -5806,6 +5972,12 @@
           "maxItems": 8,
           "minItems": 0,
           "type": "array"
+        },
+        "fixed": {
+          "additionalProperties": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "object"
         },
         "headers": {
           "additionalProperties": {
@@ -5831,6 +6003,9 @@
         "path": {
           "$ref": "#/$defs/http_path"
         },
+        "path_unclear": {
+          "$ref": "#/$defs/b"
+        },
         "query": {
           "items": {
             "$ref": "#/$defs/HttpQuery"
@@ -5838,6 +6013,23 @@
           "maxItems": 32,
           "minItems": 0,
           "type": "array"
+        },
+        "role_arn": {
+          "$ref": "#/$defs/s"
+        },
+        "scope": {
+          "$ref": "#/$defs/s"
+        },
+        "sets": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        },
+        "subject": {
+          "$ref": "#/$defs/s"
         },
         "token_host": {
           "$ref": "#/$defs/http_host"
@@ -5915,6 +6107,69 @@
       ],
       "type": "object"
     },
+    "HttpQueryInput": {
+      "additionalProperties": false,
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/id"
+        },
+        "form": {
+          "additionalProperties": {
+            "$ref": "#/$defs/form_value"
+          },
+          "maxProperties": 256,
+          "minProperties": 1,
+          "propertyNames": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "headers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/http_header_value"
+          },
+          "maxProperties": 8,
+          "propertyNames": {
+            "$ref": "#/$defs/http_header_name"
+          },
+          "type": "object"
+        },
+        "json": {
+          "$ref": "#/$defs/obj"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/http_value"
+          },
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "query": {
+          "additionalProperties": {
+            "$ref": "#/$defs/http_value"
+          },
+          "maxProperties": 32,
+          "propertyNames": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "entry"
+      ],
+      "type": "object"
+    },
     "HttpResponse": {
       "additionalProperties": false,
       "properties": {
@@ -5939,6 +6194,18 @@
         },
         "text": {
           "$ref": "#/$defs/s"
+        },
+        "withheld_fields": {
+          "items": {
+            "$ref": "#/$defs/withheld_path"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "withheld_more": {
+          "$ref": "#/$defs/b"
         }
       },
       "required": [
@@ -6320,6 +6587,11 @@
           },
           "maxItems": 8,
           "type": "array"
+        },
+        "hint": {
+          "$ref": "#/$defs/s",
+          "maxLength": 256,
+          "minLength": 1
         },
         "observed_items": {
           "$ref": "#/$defs/u"
@@ -7386,6 +7658,27 @@
         "source_map",
         "capabilities",
         "suite"
+      ],
+      "type": "object"
+    },
+    "MissingRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "workflow",
+            "workflow_policy"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/s",
+          "maxLength": 1024,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "name"
       ],
       "type": "object"
     },
@@ -9108,6 +9401,9 @@
         "duration_ms": {
           "$ref": "#/$defs/u"
         },
+        "entry": {
+          "$ref": "#/$defs/id"
+        },
         "host": {
           "$ref": "#/$defs/s"
         },
@@ -9654,6 +9950,47 @@
       ],
       "type": "object"
     },
+    "PolicySave": {
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "$ref": "#/$defs/u"
+        },
+        "at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "by": {
+          "$ref": "#/$defs/s"
+        },
+        "by_label": {
+          "$ref": "#/$defs/person_label"
+        },
+        "child": {
+          "$ref": "#/$defs/id"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        },
+        "release_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "removed": {
+          "$ref": "#/$defs/u"
+        },
+        "yours": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "at_ms"
+      ],
+      "type": "object"
+    },
     "PolicyWarning": {
       "additionalProperties": false,
       "properties": {
@@ -9667,6 +10004,9 @@
           "$ref": "#/$defs/s",
           "maxLength": 1024,
           "minLength": 1
+        },
+        "since_ms": {
+          "$ref": "#/$defs/epoch"
         }
       },
       "required": [
@@ -9740,6 +10080,12 @@
     "Probe": {
       "additionalProperties": false,
       "properties": {
+        "checked": {
+          "enum": [
+            "signed_in",
+            "form_only"
+          ]
+        },
         "code": {
           "$ref": "#/$defs/s"
         },
@@ -10034,6 +10380,15 @@
         "binding": {
           "$ref": "#/$defs/id"
         },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
         "max_calls": {
           "$ref": "#/$defs/u"
         },
@@ -10078,6 +10433,36 @@
         "export_id",
         "offset"
       ],
+      "type": "object"
+    },
+    "ReadHeader": {
+      "additionalProperties": false,
+      "maxProperties": 1,
+      "minProperties": 1,
+      "properties": {
+        "free": {
+          "const": true
+        },
+        "value": {
+          "$ref": "#/$defs/http_header_value"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ReadParameter": {
+      "additionalProperties": false,
+      "maxProperties": 1,
+      "minProperties": 1,
+      "properties": {
+        "free": {
+          "const": true
+        },
+        "value": {
+          "$ref": "#/$defs/http_value"
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "ReadSession": {
@@ -10179,6 +10564,9 @@
       "properties": {
         "created_ms": {
           "$ref": "#/$defs/u"
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
         },
         "run_id": {
           "$ref": "#/$defs/s"
@@ -10528,6 +10916,9 @@
             "$ref": "#/$defs/Connection"
           },
           "type": "object"
+        },
+        "expires_at_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "intent_sha256": {
           "$ref": "#/$defs/hash"
@@ -11267,6 +11658,9 @@
           "maxItems": 512,
           "type": "array"
         },
+        "approval_taken_back": {
+          "$ref": "#/$defs/ApprovalTakenBack"
+        },
         "asks": {
           "items": {
             "$ref": "#/$defs/AskDetail"
@@ -11298,6 +11692,9 @@
         "dynamic_tags": {
           "$ref": "#/$defs/b"
         },
+        "expires_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "http_calls": {
           "items": {
             "$ref": "#/$defs/HttpEndpoint"
@@ -11308,6 +11705,17 @@
         },
         "package_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "policy_saves": {
+          "items": {
+            "$ref": "#/$defs/PolicySave"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "policy_saves_more": {
+          "$ref": "#/$defs/u"
         },
         "proof_sha256": {
           "$ref": "#/$defs/hash"
@@ -14412,6 +14820,9 @@
             "basic"
           ]
         },
+        "external_id": {
+          "$ref": "#/$defs/s"
+        },
         "header": {
           "$ref": "#/$defs/s"
         },
@@ -14426,14 +14837,36 @@
             "bearer",
             "basic",
             "api_key",
-            "oauth2"
+            "oauth2",
+            "aws",
+            "google_service_account"
           ]
+        },
+        "reads": {
+          "items": {
+            "$ref": "#/$defs/DeclaredRead"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        },
+        "region": {
+          "$ref": "#/$defs/s"
+        },
+        "role_arn": {
+          "$ref": "#/$defs/s"
         },
         "scope": {
           "$ref": "#/$defs/http_value"
         },
         "secret": {
           "$ref": "#/$defs/s"
+        },
+        "service": {
+          "$ref": "#/$defs/s"
+        },
+        "subject": {
+          "$ref": "#/$defs/http_value"
         },
         "test_secret": {
           "$ref": "#/$defs/s"
@@ -15018,6 +15451,12 @@
       "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
       "type": "string"
     },
+    "http_name": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string"
+    },
     "http_path": {
       "maxLength": 1024,
       "minLength": 1,
@@ -15327,7 +15766,8 @@
     "output_omitted": {
       "enum": [
         "too_large",
-        "not_selected"
+        "not_selected",
+        "withheld"
       ],
       "type": "string"
     },
@@ -15355,7 +15795,8 @@
       "type": "string"
     },
     "problem_code": {
-      "pattern": "^[a-z][a-z_]{0,63}$",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)?$",
       "type": "string"
     },
     "problem_count": {
@@ -15713,6 +16154,13 @@
       "maximum": 600,
       "minimum": 0,
       "type": "integer"
+    },
+    "withheld_path": {
+      "maxLength": 256,
+      "minLength": 6,
+      "pattern": "^/json/",
+      "type": "string",
+      "x-maxBytes": 256
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema"

@@ -278,3 +278,33 @@ class TestErrorFromStatusCode:
     def test_unknown_code_returns_api_error(self):
         err = error_from_status_code(502, "bad gateway")
         assert isinstance(err, ApiError)
+
+    @pytest.mark.parametrize("status, error, named", [
+        (401, "unauthorized: missing permission audit.get", "needs the permission audit.get."),
+        (401, "unauthorized: missing permission insight.evt.get or insight.evt.get.simple",
+         "needs one of the permissions insight.evt.get, insight.evt.get.simple."),
+        (401, "unauthorized: missing one of permissions dr.list, dr.list.managed",
+         "needs one of the permissions dr.list, dr.list.managed."),
+        (403, "missing permission insight.evt.get", "needs the permission insight.evt.get."),
+        (400, "lc_error_code:UNAUTHORIZED - access to 0b7e3a52-6c1d-4a55-8f0e-6a3b5a0c9d11 requires secret.set",
+         "needs the permission secret.set."),
+        (400, "lc_error_code:UNAUTHORIZED - access to 0b7e3a52-6c1d-4a55-8f0e-6a3b5a0c9d11 requires [acl.get acl.set]",
+         "needs the permissions acl.get, acl.set."),
+        (400, "lc_error_code:UNAUTHORIZED - access to 0b7e3a52 requires mitigation.set (permission_denied: set x: y.z)",
+         "needs the permission mitigation.set."),
+    ])
+    def test_a_missing_permission_is_what_the_advice_is_about(self, status, error, named):
+        err = error_from_status_code(status, {"data": {}, "error": error, "retry": False})
+        assert named in err.suggestion and "limacharlie api-key create" in err.suggestion
+        assert "auth login" not in err.suggestion and "status.limacharlie.io" not in err.suggestion
+        # Only the advice changes.
+        assert type(err) is type(error_from_status_code(status, "x")) and error in err.raw_message
+        assert err.exit_code == (1 if status == 400 else 2) and err.status_code == status
+
+    @pytest.mark.parametrize("status, error", [
+        (401, "unauthorized"), (401, "missing permission"), (400, "the field requires secret.set"), (403, {"code": "FORBIDDEN"}),
+        (500, "lc_error_code:UNAUTHORIZED - access to x requires secret.set"),
+    ])
+    def test_any_other_refusal_keeps_its_advice(self, status, error):
+        err = error_from_status_code(status, {"error": error})
+        assert err.suggestion == error_from_status_code(status, "x").suggestion

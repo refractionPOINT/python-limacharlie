@@ -126,7 +126,7 @@ def _totals(page):
     few = "at least " if totals["at_least"] or missing else ""
     if not (few or totals["actions"] or page["items"]):
         return ["No action waits since a restore."]
-    # An approval that somebody else has to decide is asked for again as well, and is not counted.
+    # An approval that the caller may not decide is asked for again as well, and is not counted.
     asks = f", of which at least {totals['asks_approval']} would ask for an approval again" if totals["asks_approval"] else ""
     few_first = few.capitalize()
     return [
@@ -312,7 +312,7 @@ def _one(ctx, decision, run_id, step, job_id, effect_id, reason, dry_run, yes):
             elif passing:
                 exc.hint = f"Nothing was done. Send it again in some minutes: {again}"
             elif exc.reason_code == "DECIDER_NOT_ALLOWED":
-                exc.hint = "This action has an approval that you could not decide, so somebody else has to send or drop it."
+                exc.hint = "When the policy names approvers, one of them has to send or drop an action that was approved."
             raise
     page = cli._Page(result)
     # A dropped step has failed, and that is what was asked for.

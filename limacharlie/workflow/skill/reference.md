@@ -46,6 +46,7 @@ binding = "lc"                            # a connection
 projection = ["/hostname"]                # the only fields the code sees
 max_calls = 1                             # per step, 1 to 8
 # paths = ["/v2/users/{id}"]              # http.get@1 in an activity: see "Calls to another service"
+# entries = ["search_devices"]            # http.query@1 in an activity: see "Searches that are sent as a POST"
 
 [tables]
 entity_scores = "write"
@@ -173,6 +174,9 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   keep state between runs in a table. Reading the files of the package works. A
   test refuses it in the same way while the activity's own code runs: fakes,
   fixtures and tests can write files.
+- An activity has no network and one thread: a connection, the lookup of a host
+  name, a thread, `asyncio` and another program fail, in a test with the same errors as on
+  the platform. Call a service with `http.get@1`, `http.query@1` or `http.send@1`.
 - `object_id` is reserved: no key of an activity's input or output has that name,
   at any depth.
 - `ctx.clock` is the time in epoch ms at which the step was scheduled, and
@@ -206,11 +210,12 @@ need, and puts the wheels in the folder `wheels`, where the other commands find 
 `pylock.toml` and `workflow.lock`, not `wheels`. `pyproject.toml` takes only exact versions and no extras: `deps add`
 takes a range or `requests[socks]` and writes what the service wants. For a private wheel use
 `deps add shared-code --no-index --find-links DIR`: with an index a stranger's package of that name could come instead. Install the same versions in your own Python for
-`workflow test`. The command prints how.
+`workflow test`, which stops when one is another version. Both commands print how.
 
 The service builds no source code. For a package without a wheel for the sandbox, `deps add` says so by name: take
 another package. An activity has no network and writes no files, so `requests` or `boto3` installs and cannot connect:
 see "Calls to another service".
+`matplotlib` works from 3.11 on: an earlier version starts a thread when it is imported, which the sandbox refuses.
 
 ## Reads
 
@@ -335,8 +340,8 @@ action can no longer be asked for or sent in that run or its children: the step 
 `denied_by_person`. It stays the same action with another version of what you read, with another
 `operation_key`, and through another connection of a LimaCharlie service. For an outside service another
 account is another action; a test takes each connection name for one account. The approver is a user or an org API key with
-`workflow.approve` that neither started the run nor gave it input. A user's
-API keys count as that user; an org API key is its own person.
+`workflow.approve`, also who started the run or gave it input. `approvers` in the policy names who may decide, when not
+everybody with the permission should. With several votes a user's API keys count as that user; an org API key is its own person.
 
 An approval can stay open for hours, so some operations take the version of what you read and refuse when it is
 another one by then. Nothing is changed in that case.
@@ -435,7 +440,8 @@ except Failed as failure:
 ## Calls to another service
 
 `http.get@1` is a read, `http.send@1` an effect. Both go through a connection of the adapter
-`http@1`, whose `workflow_connection` record has the host and the credential.
+`http@1`, whose `workflow_connection` record has the host and the credential. A search that the service wants as a `POST`
+is a read too, with `http.query@1`: see "Searches that are sent as a POST".
 
 A service that gives an app a client ID and a secret, and wants a short-lived access token with each
 call (Microsoft Graph, CrowdStrike, ServiceNow, Zscaler), needs `kind: oauth2`. The platform gets and
@@ -453,6 +459,33 @@ scope: https://graph.microsoft.com/.default
 `client_auth: basic` sends the ID and the secret in the `Authorization` header instead of the body. List
 the host of `token_url` in the policy's `http_hosts` too. `limacharlie workflow connection check` signs in and says what
 is wrong. A step that cannot sign in ends with nothing sent, and its `detail` says why.
+
+AWS and Google Cloud have kinds of their own. The platform signs each request, and no code of the workflow sees the key:
+
+```yaml
+host: ec2.us-east-1.amazonaws.com
+kind: aws                         # the secret is {"access_key_id": "...", "secret_access_key": "..."}
+secret: hive://secret/aws-reader
+service: ec2                      # the name that AWS signs with
+region: us-east-1
+role_arn: arn:aws:iam::123456789012:role/reader   # optional, with external_id when the role asks for one
+```
+
+```yaml
+host: compute.googleapis.com
+kind: google_service_account      # the secret is the whole key file of the service account
+secret: hive://secret/gcp-reader
+scope: https://www.googleapis.com/auth/cloud-platform
+```
+
+`subject` names the user that a Google service account acts as (domain-wide delegation). With a role, list
+`sts.<region>.amazonaws.com` in the policy's `http_hosts` too, and for Google `oauth2.googleapis.com`.
+
+- Most services of AWS take the action from the request and not from its path. Write it as fixed text, once: `Action` in `query`
+  or `form`, or the header `X-Amz-Target`. `http.get@1` takes only actions that begin with `Describe`, `Get`, `List`, `Lookup`,
+  `Search` or `BatchGet`. The code of an activity can't choose an action: make such a call in a step of the flow.
+- A call whose answer is a credential, such as a new access key or the value of a stored secret, is refused.
+- An answer in XML, as EC2 and IAM give it, arrives as `text`. Read it in an activity with `xml.etree.ElementTree`.
 
 ```python
 i = w.intent("close", "http.send@1", connection="tickets", target=ticket["id"],
@@ -497,10 +530,21 @@ sent = await w.effect("send_close", i)
   In a test: `Fault("failed", "unknown", response={"status": 500})`.
 - `await w.effect("send_close", i, projection=["/json/id", "/status"])` gives the flow only these
   members, 1 to 32 of `/status`, `/content_type`, `/text`, `/omitted`, `/json` and what is below
-  `/json`. Read one that may be missing with `.get`. `capture_fields` can then name them
+  `/json`. `omitted` is always there when the body is not. Read one that may be missing with `.get`. `capture_fields` can then name them
   (`send_close.json.id`), which makes the replay complete. Of a refusal, `response` has the status and
   the named members: name the service's error field too if a handler reads it. A fake returns the
   whole answer.
+- A credential in the `json` of an answer is withheld: a text, a number or a list under a name that ends with `password`,
+  `passwd`, `passphrase`, `secret`, `authorization`, `token`, `jwt`, `api_key`, `access_key`, `private_key` or `secret_key`, in any spelling. Page marks
+  such as `next_token` stay, and so do `true`, `false`, `null` and `""`. `withheld_fields` in the answer names the places
+  (`/json/items/*/secret`), and `withheld_more` says that there were more. Neither goes into a `projection`.
+  A fake returns the whole answer, and the test withholds the same fields.
+- To use such a field, name it: `projection=["/json/id", "/json/token"]`. One inside a list of objects can't be named. The
+  value can go to other steps, to activities, to child workflows and into another HTTP call. A reviewer sees that the workflow
+  reads it, and everything that people read has `[redacted]` in its place. No operation of LimaCharlie gets it: a message or
+  a note has `[redacted]` there, and a table row, a tag, a lookup key, a query or an `operation_key` with it ends the step as
+  `blocked` with the reason `credential_in_data`. So a token can't be kept in a table for the next run: get a new one in
+  each run, or let a connection of kind `oauth2` sign in.
 - A 429 to an `http.send@1` means that nothing was done. The platform waits as `Retry-After`
   says and sends the same request again, under the same approval, until the step's `timeout_s`. Give the
   step a long one, such as `timeout_s=900`. When the time is over it fails with `rate_limited`. A fake
@@ -510,6 +554,44 @@ sent = await w.effect("send_close", i)
   `service_asked_to_wait` and the time in `detail`. `timeout_s=300` fits most services.
 - An `http.send@1` without an answer has an unknown outcome and waits for a person, unless the
   connection names an `idempotency_header`: then the platform sends it again by itself.
+
+### Searches that are sent as a POST
+
+Many services take a search as a `POST`. With `http.send@1` it would need an approval or a grant for a write. `http.query@1`
+makes it a read: nobody approves it, and it is sent again when no answer comes. So a write that is declared as a read by
+mistake can happen without approval, and more than once. The platform can't notice that. Give the key read permissions only.
+
+The connection's record declares each of these reads, and a step only names one:
+
+```yaml
+host: api.vendor.example
+kind: bearer
+secret: hive://secret/vendor
+reads:
+  - name: search_devices
+    path: /v1/{tenant}/devices/search
+    query:
+      api-version: {value: "2026-06-01"}   # always sent
+      cursor: {free: true}                 # a step may give it
+    fixed: {scope: endpoints}              # members of the body that are always sent
+    free: [filter, limit]                  # members of the body that a step may give
+```
+
+```python
+page = await w.read("devices", args={"entry": "search_devices", "params": {"tenant": "acme"},
+    "json": {"filter": text, "limit": 100}})
+```
+
+- `entry` is text in quotes. `params` has exactly the places of the path. `query`, `headers` and `json` have only names that the
+  entry leaves free. An entry with `body: form` takes `form` in the place of `json`. The answer and its failures are those of `http.get@1`.
+- An activity that uses `ctx.read` with it lists the names that it may ask, sorted, in `[reads.x]`:
+  `entries = ["search_devices"]`. A read that only the flow uses has no `entries`.
+- For AWS, `action` names the operation, such as `DescribeInstances`, or the whole `X-Amz-Target`. The service refuses an entry
+  that isn't surely a read, when the record is saved, and says why. Use `http.send@1` for such a call.
+- Put versions, dates and words such as `on` in quotes: YAML takes `2026-06-01` for a date and `010` for the number 8.
+- A test doesn't know the record. `limacharlie workflow validate` compares the steps with it when the record is a YAML file beside the project or
+  in a `--rules` path, and `--profile-file` or `--policy-file` names it.
+- When an entry changes, the workflows that use it are `blocked` until their policies are saved again. Other workflows on that connection go on.
 
 ## Searching in pages
 
@@ -848,7 +930,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1, timeout=300, cause=None)` | One offline run. `cause` is the event of a start of kind `dr`, for `run.about`. `timeout` is in seconds of real time, at most 3600: raise it for slow fakes, such as real searches |
 | `Fakes(clock_ms=...)` | `reads`, `asks`, `effects`, `approvals`, `activities`, `children`, `signals`, `events`, `references`, `claims`, `tables`, `table_faults` |
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
-| `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal`. Without a time it comes when a step waits. One that comes before the wait is kept, at most 8 |
+| `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal`. Without a time it comes when a step waits, once: setting it again replaces it, `del fakes.signals[name]` removes it, and a second signal of the name needs `at`. One that comes before the wait is kept, at most 8 |
 | `fakes.claims[step_id] = {"joined": True, "run_id": "<64 hex digits>"}` | Another run owns the key. Without a fake this run owns it |
 | `fakes.references[step_id] = Fault("failed", "reference_in_use")` | Another run holds the reference. Without a fake it is bound |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
@@ -1056,6 +1138,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_package` | A declaration does not match its use (also a `timeout_s` over the activity's `timeout_seconds`), or a schema is not closed. The message names the file, the place and what is missing. |
 | `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |
 | `question_unknown` | `monitor.questions` has a name that no `w.signal` waits for: write the name in the flow. |
+| `sandbox_limit` | A warning: the sandbox stops this call, and the message says why. Use an HTTP step to reach a service, `w.map` to do many things at once, and a step `w.read` for a search. Leave it only when the code catches the error. |
 | `no_effect` | A warning: the setting is valid and does nothing here, such as a reminder after the end of the approval. Correct or remove it. `--strict` makes it an error. |
 | `invalid_request` | Cases refuses this fixed value: `severity` is `critical`, `high`, `medium`, `low` or `info`, and `detection` has its `detect_id`. |
 | `other_package`, `not_rendered` | From `workflow render --check`: render again and commit the files. A policy that was copied for an organization becomes a file in the folder of `--org-values`. |
@@ -1077,7 +1160,7 @@ workflow render NAME --profile-file F --policy-file F --out F [--org-values DIR 
 workflow policy draft [--profile-file F] [--rules PATH] [--out F]        # the smallest policy, offline
 workflow schema OPERATION       workflow catalog --offline
 workflow status get NAME | status list
-workflow run start NAME --input-file F [--key K] [--delay 15m] [--flush]
+workflow run start NAME --input-file F [--key K] [--delay 15m] [--flush] [--wait 600]   # --wait: until it ended, exit 0 when completed
 workflow run get|events|graph|io|signal|cancel ...
 workflow run answer --workflow W --kind K --reference R --name N --value-file F
 workflow run list --state needs_person --all               # runs that wait for an approval, a signal or an answer

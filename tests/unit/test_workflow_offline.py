@@ -550,6 +550,21 @@ def test_validate_compares_a_project_with_its_surroundings(local_project, tmp_pa
     around = ("--profile-file", profile, "--policy-file", draft)
     good = invoke("validate", *where, *around)
     assert good.exit_code == 0 and answer(good)["ok"], good.output
+    assert "Rules here" not in good.output and "No rule" not in good.output
+    # Whether it looked at the right rules, which nobody sees when nothing is wrong.
+    name = re.search(r'(?m)^name = "(.*)"$', manifest)[1]
+    (tmp_path / "rules").mkdir()
+    none = invoke("validate", *where, "--rules", tmp_path / "rules")
+    assert f"No rule in --rules starts the workflow {name}" in none.output
+    monkeypatch.setattr("limacharlie.commands.workflow._check_around", lambda *args: None)
+    rule = tmp_path / "rules/mine.yaml"
+    rule.write_text(json.dumps({"hives": {"dr-general": {"mine": {"data": {"respond": [
+        {"action": "start workflow", "workflow": name},
+    ]}}}}}))
+    assert f"Rules here that start it: {rule}: general.mine" in invoke("validate", *where, "--rules", tmp_path / "rules").output
+    monkeypatch.undo()
+    monkeypatch.setattr(WorkflowProject, "validate", lambda self: {"ok": True, "diagnostics": [], "plan": {}, "source_map": {}})
+    assert answer(invoke("validate", *where)) == {"ok": True, "diagnostics": []}
 
     draft.write_text(json.dumps({"allow_manual": False}))
     profile.write_text(json.dumps({"config": {"surprise": 1}}))

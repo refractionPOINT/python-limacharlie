@@ -63,6 +63,9 @@ def _upload_data(directory, wheels_dir):
     return files, data, build, package_id
 
 
+# The states of a run that has ended.
+RUN_ENDED = ("completed", "failed", "blocked", "partial", "timed_out", "cancelled")
+
 # A poll is one small read: rather ask again than wait long for a lost answer.
 _POLL_SECONDS = 15
 # All commands of a caller in an organization share one hourly limit for reads, so a build is
@@ -92,67 +95,106 @@ def _passing(error: WorkflowsError) -> bool:
     return error.error_code == "unavailable" or status in (408, 429) or status >= 500
 
 
-def _wait(service, receipt, seconds, expected=None, *, package_id=None, on_poll=None):
-    """Poll a build until it ends or the time is up
+def _poll(read, known, seconds, ended, *, on_poll=None):
+    """Repeat a read until what it gives has ended, or the time is up
 
-    A failed poll says nothing about the build, so it is repeated with backoff
-    until the time is up. Only this read is: never the request that started the
-    build. A receipt without a state, only a ``build_id``, is polled at once.
-    ``on_poll`` gets the last known receipt before each pause.
+    A failed read says nothing about the thing itself, so it is repeated with
+    backoff until the time is up. An answer without a state is read at once.
+
+    Args:
+        read: Reads it once, with the seconds that this may take.
+        known: What the caller knows so far.
+        seconds: How long to go on. Zero takes any state for the end.
+        ended: Whether an answer is the last one.
+        on_poll: Gets the last answer before each pause.
+
+    Returns:
+        The last answer, and what the caller says when the wait ended first: a
+        ``reason`` of ``wait_timeout``, ``unavailable`` when the last reads got no
+        answer, or ``limit_reached`` when the service refused them because of too
+        many requests, with its sentence in ``message``. None when it has ended.
     """
     began = time.monotonic()
     deadline = began + seconds
-    # What the result says when the wait ends before the build does.
-    ended = {"ok": False, "reason": "wait_timeout"}
+    late = {"reason": "wait_timeout"}
     failures, asked = 0, 0.0
     while True:
-        if "state" in receipt:
-            if package_id and receipt.get("package_sha256") != package_id:
-                raise WorkflowsError("unexpected_package")
-            package_id = package_id or receipt.get("package_sha256")
-            state = receipt["state"]
-            if state == "completed":
-                artifact = receipt.get("artifact_sha256")
-                if not artifact or (expected and artifact != expected):
-                    raise WorkflowsError("unexpected_artifact")
-                return receipt
-            if state in {"failed", "cancelled"}:
-                return {**receipt, "ok": False}
-            # Any other state, also one that this version does not know, may still change.
-            if not seconds:
-                return receipt
+        # Any state that is no end, also one that this version does not know, may still change.
+        if "state" in known and (ended(known) or not seconds):
+            return known, None
         # The very first read is made at once and has its full time, so that a short wait shows a state.
-        first = "state" not in receipt and not failures
+        first = "state" not in known and not failures
         now = time.monotonic()
         remaining = deadline - now
         if not first and remaining > 0:
             if on_poll is not None:
-                on_poll(receipt)
+                on_poll(known)
             pause = _poll_pause(now - began, failures, asked)
             if remaining > _LAST_POLL_SECONDS and not asked:
                 pause = min(pause, remaining - _LAST_POLL_SECONDS)
             time.sleep(min(pause, remaining))
             remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return {**receipt, **ended}
+            return known, late
         timeout = _POLL_SECONDS if first else min(_POLL_SECONDS, remaining)
         try:
-            receipt = service._invoke("get_build", {"build_id": receipt["build_id"]}, timeout=timeout)
-            ended = {"ok": False, "reason": "wait_timeout"}
+            known = read(timeout)
+            late = {"reason": "wait_timeout"}
             failures, asked = 0, 0.0
         except WorkflowsError as exc:
             if not _passing(exc):
-                exc.build_id = receipt["build_id"]
                 raise
             if exc.status_code == 429:
-                # This is an answer. It says which limit is reached, and nothing about the build.
-                message = exc.message or "the limit for requests of this kind is reached"
-                ended = {"ok": False, "reason": "limit_reached", "message": message}
+                # This is an answer. It says which limit is reached, and nothing about the thing itself.
+                late = {"reason": "limit_reached", "message": exc.message or "the limit for requests of this kind is reached"}
             # A poll that the end of the wait cut short says nothing about the service.
             elif timeout == _POLL_SECONDS or exc.status_code is not None or time.monotonic() < deadline:
-                ended = {"ok": False, "reason": "unavailable"}
+                late = {"reason": "unavailable"}
             failures += 1
             asked = (exc.retry_after_ms or 0) / 1000
+
+
+def _wait(service, receipt, seconds, expected=None, *, package_id=None, on_poll=None):
+    """Poll a build until it ends or the time is up
+
+    Only this read is repeated: never the request that started the build.
+    """
+    build_id = receipt.get("build_id")
+
+    def read(timeout):
+        try:
+            return service._invoke("get_build", {"build_id": build_id}, timeout=timeout)
+        except WorkflowsError as exc:
+            if not _passing(exc):
+                exc.build_id = build_id
+            raise
+
+    def ended(build):
+        nonlocal package_id
+        if package_id and build.get("package_sha256") != package_id:
+            raise WorkflowsError("unexpected_package")
+        package_id = package_id or build.get("package_sha256")
+        if build["state"] == "completed":
+            artifact = build.get("artifact_sha256")
+            if not artifact or (expected and artifact != expected):
+                raise WorkflowsError("unexpected_artifact")
+        return build["state"] in ("completed", "failed", "cancelled")
+
+    build, late = _poll(read, receipt, seconds, ended, on_poll=on_poll)
+    if late is not None:
+        return {**build, "ok": False, **late}
+    return {**build, "ok": False} if build["state"] in ("failed", "cancelled") else build
+
+
+def _wait_run(service, run_id, seconds, *, on_poll=None):
+    """Poll a run until it ends or the time is up: what is known of it, and why the wait ended first
+
+    A run that waits has not ended, also when it waits for a person: that is why it is read on.
+    """
+    return _poll(
+        lambda timeout: service._invoke("get_run", {"run_id": run_id}, timeout=timeout), {"run_id": run_id}, seconds,
+        lambda run: "ended_ms" in run or run["state"] in RUN_ENDED, on_poll=on_poll,
+    )
 
 
 # How long a publication asks again while the service has no room for it. A place is free when

@@ -51,8 +51,6 @@ RECEIPT_KEYS = frozenset({"manifest", "manifest_sha256", "python", "python_sha25
 PYTHON_TIMEOUT = 10
 _PYTHON_PROBE = "import sys;print(sys.implementation.name,*sys.version_info[:3])"
 _HOME = Path.home() / ".limacharlie.d" / "workflow-tool"
-# Of an installation from files by limacharlie 5.26.0 or older, which had room for one.
-_OLD_RECEIPT = "installed.json"
 _PINNED = "the manifest pins the executable sha256, platform, compiler, catalog and runtime pins"
 _PYTHON_PINNED = (
     "The private receipt pins only the Python executable. It does not cover libpython or the standard library."
@@ -534,16 +532,8 @@ class Toolchain:
             write_file(candidate._binary, binary, 0o700)
             result = candidate.verify()
         write_file(_HOME / document["sha256"], binary, 0o700)
-        # The receipt of an older limacharlie stays: it can be in use beside this one.
         write_file(_HOME / (name or _receipt_name(generation)), receipt_raw)
         return result
-
-    @staticmethod
-    def _forget_old(generation: Generation) -> None:
-        """Remove the receipt of an older limacharlie for the same generation, which would come first"""
-        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
-            if generation.has(loads(read_file(_HOME / _OLD_RECEIPT, 2 << 20))["manifest"]["pins"]):
-                (_HOME / _OLD_RECEIPT).unlink()
 
     @staticmethod
     @_explained
@@ -565,7 +555,6 @@ class Toolchain:
             result.append(tool.verify())
             # An installation from files would come first.
             (_HOME / _receipt_name(generation)).unlink(missing_ok=True)
-            Toolchain._forget_old(generation)
         return result
 
     @staticmethod
@@ -594,16 +583,7 @@ class Toolchain:
     @staticmethod
     def _is_there(generation: Generation) -> bool:
         files = generation.platforms.get(host_platform())
-        if (_HOME / _receipt_name(generation)).exists() or files and (_HOME / _release_name(files)).exists():
-            return True
-        try:
-            old = loads(read_file(_HOME / _OLD_RECEIPT, 2 << 20))
-        except FileNotFoundError:
-            return False
-        try:
-            return generation.has(old["manifest"]["pins"])
-        except (KeyError, TypeError):
-            return True  # Damaged: using it says so.
+        return (_HOME / _receipt_name(generation)).exists() or bool(files) and (_HOME / _release_name(files)).exists()
 
     @_explained
     def __init__(self, generation: Generation | None = None, *, download: bool = True):
@@ -616,9 +596,8 @@ class Toolchain:
         _require_posix()
         _private_home()
         self.generation = generation or newest()
-        for name in (_receipt_name(self.generation), _OLD_RECEIPT):
-            with contextlib.suppress(FileNotFoundError):
-                return self._load(name)
+        with contextlib.suppress(FileNotFoundError):
+            return self._load(_receipt_name(self.generation))
         self._load_release(download and release.downloads_allowed())
 
     def _load(self, name: str, digest: str | None = None) -> None:
@@ -628,16 +607,6 @@ class Toolchain:
         raw = read_file(path, 2 << 20)
         if info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("unsafe workflow-tool receipt permissions, run workflow tool install again")
-        document = loads(raw)
-        if (
-            isinstance(document, dict)
-            and set(document) == RECEIPT_KEYS
-            and isinstance(document["manifest"], dict)
-            and sha256(canonical(document["manifest"])) == document["manifest_sha256"]
-            and not self.generation.has(document["manifest"].get("pins"))
-        ):
-            # It is of another generation. A changed one is refused below.
-            raise FileNotFoundError(path)
         receipt = _load_receipt(raw, self.generation)
         if digest is not None and receipt["manifest_sha256"] != digest:
             raise ValueError("workflow-tool receipt was modified, run workflow tool install again")

@@ -710,8 +710,26 @@
     "http.get@1": {
       "adapter": "http",
       "approval": false,
-      "description": "GET a path of a host the policy lists, with the credential of a shared connection. A 404 is an answer, with its status.",
+      "description": "GET a path of a host the policy lists, with the credential of a shared connection. A 404 is an answer, with its status. A redirect is refused.",
       "inputs": "HttpGetInput",
+      "kind": "read",
+      "outputs": "HttpResponse",
+      "receipt": "none",
+      "refusals": [
+        "address_refused",
+        "capacity_busy",
+        "http_refused",
+        "invalid_request",
+        "no_ipv4_address",
+        "redirect_refused"
+      ],
+      "version": "1"
+    },
+    "http.query@1": {
+      "adapter": "http",
+      "approval": false,
+      "description": "POST a search or another read that a shared connection lists under reads. The step gives only what the entry leaves free. Sent again when no answer comes. A 404 is an answer, with its status.",
+      "inputs": "HttpQueryInput",
       "kind": "read",
       "outputs": "HttpResponse",
       "receipt": "none",

@@ -1,0 +1,99 @@
+{
+  "about": "Which fields of an outside answer look like credentials (contract/README.md, Withheld fields). The engine's test (flow, TestWithheldFields) reads this file, and so can every client that applies the rule: the SDK for the fakes of a test, the console and the CLI for what they show. names.withheld are names whose text is a credential, names.kept are names whose text is none. An answer is what the service said (given), the projection of the step (absent: the whole answer), what the step gets, and what evidence, approvals and history hold of that (shown).",
+  "names": {
+    "withheld": [
+      "password", "Password", "db_password", "dbPassword", "PASSWORD", "passwords", "passwd", "secret", "client_secret", "clientSecret", "clientsecret", "secrets",
+      "authorization", "Authorization", "Proxy-Authorization", "token", "tokens", "access_token", "accessToken", "accesstoken", "refresh-token", "id_token", "sessionToken", "CSRFToken", "X-Auth-Token",
+      "api_key", "apiKey", "apikey", "API_KEY", "x-api-key", "api_keys", "access_key", "secretAccessKey", "private_key", "privateKey", "PrivateKey", "secret_key", "aws.secret.key",
+      "new_token", "exchange_token", "exchangetoken", "restart_token", "async_token", "page_access_token", "next_password", "nextSecret", "unlock_token", "HttpTokens",
+      "jwt", "JWT", "id_jwt", "jwts", "passphrase", "keyPassphrase"
+    ],
+    "kept": [
+      "signature", "headers", "body", "cookie", "session_id", "SessionId", "credential", "credentials", "auth", "author", "authority", "authentication_package", "AuthenticationPackageName",
+      "token_elevation_type", "TokenElevationType", "token_type", "token_count", "tokens_used", "PasswordLastSet", "password_hash", "has_password_set", "secret_id", "secretName", "api_key_id", "key", "keys", "access", "mfa_authenticated",
+      "nextPageToken", "next_page_token", "nextpagetoken", "NextToken", "nextToken", "nexttoken", "NEXTTOKEN", "page_token", "PaginationToken", "continuation_token", "continuationToken", "continuationtoken", "syncToken", "nextSyncToken", "$skipToken", "$skiptoken", "deltaToken", "$deltatoken", "resume_token", "startToken", "newStartPageToken", "change_token", "next_tokens",
+      "nextForwardToken", "nextBackwardToken", "LockToken", "lockToken", "locktoken", "NextLockToken", "UpdateToken", "updateToken", "PolicyUpdateToken",
+      "jwt_id", "jwt_expires_at", "passphrase_hint"
+    ]
+  },
+  "answers": [
+    {
+      "about": "a text goes, and the list says where it was",
+      "given": {"status": 200, "json": {"id": 7, "token": "marker-one", "user": {"name": "a", "api_key": "marker-two"}}},
+      "gets": {"status": 200, "json": {"id": 7, "user": {"name": "a"}}, "withheld_fields": ["/json/token", "/json/user/api_key"]}
+    },
+    {
+      "about": "nothing is withheld, so there is no list",
+      "given": {"status": 200, "json": {"id": 7, "nextPageToken": "p2", "signature": "ok"}},
+      "gets": {"status": 200, "json": {"id": 7, "nextPageToken": "p2", "signature": "ok"}}
+    },
+    {
+      "about": "every item of a list has one place",
+      "given": {"status": 200, "json": {"items": [{"id": 1, "secret": "marker-one"}, {"id": 2, "secret": "marker-two"}, {"id": 3}]}},
+      "gets": {"status": 200, "json": {"items": [{"id": 1}, {"id": 2}, {"id": 3}]}, "withheld_fields": ["/json/items/*/secret"]}
+    },
+    {
+      "about": "a body that is a list",
+      "given": {"status": 200, "json": [{"access_token": "marker-one"}, "text"]},
+      "gets": {"status": 200, "json": [{}, "text"], "withheld_fields": ["/json/*/access_token"]}
+    },
+    {
+      "about": "yes, no, null and an empty text are no credentials, a number is one, and below a plural name it is a count",
+      "given": {"status": 200, "json": {"password": true, "secret": null, "token": "", "passwd": 1234, "total_tokens": 512, "api_keys": 3}},
+      "gets": {"status": 200, "json": {"password": true, "secret": null, "token": "", "total_tokens": 512, "api_keys": 3}, "withheld_fields": ["/json/passwd"]}
+    },
+    {
+      "about": "a list with a text or a number goes whole, and one of objects is read on",
+      "given": {"status": 200, "json": {"tokens": ["marker-one", "marker-two"], "passwords": [1234], "secrets": [{"id": "s1", "name": "db", "secret": "marker-three"}], "api_keys": []}},
+      "gets": {"status": 200, "json": {"secrets": [{"id": "s1", "name": "db"}], "api_keys": []}, "withheld_fields": ["/json/passwords", "/json/secrets/*/secret", "/json/tokens"]}
+    },
+    {
+      "about": "an object under the name of a credential is read on by the same rule",
+      "given": {"status": 200, "json": {"token": {"id": "t1", "owner": "a", "token": "marker-one"}}},
+      "gets": {"status": 200, "json": {"token": {"id": "t1", "owner": "a"}}, "withheld_fields": ["/json/token/token"]}
+    },
+    {
+      "about": "a name is escaped as in every JSON pointer",
+      "given": {"status": 200, "json": {"a/b": {"x~token": "marker-one"}}},
+      "gets": {"status": 200, "json": {"a/b": {}}, "withheld_fields": ["/json/a~1b/x~0token"]}
+    },
+    {
+      "about": "text is not read, it has no names",
+      "given": {"status": 200, "content_type": "text/plain", "text": "token=abc"},
+      "gets": {"status": 200, "content_type": "text/plain", "text": "token=abc"},
+      "shown": {"status": 200, "content_type": "text/plain", "text": "token=abc"}
+    },
+    {
+      "about": "with a projection the list has only what the selected members lack",
+      "projection": ["/json/user", "/status"],
+      "given": {"status": 200, "json": {"token": "marker-one", "user": {"name": "a", "password": "marker-two"}}},
+      "gets": {"status": 200, "json": {"user": {"name": "a"}}, "withheld_fields": ["/json/user/password"]}
+    },
+    {
+      "about": "a field that the author names is there, and evidence shows its name only",
+      "projection": ["/json/id", "/json/token"],
+      "given": {"status": 200, "json": {"id": 7, "token": "marker-one", "refresh_token": "marker-two"}},
+      "gets": {"json": {"id": 7, "token": "marker-one"}},
+      "shown": {"json": {"id": 7, "token": "[redacted]"}}
+    },
+    {
+      "about": "a named field beside the object that it is in",
+      "projection": ["/json", "/json/token"],
+      "given": {"status": 200, "json": {"id": 7, "token": "marker-one", "refresh_token": "marker-two"}},
+      "gets": {"json": {"id": 7, "token": "marker-one"}, "withheld_fields": ["/json/refresh_token"]},
+      "shown": {"json": {"id": 7, "token": "[redacted]"}, "withheld_fields": ["/json/refresh_token"]}
+    },
+    {
+      "about": "a named list of credentials",
+      "projection": ["/json/tokens"],
+      "given": {"status": 200, "json": {"tokens": ["marker-one", "marker-two"]}},
+      "gets": {"json": {"tokens": ["marker-one", "marker-two"]}},
+      "shown": {"json": {"tokens": "[redacted]"}}
+    },
+    {
+      "about": "an answer that has the list already gives the same again",
+      "given": {"status": 200, "json": {"id": 7}, "withheld_fields": ["/json/token"], "withheld_more": true},
+      "gets": {"status": 200, "json": {"id": 7}, "withheld_fields": ["/json/token"], "withheld_more": true}
+    }
+  ]
+}

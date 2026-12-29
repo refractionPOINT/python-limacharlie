@@ -19,6 +19,7 @@ from urllib.parse import unquote_plus, urlencode
 
 from ..workflow.contract import DEFS, ROUTES, canonical, loads, project, unknown_fields, validate
 from ..workflow.project import CHANNEL_PLACEHOLDER, IDENTITY_PLACEHOLDER
+from ..workflow.reads import not_text
 from ..workflow.source import package_sha256, profile_sha256
 from ._workflow_fleet import _CREATE_ONLY, Fleet, _reached
 from ._workflow_http import WorkflowsError, _request
@@ -976,6 +977,7 @@ class Workflows(Fleet, Packages):
             for field in ("secret", "test_secret"):
                 if field in data:
                     _secret_ref(field, data[field])
+            _require((wrong := not_text(data)) is None, wrong)
         return self._write(hive, name, data, etag)
 
     def delete_record(
@@ -1441,7 +1443,7 @@ class Workflows(Fleet, Packages):
         The service resolves the org set (explicit oids, a group's members,
         or every org the caller holds workflow_policy.get in) and filters by
         workflow and package. Items are sorted by org, then workflow. An org
-        whose site cannot answer comes back as state unknown with reason
+        whose region gave no usable answer comes back as state unknown with reason
         SITE_UNAVAILABLE, never silently omitted. With the other reasons asking
         again does not help. NOT_OPEN means that Workflows is not open in its
         region, NOT_SUPPORTED that its region cannot answer this yet (the org

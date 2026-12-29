@@ -7,29 +7,37 @@ set, every scenario also runs through the real tool.
 """
 
 import copy
+import importlib.metadata
 import importlib.util
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import urllib.request
 from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from click.testing import CliRunner
 
+from limacharlie.cli import cli
 from limacharlie.workflow import Toolchain, WorkflowProject, skills, toolchain
 from limacharlie.workflow.contract import CATALOG, SCHEMA, canonical, loads, sha256, validate
+from limacharlie.workflow.dependencies import wrong_install
 from limacharlie.workflow.diagnostics import render
 from limacharlie.workflow.generation import newest
 from limacharlie.workflow.testing import (
     Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
 from limacharlie.workflow.testing import plugin
+from limacharlie.workflow.testing.explain import why_failed
 from limacharlie.workflow.testing.fakes import _FAULTS
 from limacharlie.workflow.testing.plugin import NOT_DECIDED_EXIT, CaseSession, SuiteCase, suite_case, suite_refs
 from limacharlie.workflow.testing.run import Run, _projected, _Session, _wrong_request, suite_of
@@ -356,6 +364,43 @@ def test_a_refused_value_names_its_field_and_schema(scoring, respond):
         respond.run(inputs=TARGET, config={"nothing": 1}, fakes=respond_fakes())
 
 
+def _locks(root, **versions):
+    """A project that locks these packages"""
+    root.mkdir()
+    (root / "workflow.toml").touch()
+    (root / "pylock.toml").write_text("\n".join(
+        f'[[packages]]\nname = "{name}"\nversion = "{version}"\nwheels = [{{name = "x.whl", hashes = {{sha256 = "{"0" * 64}"}}}}]'
+        for name, version in versions.items()
+    ))
+    return root
+
+
+def test_a_test_runs_with_the_packages_of_the_lock_only(tool, tmp_path):
+    here = importlib.metadata.version("pytest")
+    root = tmp_path / "scoring"
+    shutil.copytree(PROJECTS / "scoring", root)
+    _locks(tmp_path / "other", pytest="1.0", **{"not-here": "3.1"})
+    shutil.copy(tmp_path / "other/pylock.toml", root)
+    wf = project(root, package=package("scoring"))
+    for _ in range(2):
+        with pytest.raises(WorkflowTestError) as refused:
+            wf.run(inputs=START, fakes=scoring_fakes())
+        assert f"other versions than the lock: pytest {here} (the lock has 1.0)." in str(refused.value)
+        assert str(refused.value).endswith("python -m pip install pytest==1.0 not-here==3.1")
+
+
+def test_which_packages_a_test_may_run_with(tmp_path):
+    here = importlib.metadata.version("pytest")
+    good = _locks(tmp_path / "good", pytest=here, **{"not-here": "3.1"})
+    old, new = _locks(tmp_path / "old", **{"not-here": "3.0"}), _locks(tmp_path / "new", pytest="1.0")
+    # A package that is not here fails at its import, or nothing in this test needs it.
+    assert wrong_install([good, good, tmp_path]) is None
+    assert f"{good} locks not-here 3.1 and {old} locks not-here 3.0" in wrong_install([good, old])
+    assert "or fake the child in this test" in wrong_install([good, old])
+    said = CliRunner(mix_stderr=False).invoke(cli, ["--output", "json", "workflow", "test", "--project", str(new)])
+    assert said.exit_code != 0 and "python -m pip install pytest==1.0" in said.stderr
+
+
 def test_a_run_without_enough_time_says_how_to_give_it_more(scoring):
     with pytest.raises(WorkflowTestError, match=r"timed out.*run\(\.\.\., timeout=SECONDS\), at most 3600"):
         scoring.run(inputs=START, fakes=scoring_fakes(), timeout=0.001)
@@ -393,6 +438,59 @@ def test_an_activity_cannot_write_files(scoring, monkeypatch, tmp_path, write):
     assert kept.read_text() == "old" and answered.read_text() == "new"
     assert sorted(p.name for p in tmp_path.glob("*.txt")) == ["answered.txt", "kept.txt"]
     kept.write_text("the test writes")
+
+
+def _through_a_library():
+    # As requests and boto3: an error of their own, with the real one behind it.
+    try:
+        urllib.request.urlopen("http://service.example.test/")
+    except OSError as exc:
+        raise RuntimeError("could not reach the service") from exc
+
+
+@pytest.mark.parametrize("call, said, hint", [
+    (lambda: socket.create_connection(("192.0.2.1", 443)), "Temporary failure in name resolution", "no network"),
+    (lambda: socket.gethostbyname("service.example.test"), "Temporary failure in name resolution", "no network"),
+    (lambda: socket.socket(), "PermissionError: [Errno 1] Operation not permitted", "no network"),
+    (_through_a_library, "could not reach the service", "no network"),
+    (lambda: threading.Thread(target=print).start(), "can't start new thread", "one thread"),
+    (lambda: subprocess.run([sys.executable, "-V"]), "Operation not permitted", "one thread"),
+    (lambda: os.system("true"), "Operation not permitted", "one thread"),
+], ids=["connect", "name", "socket", "library", "thread", "program", "shell"])
+def test_an_activity_reaches_nothing_outside(scoring, monkeypatch, call, said, hint):
+    """As in the sandbox, only its own code: the fakes that answer it and the test still can"""
+    def score(ctx, inputs):
+        ctx.read("owner", {"type": "hostname", "value": inputs["hostname"]}, key="owner")
+        call()
+
+    def owner(args):
+        socket.socket().close()
+        return {**OWNER, "input": args}
+
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", score)
+    fakes = scoring_fakes()
+    fakes.reads["owner"] = owner
+    run = scoring.run(inputs=START, fakes=fakes)
+    assert run.state == "failed" and run.step("score").reason == "user_error"
+    why = run.failures[0][1]
+    assert said in why
+    assert ("use http.get@1, http.query@1 or http.send@1 with a connection" in why) == (hint == "no network")
+    assert ("cannot start another one or another program" in why) == (hint == "one thread")
+    socket.socket().close()
+
+
+def test_a_refused_connection_that_the_code_expects_is_not_why_it_failed(scoring, monkeypatch):
+    def score(ctx, inputs):
+        # A library looks at its import whether there is IPv6.
+        with pytest.raises(OSError):
+            socket.socket(socket.AF_INET6)
+        raise ValueError("no score")
+
+    scoring.run(inputs=START, fakes=scoring_fakes())
+    monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", score)
+    why = scoring.run(inputs=START, fakes=scoring_fakes()).failures[0][1]
+    assert "ValueError: no score" in why and "network" not in why
 
 
 def test_python_keeps_what_it_compiles_and_an_activity_nothing(scoring, monkeypatch, tmp_path):
@@ -679,6 +777,22 @@ def test_a_signal_before_its_wait_is_kept():
     assert wait_at(9000) == {"result": {"n": 2}, "offset_ms": 10_000}
     assert wait_at(20_001) == {"result": {"n": 3}, "offset_ms": 20_000}
     assert wait_at(20_001)["fault"]["status"] == "timed_out"
+
+
+def test_a_signal_that_is_set_again_replaces_the_first():
+    # A test changes the answer of its fixture. Two would make it pass on the wrong one.
+    signals = Fakes().signals
+    signals["go"] = {"n": 1}
+    signals["go"] = {"n": 2}
+    signals.at(500, "go", {"n": 3})
+    assert signals.take("go", 0, 1000) == (None, {"n": 2})
+    assert signals.take("go", 0, 1000) == (500, {"n": 3})
+    assert signals.take("go", 0, 1000) is None
+    signals["go"] = {"n": 1}
+    del signals["go"]
+    assert signals.take("go", 0, 1000) is None
+    with pytest.raises(KeyError):
+        del signals["go"]
 
 
 def test_a_case_names_the_run_that_the_flow_reads(layout, enrich):
@@ -1152,6 +1266,83 @@ def test_suite_case_reports_what_does_not_hold(scoring):
     assert result["issues"] == ["unused_observation"] and not result["passed"]
     with pytest.raises(WorkflowTestError, match="step 'host': no observation answers read"):
         report(observations=[o for o in case["observations"] if o.get("op") != "sensor.get@2"])
+
+
+def _why(wf, ref, monkeypatch, **expect):
+    """What `workflow test` says of this case with other expectations"""
+    case = copy.deepcopy(CaseSession(wf, ref).case)
+    case["expect"].update(expect)
+    monkeypatch.setattr(plugin, "_project", lambda config: wf)
+    monkeypatch.setattr(plugin, "_case", lambda project, name: case)
+    monkeypatch.setattr(plugin, "suite_case", lambda project, name: CaseSession(project, name).run())
+    with pytest.raises(WorkflowTestError) as failed:
+        SuiteCase.runtest(SimpleNamespace(config=None, ref=ref))
+    return str(failed.value).splitlines()
+
+
+def test_a_failed_suite_case_says_what_it_expected_and_what_it_got(scoring, monkeypatch):
+    lines = _why(scoring, "loop/batch", monkeypatch, state="failed", assertions=[
+        {"kind": "output", "equals": {"mode": "live", "score": -1, "more": [1]}},
+        {"kind": "intent_count", "equals": 0},
+        {"kind": "table", "pointer": f"/entity_scores/{SID}", "equals": {"score": 7}},
+        {"kind": "table", "pointer": "/entity_scores/none", "equals": 7},
+    ])
+    assert lines == [
+        "suite case loop/batch failed: assertion_output, assertion_table, assertion_table",
+        '  state of the run: expected "failed", got "completed"',
+        "  output /more: expected [1], got nothing",
+        '  output /owner: expected nothing, got "eh_abc"',
+        "  output /score: expected -1, got 2",
+        f"  table /entity_scores/{SID}/score: expected 7, got 2",
+        "  table /entity_scores/none: expected 7, got nothing",
+    ]
+
+
+def test_why_a_case_failed():
+    at = {"step_id": "send", "path": [{"scope": "each", "key": "a"}], "attempt": 1}
+    again = {**at, "attempt": 2}
+    steps = [
+        {"at": at, "state": "failed", "reason": "unknown", "deadline_ms": 5},
+        {"at": again, "state": "completed", "deadline_ms": 5, "output": [{"token": "t0ps3cret", "id": 1}, 2],
+         "intent": {"n": 1}, "approval_reason": {"text": "why"}},
+    ]
+    report = {"state": "completed", "steps": steps, "output": {"text": "y" * 900}, "about": {"subject": "host a"}}
+
+    def why(kind, equals, tables=None, **more):
+        case = {"observations": [], "expect": {"state": "completed", "assertions": [{"kind": kind, "equals": equals, **more}]}}
+        return why_failed(case, {**report, "issues": [f"assertion_{kind}"]}, tables)
+
+    here = "step 'send' in each[a]"
+    assert why("step_state", "completed", at=at) == [f'{here}: state: expected "completed", got "failed"']
+    assert why("reason", "timeout", at=at) == [f'{here}: reason: expected "timeout", got "unknown"']
+    assert why("branch", "then", at=at) == [f'{here}: branch: expected "then", got ""']
+    assert why("handled", "timeout", at=at) == [f'{here}: handled failure: expected "timeout", got null']
+    assert why("receipt", 1, at=again) == [f"{here}, attempt 2: receipt: expected 1, got nothing"]
+    assert why("collected", 3, at=again) == [f"{here}, attempt 2: number of collected items: expected 3, got 2"]
+    assert why("approval_reason", "x", at=again) == [f'{here}, attempt 2: reason of the approval: expected "x", got "why"']
+    assert why("attempts", 3) == ["number of attempts: expected 3, got 2"]
+    assert why("intent_count", 3) == ["number of intents: expected 3, got 1"]
+    assert why("read_count", 3) == ["number of reads: expected 3, got 0"]
+    assert why("issue_codes", []) == ['reasons: expected [], got ["unknown"]']
+    assert why("subject", "host b") == ['subject: expected "host b", got "host a"']
+    assert why("deadline_ms", 5, at={**at, "step_id": "none"})[0].endswith("deadline_ms: expected 5, got nothing")
+    # No credential, and no more than a person reads.
+    assert why("output", [{"token": "0ther", "id": 1}, 2], at=again) == [
+        f'{here}, attempt 2: output /0/token: expected "[redacted]", got "[redacted]"'
+    ]
+    assert why("output", {"api_key": "0ther", "id": 1}, pointer="/0", at=again) == [
+        f'{here}, attempt 2: output /0/api_key: expected "[redacted]", got nothing',
+        f'{here}, attempt 2: output /0/token: expected nothing, got "[redacted]"',
+    ]
+    assert why("output", {"text": "z"})[0].endswith('y... (902 characters)')
+    assert len(why("output", {str(i): i for i in range(50)})) == 21
+
+    def unknown(at):
+        raise WorkflowTestError("cancels a run")
+
+    assert why("table", 7, unknown, pointer="/t/k") == [
+        "table /t/k: expected 7, and only the regional build has the records of this case"
+    ]
 
 
 def test_only_an_attempt_whose_code_runs_is_counted(scoring):
