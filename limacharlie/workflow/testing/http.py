@@ -72,7 +72,7 @@ def _walks(segment: str) -> bool:
 
 def wrong_template(args: dict[str, Any]) -> str | None:
     """Say what is wrong with the fixed part of a request that fits its schema, or None"""
-    if "read" in args:
+    if "entry" in args:
         # http.query@1: the path is in the connection's record, which a test doesn't know.
         if "json" in args and "form" in args:
             return "the body is json or form, not both"

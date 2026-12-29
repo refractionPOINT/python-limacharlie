@@ -125,7 +125,7 @@ def call_fault(data: Mapping[str, Any], args: ast.expr | None) -> tuple[str, ast
     """Why the service refuses a step's read by its entry, and where that stands in the flow. None when it doesn't, or
     when only a run knows"""
     given = _parts(args)
-    if given is None or not isinstance(named := given.get("read"), ast.Constant):
+    if given is None or not isinstance(named := given.get("entry"), ast.Constant):
         return None
     entry = entry_named(data, named.value)
     if entry is None:

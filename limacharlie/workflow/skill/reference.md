@@ -577,11 +577,11 @@ reads:
 ```
 
 ```python
-page = await w.read("devices", args={"read": "search_devices", "params": {"tenant": "acme"},
+page = await w.read("devices", args={"entry": "search_devices", "params": {"tenant": "acme"},
     "json": {"filter": text, "limit": 100}})
 ```
 
-- `read` is text in quotes. `params` has exactly the places of the path. `query`, `headers` and `json` have only names that the
+- `entry` is text in quotes. `params` has exactly the places of the path. `query`, `headers` and `json` have only names that the
   entry leaves free. An entry with `body: form` takes `form` in the place of `json`. The answer and its failures are those of `http.get@1`.
 - An activity that uses `ctx.read` with it lists the names that it may ask, sorted, in `[reads.x]`:
   `entries = ["search_devices"]`. A read that only the flow uses has no `entries`.

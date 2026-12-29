@@ -157,7 +157,7 @@ def _call_lines(target):
             path = _line(call["path"])
             lines.append(
                 f"{call['host']} {path}: sent as POST, declared as a read"
-                + (f" ({_line(call['read'])})" if call.get("read") else "") + f" by the connection {_line(call['connection'])}"
+                + (f" ({_line(call['entry'])})" if call.get("entry") else "") + f" by the connection {_line(call['connection'])}"
                 + (f", last changed by {_line(who)}{_at(call.get('changed_ms'))}. " if who else ". Nobody knows who changed it last. ")
                 + "It runs without approval and may be sent more than once. If it changes something at the service, that can "
                 "happen twice."

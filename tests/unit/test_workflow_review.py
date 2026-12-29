@@ -107,7 +107,7 @@ def test_what_happened_since_the_last_approval(target):
 
 def test_what_its_calls_can_do(target):
     call = {"connection": "logs", "host": "logs.example.test", "method": "POST", "path": "/v1/{x}/search",
-            "declared_read": True, "read": "errors"}
+            "declared_read": True, "entry": "errors"}
     twice = (
         "It runs without approval and may be sent more than once. If it changes something at the service, that can happen twice."
     )
@@ -116,7 +116,7 @@ def test_what_its_calls_can_do(target):
         {**call, "changed_by": "u1", "changed_by_label": "a@example.test", "changed_ms": AT},
         {**call, "path_unclear": True, "credential_fields": ["/json/token"]},
         {"connection": "crm", "host": "crm.example.test", "method": "GET", "path": "/a", "credential_fields": ["/json/token"]},
-        {key: value for key, value in call.items() if key != "read"},
+        {key: value for key, value in call.items() if key != "entry"},
     ]) == (
         f"{head}, last changed by a@example.test at 2026-12-28 23:20:00 UTC. {twice}\n"
         f"{head}. Nobody knows who changed it last. {twice} "

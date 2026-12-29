@@ -1630,6 +1630,7 @@ HttpEndpoint = TypedDict("HttpEndpoint", {
     'connection': 'str',
     'credential_fields': NotRequired['list[str]'],
     'declared_read': NotRequired['bool'],
+    'entry': NotRequired['str'],
     'filled_headers': NotRequired['list[str]'],
     'fixed': NotRequired['dict[str, str]'],
     'headers': NotRequired['dict[str, str]'],
@@ -1639,7 +1640,6 @@ HttpEndpoint = TypedDict("HttpEndpoint", {
     'path': 'str',
     'path_unclear': NotRequired['bool'],
     'query': NotRequired['list[HttpQuery]'],
-    'read': NotRequired['str'],
     'role_arn': NotRequired['str'],
     'scope': NotRequired['str'],
     'sets': NotRequired['list[str]'],
@@ -1661,12 +1661,12 @@ HttpQuery = TypedDict("HttpQuery", {
 })
 
 HttpQueryInput = TypedDict("HttpQueryInput", {
+    'entry': 'str',
     'form': NotRequired['dict[str, str | list[str]]'],
     'headers': NotRequired['dict[str, str]'],
     'json': NotRequired['dict[str, Any]'],
     'params': NotRequired['dict[str, str]'],
     'query': NotRequired['dict[str, str]'],
-    'read': 'str',
 })
 
 HttpResponse = TypedDict("HttpResponse", {
@@ -2592,11 +2592,11 @@ OperationsRequest = TypedDict("OperationsRequest", {
 OutsideCall = TypedDict("OutsideCall", {
     'connection': 'str',
     'duration_ms': 'int',
+    'entry': NotRequired['str'],
     'host': 'str',
     'method': 'str',
     'operation_id': NotRequired['str'],
     'path': 'str',
-    'read': NotRequired['str'],
     'received_bytes': 'int',
     'sent_bytes': 'int',
     'status': NotRequired['int'],

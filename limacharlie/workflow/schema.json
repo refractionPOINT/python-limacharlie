@@ -6116,6 +6116,9 @@
         "declared_read": {
           "$ref": "#/$defs/b"
         },
+        "entry": {
+          "$ref": "#/$defs/id"
+        },
         "filled_headers": {
           "items": {
             "$ref": "#/$defs/s"
@@ -6164,9 +6167,6 @@
           "maxItems": 32,
           "minItems": 0,
           "type": "array"
-        },
-        "read": {
-          "$ref": "#/$defs/id"
         },
         "role_arn": {
           "$ref": "#/$defs/s"
@@ -6264,6 +6264,9 @@
     "HttpQueryInput": {
       "additionalProperties": false,
       "properties": {
+        "entry": {
+          "$ref": "#/$defs/id"
+        },
         "form": {
           "additionalProperties": {
             "$ref": "#/$defs/form_value"
@@ -6314,13 +6317,10 @@
             "type": "string"
           },
           "type": "object"
-        },
-        "read": {
-          "$ref": "#/$defs/id"
         }
       },
       "required": [
-        "read"
+        "entry"
       ],
       "type": "object"
     },
@@ -9602,6 +9602,9 @@
         "duration_ms": {
           "$ref": "#/$defs/u"
         },
+        "entry": {
+          "$ref": "#/$defs/id"
+        },
         "host": {
           "$ref": "#/$defs/s"
         },
@@ -9613,9 +9616,6 @@
         },
         "path": {
           "$ref": "#/$defs/s"
-        },
-        "read": {
-          "$ref": "#/$defs/id"
         },
         "received_bytes": {
           "$ref": "#/$defs/u"

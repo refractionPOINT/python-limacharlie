@@ -104,19 +104,19 @@ def check(tmp_path, args, *records, doc=DOC):
     return check_clouds(doc, {"flow.py": flow}, [tmp_path], {"connections": {"vendor": "vendor"}})
 
 
-SEARCH = {"read": "search_devices", "params": {"tenant": "a"}}
+SEARCH = {"entry": "search_devices", "params": {"tenant": "a"}}
 
 
 @pytest.mark.parametrize("args, why", [
     ({**SEARCH, "json": {"filter": "x"}, "query": {"cursor": "c"}}, None),
     # Services take these for one name.
     ({**SEARCH, "json": {"pageSize": 5}}, None),
-    ({"read": "form_search", "form": {"text": "x"}}, None),
-    ({"read": "other"}, "the connection has no read other; add it to `reads` of the record, or use a name that is there"),
-    ({"read": "search_devices"}, "`params` has to have exactly the places of the entry's path"),
-    ({"read": "form_search", "params": {"a": "b"}}, "`params` has to have exactly the places of the entry's path"),
+    ({"entry": "form_search", "form": {"text": "x"}}, None),
+    ({"entry": "other"}, "the connection has no read other; add it to `reads` of the record, or use a name that is there"),
+    ({"entry": "search_devices"}, "`params` has to have exactly the places of the entry's path"),
+    ({"entry": "form_search", "params": {"a": "b"}}, "`params` has to have exactly the places of the entry's path"),
     ({**SEARCH, "form": {"filter": "x"}}, "the connection says that the body is JSON; write it as `json`"),
-    ({"read": "form_search", "json": {"text": "x"}}, "the connection says that the body is a form; write it as `form`"),
+    ({"entry": "form_search", "json": {"text": "x"}}, "the connection says that the body is a form; write it as `form`"),
     ({**SEARCH, "query": {"api_version": "1"}}, "the connection sets the query parameter api_version itself; leave it out of the step"),
     ({**SEARCH, "headers": {"X-Region": "us"}}, "the connection sets the header X-Region itself; leave it out of the step"),
     ({**SEARCH, "json": {"Deep": 1}}, "the connection sets the field Deep itself; leave it out of the step"),
@@ -130,13 +130,13 @@ def test_a_step_and_the_entry_that_it_names(tmp_path, args, why):
 
 
 def test_what_only_a_run_or_another_organization_knows(tmp_path):
-    for args in ("event", '{"read": event["x"]}', '{"read": "search_devices", "params": event["p"], "json": event["body"]}'):
+    for args in ("event", '{"entry": event["x"]}', '{"entry": "search_devices", "params": event["p"], "json": event["body"]}'):
         assert check(tmp_path, args) == []
     # One organization has the entry, and the other one doesn't.
-    assert check(tmp_path, {"read": "other"}, VENDOR, {**VENDOR, "reads": [{"name": "other", "path": "/s"}]}) == []
+    assert check(tmp_path, {"entry": "other"}, VENDOR, {**VENDOR, "reads": [{"name": "other", "path": "/s"}]}) == []
     (tmp_path / "1.yaml").unlink()
     (tmp_path / "0.yaml").unlink()
-    flow = b'async def main(w, event):\n    return await w.read("ask", "devices", args={"read": "other"})\n'
+    flow = b'async def main(w, event):\n    return await w.read("ask", "devices", args={"entry": "other"})\n'
     assert check_clouds(DOC, {"flow.py": flow}, [tmp_path], {"connections": {"vendor": "vendor"}}) == []
 
 
@@ -156,12 +156,12 @@ def test_the_entries_of_the_project_file(tmp_path):
 
 
 def test_the_form_of_a_request():
-    assert wrong_template({"read": "a", "json": {}, "form": {"a": "b"}}) == "the body is json or form, not both"
-    assert wrong_template({"read": "a", "headers": {"Authorization": "x"}}) == "the code cannot set the header 'Authorization'"
-    assert wrong_template({"read": "a", "params": {"any": "x"}, "json": {}}) is None
-    assert "slash" in wrong_values({"read": "a", "params": {"any": "x/y"}})
-    assert ".." in wrong_values({"read": "a", "params": {"any": ".."}})
-    assert wrong_values({"read": "a", "params": {"any": "x"}, "query": {"q": "y"}}) is None
+    assert wrong_template({"entry": "a", "json": {}, "form": {"a": "b"}}) == "the body is json or form, not both"
+    assert wrong_template({"entry": "a", "headers": {"Authorization": "x"}}) == "the code cannot set the header 'Authorization'"
+    assert wrong_template({"entry": "a", "params": {"any": "x"}, "json": {}}) is None
+    assert "slash" in wrong_values({"entry": "a", "params": {"any": "x/y"}})
+    assert ".." in wrong_values({"entry": "a", "params": {"any": ".."}})
+    assert wrong_values({"entry": "a", "params": {"any": "x"}, "query": {"q": "y"}}) is None
 
 
 @pytest.fixture
@@ -187,7 +187,7 @@ def test_an_activity_asks_for_an_entry_that_it_lists(ask):
     fakes.reads["devices"] = lambda request: {"status": 200, "json": {"n": request["json"]["filter"], "token": "t"}}
     assert read({**SEARCH, "json": {"filter": "x"}}) == {"json": {"n": "x"}}
     with pytest.raises(_Stop) as stop:
-        read({"read": "form_search"}, "other")
+        read({"entry": "form_search"}, "other")
     assert isinstance(stop.value.error, WorkflowTestError)
     assert "list 'form_search' in the entries of this read in workflow.toml" in str(stop.value.error)
 

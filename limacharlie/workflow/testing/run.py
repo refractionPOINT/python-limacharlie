@@ -1068,8 +1068,8 @@ class _Session:
         if wrong := _wrong_request(read["operation"], args):
             raise refuse(wrong)
         if read["operation"] == "http.query@1":
-            if args["read"] not in read.get("entries", []):
-                raise refuse(f"list {args['read']!r} in the entries of this read in workflow.toml")
+            if args["entry"] not in read.get("entries", []):
+                raise refuse(f"list {args['entry']!r} in the entries of this read in workflow.toml")
         elif read["operation"].startswith("http.") and args["path"] not in read.get("paths", []):
             raise refuse(f"list {args['path']!r} in the paths of this read in workflow.toml")
         # A key is one request over all attempts of the step, and counts once.
