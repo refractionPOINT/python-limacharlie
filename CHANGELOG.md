@@ -18,6 +18,7 @@
 - **Workflows: alerts that a rule could not hand over.** When a D&R rule matches and cannot start its workflow, for example
   because the event has no value for the `key`, `workflow health get` says why, how often and which rule (`rule_faults`). The
   `state` is then `alerting`. `workflow fleet attention --kind rule_fault` lists such workflows of all organizations.
+- Workflows: `workflow replays list` says why a replay timed out (`reason`), as `workflow replays get` does.
 
 ## 5.33.0 - December 30, 2026
 
