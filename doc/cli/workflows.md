@@ -680,6 +680,7 @@ limacharlie --oid "$OID" sync push --config-file deploy.yaml \
   --hive-workflow --hive-workflow-policy
 limacharlie --oid "$OID" workflow status get --workflow demo
 limacharlie --oid "$OID" workflow status list --limit 50
+limacharlie --oid "$OID" workflow status list --expired   # only the workflows whose policy expired
 ```
 
 When a pushed file has a draft and a policy of one workflow on different packages, `sync push` says so. The policy is
@@ -889,6 +890,10 @@ The target also says what happened since the last approval, and stderr says it i
 |---|---|
 | `policy_saves` | Who saved the policy, and what that changed |
 | `approval_taken_back` | Who took back the approval of an earlier release |
+| `renewed` | Nobody saved the policy for this release: the service made it again because the `records` in it changed, such as a connection or a Secret. With `child`, the policy of that child workflow names the record. `more` counts those left out |
+
+When another record changes before the review, a new release takes the place of the one that waits. One approval is still enough.
+`review approve` of the release before is refused with `STATE_CHANGED`: look at the one that waits now with `review list`.
 
 ```bash
 limacharlie workflow review target --release-sha256 "$RELEASE"
@@ -913,7 +918,8 @@ both policies allow. So what the update takes away is gone at once, and what it 
 `status get`, `status list` and `fleet status` have that release in `standing`: its `release_sha256` and
 `package_sha256`, since when new starts use it (`since_ms`), its own `state` and `reason`, and in `lost_triggers` the ways
 to start it that the update took away. `state` and `release_sha256` beside it are those of the update, and
-`waiting_since_ms` says since when it waits. Without `standing` nothing starts until the approval: for the first release,
+`waiting_since_ms` says since when it waits. `renewed` is there too when the service made the release that waits because records
+changed. Without `standing` nothing starts until the approval: for the first release,
 and when the update was saved while the workflow was paused or turned off. A policy that takes something away that the running release needs is written with the warning
 `running_version_loses`, which says what stops.
 
@@ -1517,13 +1523,14 @@ it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_refer
 |---|---|
 | `restore_record` | Restore the record of `stale_reference`, or enable it |
 | `correct_record` | Correct that record: it cannot be used as it is |
-| `save_policy` | Save the policy again to accept the change, or change what it allows |
+| `save_policy` | Save the policy again to accept the change, or change what it allows. With `blocking_child`, that child workflow was changed |
 | `publish_version` | The policy names another package than the published one. Publish that version again, or save the policy with the published one |
 | `fix_child` | Look at the status of the workflow in `blocking_child` first, and at `allow_subflow` of its policy |
 
 Without `remedy` the service cannot tell, or something else blocks the workflow: see `lift` and `reason`. A refused start has
 `remedy` in its error too. With the state `disabled`,
-`disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status get` and `status list` have
+`disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status list --expired` lists the
+workflows whose policy expired, the last one first: `status list` alone does not have them. `status get` and `status list` have
 these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says.
 
 `expires_at_ms` is when the policy expires, and nothing starts from then on. stderr says it in the last 30 days.

@@ -39,7 +39,7 @@ from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note, note_warnings
 from ._workflow_publish import publish as publish_content
-from ._workflow_review import cannot_text, decides_text, expiry_lines, repair_lines, target_lines
+from ._workflow_review import cannot_text, decides_text, expiry_lines, renewed_lines, repair_lines, target_lines
 from ._workflow_review import utc as _utc
 
 
@@ -1999,6 +1999,7 @@ _REVIEW_HELP = {
     "note": "Why, in one line. It is shown beside who decided. No workflow can read it.",
 }
 _FLAG_HELP = {
+    "expired": "Only the workflows whose policy expired, the last one first. No other list has them. Not with --workflow.",
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
     "release": "Release ownership of the key after this step.",
     "dry_run": "Run every check without changing anything.",
@@ -2568,7 +2569,7 @@ def _remote(op, path):
                 result.more = "\n".join(_change_lines(result))
             if op in {"get_activation_status", "list_activation_status"} and (
                 lines := [
-                    line for say in (_stop_lines, repair_lines, _standing_lines, expiry_lines)
+                    line for say in (_stop_lines, repair_lines, _standing_lines, renewed_lines, expiry_lines)
                     for line in say(result["items"] if "items" in result else [result])
                 ]
             ):
@@ -2695,12 +2696,13 @@ for _operation, _path in [
         _explain += (
             "\n\n        For a blocked release, lift says what brings it back: approve (somebody with "
             "workflow.approve approves it), save (save the policy again) or release (only a new release helps). With blocking_child it is about "
-            "that child workflow. remedy says what a person has to do, when the service can tell: restore_record or "
+            "that child workflow, except with the remedy save_policy: that child was changed. remedy says what a person has to do, when the service can tell: restore_record or "
             "correct_record (the record in stale_reference), save_policy, publish_version, or fix_child (look at "
             "blocking_child first). stderr says it in words. review_note is why a reviewer denied or revoked the release. "
             "A revocation must be cleared first. While an update waits for its review, or after it "
             "was denied, new starts go on with the release before it, which is in standing. Without standing nothing "
-            "starts until the approval. expires_at_ms is when the policy expires: nothing starts from then on."
+            "starts until the approval. renewed names the records whose change made the service prepare the release that "
+            "waits: nobody saved the policy for it. expires_at_ms is when the policy expires: nothing starts from then on."
         )
     elif _operation == "find_package":
         _explain = (

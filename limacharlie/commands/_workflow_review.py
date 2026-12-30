@@ -62,20 +62,27 @@ def decides_text(approval, from_ms=None):
 
 
 _KINDS = {"secret": "Secret", "ai_agent": "AI agent"}
-# How many different repairs of a list are said. The rest is in the rows.
-_MOST_REPAIRS = 20
+# How many lines of one kind are said about a list. The rest is in the rows.
+_MOST_LINES = 20
+# How many changed records one line names.
+_MOST_RECORDS = 5
+
+
+def _record(record):
+    return f"the {_KINDS.get(record['kind'], _line(record['kind']))} {_line(record['name'])}"
 
 
 def _repair(item):
     """What a person has to do before a workflow runs again, or None for what this version does not know"""
-    record = item.get("stale_reference")
-    what = f"the {_KINDS.get(record['kind'], _line(record['kind']))} {_line(record['name'])}" if record else None
     child = f"child workflow {_line(item['blocking_child'])}" if "blocking_child" in item else "child workflow"
+    what = _record(item["stale_reference"]) if "stale_reference" in item else None
+    if item["remedy"] == "save_policy" and "blocking_child" in item:
+        what = f"its {child}"  # Somebody changed that one, and it may be able to start.
     return {
         "restore_record": f"{what or 'a record that it uses'} was removed, was disabled or cannot be read. Restore it or enable it",
         "correct_record": f"{what or 'a record that it uses'} cannot be used as it is. Correct it",
-        "save_policy": (f"{what} changed. Save" if what else "save") + " its policy again to accept the change, or change "
-        "what the policy allows",
+        "save_policy": (f"{what} changed. Save" if what else "save") + f" the policy of {_line(item.get('workflow', 'the workflow'))} "
+        "again to accept the change, or change what the policy allows",
         "publish_version": "its policy names another package than the published one. Publish that version again, or save the "
         "policy with the published one",
         "fix_child": f"its {child} cannot be started. Look at the status of that one first, and at allow_subflow of its policy",
@@ -92,13 +99,41 @@ def repair_lines(items):
         f"{workflow}" + (f" in {len(orgs)} organizations" if len(orgs) > 1 else "") + f": {repair}."
         for (workflow, repair), orgs in found.items()
     ]
-    if (more := len(lines) - _MOST_REPAIRS) > 0:
-        lines[_MOST_REPAIRS:] = [f"{more} more need a repair: see remedy in the output as JSON"]
-    return lines
+    return _most(lines, "need a repair: see remedy in the output as JSON")
+
+
+def _most(lines, rest):
+    more = len(lines) - _MOST_LINES
+    return [*lines[:_MOST_LINES], f"{more} more {rest}"] if more > 0 else lines
+
+
+def _renewed_text(renewed):
+    """The changes that made the service prepare a release again, which nobody saved"""
+    records = renewed.get("records", ())
+    names = [
+        _record(record) + (f" of the child workflow {_line(record['child'])}" if "child" in record else "")
+        for record in records[:_MOST_RECORDS]
+    ]
+    # The service may have left out a few more than it counts.
+    if more := len(records) - len(names) + renewed.get("more", 0):
+        names.append(f"at least {more} {'more' if names else 'record' if more == 1 else 'records'}")
+    *first, last = names or ["a record that it uses"]
+    return f"made again because {', '.join(first)}{' and ' if first else ''}{last} changed"
+
+
+def renewed_lines(items):
+    """Why releases of a list wait for a review although nobody saved the policy"""
+    return _most(
+        [f"{_line(item['workflow'])} waits for a review: its release was {_renewed_text(item['renewed'])}." for item in items
+         if "renewed" in item],
+        "wait for a review because a record changed: see renewed in the output as JSON",
+    )
 
 
 def _history_lines(target):
     lines = []
+    if "renewed" in target:
+        lines.append(f"Nobody saved the policy for this release. It was {_renewed_text(target['renewed'])}")
     for save in target.get("policy_saves", ()):
         what = [_line(field) for field in save.get("fields", ())]
         for word in ("added", "removed"):

@@ -285,6 +285,9 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   `--note TEXT` with a denial or a revocation says why: write what the user said, and ask them when they gave no reason.
 - A workflow that is `blocked`: `status get NAME` says on stderr what a person has to do (`remedy`). Tell the user. Save a
   policy or publish only when they ask for it.
+- A review although nobody saved the policy: when a connection, a Secret or an AI agent that the workflow uses changes, the
+  service prepares the release again. With `require_review` it waits for a review, and nothing starts until then.
+  `review target` and `status get` name what changed (`renewed`).
 - Plan for PR review: `limacharlie workflow graph --format mermaid`.
 
 ## Debugging

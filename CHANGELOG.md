@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.33.0 - December 30, 2026
+
+- **Workflows: why a release waits for a review although nobody saved its policy.** When a connection, a Secret or an AI agent of
+  a workflow changes, the service makes its release again. `workflow review target` and `workflow status get` now name what
+  changed (`renewed`), and stderr says it in words: "made again because the Secret crm-key changed".
+- **Workflows: `workflow status list --expired`** lists the workflows whose policy expired. In the SDK: `expired=True` of
+  `list_activation_status`.
+- Workflows: `workflow status get` names the child workflow whose change keeps the parent from running.
+- Workflows: a wrong JSON test case shows every wrong field by its name, with the correct form, for all kinds of observations.
+
 ## 5.32.0 - December 29, 2026
 
 - **Workflows: alerts that wait for an hourly limit.** Above `max_starts_per_hour` and the two limits for events, starts of D&R

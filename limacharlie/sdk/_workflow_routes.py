@@ -1212,6 +1212,7 @@ class WorkflowRoutes:
     def list_activation_status(self,
         *,
         cursor: str | None = None,
+        expired: bool | None = None,
         limit: int | None = None,
         workflow: str | None = None,
     ) -> m.ActivationStatusPage:
@@ -1223,6 +1224,7 @@ class WorkflowRoutes:
 
         Args:
             cursor: Opaque next page token for the unchanged query.
+            expired: Only the workflows whose policy expired, the last one first. Not with workflow.
             limit: Page size up to 100, or a decimal string for a monthly budget.
             workflow: Workflow.
 
@@ -1235,6 +1237,7 @@ class WorkflowRoutes:
         """
         return self._invoke("list_activation_status", {
             **({"cursor": cursor} if cursor is not None else {}),
+            **({"expired": expired} if expired is not None else {}),
             **({"limit": limit} if limit is not None else {}),
             **({"workflow": workflow} if workflow is not None else {}),
         })

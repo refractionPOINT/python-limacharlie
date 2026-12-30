@@ -25,6 +25,7 @@ ActivationStatus = TypedDict("ActivationStatus", {
     'rebuild_required': NotRequired['bool'],
     'release_sha256': NotRequired['str'],
     'remedy': NotRequired["Literal['restore_record', 'correct_record', 'save_policy', 'publish_version', 'fix_child']"],
+    'renewed': NotRequired['Renewed'],
     'review_note': NotRequired['str'],
     'revision': NotRequired['str'],
     'stale_reference': NotRequired['StaleReference'],
@@ -777,6 +778,12 @@ ChangeUndo = TypedDict("ChangeUndo", {
     'due_ms': NotRequired['int'],
     'obligation_id': 'str',
     'state': "Literal['owed', 'running', 'done', 'needs_person', 'not_needed']",
+})
+
+ChangedRecord = TypedDict("ChangedRecord", {
+    'child': NotRequired['str'],
+    'kind': "Literal['connection', 'table', 'secret', 'ai_agent']",
+    'name': 'str',
 })
 
 CheckConnectionRequest = TypedDict("CheckConnectionRequest", {
@@ -1791,6 +1798,7 @@ Limits = TypedDict("Limits", {
 
 ListActivationStatusRequest = TypedDict("ListActivationStatusRequest", {
     'cursor': NotRequired['str'],
+    'expired': NotRequired['bool'],
     'limit': NotRequired['int'],
     'workflow': NotRequired['str'],
 })
@@ -3064,6 +3072,11 @@ ReleaseSummary = TypedDict("ReleaseSummary", {
     'workflow': 'str',
 })
 
+Renewed = TypedDict("Renewed", {
+    'more': NotRequired['int'],
+    'records': NotRequired['list[ChangedRecord]'],
+})
+
 Replay = TypedDict("Replay", {
     'comparison': NotRequired['Comparison'],
     'reason': NotRequired["Literal['no_sandbox']"],
@@ -3178,6 +3191,7 @@ ReviewTarget = TypedDict("ReviewTarget", {
     'policy_saves_more': NotRequired['int'],
     'proof_sha256': 'str',
     'release_sha256': 'str',
+    'renewed': NotRequired['Renewed'],
     'review': "Literal['awaiting_review', 'approved', 'denied', 'revoked']",
     'review_note': NotRequired['str'],
     'reviewer': NotRequired['str'],
