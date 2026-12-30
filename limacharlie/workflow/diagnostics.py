@@ -9,7 +9,6 @@ stale span is never drawn under the wrong text.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -26,22 +25,6 @@ HINTS = {
     "missing_evidence": "A step has no recorded answer: add its observation to the case, or its fake to the test.",
     "isolated_runtime_unavailable": "Run activities with `limacharlie workflow test` (pytest) or the regional build.",
 }
-
-# The compiler only says that a field of the observation is wrong or missing. Its form is not that of an event.
-_SIGNAL = re.compile(r"\bthe signal observation of step .* has a wrong or missing field\.\Z", re.S)
-_SIGNAL_HINT = (
-    "Write the answer to a signal at its step, with its name as `op` and `key`, and the answer in `result`: "
-    '{"kind": "signal", "at": {"step_id": "<step>", "path": [], "attempt": 1}, "offset_ms": 0, "op": "<name>", '
-    '"key": "<name>", "result": {"status": "ok", "value": {...}}}. When nobody answers: '
-    '"result": {"status": "timed_out", "code": "deadline"}.'
-)
-
-
-def explain(diagnostic: Mapping[str, Any]) -> dict[str, Any]:
-    """The diagnostic, with a hint that shows the correct form where the compiler's own hint does not"""
-    if diagnostic.get("code") == "invalid_suite" and _SIGNAL.search(diagnostic.get("message", "")):
-        return {**diagnostic, "hint": _SIGNAL_HINT}
-    return dict(diagnostic)
 
 
 def _location(data: bytes, start: int, end: int) -> tuple[int, int, str, int]:

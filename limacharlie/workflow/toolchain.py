@@ -41,7 +41,6 @@ from typing import Any
 from ..file_utils import secure_makedirs
 from . import release
 from .contract import canonical, loads, sha256, validate
-from .diagnostics import explain
 from .generation import Generation, find, generations, newest
 
 MAX_REQUEST = 48 << 20
@@ -763,5 +762,4 @@ class Toolchain:
         validate("ToolResponse", result)
         if status != (0 if result["ok"] else 4) or (not result["ok"] and not result["diagnostics"]):
             raise ValueError("inconsistent workflow-tool verdict")
-        result["diagnostics"] = [explain(d) for d in result["diagnostics"]]
         return result
