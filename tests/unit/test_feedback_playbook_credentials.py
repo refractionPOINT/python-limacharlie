@@ -56,3 +56,43 @@ def test_cli_passes_the_reference_on_as_it_is(command):
         result = CliRunner().invoke(cli, args)
         assert result.exit_code == 0, result.output
         assert method.call_args.kwargs["playbook_credentials"] is None
+
+
+@pytest.fixture
+def channels():
+    """Runs a channel command on two channels, and gives its result and what it saved."""
+    def run(*args):
+        record = MagicMock()
+        record.data = {"channels": [
+            {"name": "ops", "channel_type": "slack", "output_name": "s", "later_field": 1, "slack_signing_secret": "old"},
+            {"name": "web", "channel_type": "web"},
+        ]}
+        with patch("limacharlie.sdk.feedback.Hive") as hive:
+            hive.return_value.get.return_value = record
+            hive.return_value.set.return_value = {}
+            result = CliRunner().invoke(cli, ["--oid", "00000000-0000-0000-0000-000000000000", "feedback", "channel", *args])
+            saved = {c["name"]: c for c in record.data["channels"]} if hive.return_value.set.called else None
+        return result, saved
+    return run
+
+
+def test_cli_channel_signing_secret(channels):
+    ref = "hive://secret/slack-signing-secret"
+    _, saved = channels("add", "--name", "n", "--type", "slack", "--output-name", "s", "--slack-signing-secret", ref)
+    assert saved["n"] == {"name": "n", "channel_type": "slack", "output_name": "s", "slack_signing_secret": ref}
+
+    ops = {"name": "ops", "channel_type": "slack", "output_name": "s", "later_field": 1}
+    _, saved = channels("update", "--name", "ops", "--slack-signing-secret", ref)
+    assert saved["ops"] == {**ops, "slack_signing_secret": ref}
+    _, saved = channels("update", "--name", "ops", "--output-name", "s2")
+    assert saved["ops"] == {**ops, "output_name": "s2", "slack_signing_secret": "old"}
+    _, saved = channels("update", "--name", "ops", "--slack-signing-secret", "")
+    assert saved["ops"] == ops
+
+    for args in (
+        ("add", "--name", "n", "--type", "web", "--slack-signing-secret", ref),
+        ("update", "--name", "web", "--slack-signing-secret", ref),
+        ("update", "--name", "ops"),
+    ):
+        result, saved = channels(*args)
+        assert result.exit_code != 0 and saved is None

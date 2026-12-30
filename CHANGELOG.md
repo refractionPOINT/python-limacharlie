@@ -5,6 +5,8 @@
 - **Feedback: the playbook that an answer starts can act on the organization.** `feedback request-approval`, `request-ack` and
   `request-question` take `--playbook-credentials hive://secret/<name>`, the API key that the playbook runs with, and the three methods of
   the SDK take `playbook_credentials`. Without it the playbook gets no SDK, as before. You need access to the secret yourself.
+- `feedback channel add` and `feedback channel update` take `--slack-signing-secret hive://secret/<name>`, with which every click in
+  Slack is verified. A Slack channel needs it for requests with `--playbook-credentials`.
 
 ## 5.36.0 - December 30, 2026
 
