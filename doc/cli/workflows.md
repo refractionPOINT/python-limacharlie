@@ -767,7 +767,9 @@ when you supply the observed `sys_mtd.etag` and `sys_mtd.write_version`
 from `get demo` or `policy get demo` in place of the creation values.
 
 A policy can be accepted although something in it has no effect, for example when `monitor.channel` names a channel
-that Feedback does not have. Then the answer has `warnings`, stderr says each one, and the exit status is still 0.
+that Feedback does not have, or when a step may wait as long as a run may take (`limits.run_seconds`, 24 hours without
+it): the run then ends before the step does. Then the answer has `warnings`, stderr says each one, and the exit status
+is still 0.
 `hive set` and `hive validate` for `workflow_policy` say them too, and `sync push` says them with the name of the
 record: `Warning: workflow_policy/triage: monitor.channel: ...`. Only the push that writes the policy says them: the
 next one and `--dry-run` write nothing. No warning does not prove that the channel exists, because the service cannot
