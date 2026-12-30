@@ -1436,6 +1436,8 @@ Health = TypedDict("Health", {
     'connection_problems': NotRequired['ConnectionProblems'],
     'counted_since_ms': NotRequired['int'],
     'day_counted_since_ms': NotRequired['int'],
+    'denied_last_day': NotRequired['str'],
+    'denied_last_hour': NotRequired['str'],
     'events_last_hour': 'str',
     'expires_at_ms': NotRequired['int'],
     'failure_alert_configured': NotRequired['bool'],

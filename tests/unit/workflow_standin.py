@@ -281,8 +281,10 @@ class Interp:
             # A refused HTTP call says what the service answered.
             self.env[n["id"]] = trace["output"] = reply.get("result") if fault is None else fault.get("value")
             if fault is not None:
-                child = {"timed_out": "child_timeout", "unknown": "child_needs_resolution"}.get(
+                child = {"timed_out": "child_timeout", "unknown": "child_needs_resolution", "denied": "denied"}.get(
                     fault["status"], "child_outcome")
+                if fault.get("code") == "child_outcome":
+                    child = "child_outcome"
                 denied = fault["status"] == "denied" and n["use"] != "approval"
                 trace["reason"] = child if n["use"] == "subflow" else "authorization_revoked" if denied else fault["code"]
             self.steps.append({**trace, "state": state, "clock_ms": self.now})
@@ -461,7 +463,11 @@ class Interp:
         self.now = run.now
         if state == "completed":
             return {"result": output}
-        return {"fault": {"status": "denied" if state == "blocked" else "failed"}}
+        if state == "blocked":
+            # Only a denial by a person goes up as one.
+            by_person = self.steps[-1].get("reason") == "denied"
+            return {"fault": {"status": "denied", "code": "denied" if by_person else "child_outcome"}}
+        return {"fault": {"status": "failed"}}
 
     def holds(self, a, report):
         at = [s for s in self.steps if "at" in a and same(s["at"], a["at"])]

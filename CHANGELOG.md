@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.35.0 - December 30, 2026
+
+- **Workflows: a run that a person denied is no failure.** The approval did its job. `workflow run list` and `workflow run events`
+  show it as `denied (blocked)`, and `workflow run get` says it in words and exits with 0. In JSON `state` stays `blocked` with the
+  `reason` `denied`. The service leaves such runs out of the failure counts, out of `run list --state failed_any` and `fleet attention`,
+  and sends no failure message. `workflow health get` and `workflow health list` count them apart (`denied_last_hour`,
+  `denied_last_day`). `run start --wait` still exits with 0 only for a run that completed.
+- Workflows: in a local test, a child run, a map or a joined step that ended only because a person denied something in it has the
+  reason `denied`, as in the service. Until now it was `child_outcome`.
+
 ## 5.34.0 - December 30, 2026
 
 - **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with

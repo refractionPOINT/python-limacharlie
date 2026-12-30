@@ -1039,7 +1039,8 @@ that code, except `authorization_revoked` for a denied read or effect (a denied
 approval has `denied`). It is `user_error` for an activity that raises, `deadline`
 for a wait out of time, `child_timeout` for a child out of time,
 `child_needs_resolution` for an `unknown` child, `child_outcome` for a map, join or
-child that failed, and `outcome_unknown` for an effect without an answer.
+child that failed, and `outcome_unknown` for an effect without an answer. A map, join or
+child that ended only because a person denied something in it has `denied`.
 
 Read and effect fakes return the operation's full result, checked against its
 model, not the projection. Tables a test seeds must be declared under

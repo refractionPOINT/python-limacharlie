@@ -992,7 +992,7 @@ def test_a_path_into_a_child_that_did_not_run_here(enrich):
 
 @pytest.mark.parametrize("status,state,reason", [
     ("failed", "failed", "child_outcome"),
-    ("denied", "blocked", "child_outcome"),
+    ("denied", "blocked", "denied"),
     ("timed_out", "timed_out", "child_timeout"),
     ("unknown", "needs_resolution", "child_needs_resolution"),
 ])

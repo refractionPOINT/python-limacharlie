@@ -197,6 +197,28 @@ def test_a_failed_run_says_why(cli_sdk, send):  # noqa: F811
     assert json.loads(result.stdout) == run and f"To see why: limacharlie workflow run jobs --run-id {ID}" in result.stderr
 
 
+def test_a_run_that_a_person_denied_is_no_failure(cli_sdk, send):  # noqa: F811
+    none = {"complete": True, "items": [], "counts": dict.fromkeys(
+        ("applied", "not_applied", "unclear", "in_progress", "already_done", "hosts_isolated"), 0)}
+    for reason, code, shown in (("denied", 0, "denied (blocked)"), ("authorization_revoked", 4, "blocked (authorization_revoked)")):
+        job = {"job_id": "a" * 64, "at": AT, "state": "blocked", "revision": "4", "reason": reason}
+        run = {**RUN, "state": "blocked", "reason": reason}
+        send.side_effect = pages(run, {"items": [job]}, none)
+        result = invoke("run", "get", "--run-id", ID)
+        # A program reads the state and the reason that the service gave.
+        assert result.exit_code == code and json.loads(result.stdout) == run, result.output
+        assert ("A person denied this run. That is no failure" in result.stderr) is (code == 0)
+        assert f"Step ask blocked: {reason}" in result.stderr
+        assert workflow._run_row(run)["state"] == shown  # A narrow table cuts a long one.
+        event = {"event_id": "1", "job_id": "a" * 64, "at": AT, "state": "blocked", "reason": reason,
+                 "committed_at": "2026-12-30T15:00:00.5Z"}
+        assert workflow._event_row(event)["state"] == shown
+    # The run itself was read.
+    refused = 403, canonical({"error_code": "denied", "retryable": False})
+    send.side_effect = [*pages({**RUN, "state": "blocked", "reason": "denied"}), refused, refused]
+    assert "A person denied this run." in invoke("run", "get", "--run-id", ID).stderr
+
+
 def test_an_unclear_action_names_the_command_that_settles_it(cli_sdk, send):  # noqa: F811
     job = {"job_id": "a" * 64, "at": AT, "state": "needs_resolution", "revision": "4", "reason": "outcome_unknown"}
     run = {**RUN, "state": "needs_resolution"}
