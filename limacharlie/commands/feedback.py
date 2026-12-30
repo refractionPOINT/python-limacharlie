@@ -41,6 +41,12 @@ payload when the recipient approves or denies:
   --approved-content '{"action": "isolate"}'
   --denied-content '{"action": "skip"}'
 
+A playbook gets no SDK, and so cannot isolate, tag or do anything else
+in the organization, unless you name the API key that it runs with.
+Give a reference to a secret that you have access to, not the key:
+  --playbook-credentials hive://secret/playbook-api-key
+The key is read now, not when the answer comes.
+
 Timeout: use --timeout to auto-respond after N seconds if no human
 responds.  Requires --timeout-choice (approved or denied).
   --timeout 300 --timeout-choice denied
@@ -52,7 +58,8 @@ Examples:
       --destination case --case-id 42
   limacharlie feedback request-approval \\
       --channel web-default --question "Approve remediation?" \\
-      --destination playbook --playbook remediate-host
+      --destination playbook --playbook remediate-host \\
+      --playbook-credentials hive://secret/playbook-api-key
   limacharlie feedback request-approval \\
       --channel ops-slack --question "Block IP 10.0.0.1?" \\
       --destination playbook --playbook block-ip \\
@@ -72,6 +79,12 @@ destination (case note or playbook trigger).
 
 Optionally attach JSON data included in the response payload:
   --acknowledged-content '{"status": "seen"}'
+
+A playbook gets no SDK, and so cannot isolate, tag or do anything else
+in the organization, unless you name the API key that it runs with.
+Give a reference to a secret that you have access to, not the key:
+  --playbook-credentials hive://secret/playbook-api-key
+The key is read now, not when the answer comes.
 
 Timeout: use --timeout to auto-acknowledge after N seconds if no
 human responds.
@@ -95,6 +108,12 @@ Send a question with a free-form text input field to a channel.
 
 The respondent types a text answer which is dispatched to the
 specified destination (case note or playbook trigger).
+
+A playbook gets no SDK, and so cannot isolate, tag or do anything else
+in the organization, unless you name the API key that it runs with.
+Give a reference to a secret that you have access to, not the key:
+  --playbook-credentials hive://secret/playbook-api-key
+The key is read now, not when the answer comes.
 
 Timeout: use --timeout to auto-answer after N seconds if no human
 responds.  --timeout-content is required for question type (provides
@@ -250,6 +269,8 @@ def group() -> None:
 @click.option("--case-id", default=None, help="Case number to attach the response to. Required when --destination=case.")
 @click.option("--playbook", "playbook_name", default=None,
               help="Playbook name to trigger with the response. Required when --destination=playbook.")
+@click.option("--playbook-credentials", default=None,
+              help="API key the playbook runs with, as hive://secret/<name>. Only with --destination=playbook. Without it the playbook cannot act on the organization.")
 @click.option("--approved-content", default=None,
               help="JSON object string included in the response payload when approved, e.g. '{\"action\": \"isolate\"}'.")
 @click.option("--denied-content", default=None,
@@ -262,7 +283,8 @@ def group() -> None:
               help="JSON object string for the timeout response payload (overrides --approved-content/--denied-content for the timeout).")
 @pass_context
 def request_approval(ctx, channel, question, destination, case_id,
-                     playbook_name, approved_content, denied_content,
+                     playbook_name, playbook_credentials,
+                     approved_content, denied_content,
                      timeout_seconds, timeout_choice, timeout_content) -> None:
     """Send an Approve/Deny feedback request to a channel.
 
@@ -310,6 +332,7 @@ def request_approval(ctx, channel, question, destination, case_id,
         channel, question, destination,
         case_id=case_id,
         playbook_name=playbook_name,
+        playbook_credentials=playbook_credentials,
         approved_content=approved,
         denied_content=denied,
         timeout_seconds=timeout_seconds,
@@ -331,6 +354,8 @@ def request_approval(ctx, channel, question, destination, case_id,
 @click.option("--case-id", default=None, help="Case number to attach the response to. Required when --destination=case.")
 @click.option("--playbook", "playbook_name", default=None,
               help="Playbook name to trigger with the response. Required when --destination=playbook.")
+@click.option("--playbook-credentials", default=None,
+              help="API key the playbook runs with, as hive://secret/<name>. Only with --destination=playbook. Without it the playbook cannot act on the organization.")
 @click.option("--acknowledged-content", default=None,
               help="JSON object string included in the response payload when acknowledged, e.g. '{\"status\": \"seen\"}'.")
 @click.option("--timeout", "timeout_seconds", default=None, type=int,
@@ -339,7 +364,7 @@ def request_approval(ctx, channel, question, destination, case_id,
               help="JSON object string for the timeout response payload (overrides --acknowledged-content for the timeout).")
 @pass_context
 def request_ack(ctx, channel, question, destination, case_id,
-                playbook_name, acknowledged_content,
+                playbook_name, playbook_credentials, acknowledged_content,
                 timeout_seconds, timeout_content) -> None:
     """Send an acknowledgement request (single Acknowledge button).
 
@@ -377,6 +402,7 @@ def request_ack(ctx, channel, question, destination, case_id,
         channel, question, destination,
         case_id=case_id,
         playbook_name=playbook_name,
+        playbook_credentials=playbook_credentials,
         acknowledged_content=ack_content,
         timeout_seconds=timeout_seconds,
         timeout_content=tc,
@@ -396,13 +422,16 @@ def request_ack(ctx, channel, question, destination, case_id,
 @click.option("--case-id", default=None, help="Case number to attach the response to. Required when --destination=case.")
 @click.option("--playbook", "playbook_name", default=None,
               help="Playbook name to trigger with the response. Required when --destination=playbook.")
+@click.option("--playbook-credentials", default=None,
+              help="API key the playbook runs with, as hive://secret/<name>. Only with --destination=playbook. Without it the playbook cannot act on the organization.")
 @click.option("--timeout", "timeout_seconds", default=None, type=int,
               help="Auto-answer after this many seconds with no human response (minimum 60). Requires --timeout-content.")
 @click.option("--timeout-content", default=None,
               help="JSON object string used as the automatic answer on timeout, e.g. '{\"answer\": \"no response\"}'. Required when --timeout is set.")
 @pass_context
 def request_question(ctx, channel, question, destination, case_id,
-                     playbook_name, timeout_seconds, timeout_content) -> None:
+                     playbook_name, playbook_credentials,
+                     timeout_seconds, timeout_content) -> None:
     """Send a question for free-form text response.
 
     The respondent sees a text input field. Their typed answer is
@@ -432,6 +461,7 @@ def request_question(ctx, channel, question, destination, case_id,
         channel, question, destination,
         case_id=case_id,
         playbook_name=playbook_name,
+        playbook_credentials=playbook_credentials,
         timeout_seconds=timeout_seconds,
         timeout_content=tc,
     )

@@ -41,6 +41,7 @@ class Feedback:
         *,
         case_id: str | None = None,
         playbook_name: str | None = None,
+        playbook_credentials: str | None = None,
         approved_content: dict | None = None,
         denied_content: dict | None = None,
         timeout_seconds: int | None = None,
@@ -55,6 +56,10 @@ class Feedback:
             feedback_destination: "case" or "playbook".
             case_id: Case number (required when destination is "case").
             playbook_name: Playbook to trigger (required when destination is "playbook").
+            playbook_credentials: API key the playbook runs with, as a
+                "hive://secret/<name>" reference (only when destination is
+                "playbook"). You need access to that secret. Without it the
+                playbook gets no SDK and cannot act on the organization.
             approved_content: JSON data included in the response when approved.
             denied_content: JSON data included in the response when denied.
             timeout_seconds: Auto-respond after this many seconds (minimum 60).
@@ -75,6 +80,8 @@ class Feedback:
             data["case_id"] = case_id
         if playbook_name is not None:
             data["playbook_name"] = playbook_name
+        if playbook_credentials is not None:
+            data["playbook_credentials"] = playbook_credentials
         if approved_content is not None:
             data["approved_content"] = approved_content
         if denied_content is not None:
@@ -96,6 +103,7 @@ class Feedback:
         *,
         case_id: str | None = None,
         playbook_name: str | None = None,
+        playbook_credentials: str | None = None,
         acknowledged_content: dict | None = None,
         timeout_seconds: int | None = None,
         timeout_content: dict | None = None,
@@ -108,6 +116,10 @@ class Feedback:
             feedback_destination: "case" or "playbook".
             case_id: Case number (required when destination is "case").
             playbook_name: Playbook to trigger (required when destination is "playbook").
+            playbook_credentials: API key the playbook runs with, as a
+                "hive://secret/<name>" reference (only when destination is
+                "playbook"). You need access to that secret. Without it the
+                playbook gets no SDK and cannot act on the organization.
             acknowledged_content: JSON data included in the response when acknowledged.
             timeout_seconds: Auto-acknowledge after this many seconds (minimum 60).
             timeout_content: JSON data to include in the timeout response
@@ -125,6 +137,8 @@ class Feedback:
             data["case_id"] = case_id
         if playbook_name is not None:
             data["playbook_name"] = playbook_name
+        if playbook_credentials is not None:
+            data["playbook_credentials"] = playbook_credentials
         if acknowledged_content is not None:
             data["acknowledged_content"] = acknowledged_content
         if timeout_seconds is not None:
@@ -142,6 +156,7 @@ class Feedback:
         *,
         case_id: str | None = None,
         playbook_name: str | None = None,
+        playbook_credentials: str | None = None,
         timeout_seconds: int | None = None,
         timeout_content: dict | None = None,
     ) -> dict[str, Any]:
@@ -153,6 +168,10 @@ class Feedback:
             feedback_destination: "case" or "playbook".
             case_id: Case number (required when destination is "case").
             playbook_name: Playbook to trigger (required when destination is "playbook").
+            playbook_credentials: API key the playbook runs with, as a
+                "hive://secret/<name>" reference (only when destination is
+                "playbook"). You need access to that secret. Without it the
+                playbook gets no SDK and cannot act on the organization.
             timeout_seconds: Auto-answer after this many seconds (minimum 60).
             timeout_content: JSON data to include in the timeout response
                 (required when timeout_seconds is set for question type).
@@ -169,6 +188,8 @@ class Feedback:
             data["case_id"] = case_id
         if playbook_name is not None:
             data["playbook_name"] = playbook_name
+        if playbook_credentials is not None:
+            data["playbook_credentials"] = playbook_credentials
         if timeout_seconds is not None:
             data["timeout_seconds"] = timeout_seconds
         if timeout_content is not None:

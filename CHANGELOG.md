@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.37.0 - December 30, 2026
+
+- **Feedback: the playbook that an answer starts can act on the organization.** `feedback request-approval`, `request-ack` and
+  `request-question` take `--playbook-credentials hive://secret/<name>`, the API key that the playbook runs with, and the three methods of
+  the SDK take `playbook_credentials`. Without it the playbook gets no SDK, as before. You need access to the secret yourself.
+
 ## 5.36.0 - December 30, 2026
 
 - **Workflows: a connection can sign in with a private key** in place of a client secret, as Okta and Microsoft Entra ID want it. The
