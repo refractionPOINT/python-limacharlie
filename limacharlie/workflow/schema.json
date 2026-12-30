@@ -4418,6 +4418,9 @@
         "remedy": {
           "$ref": "#/$defs/remedy"
         },
+        "renewed": {
+          "$ref": "#/$defs/Renewed"
+        },
         "revision": {
           "$ref": "#/$defs/dec"
         },
@@ -11346,6 +11349,9 @@
         "release_sha256": {
           "$ref": "#/$defs/hash"
         },
+        "renewed": {
+          "$ref": "#/$defs/Renewed"
+        },
         "review": {
           "enum": [
             "awaiting_review",
@@ -11479,6 +11485,9 @@
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "renewed": {
+          "$ref": "#/$defs/Renewed"
         },
         "review": {
           "enum": [
