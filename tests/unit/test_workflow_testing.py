@@ -2321,6 +2321,40 @@ async def outer(w, event):
     return {"ok": True}
 """
 
+    ASK_EACH = """from limacharlie.workflow import workflow
+
+
+async def ask(w, item):
+    if w.branch("wrong", item["id"] == "wrong"):
+        await w.activity("fail", "fail", item)
+    i = w.intent("plan", "adapter.disable@3", connection="lc", target=item["id"],
+                 args={"name": item["id"], "expected_version": "v1"}, operation_key=item["id"])
+    await w.approval("ask", i, timeout_s=60)
+    return item
+
+
+@workflow
+async def ask_each(w, event):
+    await w.map("each", fn=ask, items=event["items"], key_pointer="/id", concurrency=1, mode="settled", timeout_s=600)
+    return {"ok": True}
+"""
+
+    @pytest.mark.parametrize("items,reason", [(["a"], "denied"), (["wrong", "a"], "child_outcome")])
+    def test_native_a_map_that_a_person_denied_says_so(tmp_path, monkeypatch, items, reason):
+        """As in the service: denied only when nothing else went wrong in the map"""
+        native_install(tmp_path, monkeypatch)
+        each = {"type": "array", "items": closed(id=TEXT)}
+        wf = skill_project(
+            tmp_path, ASK_EACH, "def fail(ctx, inputs):\n    raise ValueError('no')\n", closed(items=each), closed(ok={"type": "boolean"}),
+            {"fail": ("fail", closed(id=TEXT), closed(id=TEXT))},
+            toml=LC.format('"adapter.disable@3"'), head='effects = ["adapter.disable@3"]\napprovals = ["ask"]\n',
+            case={"inputs": {"items": []}, "observations": [], "expect": {"state": "completed", "assertions": []}},
+        )
+        fakes = Fakes()
+        fakes.approvals["ask"] = False
+        run = wf.run(inputs={"items": [{"id": i} for i in items]}, fakes=fakes)
+        assert run.state == "blocked" and run.step("each").reason == reason, run
+
     def test_native_a_step_in_flight_when_the_run_ends_ran(tmp_path, monkeypatch):
         """A denied approval ends the run while the bodies of its spawns still wait."""
         native_install(tmp_path, monkeypatch)
