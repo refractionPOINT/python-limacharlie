@@ -1184,6 +1184,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `other_package`, `not_rendered` | From `workflow render --check`: render again and commit the files. A policy that was copied for an organization becomes a file in the folder of `--org-values`. |
 | `grant_exceeded`, `config_invalid`, `reference_invalid`, `never_starts` | From `workflow validate --policy-file F --profile-file F` and `render`: the message names the grant or the field. |
 | `rule_inputs`, `rule_not_granted` | A D&R rule that starts the workflow: correct its `inputs`, or add it to `dr_rules`. |
+| `field_not_live`, `field_may_be_missing` | A D&R rule reads a field that no live alert or event has, or that some alerts lack. A missing field starts nothing, also in `key`, `delay` and `flush`. In a template: `'{{ default "" .detect_mtd.level }}'`, and in `key` a default that is not empty. A `$path` has no default. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow deps add` without a name: it locks the packages of `pyproject.toml` again. After a merge conflict in `pylock.toml`, restore one side of it first. When the message names two files for one module, rename yours. |
 | `older_generation` | A warning beside the errors: the lock is for an older generation of the toolchain. If the step uses something newer, run `limacharlie workflow lock --upgrade`. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |

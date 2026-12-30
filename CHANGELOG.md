@@ -12,6 +12,9 @@
   line, or a quote, of text that others wrote, without characters that nobody sees, and cuts it to a number of bytes.
 - Workflows: `workflow validate` finds a fixed value that any operation refuses, at its place in the flow. Until now it
   knew only the severity and the detection of a new case.
+- **Workflows: `workflow validate --rules` warns when a rule needs a field that an alert may not have**, such as
+  `{{ .detect_mtd.level }}` or `$path: priority`. For an alert without it the rule starts nothing. The warning shows how to
+  write it with a default.
 
 ## 5.33.0 - December 30, 2026
 

@@ -47,10 +47,20 @@ _INSTEAD = {
     ("edr", "ts"): "Use routing/event_time.",
     ("edr", "detect"): "A rule on events reads the event itself: write event.",
 }
+# What only some alerts have: the rule that made the alert, or what it matched, decides it. Every alert of a rule has
+# a source_rule and an author.
+_SOME_ALERTS = ("detect_data", "detect_mtd", "link", "mtd", "priority", "rule_tags")
+# Who tests one of these picks alerts of rules that they know, and what those have cannot be seen here.
+_PICKS = {"author", "cat", "detect_data", "detect_mtd", "mtd", "rule_tags", "source_rule"}
 _TEXT = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`')
 # A field of the whole document in a template: .routing.hostname or $.routing.hostname, and not that of a variable.
 _FIELD = re.compile(r"(?:(?<![\w.$)\]])|(?<!\w)\$)\.([A-Za-z_]\w*)")
 _ROOT_FIELD = re.compile(r"(?<!\w)\$\.([A-Za-z_]\w*)")
+# An action of a template, and one that only writes a field: {{ .detect_mtd.level }}
+_ACTION = re.compile(r'\{\{-?((?:"(?:\\.|[^"\\])*"|`[^`]*`|(?!\}\}).)*?)-?\}\}', re.DOTALL)
+_PLAIN = re.compile(r"\s*\$?((?:\.[A-Za-z_]\w*)+)\s*")
+_BLOCK = re.compile(r"\s*(if|with|range|define|block|end)\b")
+_NAME = re.compile(r"[A-Za-z_]\w*")
 _DRAFT = "limacharlie workflow policy draft writes the smallest policy that the project needs."
 _SKIPPED_FOLDERS = {"node_modules", "venv", "__pycache__"}
 _MAX_RULE_FILES = 20000
@@ -283,22 +293,22 @@ def _rule_files(paths: Iterable[Path]) -> Iterator[Path]:
 
 
 def _starts(
-    value: Any, trail: tuple[str, ...] = (), target: str | None = None
-) -> Iterator[tuple[tuple[str, ...], dict[str, Any], str | None]]:
-    """Every ``start workflow`` action in a document, with the keys that lead to it and the target of its rule"""
+    value: Any, trail: tuple[str, ...] = (), detect: dict[str, Any] | None = None
+) -> Iterator[tuple[tuple[str, ...], dict[str, Any], dict[str, Any] | None]]:
+    """Every ``start workflow`` action in a document, with the keys that lead to it and the detection of its rule"""
     if len(trail) > _MAX_DEPTH:
         return
     if isinstance(value, dict):
         if value.get("action") == "start workflow":
-            yield trail, value, target
+            yield trail, value, detect
             return
-        if isinstance(detect := value.get("detect"), dict) and "respond" in value:
-            target = str(detect.get("target") or "edr")
+        if isinstance(value.get("detect"), dict) and "respond" in value:
+            detect = value["detect"]
         for key, item in value.items():
-            yield from _starts(item, (*trail, str(key)), target)
+            yield from _starts(item, (*trail, str(key)), detect)
     elif isinstance(value, list):
         for i, item in enumerate(value):
-            yield from _starts(item, (*trail, str(i)), target)
+            yield from _starts(item, (*trail, str(i)), detect)
 
 
 def _rule_name(trail: tuple[str, ...]) -> str | None:
@@ -361,10 +371,77 @@ def _read_fields(value: Any, at: str) -> Iterator[tuple[str, str, bool]]:
             yield at, field, False
 
 
-def _not_live(action: dict[str, Any], target: str | None) -> Iterator[dict[str, str]]:
+def _bare_reads(value: Any, at: str) -> Iterator[tuple[str, tuple[str, ...], bool]]:
+    """The fields that an action needs, as nothing handles that one is missing: (where, its path, whether with ``$path``)
+
+    Only a whole ``$path``, and a template's action that is one field and is in
+    no block. What a function or a condition does with a missing field differs.
+    """
+    if isinstance(value, dict):
+        if value.keys() == {"$path"}:
+            if isinstance(value["$path"], str):
+                yield at, tuple(value["$path"].split("/")), True
+            return
+        for name, item in value.items():
+            yield from _bare_reads(item, f"{at}/{name}")
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            yield from _bare_reads(item, f"{at}/{i}")
+    elif isinstance(value, str):
+        depth, seen = 0, set()
+        for code in _ACTION.findall(value):
+            if block := _BLOCK.match(code):
+                depth += -1 if block[1] == "end" else 1
+            elif depth == 0 and (field := _PLAIN.fullmatch(code)) and field[1] not in seen:
+                seen.add(field[1])
+                yield at, tuple(field[1][1:].split(".")), False
+
+
+def _tests(detect: Any, negated: bool = False) -> Iterator[tuple[tuple[str, ...], bool]]:
+    """The paths that a detection names, and whether it picks events by their value"""
+    if isinstance(detect, dict):
+        negated = negated or bool(detect.get("not"))
+        for key, item in detect.items():
+            if isinstance(item, str):
+                picks = key == "path" and detect.get("op") != "exists" and not negated
+                yield tuple(item.removeprefix("<<").removesuffix(">>").split("/")), picks
+            else:
+                yield from _tests(item, negated)
+    elif isinstance(detect, list):
+        for item in detect:
+            yield from _tests(item, negated)
+
+
+def _may_be_missing(action: dict[str, Any], detect: dict[str, Any] | None) -> Iterator[dict[str, str]]:
+    """What an action reads that an alert can lack, when neither the action nor the detection of its rule handles that"""
+    if detect is None or detect.get("target") != "detection":
+        return
+    tests = list(_tests(detect))
+    if any(picks and path[0] in _PICKS for path, picks in tests):
+        return
+    for part, instead in (("inputs", '""'), ("key", '"none"'), ("delay", '"0s"'), ("flush", '"false"')):
+        for at, path, copied in _bare_reads(action.get(part), part):
+            if path[0] not in _SOME_ALERTS or any(tested[: len(path)] == path for tested, _ in tests):
+                continue
+            name = "/".join(path)
+            hint = f"Let the rule match only alerts that have it: op: exists, path: {name}."
+            if all(_NAME.fullmatch(p) for p in path):
+                way = f"'{{{{ default {instead} .{'.'.join(path)} }}}}'"
+                first = f"A $path has no default, and a template has: {way}, which gives a text." if copied else f"Write {way}."
+                hint = f"{first} Or let{hint[3:]}"
+            yield _finding(
+                "field_may_be_missing",
+                f"{at} reads {name}, and not every alert has it: for an alert without it the rule starts nothing",
+                "warning",
+                hint,
+            )
+
+
+def _not_live(action: dict[str, Any], detect: dict[str, Any] | None) -> Iterator[dict[str, str]]:
     """What an action reads that nothing has when the rule sees it, whatever the stored copy shows"""
-    fields = _LIVE_FIELDS.get(target or "")
-    if target is None or fields is None:
+    target = str(detect.get("target") or "edr") if detect is not None else ""
+    fields = _LIVE_FIELDS.get(target)
+    if fields is None:
         return
     kind = "alert" if target == "detection" else "event"
     for part in ("inputs", "key", "delay", "flush"):
@@ -384,13 +461,13 @@ def _not_live(action: dict[str, Any], target: str | None) -> Iterator[dict[str, 
 
 def start_rules(
     name: str, paths: Iterable[Path]
-) -> tuple[list[tuple[str, str | None, dict[str, Any], str | None]], list[str]]:
+) -> tuple[list[tuple[str, str | None, dict[str, Any], dict[str, Any] | None]], list[str]]:
     """The D&R actions that start a workflow, and the files that cannot be read.
 
     Returns:
         A list of (where, the name in ``dr_rules`` if the file has it, the
-        action, the target of the rule if the file has its detection), and a
-        list of files with such an action that are not YAML.
+        action, the detection of the rule if the file has it), and a list of
+        files with such an action that are not YAML.
     """
     out, broken = [], []
     for file in _rule_files(paths):
@@ -405,10 +482,10 @@ def start_rules(
             broken.append(str(file))
             continue
         for document in documents:
-            for trail, action, target in _starts(document):
+            for trail, action, detect in _starts(document):
                 if action.get("workflow") == name:
                     rule = _rule_name(trail)
-                    out.append((f"{file}" + (f": {rule}" if rule else ""), rule, action, target))
+                    out.append((f"{file}" + (f": {rule}" if rule else ""), rule, action, detect))
     return out, broken
 
 
@@ -434,7 +511,7 @@ def check_rules(
         where = found[0][0]
         out.append(_finding("rule_inputs", f'{where} starts this workflow, and triggers does not have "dr"', "warning"))
     schema = _json_file(files, doc.get("inputs"))
-    for where, rule, action, target in found:
+    for where, rule, action, detect in found:
         inputs = action.get("inputs", {})
         try:
             wrong = _wrong_input(schema, {} if inputs is None else inputs) if schema is not None else None
@@ -442,7 +519,8 @@ def check_rules(
             wrong = None  # Not a value of JSON, or a schema that the compiler refuses.
         if wrong:
             out.append(_finding("rule_inputs", f"{where}: inputs does not fit {doc['inputs']}: {wrong}", "warning"))
-        out += [{**f, "message": f"{where}: {f['message']}"} for f in _not_live(action, target)]
+        for read in (*_not_live(action, detect), *_may_be_missing(action, detect)):
+            out.append({**read, "message": f"{where}: {read['message']}"})
         if rule and policy is not None and rule not in policy.get("dr_rules", []):
             out.append(_finding("rule_not_granted", f"{where}: dr_rules of the policy does not have {rule}", "warning"))
     return out

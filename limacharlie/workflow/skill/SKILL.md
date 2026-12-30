@@ -216,7 +216,9 @@ newest one.
    with `--org-values values --org-out 'orgs/{oid}/workflow-NAME.yaml'`. `limacharlie workflow policy draft --project .` prints the smallest
    policy for the project, and `workflow validate --profile-file F --policy-file F --rules DIR`
    says what a policy, a profile or a rule's `inputs` lacks. It also warns when a rule reads a field that no live
-   alert has, such as `$path: ts`: that one is added when the alert is stored, so use `gen_time`. For a rule file in
+   alert has, such as `$path: ts`: that one is added when the alert is stored, so use `gen_time`. And it warns when the rule
+   needs what only some alerts have, such as `{{ .detect_mtd.level }}` or `$path: priority`: for an alert without it
+   nothing starts. Write `'{{ default "" .detect_mtd.level }}'`. For a rule file in
    the form of `dr set`, which has no name, give `policy draft` `--rule-name NAME`. **Writing an enabled policy activates the release.**
 4. Check: `limacharlie workflow status get NAME`. States: `ready`,
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
