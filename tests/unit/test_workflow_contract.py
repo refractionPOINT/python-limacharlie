@@ -36,6 +36,14 @@ def test_contract_provenance():
         )
 
 
+def test_a_connection_says_how_its_client_signs_in():
+    record = {"host": "graph.example.com", "kind": "oauth2", "secret": "hive://secret/app", "token_url": "https://login.example.com/token"}
+    for way in ("body", "basic", "private_key_jwt"):
+        c.validate("WorkflowConnection", {**record, "client_auth": way})
+    with pytest.raises(ValueError, match="client_auth"):
+        c.validate("WorkflowConnection", {**record, "client_auth": "client_secret_jwt"})
+
+
 @pytest.mark.parametrize("case", VECTORS["reply"], ids=lambda case: case["name"])
 def test_replies_of_a_later_service(case):
     model, text = case["model"], case["text"]
