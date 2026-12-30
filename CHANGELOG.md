@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Workflows: `workflow replays list` says why a replay timed out (`reason`), as `workflow replays get` does. This needs the next
+  service.
+
 ## 5.33.0 - December 30, 2026
 
 - **Workflows: why a release waits for a review although nobody saved its policy.** When a connection, a Secret or an AI agent of

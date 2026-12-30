@@ -1463,6 +1463,7 @@ def test_list_revocations_and_replays_check_their_filters(sdk, send):
         ("list_replays", {"workflow": "triage"}, replay, {**replay, "workflow": "other"}),
         ("list_replays", {"run_id": ID}, replay, {**replay, "run_id": "b" * 64}),
         ("list_replays", {}, replay, {**replay, "state": "not a code"}),
+        ("list_replays", {}, {**replay, "state": "timed_out", "reason": "no_sandbox"}, {**replay, "state": 1}),
     ):
         # A short page and an empty one are not the end while there is a cursor.
         pages = [{"items": [good], "cursor": "a"}, {"items": [], "cursor": "b"}, {"items": [good]}]

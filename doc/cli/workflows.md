@@ -1879,7 +1879,9 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   `replays list [--run-id ID] [--workflow NAME]` returns the replays that the
   same user or API key created, newest first, until they expire (24 hours at
   most). One also leaves the list when you can no longer read the evidence of its
-  run, or when a revocation covers the run.
+  run, or when a revocation covers the run. A replay that is `timed_out` with the
+  `reason` `no_sandbox` found no free sandbox in time, which says nothing about the
+  workflow: submit it again with a new idempotency key.
 - `policy preview-revocation --selector SELECTOR --value VALUE` shows what a
   revocation would stop before you send it, and changes nothing: the releases it
   covers, also through a pinned child (`via_child`), and their unfinished runs.

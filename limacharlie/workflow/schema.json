@@ -11568,6 +11568,9 @@
         "expires_at_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "reason": {
+          "$ref": "#/$defs/replay_reason"
+        },
         "replay_id": {
           "$ref": "#/$defs/hash"
         },
