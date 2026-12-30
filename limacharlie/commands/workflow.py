@@ -273,6 +273,33 @@ def _limit_shown(entry):
     return f"{entry['limit']}: {', '.join(said)}"
 
 
+# Why a D&R rule matched and could not start the workflow. A later service may have more reasons: they are shown as they are.
+_RULE_FAULTS = {
+    "inputs_render": "a template in inputs failed",
+    "inputs_missing": "the event does not have a field that inputs names",
+    "inputs_too_large": "inputs came out too large",
+    "inputs_too_complex": "inputs came out too deep, or with too many values",
+    "inputs_ambiguous": "a path in inputs finds more than one value",
+    "inputs_unsupported": "a value in inputs has a type that JSON does not have",
+    "acl_restricted": "the event is restricted content that must not go to this workflow",
+    "field_render": "the template of key, delay or flush failed",
+    "field_missing": "the event does not have a field that key, delay or flush names",
+    "key_empty": "key came out empty",
+    "key_invalid": "key came out longer than 256 bytes, or with control characters",
+    "delay_invalid": "delay came out as no duration of whole seconds up to 7 days",
+    "flush_invalid": "flush came out as neither true, false nor nothing",
+}
+
+
+def _rule_fault_shown(entry):
+    """The alerts that D&R rules could not hand over for one reason, in words"""
+    reason = entry["reason"]
+    words = f"{_RULE_FAULTS[reason]} ({reason})" if reason in _RULE_FAULTS else reason
+    # Without a name, the rule is one of another organization.
+    whose = f"rule {entry['rule']}" if "rule" in entry else "a rule of another organization"
+    return f"{entry['last_hour']} because {words}, the last at {_utc(entry['last_ms'])} by {whose}"
+
+
 def _health_lines(result):
     """What stderr says about the numbers of one workflow, or of a list of them"""
     lines = []
@@ -287,6 +314,11 @@ def _health_lines(result):
             )
         if limits := health.get("starts_waiting_for_limit"):
             lines.append(f"{of}Alerts that wait for an hourly limit of the policy. {'; '.join(map(_limit_shown, limits))}")
+        if faults := health.get("rule_faults"):
+            lines.append(
+                f"{of}D&R rules matched and could not start the workflow, in this clock hour and the one before. No run began, "
+                f"and none will until the rule changes, or what it hands over. {'; '.join(map(_rule_fault_shown, faults))}"
+            )
         if (slow := health.get("slow_handoffs_last_hour", "0")) != "0":
             lines.append(f"{of}Steps that waited in the last hour because the service was slow to send their request: {slow}")
         if (waits := health.get("sandbox_waits")) and (waits["runs"] or waits.get("at_least")):

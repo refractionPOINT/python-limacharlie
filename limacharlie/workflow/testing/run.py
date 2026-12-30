@@ -277,8 +277,10 @@ class ActivityContext:
     def utc(self, ms: int | None = None) -> str:
         """The run's clock, or the moment ``ms``, as ``2026-12-30T05:40:12Z``"""
         ms = self.clock if ms is None else ms
+        if isinstance(ms, bool) or not isinstance(ms, (int, float)):
+            raise ValueError(f"ctx.utc: a {type(ms).__name__} is not a number of milliseconds")
         try:
-            moment = datetime.datetime(1970, 1, 1) + datetime.timedelta(milliseconds=ms)
+            moment = datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=ms // 1000)
         except (OverflowError, ValueError):
             raise ValueError(f"ctx.utc: {ms} ms is not in the years 1 to 9999") from None
         return moment.isoformat(timespec="seconds") + "Z"

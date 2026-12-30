@@ -250,6 +250,9 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   `limacharlie workflow run answer --workflow NAME --kind ticket --reference SEC-42 --name ticket_update --value-file F`.
   `kept: true` in the receipt says that no step waits for it yet: the run keeps the value for its next wait.
 - Backlog: `limacharlie workflow queue list NAME`, `limacharlie workflow health get NAME`.
+- A rule matched and no run began: `rule_faults` of `limacharlie workflow health get NAME` has the reason, the number and the
+  rule, for example `inputs_missing` or `key_empty`. Correct the rule: a field that some alerts lack needs a default. For all
+  orgs: `limacharlie workflow fleet attention --kind rule_fault --all`.
 - Flags (not a release): `limacharlie workflow records merge --table runtime_config --key flags --set shadow=true`.
   It prints its idempotency key on stderr first: pass it back with `--idempotency-key` if the outcome was uncertain.
 - History and rollback: `limacharlie workflow history NAME`, then

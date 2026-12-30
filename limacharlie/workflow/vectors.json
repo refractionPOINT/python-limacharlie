@@ -706,7 +706,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -719,7 +719,7 @@
           "input.b"
         ]
       },
-      "policy_sha256": "b6747c179af913e50f65e830a5497fb70d0a128718b937a1550829e2abdd1ced"
+      "policy_sha256": "b3783663350da94a003bc93765c2ceb9398fe46e685970f839abe2cbf6c249c9"
     },
     {
       "group": 0,
@@ -734,7 +734,7 @@
           "b.example.com"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "activity_classes": [
@@ -746,7 +746,7 @@
         "package_sha256": "68b6c3bac1c67dd3912529a45bff7f7b386e2db7109335113809777db9180969",
         "version": 3
       },
-      "policy_sha256": "b6747c179af913e50f65e830a5497fb70d0a128718b937a1550829e2abdd1ced"
+      "policy_sha256": "b3783663350da94a003bc93765c2ceb9398fe46e685970f839abe2cbf6c249c9"
     },
     {
       "group": 0,
@@ -761,7 +761,7 @@
         ],
         "operations": [
           "okta.user@1",
-          "cases.create@1"
+          "cases.create@2"
         ],
         "http_hosts": [
           "b.example.com",
@@ -774,7 +774,7 @@
           "input.a"
         ]
       },
-      "policy_sha256": "b6747c179af913e50f65e830a5497fb70d0a128718b937a1550829e2abdd1ced"
+      "policy_sha256": "b3783663350da94a003bc93765c2ceb9398fe46e685970f839abe2cbf6c249c9"
     },
     {
       "group": 0,
@@ -788,7 +788,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -807,7 +807,7 @@
         "limits": {},
         "ai_max_steps": 0
       },
-      "policy_sha256": "b6747c179af913e50f65e830a5497fb70d0a128718b937a1550829e2abdd1ced"
+      "policy_sha256": "b3783663350da94a003bc93765c2ceb9398fe46e685970f839abe2cbf6c249c9"
     },
     {
       "group": 0,
@@ -821,7 +821,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -845,7 +845,7 @@
           "egress_bytes": "1073741824"
         }
       },
-      "policy_sha256": "b6747c179af913e50f65e830a5497fb70d0a128718b937a1550829e2abdd1ced"
+      "policy_sha256": "b3783663350da94a003bc93765c2ceb9398fe46e685970f839abe2cbf6c249c9"
     },
     {
       "group": 0,
@@ -859,7 +859,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -876,7 +876,7 @@
           "egress_bytes": "9999999999"
         }
       },
-      "policy_sha256": "b6747c179af913e50f65e830a5497fb70d0a128718b937a1550829e2abdd1ced"
+      "policy_sha256": "b3783663350da94a003bc93765c2ceb9398fe46e685970f839abe2cbf6c249c9"
     },
     {
       "group": 0,
@@ -932,7 +932,7 @@
           "00000000-0000-4000-8000-000000000002"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -945,7 +945,7 @@
           "input.b"
         ]
       },
-      "policy_sha256": "b6747c179af913e50f65e830a5497fb70d0a128718b937a1550829e2abdd1ced"
+      "policy_sha256": "b3783663350da94a003bc93765c2ceb9398fe46e685970f839abe2cbf6c249c9"
     },
     {
       "group": 0,
@@ -959,7 +959,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -972,7 +972,7 @@
           "input.b"
         ]
       },
-      "policy_sha256": "b6747c179af913e50f65e830a5497fb70d0a128718b937a1550829e2abdd1ced"
+      "policy_sha256": "b3783663350da94a003bc93765c2ceb9398fe46e685970f839abe2cbf6c249c9"
     },
     {
       "group": 1,
@@ -986,7 +986,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -1000,7 +1000,7 @@
         ],
         "require_review": true
       },
-      "policy_sha256": "a8b763cec1ca4102f786287ff2ec108a38487000b59ad3004990ef7e2e9007cb"
+      "policy_sha256": "749e78aae85f27c769c57e4bef04e065af6864275685cb43290e8a6a03670970"
     },
     {
       "group": 2,
@@ -1014,7 +1014,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -1030,7 +1030,7 @@
           "run_seconds": 60
         }
       },
-      "policy_sha256": "a673514ad812da815f3354132be2a9ab8324d348c811456e97dd021a1d27f380"
+      "policy_sha256": "81ae5b258bca72f9335da71267f442e51ad4aa94d684bd5c6331226d35387c7d"
     },
     {
       "group": 3,
@@ -1044,7 +1044,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -1060,7 +1060,7 @@
           "run_seconds": 172800
         }
       },
-      "policy_sha256": "5e690ed97f11a20b9a6c15da3a30a8acff4d445d65facd177789e199d5e30dca"
+      "policy_sha256": "feb597d769c1ba0804bd4dd3eb68649017bafaa4ad70c27479d4239c5d5131e4"
     },
     {
       "group": 4,
@@ -1074,7 +1074,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -1090,7 +1090,7 @@
           "provider_calls": 4095
         }
       },
-      "policy_sha256": "2783b77269a5592d09fbfd192946093ef5b925ba3a3f88769daa110ef43ed868"
+      "policy_sha256": "9d3ff8d1f62777988f2cb46a08ff3b02cffe2e8a479c1c74188c18fdbfe09950"
     },
     {
       "group": 5,
@@ -1104,7 +1104,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -1120,7 +1120,7 @@
           "ai_tokens": 1000000
         }
       },
-      "policy_sha256": "bbb602f0e5e69a6aa8d5b7712d09de484539fa894f3e375010841c835945d6ee"
+      "policy_sha256": "6852d468ea32048158924bff18dde2eb666c569888b0838f4f395456b5d4c3ba"
     },
     {
       "group": 6,
@@ -1134,7 +1134,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -1150,7 +1150,7 @@
           "ai_tokens": 3000000
         }
       },
-      "policy_sha256": "8b80db1eafaa5d190e8f1921f1e62a9c8a83dc69fee10df6836298a390fbb5fd"
+      "policy_sha256": "836f8f4af4a153177616bd6986ae87c062fd30710ad7281a43d5d0284bcaa5ec"
     },
     {
       "group": 7,
@@ -1164,7 +1164,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -1177,7 +1177,7 @@
           "input.b"
         ]
       },
-      "policy_sha256": "d3e211245774a0d74b0ef69875cdd1c2e848a203509e614323bd677e6f4320be"
+      "policy_sha256": "d4eb7441c62757d86c08962269b9e87cf8b1388c787b7b670157af6d9b6d0167"
     },
     {
       "group": 8,
@@ -1191,7 +1191,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1"
+          "cases.create@2"
         ],
         "http_hosts": [
           "a.example.com",
@@ -1203,7 +1203,7 @@
           "input.b"
         ]
       },
-      "policy_sha256": "400877248655e93960d9f3eda6e28f3ae89a31b3a57210f3611f1ca3d1cbff55"
+      "policy_sha256": "f7b588a13ea20d4dde9117ca148bf3611ff15a0b8cfd19ecd2e415b36a46f22f"
     },
     {
       "group": 9,
@@ -1217,7 +1217,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -1237,7 +1237,7 @@
           "required": false
         }
       },
-      "policy_sha256": "7ed1aec7565b753bed215742f6ce27f05f1f874eb52cbbf586d94b389f464e81"
+      "policy_sha256": "98a80b4f359a56b1543c3282155b0838d3c0c1727a3828a857c30ef0114d1e55"
     },
     {
       "group": 10,
@@ -1251,7 +1251,7 @@
           "small"
         ],
         "operations": [
-          "cases.create@1",
+          "cases.create@2",
           "okta.user@1"
         ],
         "http_hosts": [
@@ -1271,7 +1271,7 @@
           "required": false
         }
       },
-      "policy_sha256": "a4d802b4441c0be0d15b49cb514c4478c5f200565a0be9830f54b4353ccad5d5"
+      "policy_sha256": "d6903466f8b674a6fd69ea039354a1d3c5df6e66c986eb0ee3cff7e53976e706"
     }
   ],
   "webhook": {

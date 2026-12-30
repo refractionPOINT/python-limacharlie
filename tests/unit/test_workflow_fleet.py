@@ -1254,7 +1254,7 @@ def test_nothing_is_counted_on_request(gateway, sdk):  # noqa: F811
     assert sdk.fleet_attention(count_kinds=[]) == plain and gateway.sent("attention") == [{"count_kinds": []}]
     assert fleet._attention_lines(plain, 0) == []
     for wrong in (["other"], ["failed", "failed"]):
-        with pytest.raises(ValueError, match="count_kinds are failed, waiting, unclear, waiting_for_sandbox and start_limit"):
+        with pytest.raises(ValueError, match="count_kinds are failed, waiting, unclear, waiting_for_sandbox, start_limit and rule_fault"):
             sdk.fleet_attention(count_kinds=wrong)
 
 
@@ -1497,8 +1497,48 @@ def test_workflows_whose_alerts_wait_for_a_limit_have_no_run(gateway, sdk):  # n
         orgs=[{"oid": org(1), **counts}], totals={**counts, "at_least": False}, incomplete=[{"oid": org(2)}],
     )]
     both = run("attention", "--since-ms", "1000", "--kind", kind, "--kind", "waiting_for_sandbox")
-    assert gateway.sent("attention")[-1]["count_kinds"] == list(fleet.ATTENTION_KINDS)
+    assert gateway.sent("attention")[-1]["count_kinds"] == ["failed", "waiting", "unclear", "waiting_for_sandbox", kind]
     assert "has more waiting steps or workflows with waiting alerts than one list reads" in both.stderr
+
+
+FAULTS = [
+    {"reason": "key_empty", "last_hour": "12", "last_ms": 9000, "rule": "general.to-contain"},
+    {"reason": "a_later_reason", "last_hour": "1", "last_ms": 8000},
+]
+
+
+def fault(at, n, workflow="contain"):
+    """A workflow that a D&R rule could not start"""
+    row = {k: v for k, v in over(at, n, workflow).items() if k != "limits"}
+    return {**row, "kind": "rule_fault", "rule_faults": FAULTS}
+
+
+def test_workflows_that_a_rule_could_not_start_have_no_run(gateway, sdk):  # noqa: F811
+    kind = "rule_fault"
+    counts = {"failed": 0, "waiting": 0, "unclear": 0, "start_limit": 1, kind: 2}
+    page = look(
+        over(5000, 1), fault(9000, 1), fault(9000, 2), orgs=[{"oid": org(1), **counts}],
+        totals={**counts, "at_least": False}, incomplete=[{"oid": org(2)}],
+    )
+    gateway.attention = [page, page]
+    named = ("--since-ms", "1000", "--kind", kind, "--kind", "start_limit")
+    result = run("attention", *named)
+    # The service lists the kinds in its own order, whatever the order of the options.
+    assert result.exit_code == 4 and json.loads(result.stdout)["items"] == page[1]["items"]
+    assert gateway.sent("attention")[0]["count_kinds"] == ["failed", "waiting", "unclear", "start_limit", kind]
+    assert "1 workflow with alerts that wait for an hourly limit, 2 workflows that a D&R rule could not start." in result.stderr
+    assert (
+        "has more workflows with waiting alerts or workflows that a rule could not start than one list reads, and one of them "
+        "may be missing"
+    ) in result.stderr
+    table = " ".join(run("attention", *named, output="table").stdout.split())
+    assert "12 because key came out empty (key_empty), the last at 1970-01-01 00:00:09 UTC by rule general.to-contain" in table
+    assert "1 because a_later_reason, the last at 1970-01-01 00:00:08 UTC by a rule of another organization" in table
+    without = {k: v for k, v in fault(9000, 1).items() if k != "rule_faults"}
+    for row in ({**fault(9000, 1), "run_id": ID}, without, {**without, "limits": LIMITS}, {**without, "rule_faults": []}):
+        gateway.attention = [look(row)]
+        with pytest.raises(WorkflowsError, match="invalid_response"):
+            sdk.fleet_attention(kinds=[kind])
 
 
 def test_the_order_of_workflows_at_a_limit_is_by_the_hash_of_their_name(gateway, sdk):  # noqa: F811

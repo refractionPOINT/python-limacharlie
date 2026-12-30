@@ -1025,6 +1025,9 @@
         "oid": {
           "$ref": "#/$defs/oid"
         },
+        "rule_fault": {
+          "$ref": "#/$defs/u"
+        },
         "start_limit": {
           "$ref": "#/$defs/u"
         },
@@ -1064,7 +1067,8 @@
             "waiting",
             "unclear",
             "waiting_for_sandbox",
-            "start_limit"
+            "start_limit",
+            "rule_fault"
           ]
         },
         "limits": {
@@ -1083,6 +1087,14 @@
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "rule_faults": {
+          "items": {
+            "$ref": "#/$defs/RuleFault"
+          },
+          "maxItems": 14,
+          "minItems": 1,
+          "type": "array"
         },
         "run_id": {
           "$ref": "#/$defs/hash"
@@ -4513,10 +4525,11 @@
               "waiting",
               "unclear",
               "waiting_for_sandbox",
-              "start_limit"
+              "start_limit",
+              "rule_fault"
             ]
           },
-          "maxItems": 5,
+          "maxItems": 6,
           "minItems": 1,
           "type": "array"
         },
@@ -4529,7 +4542,8 @@
             "waiting",
             "unclear",
             "waiting_for_sandbox",
-            "start_limit"
+            "start_limit",
+            "rule_fault"
           ]
         },
         "limit": {
@@ -5412,6 +5426,14 @@
             ]
           },
           "type": "object"
+        },
+        "rule_faults": {
+          "items": {
+            "$ref": "#/$defs/RuleFault"
+          },
+          "maxItems": 14,
+          "minItems": 1,
+          "type": "array"
         },
         "sandbox_waits": {
           "$ref": "#/$defs/SandboxWaits"
@@ -11706,6 +11728,9 @@
         "last_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "reason": {
+          "$ref": "#/$defs/fault_reason"
+        },
         "workflow": {
           "$ref": "#/$defs/s"
         }
@@ -12204,6 +12229,44 @@
         "response",
         "permission",
         "mutation"
+      ],
+      "type": "object"
+    },
+    "RuleFault": {
+      "additionalProperties": false,
+      "properties": {
+        "last_hour": {
+          "$ref": "#/$defs/dec"
+        },
+        "last_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "reason": {
+          "enum": [
+            "inputs_render",
+            "inputs_missing",
+            "inputs_too_large",
+            "inputs_too_complex",
+            "inputs_ambiguous",
+            "inputs_unsupported",
+            "acl_restricted",
+            "field_render",
+            "field_missing",
+            "key_empty",
+            "key_invalid",
+            "delay_invalid",
+            "flush_invalid",
+            "other"
+          ]
+        },
+        "rule": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "reason",
+        "last_hour",
+        "last_ms"
       ],
       "type": "object"
     },
@@ -15626,6 +15689,11 @@
       "minLength": 1,
       "type": "string",
       "x-maxBytes": 256
+    },
+    "fault_reason": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "type": "string"
     },
     "find_text": {
       "maxLength": 256,
