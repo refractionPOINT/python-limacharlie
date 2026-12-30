@@ -259,6 +259,10 @@ def test_the_workflows_whose_policy_expired(cli_sdk, send):  # noqa: F811
     result = invoke("status", "list", "--expired")
     assert result.exit_code == 0 and json.loads(result.stdout)["items"] == [gone]
     assert asked(send) == [{"expired": True}]
+    send.return_value = pages({"items": [gone, {"workflow": "other", "state": "ready"}]})[0]
+    result = invoke("status", "list", "--expired")
+    assert result.exit_code != 0 and "invalid_response" in result.stderr, result.stderr
+    assert invoke("status", "list").exit_code == 0
 
 
 def test_a_refused_start_says_what_helps(sdk, cli_sdk, send, tmp_path):  # noqa: F811

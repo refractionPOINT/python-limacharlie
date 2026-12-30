@@ -602,6 +602,8 @@ def _verify(op, oid, req, out):
             _require(row["state"] == req["state"])
         if op == "list_releases" and row is not out:
             _require(row["review"] == req.get("state", "awaiting_review"))
+        if op == "list_activation_status" and req.get("expired") and row is not out:
+            _require(row.get("disabled_because") == "expired")
         if op == "search_records" and row is not out:
             _scalars(row["value"], True)
     if op == "change_records":

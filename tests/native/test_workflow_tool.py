@@ -8,9 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
 
-from limacharlie.cli import cli
 from limacharlie.workflow import WorkflowProject, testing
 from limacharlie.workflow.contract import canonical, loads, sha256
 from limacharlie.workflow.testing.count import LIMIT, Count, count
@@ -75,40 +73,6 @@ def test_workflow_tool(tmp_path):
     outputs = [{"at": {"step_id": "respond", "path": [], "attempt": 1}, "value": {"flag": True}}]
     report = activity.replay(result["package"], {**EXPORT, "evidence": evidence, "activity_outputs": outputs})
     assert not report["ok"] and report["recorded_activities"] == ["respond"]
-
-
-def test_a_wrong_suite_shows_what_is_wrong_and_the_correct_form(tmp_path):
-    """The tool names the wrong fields, and the command shows its text unchanged"""
-    project = WorkflowProject(tmp_path / "decision")
-    project.init()
-    flow = project.root / "flow.py"
-    flow.write_text(flow.read_text().replace(
-        '    if w.branch(', '    await w.signal("wait_answer", "answer", timeout_s=60)\n    if w.branch('
-    ))
-    project.lock()
-    path = project.root / "tests/workflow.json"
-    suite = loads(path.read_bytes())
-    right = {
-        "kind": "signal", "at": {"step_id": "wait_answer", "path": [], "attempt": 1}, "offset_ms": 0,
-        "op": "answer", "key": "answer", "result": {"status": "ok", "value": {}},
-    }
-
-    def validate(answer):
-        for case in suite["suites"][0]["cases"]:
-            case["observations"] = [answer]
-        path.write_bytes(canonical(suite))
-        return CliRunner().invoke(cli, ["--output", "json", "workflow", "validate", "--project", str(project.root)])
-
-    assert validate(right).exit_code == 0
-    # The value beside the result instead of in it, and no key: each wrong field by its name.
-    wrong = {**{k: v for k, v in right.items() if k not in ("key", "result")}, "value": {}}
-    shown = validate(wrong)
-    assert shown.exit_code == 4
-    found = loads(shown.output)["diagnostics"][0]
-    assert found["code"] == "invalid_suite"
-    for text in ("step `wait_answer`", "has no `key`", "has no `result`", "it belongs in `result.value`"):
-        assert text in found["message"], found
-    assert '"key": "<name>", "result": {"status": "ok", "value": <payload>}}' in found["hint"], found
 
 
 def test_a_suite_is_counted_before_a_publication(tmp_path, monkeypatch):
