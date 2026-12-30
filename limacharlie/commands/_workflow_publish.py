@@ -27,7 +27,7 @@ def lost_by_the_service(build: dict) -> bool:
     if build.get("state") != "failed":
         return False
     return any(
-        d["code"] in ("infrastructure", "queue_expired")
+        d["code"] in ("infrastructure", "queue_expired", "no_sandbox")
         # The tests of the project run in the slots. Before them the compiler ran out of time.
         or d["code"] == "timed_out" and not d.get("step_id", "").startswith("slot-")
         for d in build.get("diagnostics", [])

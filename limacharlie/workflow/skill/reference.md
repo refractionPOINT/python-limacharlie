@@ -1177,7 +1177,8 @@ workflow validate [--profile-file F] [--policy-file F] [--rules PATH] [--strict]
 workflow render NAME --profile-file F --policy-file F --out F [--org-values DIR --org-out 'orgs/{oid}/workflow-NAME.yaml'] [--check] [--strict]   # one file for all, and one for each organization with values of its own
 workflow policy draft [--profile-file F] [--rules PATH] [--out F]        # the smallest policy, offline
 workflow schema OPERATION       workflow catalog --offline
-workflow status get NAME | status list                    # remedy: what a person has to do before a blocked one runs again
+workflow status get NAME | status list                    # remedy: what a person has to do before a blocked one runs again. renewed: which records changed
+workflow status list --expired                          # the workflows whose policy expired, which no other list has
 workflow run start NAME --input-file F [--key K] [--delay 15m] [--flush] [--wait 600]   # --wait: until it ended, exit 0 when completed
 workflow run get|events|graph|io|signal|cancel ...
 workflow run answer --workflow W --kind K --reference R --name N --value-file F

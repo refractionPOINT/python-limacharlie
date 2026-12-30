@@ -120,7 +120,8 @@ def test_what_the_sdk_says_of_its_key_is_not_said_of_that_of_the_command():
 
 
 @pytest.mark.parametrize("code, step, lost", [
-    ("infrastructure", None, True), ("queue_expired", None, True), ("timed_out", "compile", True), ("timed_out", None, True),
+    ("infrastructure", None, True), ("queue_expired", None, True), ("no_sandbox", None, True),
+    ("no_sandbox", "slot-1", True), ("no_sandbox", "slot-2", True), ("timed_out", "compile", True), ("timed_out", None, True),
     ("timed_out", "slot-3", False), ("case_failed", None, False), ("suite_activities", None, False),
 ])
 def test_who_a_failed_build_is_because_of(code, step, lost):

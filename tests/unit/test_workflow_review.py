@@ -14,7 +14,7 @@ from tests.unit.test_sdk_workflows import ID, sdk, send  # noqa: F401
 AT = 1_798_500_000_000  # 2026-12-28 23:20:00 UTC
 TARGET = {
     "workflow": "demo", "release_sha256": ID, "package_sha256": ID, "proof_sha256": ID, "revision": "1",
-    "author": "someone", "review": "awaiting_review", "can_review": False,
+    "author": "someone", "review": "awaiting_review", "can_review": True,
 }
 STATUS = {"workflow": "demo", "state": "awaiting_review", "release_sha256": ID, "package_sha256": ID}
 

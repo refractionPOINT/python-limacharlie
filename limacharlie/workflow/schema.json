@@ -68,6 +68,9 @@
         "remedy": {
           "$ref": "#/$defs/remedy"
         },
+        "renewed": {
+          "$ref": "#/$defs/Renewed"
+        },
         "review_note": {
           "$ref": "#/$defs/finding_note"
         },
@@ -2909,6 +2912,32 @@
       "required": [
         "state",
         "obligation_id"
+      ],
+      "type": "object"
+    },
+    "ChangedRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "child": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "connection",
+            "table",
+            "secret",
+            "ai_agent"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/s",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "name"
       ],
       "type": "object"
     },
@@ -6780,6 +6809,9 @@
       "properties": {
         "cursor": {
           "$ref": "#/$defs/s"
+        },
+        "expired": {
+          "$ref": "#/$defs/b"
         },
         "limit": {
           "$ref": "#/$defs/page"
@@ -11432,6 +11464,24 @@
       ],
       "type": "object"
     },
+    "Renewed": {
+      "additionalProperties": false,
+      "properties": {
+        "more": {
+          "$ref": "#/$defs/u"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/ChangedRecord"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "Replay": {
       "additionalProperties": false,
       "properties": {
@@ -11851,6 +11901,9 @@
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "renewed": {
+          "$ref": "#/$defs/Renewed"
         },
         "review": {
           "enum": [

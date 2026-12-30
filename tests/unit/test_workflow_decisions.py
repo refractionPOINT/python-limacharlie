@@ -173,8 +173,11 @@ BLOCKED = {"workflow": "contain", "state": "blocked", "reason": "STALE_REFERENCE
     ({"remedy": "correct_record", "stale_reference": {"kind": "connection", "name": "crm"}},
      "contain: the connection crm cannot be used as it is. Correct it.\n"),
     ({"remedy": "save_policy", "stale_reference": {"kind": "table", "name": "notes"}},
-     "contain: the table notes changed. Save its policy again to accept the change, or change what the policy allows.\n"),
-    ({"remedy": "save_policy"}, "contain: save its policy again to accept the change, or change what the policy allows.\n"),
+     "contain: the table notes changed. Save the policy of contain again to accept the change, or change what the policy allows.\n"),
+    ({"remedy": "save_policy"}, "contain: save the policy of contain again to accept the change, or change what the policy allows.\n"),
+    # The child was changed, and may be able to start.
+    ({"remedy": "save_policy", "blocking_child": "lookup", "lift": "release"},
+     "contain: its child workflow lookup changed. Save the policy of contain again to accept the change, or change what"),
     ({"remedy": "publish_version"}, "contain: its policy names another package than the published one."),
     ({"remedy": "fix_child", "blocking_child": "lookup"}, "contain: its child workflow lookup cannot be started."),
     ({"remedy": "restore_record", "stale_reference": {"kind": "secret", "name": "a‮ b"}}, "the Secret a\\U0000202E b was"),
@@ -219,6 +222,59 @@ def test_many_repairs_in_a_list():
     lines = repair_lines(many)
     assert len(lines) == 21 and lines[-1].startswith("5 more need a repair")
     assert len(repair_lines(many[:20])) == 20
+
+
+CRM = {"kind": "secret", "name": "crm-key"}
+
+
+@pytest.mark.parametrize("renewed, said", [
+    ({"records": [CRM]}, "made again because the Secret crm-key changed"),
+    ({"records": [CRM, {"kind": "connection", "name": "crm", "child": "lookup"}, {"kind": "ai_agent", "name": "triage"}]},
+     "made again because the Secret crm-key, the connection crm of the child workflow lookup and the AI agent triage changed"),
+    ({"records": [CRM], "more": 2}, "made again because the Secret crm-key and at least 2 more changed"),
+    ({"records": [{**CRM, "name": f"s{n}"} for n in range(7)], "more": 1},
+     "the Secret s3, the Secret s4 and at least 3 more changed"),
+    ({"more": 1}, "made again because at least 1 record changed"),
+    ({"more": 4}, "made again because at least 4 records changed"),
+    ({}, "made again because a record that it uses changed"),
+    # A record of a later kind, and a name that would change the terminal.
+    ({"records": [{"kind": "table_view", "name": "a\u202eb"}]}, "because the table_view a\\U0000202Eb changed"),
+])
+def test_a_review_although_nobody_saved(cli_sdk, send, renewed, said):  # noqa: F811
+    target = {**TARGET, "review": "awaiting_review", "can_review": True, "renewed": renewed}
+    send.return_value = pages(target)[0]
+    shown = invoke("review", "target", "--release-sha256", target["release_sha256"])
+    assert json.loads(shown.stdout) == target
+    assert "Nobody saved the policy for this release. It was " in shown.stderr and f"{said}\n" in shown.stderr, shown.stderr
+    status = {"workflow": "contain", "state": "awaiting_review", "reason": "REVIEW_REQUIRED", "renewed": renewed}
+    send.return_value = pages(status)[0]
+    shown = invoke("status", "get", "contain")
+    assert json.loads(shown.stdout) == status
+    assert "contain waits for a review: its release was made again because" in shown.stderr and f"{said}.\n" in shown.stderr
+
+
+@pytest.mark.parametrize("review, can_review, told", [
+    ("awaiting_review", False, True), ("awaiting_review", True, False), ("approved", False, False),
+])
+def test_a_release_that_the_caller_cannot_approve(cli_sdk, send, review, can_review, told):  # noqa: F811
+    target = {**TARGET, "review": review, "can_review": can_review, "renewed": {"records": [CRM]}}
+    send.return_value = pages(target)[0]
+    shown = invoke("review", "target", "--release-sha256", target["release_sha256"])
+    first = shown.stderr.splitlines()[0]
+    assert first.startswith("You cannot approve this release") is told, shown.stderr
+    assert (f"workflow status get {target['workflow']} " in first) is told, shown.stderr
+
+
+def test_the_workflows_whose_policy_expired(cli_sdk, send):  # noqa: F811
+    gone = {"workflow": "contain", "state": "disabled", "disabled_because": "expired", "expired_at_ms": 7}
+    send.return_value = pages({"items": [gone], "cursor": "c"})[0]
+    result = invoke("status", "list", "--expired")
+    assert result.exit_code == 0 and json.loads(result.stdout)["items"] == [gone]
+    assert asked(send) == [{"expired": True}]
+    send.return_value = pages({"items": [gone, {"workflow": "other", "state": "ready"}]})[0]
+    result = invoke("status", "list", "--expired")
+    assert result.exit_code != 0 and "invalid_response" in result.stderr, result.stderr
+    assert invoke("status", "list").exit_code == 0
 
 
 def test_a_refused_start_says_what_helps(sdk, cli_sdk, send, tmp_path):  # noqa: F811
