@@ -545,6 +545,7 @@ def test_a_suite_that_the_tests_write_runs_as_they_leave_it(tmp_path, monkeypatc
         "    write_case('tests/workflow.json', run, 'loop/approved')\n"
     )
     test.write_text(write)
+    (root / "tests/a_folder.py").mkdir()  # nothing to read, and no reason to stop
     code, result, _ = workflow("validate")
     assert code == 4 and all("limacharlie workflow test" in d["hint"] for d in result["diagnostics"]), result
     code, result, said = workflow("test")

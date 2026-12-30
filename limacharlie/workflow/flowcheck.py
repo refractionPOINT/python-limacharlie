@@ -220,6 +220,8 @@ def _field_fault(schema: Mapping[str, Any], field: str, value: Any) -> str | Non
         later = {k for k, v in value.items() if _is_late(v) and k in kind["properties"]}
         value = {k: None if _is_late(v) else v for k, v in value.items() if k not in later}
         kind = {**kind, "required": [k for k in kind.get("required", []) if k not in later]}
+    if _is_late(value):
+        return None  # a map or free JSON, which cannot be judged without the part that only a run knows
     only = {field: kind} if field in schema["properties"] else {}
     try:
         validate("request", {field: value}, defs={**DEFS, "request": {**schema, "properties": only, "required": []}})

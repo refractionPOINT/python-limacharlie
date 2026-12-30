@@ -191,7 +191,7 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
 - `ctx.printable(text, max_bytes=None, quote=False)` is for text of others that people will read, such as a
   hostname or a command line in a case. Each character that nobody sees or that turns
   the text around becomes a space. The result is one line, or with `quote=True` every line behind `> `.
-  With `max_bytes` (at least 16) a longer one is cut to that many UTF-8 bytes and ends in `(cut)`.
+  With `max_bytes` (a whole number, at least 16) a longer one is cut to that many UTF-8 bytes and ends in `(cut)`.
   **It removes characters, nothing more:** Markdown and links in the text still work.
 - `timeout_s` of a call is at most the `timeout_seconds` declared here, which is
   at most 120: to give a step longer, raise both. The `inputs` schema is an
@@ -353,7 +353,8 @@ fits the `priority`, else `low`. When a case holds the detection already, the an
 (`receipt.outcome` is `existing_detection`), and with several of them the step fails with `ambiguous_detection`.
 
 `detection.get@1` returns in `detect` what the rule matched, `{"event": {...}, "routing": {...}}`. An event of more than
-48 KiB is left out, and `detect_omitted` says `too_large`. So read it with `.get("detect")` in an activity.
+48 KiB is left out, and `detect_omitted` says `too_large`. So read it with `.get("detect")` in an activity. A
+`projection` with `/detect` needs `/detect_omitted` too, or `workflow validate` refuses it.
 
 `operation_key` makes the effect idempotent. Approval-gated operations
 (`quota.sensor_raise@1`, `mail.quarantine@2`, `mail.quarantine_copies@2`, `cases.merge@2`, `okta.suspend@1`,
@@ -682,7 +683,17 @@ await w.sleep_until("later", event["due_ms"], timeout_s=604800)
 ```
 
 `answer["value"]` is what was sent. `answer["answered_by"]` is who sent it: `user:<user ID>` or `apikey:<key ID>`,
-never an email address, and `None` when it came through the workflow's webhook. When nobody answers there is no
+never an email address, and `None` when it came through the workflow's webhook. A field of the output schema has
+one type, so a flow that returns the name says what stands there for nobody:
+
+```python
+if w.branch("nobody_named", answer["answered_by"] is None):
+    who = "webhook"
+else:
+    who = answer["answered_by"]
+```
+
+When nobody answers there is no
 `answer`: the run ends as `timed_out`, or goes on in `except NoAnswer:`.
 
 A signal has no form. Whoever answers can send any JSON value. Give it to an activity as one input:

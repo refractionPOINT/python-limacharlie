@@ -29,7 +29,7 @@ def _check(case, call):
 
 
 def test_the_cases_are_those_of_the_sandbox():
-    assert sha256(RAW) == "6937858966561c08983df607b698173cb86fdbecb7347d922e4c9d14a4f32a69"
+    assert sha256(RAW) == "5aceb4b205eaca5d70b69a270b849a6cfcddf8fa0b1820aff4fa7c233383baf9"
 
 
 @pytest.mark.parametrize("case", CASES["utc"], ids=lambda case: case["name"])

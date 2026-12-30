@@ -292,8 +292,11 @@ class ActivityContext:
         """
         if not isinstance(text, str):
             raise TypeError("ctx.printable: the text is not a str")
-        if max_bytes is not None and max_bytes < 16:
-            raise ValueError(f"ctx.printable: max_bytes is {max_bytes}, but at least 16")
+        if max_bytes is not None:
+            if isinstance(max_bytes, bool) or not isinstance(max_bytes, int):
+                raise ValueError(f"ctx.printable: max_bytes is a {type(max_bytes).__name__}, not a whole number")
+            if max_bytes < 16:
+                raise ValueError(f"ctx.printable: max_bytes is {max_bytes}, but at least 16")
         lines = (
             "".join(c if c.isprintable() and c not in _UNSEEN else " " for c in line)
             for line in (text.splitlines() if quote else [text])

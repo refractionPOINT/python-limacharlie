@@ -679,7 +679,7 @@
     "detection.get@1": {
       "adapter": "lc",
       "approval": false,
-      "description": "Read a detection by its ID, with the event that the rule matched (detect). detect_omitted: too_large says that the event was left out, because it has over 48 KiB or the answer would pass 64.",
+      "description": "Read a detection by its ID, with the event that the rule matched (detect). detect_omitted: too_large says that the event was left out: it has over 48 KiB, or the answer would pass 64 KiB.",
       "inputs": "DetectionRef",
       "kind": "read",
       "outputs": "Detection",

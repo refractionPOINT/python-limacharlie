@@ -89,7 +89,7 @@ Read the receipt of a case creation by its operation key. found: false when noth
 
 ### `detection.get@1`
 
-Read a detection by its ID, with the event that the rule matched (detect). detect_omitted: too_large says that the event was left out, because it has over 48 KiB or the answer would pass 64.
+Read a detection by its ID, with the event that the rule matched (detect). detect_omitted: too_large says that the event was left out: it has over 48 KiB, or the answer would pass 64 KiB.
 
 - args: `detection_id`
 - result: `cat`, `detect`?, `detect_mtd`, `detect_omitted`?, `detection_id`, `found`, `priority`, `routing`, `sid`, `source`, `ts_ms`

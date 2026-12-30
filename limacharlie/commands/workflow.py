@@ -1150,10 +1150,12 @@ def _say_moved(before, lock):
 def _say_who_writes(result, root):
     """Add to the hint of a suite that is behind the flow that the project's tests write it, when they do"""
     wrong = [d for d in result.get("diagnostics") or () if d["code"] == "invalid_suite"]
-    files = [*root.glob("*.py"), *root.glob("tests/**/*.py")] if wrong else []
-    if any(re.search(rb"^[^#\n]*\bwrite_case\(", file.read_bytes(), re.M) for file in files):
-        for d in wrong:
-            d["hint"] = f"{d.get('hint') or HINTS['invalid_suite']} {_WRITES}"
+    for file in [*root.glob("*.py"), *root.glob("tests/**/*.py")] if wrong else []:
+        with suppress(OSError):  # A hint is no reason to stop.
+            if re.search(rb"^[^#\n]*\bwrite_case\(", file.read_bytes(), re.M):
+                for d in wrong:
+                    d["hint"] = f"{d.get('hint') or HINTS['invalid_suite']} {_WRITES}"
+                return
 
 
 def _project_command(name, description):

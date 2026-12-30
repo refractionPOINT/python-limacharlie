@@ -211,7 +211,8 @@ class ActivityContext(Protocol):
 
         It removes characters, nothing more: **Markdown and links in the text still work** where the
         result is shown. The result is one line, or with ``quote`` every line behind ``> ``. A
-        result of more than ``max_bytes`` UTF-8 bytes (at least 16) is cut to that and ends in ``(cut)``.
+        result of more than ``max_bytes`` UTF-8 bytes (a whole number, at least 16) is cut to
+        that and ends in ``(cut)``.
         """
         ...
 

@@ -134,6 +134,9 @@ def _creating(operation, args):
     ("cases.create@2", '{"detection": event["detection"], "severity": "high"}', None),
     ("cases.create@2", '{"detection": {**event}}', None),
     ("no.such@1", '{"severity": 4}', None),
+    # A map and free JSON, with a part that only a run knows.
+    ("http.send@1", '{"method": "POST", "path": "/x", "headers": {"X-Host": event["host"]}, "json": {"a": {"host": event["host"]}}}', None),
+    ("http.send@1", '{"method": "POST", "path": "/x", "headers": {"X-Host": 4}}', "headers.X-Host must be a string"),
 ])
 def test_a_fixed_value_that_an_operation_refuses_is_found_at_its_place(operation, args, said):
     files = _creating(operation, args)
