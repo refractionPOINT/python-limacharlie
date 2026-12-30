@@ -317,6 +317,8 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
 - A run in `needs_resolution` has not failed: a person has to say whether an action happened. `run list --state
   needs_person` lists it, `--state failed_any` and a D&R rule on `workflow_run_failed` do not. Add
   `workflow_run_unclear` to that rule.
+- A run that a person denied has not failed either: `state` is `blocked` and `reason` is `denied`. The failure counts,
+  `--state failed_any` and `workflow_run_failed` leave it out, and `denied_last_day` of `health get` counts it.
 - The event `workflow_rebuild_required` in the `deployment` stream names the workflows (`workflows`, at most 100, and
   `count`, up to 1000) that stop at `rebuild_by_ms`: `workflow lock --upgrade`, build and
   release each of them again before then.

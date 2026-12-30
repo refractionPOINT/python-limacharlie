@@ -354,13 +354,24 @@ _NO_RECORDING = {
 }
 
 
+def _denied(ended):
+    """Whether a run or step ended because a person denied it. The approval did its job, so this is no failure"""
+    return ended.get("state") == "blocked" and ended.get("reason") == "denied"
+
+
+def _state_shown(item):
+    """The state of a run or step for a person, with its reason. --state takes the word blocked for a denied one"""
+    if _denied(item):
+        return "denied (blocked)"
+    return item["state"] + (f" ({item['reason']})" if item.get("reason") else "")
+
+
 def _run_row(run):
     """What a person looks for in a list of runs"""
     # A narrow table leaves out the last columns first, and those with an empty cell before them.
     return {
         "created (UTC)": _utc(run["created_ms"]).removesuffix(" UTC"),
-        "state": run["state"] + (f" ({run['reason']})" if run.get("reason") else "")
-        + (f", begins {at}" if (at := _begins_later(run)) else ""),
+        "state": _state_shown(run) + (f", begins {at}" if (at := _begins_later(run)) else ""),
         "subject": _about_shown(run),
         "workflow": run["workflow"],
         "run_id": run["run_id"],
@@ -412,7 +423,7 @@ def _event_row(event):
         # Without the fraction of the second.
         "committed": re.sub(r"\.\d+", "", event["committed_at"]),
         "step": _step(event["at"]),
-        "state": event["state"] + (f" ({event['reason']})" if event.get("reason") else ""),
+        "state": _state_shown(event),
         **{k: event[k] for k in ("detail", "failure", "decision_note") if k in event},
         **({"by": by} if (by := event.get("decided_by_label") or event.get("decided_by")) else {}),
         "attempt": event["at"]["attempt"],
@@ -469,12 +480,13 @@ def _cause_lines(service, run):
     if state not in _WENT_WRONG:
         return []
     look = f"limacharlie workflow run jobs --run-id {run_id}"
+    lines = ["A person denied this run. That is no failure, so no count of failed runs has it."] if _denied(run) else []
+    told = len(lines)
     try:
         jobs = service.list_jobs(run_id=run_id, state=state, limit=_CAUSES)
     except WorkflowsError:
         # The run itself was read.
-        return [f"To see why: {look} --state {state}"]
-    lines = []
+        return [*lines, f"To see why: {look} --state {state}"]
     for job in jobs["items"][:_CAUSES]:
         failure = job.get("failure", {})
         source = failure.get("step") or {}
@@ -485,8 +497,8 @@ def _cause_lines(service, run):
         ))
         if hint := failure.get("hint"):
             lines.append(f"  {output.format_line_for_reading(hint)}")
-    if not lines:
-        return [f"The cause is in another state or in a child run. To see all steps: {look} --all"]
+    if len(lines) == told:
+        return [*lines, f"The cause is in another state or in a child run. To see all steps: {look} --all"]
     if jobs.get("cursor"):
         lines.append(f"There can be more: {look} --state {state} --all")
     if state == "needs_resolution" and any("effect_id" in job for job in jobs["items"]):
@@ -715,7 +727,8 @@ def _failed(document, model):
     known = {k: document[k] for k in names if k in document}
     return bool(
         known.get("ok") is False
-        or known.get("state")
+        or not (model == "Run" and _denied(document))
+        and known.get("state")
         in {
             "incomplete",
             "nondeterministic",
@@ -1988,7 +2001,8 @@ _RUNS_HELP = {
     "until_ms": "Only runs created before this time, in Unix milliseconds.",
     "state": "Only runs in this state. needs_person: the top-level runs that wait for a person now, for an "
     "approval, a signal or the outcome of an action, also in a child run. failed_any: the top-level runs that "
-    "ended failed, timed_out or blocked, which the failure counts of health get count. A run with an action whose "
+    "ended failed, timed_out or blocked, which the failure counts of health get count. One that a person denied is not among "
+    "them: it is in blocked, with the reason denied. A run with an action whose "
     "outcome nobody knows is in needs_person, and in failed_any only if it fails after somebody settled the action.",
     "failed_from_ms": "Only runs that failed at this time or later, in Unix milliseconds. With --state failed_any.",
     "failed_until_ms": "Only runs that failed before this time, in Unix milliseconds. With --state failed_any.",

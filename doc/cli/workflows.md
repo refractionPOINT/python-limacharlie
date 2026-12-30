@@ -1172,6 +1172,15 @@ ones. `run list --state failed_any --top-level` lists the runs that the failure 
 `health get` count, newest failure first, also those that somebody resolved since (`--top-level` may be
 left out). With
 `--failed-from-ms` set to `day_counted_since_ms` it has the runs of `failures_last_day`.
+
+A run that ends because a person denied its approval has not failed: the approval did its job. A table shows it as
+`denied (blocked)`, and in JSON `state` is `blocked` and `reason` is `denied`. `run get` exits with 0 for it. It is not in
+the failure counts, not in `run list --state failed_any`, not in `fleet attention --kind failed`, and sends no
+message of `monitor.failures` and no `workflow_run_failed` event.
+`denied_last_hour` and `denied_last_day` of `health get` count these runs, and `run list --state blocked` lists them with the
+others that are blocked. What the policy refused (`authorization_revoked`) is still a failure. `run start --wait` exits with 0
+only for a run that completed, so not for a denied one.
+
 A job or event of a call to an outside service has the host, method, path, status and duration in `call`. A step that
 started a child run (`w.subflow`) has the ID of that run in `child_run_id`, and
 the table lists these IDs in full. Use the ID as the next `--run-id`, and

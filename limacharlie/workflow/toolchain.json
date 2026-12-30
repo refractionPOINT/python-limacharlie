@@ -1,7 +1,7 @@
 [
   {
     "epoch": 10,
-    "version": "1.14.0",
+    "version": "1.15.0",
     "runtime": {
       "abi": "cp313",
       "builder_image": {
@@ -38,45 +38,45 @@
     "platforms": {
       "darwin-amd64": {
         "manifest": {
-          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.14.0/workflow-tool-darwin-amd64.json",
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.15.0/workflow-tool-darwin-amd64.json",
           "size": 2190,
-          "sha256": "9d472508ffef4a8bf10e48f5373f5bae742d262af2e6982fc5933da3bc18ddd4"
+          "sha256": "1516f378ae44e3abed6591e11974774765df6e8f49d751ac7657c4a5e036eb60"
         },
         "binary": {
-          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.14.0/workflow-tool-darwin-amd64",
-          "size": 7073872
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.15.0/workflow-tool-darwin-amd64",
+          "size": 7073904
         }
       },
       "darwin-arm64": {
         "manifest": {
-          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.14.0/workflow-tool-darwin-arm64.json",
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.15.0/workflow-tool-darwin-arm64.json",
           "size": 2190,
-          "sha256": "7cd006fd463f07ee7366c186728664e898a1cffd44552cdb78c593ba6bc16788"
+          "sha256": "66518432f3bca4a930e28750250022a11743abcc003181270ff9f7435d3c6722"
         },
         "binary": {
-          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.14.0/workflow-tool-darwin-arm64",
-          "size": 6613234
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.15.0/workflow-tool-darwin-arm64",
+          "size": 6613250
         }
       },
       "linux-amd64": {
         "manifest": {
-          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.14.0/workflow-tool-linux-amd64.json",
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.15.0/workflow-tool-linux-amd64.json",
           "size": 2189,
-          "sha256": "98a7aa109a273b19e90ae611a91b769f907db18a0ea656ceb76c9392ca6c8b4a"
+          "sha256": "6f2c9f7d7f8df323732cfa98b7bdc21ca5c1d481fbacb9c17cf539dc8373a269"
         },
         "binary": {
-          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.14.0/workflow-tool-linux-amd64",
-          "size": 6971552
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.15.0/workflow-tool-linux-amd64",
+          "size": 6975648
         }
       },
       "linux-arm64": {
         "manifest": {
-          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.14.0/workflow-tool-linux-arm64.json",
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.15.0/workflow-tool-linux-arm64.json",
           "size": 2189,
-          "sha256": "f7466c3cd6788d4cc5d4da56bfc6418fdd2fc0c13f66e2cf7ab48c9200acfee2"
+          "sha256": "10e1f8e0a0df131167b3a4cf9a7d4a111963287056e05d4da1554bd94abe8b90"
         },
         "binary": {
-          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.14.0/workflow-tool-linux-arm64",
+          "url": "https://storage.googleapis.com/limacharlie-io/installers/workflow-tool/1.15.0/workflow-tool-linux-arm64",
           "size": 6488224
         }
       }

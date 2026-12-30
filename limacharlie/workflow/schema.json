@@ -5342,6 +5342,12 @@
         "day_counted_since_ms": {
           "$ref": "#/$defs/u"
         },
+        "denied_last_day": {
+          "$ref": "#/$defs/dec"
+        },
+        "denied_last_hour": {
+          "$ref": "#/$defs/dec"
+        },
         "events_last_hour": {
           "$ref": "#/$defs/dec"
         },
