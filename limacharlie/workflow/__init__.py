@@ -289,7 +289,7 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["cases.create@1"],
+        operation: Literal["cases.create@2"],
         *,
         connection: str,
         target: Any,

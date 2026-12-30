@@ -248,7 +248,7 @@ def test_a_reply_that_shows_values_may_be_a_whole_step_input(sdk, gateway, name)
         "approval": (
             lambda: sdk.get_approval(run_id=ID, approval_id=ID),
             {
-                "approval_id": ID, "intent_sha256": ID, "operation": "cases.create@1", "binding": "cases", "target_ref": ID,
+                "approval_id": ID, "intent_sha256": ID, "operation": "cases.create@2", "binding": "cases", "target_ref": ID,
                 "arguments_sha256": ID, "quorum": 1, "votes": 0, "expires_at_ms": FUTURE,
             },
         ),
@@ -1463,6 +1463,7 @@ def test_list_revocations_and_replays_check_their_filters(sdk, send):
         ("list_replays", {"workflow": "triage"}, replay, {**replay, "workflow": "other"}),
         ("list_replays", {"run_id": ID}, replay, {**replay, "run_id": "b" * 64}),
         ("list_replays", {}, replay, {**replay, "state": "not a code"}),
+        ("list_replays", {}, {**replay, "state": "timed_out", "reason": "no_sandbox"}, {**replay, "state": "timed_out", "reason": "Not a code"}),
     ):
         # A short page and an empty one are not the end while there is a cursor.
         pages = [{"items": [good], "cursor": "a"}, {"items": [], "cursor": "b"}, {"items": [good]}]

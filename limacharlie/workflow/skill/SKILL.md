@@ -147,7 +147,7 @@ def test_low_priority_waits_then_scores():
   the test with its step ID (`UnfakedCall`). Fake reads by alias
   (`fakes.reads["sensor"] = lambda args: {...}`), questions to an AI too
   (`fakes.asks["verdict"] = {...}`), effects by operation
-  (`fakes.ok("cases.create@1", case_number=7)`, for every effect), approvals by
+  (`fakes.ok("cases.create@2", case_number=7)`, for every effect), approvals by
   step ID. Do not write a receipt by hand. A read or `fakes.effects[operation]`
   fake returns the operation's **full** result and must match its request
   (`limacharlie workflow schema sensor.get@2` prints it, offline); the error names
@@ -217,7 +217,9 @@ newest one.
    with `--org-values values --org-out 'orgs/{oid}/workflow-NAME.yaml'`. `limacharlie workflow policy draft --project .` prints the smallest
    policy for the project, and `workflow validate --profile-file F --policy-file F --rules DIR`
    says what a policy, a profile or a rule's `inputs` lacks. It also warns when a rule reads a field that no live
-   alert has, such as `$path: ts`: that one is added when the alert is stored, so use `gen_time`. For a rule file in
+   alert has, such as `$path: ts`: that one is added when the alert is stored, so use `gen_time`. And it warns when the rule
+   needs what only some alerts have, such as `{{ .detect_mtd.level }}` or `$path: priority`: for an alert without it
+   nothing starts. Write `'{{ default "" .detect_mtd.level }}'`. For a rule file in
    the form of `dr set`, which has no name, give `policy draft` `--rule-name NAME`. **Writing an enabled policy activates the release.**
 4. Check: `limacharlie workflow status get NAME`. States: `ready`,
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
@@ -227,7 +229,7 @@ newest one.
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),
 `dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
-`cases.create@1` (`ext-cases/create_case`), `cases.note@2` (`ext-cases/add_case_note`),
+`cases.create@2` (`ext-cases/create_case`), `cases.note@2` (`ext-cases/add_case_note`),
 `notify.person@1` and `notify.person@2` (`ext-feedback/send_notification`): without it the policy is refused
 with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1`, `http.query@1` and `http.send@1`
 may call. `ai_agents` lists the `ai_agent` records that `w.ask` may use, and `limits.ai_tokens` says how
@@ -249,6 +251,9 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   `limacharlie workflow run answer --workflow NAME --kind ticket --reference SEC-42 --name ticket_update --value-file F`.
   `kept: true` in the receipt says that no step waits for it yet: the run keeps the value for its next wait.
 - Backlog: `limacharlie workflow queue list NAME`, `limacharlie workflow health get NAME`.
+- A rule matched and no run began: `rule_faults` of `limacharlie workflow health get NAME` has the reason, the number and the
+  rule, for example `inputs_missing` or `key_empty`. Correct the rule: a field that some alerts lack needs a default. For all
+  orgs: `limacharlie workflow fleet attention --kind rule_fault --all`.
 - Flags (not a release): `limacharlie workflow records merge --table runtime_config --key flags --set shadow=true`.
   It prints its idempotency key on stderr first: pass it back with `--idempotency-key` if the outcome was uncertain.
 - History and rollback: `limacharlie workflow history NAME`, then

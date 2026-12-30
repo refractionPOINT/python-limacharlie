@@ -259,6 +259,9 @@
         "description": {
           "$ref": "#/$defs/s"
         },
+        "extension": {
+          "$ref": "#/$defs/s"
+        },
         "inputs": {
           "$ref": "#/$defs/s"
         },
@@ -1022,6 +1025,9 @@
         "oid": {
           "$ref": "#/$defs/oid"
         },
+        "rule_fault": {
+          "$ref": "#/$defs/u"
+        },
         "start_limit": {
           "$ref": "#/$defs/u"
         },
@@ -1061,7 +1067,8 @@
             "waiting",
             "unclear",
             "waiting_for_sandbox",
-            "start_limit"
+            "start_limit",
+            "rule_fault"
           ]
         },
         "limits": {
@@ -1080,6 +1087,14 @@
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
+        },
+        "rule_faults": {
+          "items": {
+            "$ref": "#/$defs/RuleFault"
+          },
+          "maxItems": 14,
+          "minItems": 1,
+          "type": "array"
         },
         "run_id": {
           "$ref": "#/$defs/hash"
@@ -1825,6 +1840,34 @@
       ],
       "type": "object"
     },
+    "CaseDetection": {
+      "additionalProperties": false,
+      "properties": {
+        "cat": {
+          "$ref": "#/$defs/case_detection_cat"
+        },
+        "detection_id": {
+          "$ref": "#/$defs/detection_id"
+        },
+        "hostname": {
+          "$ref": "#/$defs/case_detection_hostname"
+        },
+        "priority": {
+          "$ref": "#/$defs/detection_priority"
+        },
+        "sid": {
+          "$ref": "#/$defs/case_detection_sid"
+        },
+        "source": {
+          "$ref": "#/$defs/case_detection_source"
+        }
+      },
+      "required": [
+        "detection_id",
+        "cat"
+      ],
+      "type": "object"
+    },
     "CaseEntityHit": {
       "additionalProperties": false,
       "properties": {
@@ -1962,10 +2005,10 @@
           "$ref": "#/$defs/s"
         },
         "detection": {
-          "$ref": "#/$defs/obj"
+          "$ref": "#/$defs/CaseDetection"
         },
         "severity": {
-          "$ref": "#/$defs/s"
+          "$ref": "#/$defs/case_severity"
         },
         "summary": {
           "$ref": "#/$defs/s"
@@ -3545,8 +3588,14 @@
         "cat": {
           "$ref": "#/$defs/s"
         },
+        "detect": {
+          "$ref": "#/$defs/obj"
+        },
         "detect_mtd": {
           "$ref": "#/$defs/obj"
+        },
+        "detect_omitted": {
+          "const": "too_large"
         },
         "detection_id": {
           "$ref": "#/$defs/detection_id"
@@ -4476,10 +4525,11 @@
               "waiting",
               "unclear",
               "waiting_for_sandbox",
-              "start_limit"
+              "start_limit",
+              "rule_fault"
             ]
           },
-          "maxItems": 5,
+          "maxItems": 6,
           "minItems": 1,
           "type": "array"
         },
@@ -4492,7 +4542,8 @@
             "waiting",
             "unclear",
             "waiting_for_sandbox",
-            "start_limit"
+            "start_limit",
+            "rule_fault"
           ]
         },
         "limit": {
@@ -5375,6 +5426,14 @@
             ]
           },
           "type": "object"
+        },
+        "rule_faults": {
+          "items": {
+            "$ref": "#/$defs/RuleFault"
+          },
+          "maxItems": 14,
+          "minItems": 1,
+          "type": "array"
         },
         "sandbox_waits": {
           "$ref": "#/$defs/SandboxWaits"
@@ -11669,6 +11728,9 @@
         "last_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "reason": {
+          "$ref": "#/$defs/fault_reason"
+        },
         "workflow": {
           "$ref": "#/$defs/s"
         }
@@ -12173,6 +12235,44 @@
         "response",
         "permission",
         "mutation"
+      ],
+      "type": "object"
+    },
+    "RuleFault": {
+      "additionalProperties": false,
+      "properties": {
+        "last_hour": {
+          "$ref": "#/$defs/dec"
+        },
+        "last_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "reason": {
+          "enum": [
+            "inputs_render",
+            "inputs_missing",
+            "inputs_too_large",
+            "inputs_too_complex",
+            "inputs_ambiguous",
+            "inputs_unsupported",
+            "acl_restricted",
+            "field_render",
+            "field_missing",
+            "key_empty",
+            "key_invalid",
+            "delay_invalid",
+            "flush_invalid",
+            "other"
+          ]
+        },
+        "rule": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "reason",
+        "last_hour",
+        "last_ms"
       ],
       "type": "object"
     },
@@ -12922,32 +13022,6 @@
       ],
       "type": "object"
     },
-    "SearchInput": {
-      "additionalProperties": false,
-      "properties": {
-        "end_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "limit": {
-          "$ref": "#/$defs/search_limit"
-        },
-        "query": {
-          "$ref": "#/$defs/search_query"
-        },
-        "start_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "stream": {
-          "$ref": "#/$defs/search_stream"
-        }
-      },
-      "required": [
-        "query",
-        "start_ms",
-        "end_ms"
-      ],
-      "type": "object"
-    },
     "SearchInput2": {
       "additionalProperties": false,
       "properties": {
@@ -13036,30 +13110,6 @@
       },
       "required": [
         "table"
-      ],
-      "type": "object"
-    },
-    "SearchResult": {
-      "additionalProperties": false,
-      "properties": {
-        "count": {
-          "$ref": "#/$defs/u"
-        },
-        "partial": {
-          "$ref": "#/$defs/b"
-        },
-        "rows": {
-          "items": {
-            "$ref": "#/$defs/obj"
-          },
-          "maxItems": 100,
-          "type": "array"
-        }
-      },
-      "required": [
-        "rows",
-        "count",
-        "partial"
       ],
       "type": "object"
     },
@@ -15412,6 +15462,31 @@
       ],
       "type": "string"
     },
+    "case_detection_cat": {
+      "maxLength": 512,
+      "minLength": 1,
+      "pattern": "^[^\\x00]*$",
+      "type": "string",
+      "x-maxBytes": 2048
+    },
+    "case_detection_hostname": {
+      "maxLength": 512,
+      "pattern": "^[^\\x00]*$",
+      "type": "string",
+      "x-maxBytes": 2048
+    },
+    "case_detection_sid": {
+      "maxLength": 128,
+      "pattern": "^[^\\x00]*$",
+      "type": "string",
+      "x-maxBytes": 512
+    },
+    "case_detection_source": {
+      "maxLength": 256,
+      "pattern": "^[^\\x00]*$",
+      "type": "string",
+      "x-maxBytes": 1024
+    },
     "case_entity_note": {
       "maxLength": 2048,
       "minLength": 1,
@@ -15567,6 +15642,11 @@
       "type": "string",
       "x-maxBytes": 128
     },
+    "detection_priority": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer"
+    },
     "entity_confidence": {
       "enum": [
         "none",
@@ -15615,6 +15695,11 @@
       "minLength": 1,
       "type": "string",
       "x-maxBytes": 256
+    },
+    "fault_reason": {
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "type": "string"
     },
     "find_text": {
       "maxLength": 256,

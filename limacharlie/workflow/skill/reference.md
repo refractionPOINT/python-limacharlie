@@ -111,7 +111,7 @@ if w.branch("is_vip", user["vip"]):
     team = "tier2"
 else:
     team = "tier1"
-i = w.intent("open_case", "cases.create@1", connection="cases", target=team, ...)
+i = w.intent("open_case", "cases.create@2", connection="cases", target=team, ...)
 ```
 
 A side may also assign a name again that was assigned before the `if`:
@@ -120,7 +120,7 @@ A side may also assign a name again that was assigned before the `if`:
 severity = "medium"
 if w.branch("on_server", host["kind"] in ["server", "domain_controller"] and user is not None):
     severity = "high"
-i = w.intent("open_case", "cases.create@1", connection="cases", target="soc", args={"severity": severity, ...}, ...)
+i = w.intent("open_case", "cases.create@2", connection="cases", target="soc", args={"severity": severity, ...}, ...)
 ```
 
 An `except` handler cannot do that (`branch_rebinding_unsupported`).
@@ -327,7 +327,7 @@ Test the flow with an answer that is wrong, and with a function that raises
 ## Effects and approvals
 
 ```python
-i = w.intent("open_case", "cases.create@1", connection="cases", target=host,
+i = w.intent("open_case", "cases.create@2", connection="cases", target=host,
              args={...}, operation_key=event["detect_id"])
 ok = await w.approval("approve", i, timeout_s=3600,          # for reviewed operations
                       reason="Open a case for {host}: {count} files were renamed in a minute.",
@@ -339,6 +339,21 @@ receipt = await w.effect("do_open", i, approval=ok, timeout_s=10)
 through `facts`: at most 8, each a text, a number or a boolean. A value is cut at 100 bytes and shown in quotes, so it
 cannot pass for your words. Each fact is named in the reason, and each `{place}` has a fact. Write `{{` and `}}` for
 braces. In a test, `run.step("approve").approval_reason` is the text that the person reads.
+
+A case of `cases.create@2` holds a detection when you give what the flow knows of it, by these names:
+
+```python
+args={"summary": summary["text"], "detection": {"detection_id": event["detect_id"], "cat": event["cat"],
+      "sid": event["sid"], "hostname": event["hostname"], "priority": event["priority"]}}
+```
+
+`detection_id` and `cat` are required; `source`, `sid`, `hostname` and `priority` can be left out. The case shows the
+detection as you gave it, and nobody compares it with the stored one. Without a `severity` the case takes the one that
+fits the `priority`, else `low`. When a case holds the detection already, the answer is that case
+(`receipt.outcome` is `existing_detection`), and with several of them the step fails with `ambiguous_detection`.
+
+`detection.get@1` returns in `detect` what the rule matched, `{"event": {...}, "routing": {...}}`. An event of more than
+48 KiB is left out, and `detect_omitted` says `too_large`. So read it with `.get("detect")` in an activity.
 
 `operation_key` makes the effect idempotent. Approval-gated operations
 (`quota.sensor_raise@1`, `mail.quarantine@2`, `mail.quarantine_copies@2`, `cases.merge@2`, `okta.suspend@1`,
@@ -970,7 +985,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `fakes.claims[step_id] = {"joined": True, "run_id": "<64 hex digits>"}` | Another run owns the key. Without a fake this run owns it |
 | `fakes.references[step_id] = Fault("failed", "reference_in_use")` | Another run holds the reference. Without a fake it is bound |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
-| `fakes.ok(operation, **fields)` | Answer an effect as the platform does when it worked, such as `fakes.ok("cases.create@1", case_number=7)`. Every effect has one; `help(Fakes.ok)` lists the fields. Returns the fakes |
+| `fakes.ok(operation, **fields)` | Answer an effect as the platform does when it worked, such as `fakes.ok("cases.create@2", case_number=7)`. Every effect has one; `help(Fakes.ok)` lists the fields. Returns the fakes |
 | `later.tables = fakes.tables` | Give a later run the records of this one |
 | `run.run_id` | What the flow reads as `w.run_id`. Each further run with the same fakes or the same tables has another one |
 | `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case, and `Fault("failed", "http_refused", response={...})` what a service answered. `Fault("failed", "unknown", response={"status": 500})` is an error of the service that `http.get@1` asked |
@@ -1179,12 +1194,13 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_package` | A declaration does not match its use (also a `timeout_s` over the activity's `timeout_seconds`), or a schema is not closed. The message names the file, the place and what is missing. |
 | `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |
 | `question_unknown` | `monitor.questions` has a name that no `w.signal` waits for: write the name in the flow. |
-| `sandbox_limit` | A warning: the sandbox stops this call, and the message says why. Use an HTTP step to reach a service, `w.map` to do many things at once, and a step `w.read` for a search. Leave it only when the code catches the error. |
+| `sandbox_limit` | A warning: the sandbox stops this call, and the message says why. Use an HTTP step to reach a service, and `w.map` to do many things at once. Leave it only when the code catches the error. |
 | `no_effect` | A warning: the setting is valid and does nothing here, such as a reminder after the end of the approval. Correct or remove it. `--strict` makes it an error. |
-| `invalid_request` | Cases refuses this fixed value: `severity` is `critical`, `high`, `medium`, `low` or `info`, and `detection` has its `detect_id`. |
+| `invalid_request` | The operation refuses this fixed value of `args`: the message names the field and what it takes. |
 | `other_package`, `not_rendered` | From `workflow render --check`: render again and commit the files. A policy that was copied for an organization becomes a file in the folder of `--org-values`. |
 | `grant_exceeded`, `config_invalid`, `reference_invalid`, `never_starts` | From `workflow validate --policy-file F --profile-file F` and `render`: the message names the grant or the field. |
 | `rule_inputs`, `rule_not_granted` | A D&R rule that starts the workflow: correct its `inputs`, or add it to `dr_rules`. |
+| `field_not_live`, `field_may_be_missing` | A D&R rule reads a field that no live alert or event has, or that some alerts lack. A missing field starts nothing, also in `key`, `delay` and `flush`. In a template: `'{{ default "" .detect_mtd.level }}'`, and in `key` a default that is not empty. A `$path` has no default. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow deps add` without a name: it locks the packages of `pyproject.toml` again. After a merge conflict in `pylock.toml`, restore one side of it first. When the message names two files for one module, rename yours. |
 | `older_generation` | A warning beside the errors: the lock is for an older generation of the toolchain. If the step uses something newer, run `limacharlie workflow lock --upgrade`. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
@@ -1221,7 +1237,7 @@ workflow records put|merge|incr|delete|get|list --table T --key K ...
 workflow history NAME           workflow rollback NAME --back N | --to SHA
 workflow fleet status [--workflow W] [--package P] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
 workflow fleet status --workflow W --expect PACKAGE_SHA256 --all   # which organizations run another package: exit 4
-workflow fleet attention [--kind failed|waiting|unclear|waiting_for_sandbox|start_limit] [--since 24h] [--all]   # runs that need attention, in all organizations
+workflow fleet attention [--kind failed|waiting|unclear|waiting_for_sandbox|start_limit|rule_fault] [--since 24h] [--all]   # runs that need attention, in all organizations
 workflow fleet attention --ends-first | --by-workflow [--since 7d]   # the wait that ends first at the top | one row for each workflow that failed
 workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G | --all-orgs [--dry-run] [--yes] [--reconnect-file F]
 workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G | --all-orgs [--all] [--reconnect-file F]   # what a stop leaves behind, isolated hosts first; `limacharlie --output csv` for a file
