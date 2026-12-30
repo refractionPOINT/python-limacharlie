@@ -264,6 +264,7 @@ def test_a_request_that_can_go_out():
 
 @pytest.mark.parametrize("name", [
     "Cookie", "X_Api_Key", "x-session-id", "If-Match", "X-Forwarded-For", "Idempotency_Key", "Remote-User", "X-Remote-Group", "Impersonate-User", "Proxy",
+    "DPoP", "D_PoP",
 ])
 def test_headers_that_the_code_does_not_set(name):
     assert wrong_header(name)

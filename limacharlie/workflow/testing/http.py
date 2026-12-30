@@ -25,7 +25,7 @@ _CONTROL_HEADERS = {
 _CONTROL_PREFIXES = ("proxy-", "content-", "accept-", "if-", "sec-", "x-forwarded-", "x-lc-", "x-remote-", "impersonate-")
 _CREDENTIAL_PARTS = (
     "auth", "password", "passwd", "passphrase", "secret", "token", "api-key", "apikey", "cookie", "credential",
-    "private-key", "privatekey", "signature", "session", "jwt",
+    "private-key", "privatekey", "signature", "session", "jwt", "dpop", "d-pop",
 )
 
 

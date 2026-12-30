@@ -8,6 +8,8 @@
   `workflow connection check` signs in with the key and says what is wrong with it.
 - Workflows: in a local test, `Fault("denied")` of a read or an effect has the code `authorization_revoked`, the one that the service
   gives. The step ended with that reason before too. A denied approval keeps `denied`.
+- Workflows: a local test refuses a header `DPoP` that a workflow sets itself, as the service does. The platform sends the proof of
+  possession for a connection that needs one.
 
 ## 5.35.0 - December 30, 2026
 
