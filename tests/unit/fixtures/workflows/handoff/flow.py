@@ -23,19 +23,19 @@ async def handoff(w: Flow, event: dict) -> dict:
             "method": "POST",
             "path": "/tickets/{id}/close",
             "params": {"id": event["ticket"]},
-            "json": {"note": reply["note"], "events": more},
+            "json": {"note": reply["value"]["note"], "events": more},
         },
         operation_key=event["ticket"],
     )
     try:
         ok = await w.approval("ask", close, timeout_s=600)
-    except Denied:
-        return {"result": "denied", "detail": reply["note"]}
+    except Denied as denial:
+        return {"result": "denied", "detail": denial["denied_by"]}
     except NoAnswer:
-        return {"result": "no_answer", "detail": reply["note"]}
+        return {"result": "no_answer", "detail": reply["value"]["note"]}
     sent = await w.effect("send", close, approval=ok)
     if w.branch("accepted", sent["status"] == 202):
         result = "queued"
     else:
         result = "closed"
-    return {"result": result, "detail": reply["note"]}
+    return {"result": result, "detail": reply["value"]["note"]}

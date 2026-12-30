@@ -11568,6 +11568,9 @@
         "expires_at_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "reason": {
+          "$ref": "#/$defs/replay_reason"
+        },
         "replay_id": {
           "$ref": "#/$defs/hash"
         },
@@ -11744,6 +11747,12 @@
     "Result": {
       "additionalProperties": false,
       "properties": {
+        "by": {
+          "items": {
+            "$ref": "#/$defs/principal"
+          },
+          "type": "array"
+        },
         "by_person": {
           "$ref": "#/$defs/b"
         },
@@ -16043,6 +16052,13 @@
     "pos_dec": {
       "pattern": "^[1-9][0-9]{0,18}$",
       "type": "string"
+    },
+    "principal": {
+      "maxLength": 1024,
+      "minLength": 6,
+      "pattern": "^(user|apikey):[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 1024
     },
     "problem_code": {
       "maxLength": 128,

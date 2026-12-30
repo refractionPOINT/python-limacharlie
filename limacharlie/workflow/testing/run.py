@@ -39,7 +39,7 @@ from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
 from ..withheld import Held, withhold
 from .answers import wrong_answer
-from .fakes import ASK, Fakes, Fault
+from .fakes import ASK, Answered, Fakes, Fault
 from .http import as_answered, wrong_template, wrong_values
 
 LOCAL_SUITE = "local"
@@ -636,6 +636,8 @@ class Run:
             return []  # a child that really ran, or a step that the engine's own rules answer
         fault = call.get("fault")
         result = {"status": "ok", "value": call["result"]} if fault is None else fault
+        if "by" in call:
+            result["by"] = call["by"]
         o = {"at": call["at"], "offset_ms": call.get("offset_ms", max(0, call["now_ms"] - self._start_ms))}
         if kind == "activity":
             if fault is not None and not call.get("own"):
@@ -950,11 +952,26 @@ class _Session:
         return {"result": value}
 
     def _approval(self, message):
+        step_id, by = message["at"]["step_id"], None
         try:
-            value = self._fake("approval", message["at"]["step_id"], message["request"], message)
+            found, value = self.fakes.answer("approval", step_id, message["request"])
         except Fault as fault:
             return self._failed(fault, "approval", message)
-        return {"result": value in (True, "approve", "approved")}
+        if not found:
+            raise UnfakedCall("approval", step_id, step_id)
+        if isinstance(value, Answered):
+            value, by = value.value, value.by
+        approved = self._wire("approvals", step_id, value, message) in (True, "approve", "approved")
+        quorum = _node(self.project, message["at"])["with"].get("quorum", {}).get("literal", 1)
+        if by is None:
+            by = [f"user:approver-{i + 1}" for i in range(quorum if approved else 1)]
+        if len(set(by)) != len(by) or (len(by) != quorum if approved else len(by) > quorum):
+            raise WorkflowTestError(
+                f"step {step_id!r}: fakes.approvals[{step_id!r}] is decided by {', '.join(by)}, and the approval has a quorum "
+                f"of {quorum}. Name everybody once: all who approve, as many as the quorum, or for a denial those who approved "
+                "before, fewer than the quorum, and last who denied"
+            )
+        return {"result": approved, "by": by}
 
     def _signal(self, message):
         node = _node(self.project, message["at"])
@@ -963,6 +980,14 @@ class _Session:
         if taken is None:
             return self._failed(Fault("timed_out"), "signal", message)
         offset, value = taken
+        who = {}
+        if isinstance(value, Answered):
+            value, who = value.value, {"by": value.by}
+            if len(who["by"]) > 1:
+                raise WorkflowTestError(
+                    f"step {message['at']['step_id']!r}: fakes.signals[{name!r}] is sent by {', '.join(who['by'])}. "
+                    "One person or key sends an answer"
+                )
         value = self._wire("signals", name, value, message)
         size = len(canonical(value))
         if size > LIMITS["early_signal_bytes"]:
@@ -971,11 +996,11 @@ class _Session:
                 f"{LIMITS['early_signal_bytes']}"
             )
         if offset is None:
-            return {"result": value}
+            return {"result": value, **who}
         if offset < opened:
             self._check_kept(name, offset, self.fakes.signals.waiting(self._signal_names(), offset))
         self._signals_taken.append((offset, opened))
-        return {"result": value, "offset_ms": offset}
+        return {"result": value, **who, "offset_ms": offset}
 
     def check_left(self, clock_ms: int) -> None:
         """Refuse a signal that no step took, when the run had no place for it before it ended at ``clock_ms``"""

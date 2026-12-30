@@ -228,6 +228,34 @@ class Applied(Fault):
         return {"status": "ok", "by_person": True, "value": copy.deepcopy(self.value)}
 
 
+class Answered:
+    """Who gave an answer or a decision, together with it.
+
+    ``by`` is a name, ``user:<user ID>`` or ``apikey:<key ID>``, or a list of them:
+
+    - ``fakes.signals["go"] = Answered({"decision": "go"}, by="user:ana")``: one person
+      or key sends an answer. Without ``Answered`` it comes through the workflow's webhook,
+      and the flow reads ``answered_by`` as None
+    - ``fakes.approvals["ask"] = Answered(True, by=["user:ana", "user:bo"])``: all who
+      approve, as many as the quorum
+    - ``fakes.approvals["ask"] = Answered(False, by=["user:ana", "user:bo"])``: ``bo`` denies
+      after ``ana`` approved
+    """
+
+    def __init__(self, value: Any, by: str | list[str]):
+        self.value = value
+        self.by = [by] if isinstance(by, str) else list(by)
+        if not self.by:
+            raise ValueError("Answered needs who answered. A signal without a name comes through the workflow's webhook")
+        for who in self.by:
+            try:
+                validate("principal", who)
+            except ValueError:
+                raise ValueError(
+                    f"{who!r} is not a name: use 'user:<user ID>' or 'apikey:<key ID>', never an email address"
+                ) from None
+
+
 class Events:
     """Events that arrive in a keyed run's queue, at virtual offsets from the start"""
 
@@ -260,6 +288,8 @@ class Signals:
     real run: when no step waits for its name yet, the run keeps it for the
     next wait, and a wait takes the oldest one of its name. A run keeps at most
     8 at once, over all names. A ninth is refused, and fails the test.
+    An answer is one that the workflow's webhook got, unless the test says who sent it:
+    ``signals[name] = Answered(value, by="user:ana")``, or ``signals.at(5000, name, value, by="user:ana")``.
     """
 
     def __init__(self) -> None:
@@ -273,10 +303,12 @@ class Signals:
         if not self._queue.pop(name, None):
             raise KeyError(name)
 
-    def at(self, offset_ms: int, name: str, value: Any) -> "Signals":
-        """Deliver ``value`` on ``name`` at ``offset_ms`` after the run starts"""
+    def at(self, offset_ms: int, name: str, value: Any, *, by: str | None = None) -> "Signals":
+        """Deliver ``value`` on ``name`` at ``offset_ms`` after the run starts, sent by ``by`` or through the webhook"""
         if type(offset_ms) is not int or offset_ms < 0:
             raise ValueError("offset_ms must be a non-negative integer")
+        if by is not None:
+            value = Answered(value, by)
         self._queue.setdefault(name, []).append((offset_ms, copy.deepcopy(value)))
         return self
 
@@ -388,7 +420,8 @@ class Fakes:
       model), or ``callable(intent) -> receipt``. :meth:`ok` writes it for
       you: ``fakes.ok("cases.create@1", case_number=7)``.
     - ``approvals[step_id]``: ``True``/``"approve"``, ``False``/``"deny"`` or
-      ``callable(intent) -> bool``.
+      ``callable(intent) -> bool``. ``user:approver-1`` decides, and with a quorum
+      ``user:approver-2`` and so on approve too. :class:`Answered` names others.
     - ``activities[alias]``: optional override of a real activity, a value or
       ``callable(inputs) -> value``. Unset activities run your real code.
     - ``children[alias]``: the output of a child workflow (``w.subflow``), or

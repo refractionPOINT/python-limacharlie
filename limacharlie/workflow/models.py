@@ -3103,6 +3103,7 @@ ReplaySummary = TypedDict("ReplaySummary", {
     'candidate_sha256': NotRequired['str'],
     'created_ms': 'int',
     'expires_at_ms': 'int',
+    'reason': NotRequired["Literal['no_sandbox']"],
     'replay_id': 'str',
     'run_id': 'str',
     'state': 'str',
@@ -3152,6 +3153,7 @@ Restored = TypedDict("Restored", {
 })
 
 Result = TypedDict("Result", {
+    'by': NotRequired['list[str]'],
     'by_person': NotRequired['bool'],
     'code': NotRequired['str'],
     'status': 'str',

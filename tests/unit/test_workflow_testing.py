@@ -34,7 +34,7 @@ from limacharlie.workflow.dependencies import other_versions
 from limacharlie.workflow.diagnostics import render
 from limacharlie.workflow.generation import newest
 from limacharlie.workflow.testing import (
-    Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
+    Answered, Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
 )
 from limacharlie.workflow.testing import plugin
 from limacharlie.workflow.testing.explain import why_failed
@@ -1188,6 +1188,44 @@ def test_effects_and_denied_approvals(respond):
     assert replayed(respond, denied)["passed"]
 
 
+def test_who_answered_and_who_approved(respond):
+    """The flow reads the names that the test gives, and so does the case that a run becomes"""
+    fakes = respond_fakes(Answered(True, by=["apikey:soc"]))
+    fakes.signals = type(fakes.signals)().at(5000, "go", {"note": "isolate"}, by="user:ana")
+    run = respond.run(inputs=TARGET, fakes=fakes)
+    assert run.step("wait").output == {"value": {"note": "isolate"}, "answered_by": "user:ana"}
+    assert run.step("ask").output["approved_by"] == ["apikey:soc"] and len(run.effects) == 1
+    results = {o["kind"]: o["result"] for o in run.to_case("loop/approved")["case"]["observations"]}
+    assert results["signal"]["by"] == ["user:ana"] and results["approval"]["by"] == ["apikey:soc"]
+    assert replayed(respond, run)["passed"]
+
+    # Without names: the webhook sent the answer, and somebody approved.
+    run = respond.run(inputs=TARGET, fakes=respond_fakes())
+    assert run.step("wait").output == {"value": {"note": "isolate"}, "answered_by": None}
+    assert run.step("ask").output["approved_by"] == ["user:approver-1"]
+    results = {o["kind"]: o["result"] for o in run.to_case("loop/approved")["case"]["observations"]}
+    assert "by" not in results["signal"] and results["approval"]["by"] == ["user:approver-1"]
+
+
+@pytest.mark.parametrize("by", ["ana@example.com", "ana","user:", ["user:ana", "bo"]])
+def test_only_a_user_or_a_key_answers(by):
+    with pytest.raises(ValueError, match="is not a name: use 'user:<user ID>' or 'apikey:<key ID>', never an email address"):
+        Answered(True, by=by)
+
+
+def test_as_many_decide_as_the_step_asks_for(respond):
+    for decision, by in ((True, ["user:ana", "user:bo"]), (False, ["user:ana", "user:bo"]), (True, ["user:ana", "user:ana"])):
+        with pytest.raises(WorkflowTestError, match=r"step 'ask': .* is decided by user:ana, user:.*, and the approval has a quorum of 1"):
+            respond.run(inputs=TARGET, fakes=respond_fakes(Answered(decision, by=by)))
+    fakes = respond_fakes()
+    fakes.signals = type(fakes.signals)()
+    fakes.signals["go"] = Answered({"note": "n"}, by=["user:ana", "user:bo"])
+    with pytest.raises(WorkflowTestError, match="step 'wait': .* is sent by user:ana, user:bo. One person or key sends an answer"):
+        respond.run(inputs=TARGET, fakes=fakes)
+    with pytest.raises(ValueError, match="Answered needs who answered"):
+        Answered(True, by=[])
+
+
 @pytest.mark.parametrize(
     "fault,state",
     [
@@ -1856,7 +1894,7 @@ if NATIVE:
         flow = (
             "from limacharlie.workflow import NoAnswer\n\n\n@workflow\nasync def main(w, event):\n    try:\n"
             f"        {wait}\n    except NoAnswer:\n        return {{\"reason\": \"none\"}}\n"
-            '    return {"reason": answer.reason}\n'
+            '    return {"reason": answer["value"]["reason"]}\n'
         )
         wf = skill_project(tmp_path, flow, "", closed(host=TEXT), closed(reason=TEXT), {}, case={
             "inputs": {"host": "h"}, "observations": [signal],
@@ -1881,7 +1919,7 @@ if NATIVE:
         native_install(tmp_path, monkeypatch)
         flow = (
             '@workflow\nasync def main(w, event):\n    answer = await w.signal("wait_human", "answer", timeout_s=60)\n'
-            '    return {"reason": answer.reason}\n'
+            '    return {"reason": answer["value"]["reason"]}\n'
         )
         case = {"inputs": {"host": "h"}, "observations": [wrong], "expect": {"state": "completed", "assertions": [
             {"kind": "output", "equals": {"reason": "Known host"}}]}}
@@ -2188,6 +2226,59 @@ async def twice(w, event):
         fakes.approvals["ask"] = False
         run = wf.run(inputs={"key": "k2", "version": "v2"}, fakes=fakes)
         assert run.step("again").reason == "denied_by_person" and not run.effects, run
+
+    TWO_VOTES = """from limacharlie.workflow import Denied
+
+
+@workflow
+async def main(w, event):
+    i = w.intent("off", "adapter.disable@3", connection="lc", target="a1",
+                 args={"name": "a1", "expected_version": "v1"}, operation_key="k1")
+    try:
+        ok = await w.approval("ask", i, quorum=2, timeout_s=60)
+    except Denied as denial:
+        return {"approved": denial["approved_by"], "denied": denial["denied_by"]}
+    await w.effect("send", i, approval=ok, timeout_s=10)
+    return {"approved": ok["approved_by"], "denied": ""}
+"""
+
+    def test_native_two_votes(tmp_path, monkeypatch):
+        """Both who approve are named, and with a denial who had approved before it"""
+        native_install(tmp_path, monkeypatch)
+        out = closed(approved={"type": "array", "items": TEXT, "maxItems": 5}, denied=TEXT)
+        wf = skill_project(tmp_path, TWO_VOTES, "", closed(), out, {}, toml=LC.format('"adapter.disable@3"'),
+                           head='effects = ["adapter.disable@3"]\napprovals = ["ask"]\n',
+                           case={"inputs": {}, "observations": [], "expect": {"state": "completed", "assertions": []}})
+        both, last_denies = ["user:bo", "apikey:soc"], {"approved": ["user:bo"], "denied": "apikey:soc"}
+        for decision, output in (
+            (True, {"approved": ["user:approver-1", "user:approver-2"], "denied": ""}),
+            (Answered(True, by=both), {"approved": both, "denied": ""}),
+            (False, {"approved": [], "denied": "user:approver-1"}),
+            (Answered(False, by=both), last_denies),
+        ):
+            fakes = Fakes().ok("adapter.disable@3")
+            fakes.approvals["ask"] = decision
+            run = wf.run(inputs={}, fakes=fakes)
+            assert run.output == output and len(run.effects) == (output["denied"] == ""), run
+            assert replayed(wf, run)["passed"]
+        fakes.approvals["ask"] = Answered(True, by="user:bo")
+        with pytest.raises(WorkflowTestError, match="decided by user:bo, and the approval has a quorum of 2"):
+            wf.run(inputs={}, fakes=fakes)
+
+    @pytest.mark.parametrize("approval, first", [
+        ('{"approved_by": ok["approved_by"]}', ""), ('ok["approved_by"]', ""), ("copy", '    copy = w.value("copy", ok)\n'),
+    ])
+    def test_native_only_the_approval_itself_is_one(tmp_path, monkeypatch, approval, first):
+        native_install(tmp_path, monkeypatch)
+        send = '    await w.effect("send", i, approval='
+        flow = TWO_VOTES.replace(send + "ok", first + send + approval)
+        assert flow != TWO_VOTES
+        out = closed(approved={"type": "array", "items": TEXT, "maxItems": 5}, denied=TEXT)
+        wf = skill_project(tmp_path, flow, "", closed(), out, {}, toml=LC.format('"adapter.disable@3"'),
+                           head='effects = ["adapter.disable@3"]\napprovals = ["ask"]\n',
+                           case={"inputs": {}, "observations": [], "expect": {"state": "completed", "assertions": []}})
+        found = wf._project().build()["diagnostics"]
+        assert any("does not take an approval" in d["message"] for d in found), found
 
     IN_FLIGHT = """async def act(w, item):
     answer = await w.signal("answer", "go", timeout_s=600)

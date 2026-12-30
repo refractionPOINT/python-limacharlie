@@ -14,5 +14,5 @@ async def respond(w: Flow, event: dict) -> dict:
     )
     ok = await w.approval("ask", change, timeout_s=60)
     receipt = await w.effect("apply", change, approval=ok, timeout_s=10)
-    done = w.value("done", {"note": answer["note"], "changed": receipt["changed"]})
+    done = w.value("done", {"note": answer["value"]["note"], "changed": receipt["changed"]})
     return done

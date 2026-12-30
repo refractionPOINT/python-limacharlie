@@ -391,23 +391,33 @@ from limacharlie.workflow import Denied, Flow, NoAnswer, workflow
 
 try:
     ok = await w.approval("ask", i, timeout_s=3600)
-except Denied:
-    return {"result": "denied"}
+except Denied as denial:
+    return {"result": "denied", "by": denial["denied_by"]}
 except NoAnswer:
-    return {"result": "no_answer"}
+    return {"result": "no_answer", "by": ""}
 receipt = await w.effect("do_it", i, approval=ok)
+return {"result": "done", "by": ok["approved_by"][0]}
 ```
+
+- `ok["approved_by"]` lists all who approved, in the order of their votes. In `except Denied as denial:`,
+  `denial["denied_by"]` is who denied, and `denial["approved_by"]` lists who had approved before that. A name is
+  `user:<user ID>` or `apikey:<key ID>`, never an email address: the same that `workflow run events` shows as `decided_by`.
+- Pass `ok` itself to `approval=`. No other value is an approval: not a name in it, not a copy, not an object that the
+  flow makes.
 
 - The `try` has exactly one awaited step. `except Denied:` is for `w.approval` only.
   `except NoAnswer:` is for `w.approval`, `w.signal`, `w.collect`, `w.subflow`, `w.poll`, a `w.read` or `w.ask` that
-  stays without an answer after its retries, and an effect with a callback. These two take no
-  `as`. There is no `else` or `finally` (`invalid_try`): steps after the `try` run on both paths,
-  and none of them runs after a cancel.
+  stays without an answer after its retries, and an effect with a callback. It takes no `as`:
+  nobody answered, so there is nothing to read. There is no `else` or `finally` (`invalid_try`): steps
+  after the `try` run on both paths, and none of them runs after a cancel.
 - The name that the step assigns has no value in a handler. After the `try` it has one only
   when every handler returns (`unanswered_name`, `handler_name`).
 - A step that fails still ends the run, unless you catch that too: see the next section.
 - In a test, `fakes.approvals["ask"] = False` is a denial and `Fault("timed_out")` no
-  answer. `run.step("ask").branch` is then `"denied"` or `"timed_out"`.
+  answer. `run.step("ask").branch` is then `"denied"` or `"timed_out"`. `user:approver-1` decides, and with a
+  quorum `user:approver-2` and so on approve too. To name others, use
+  `Answered(True, by=["user:ana", "user:bo"])`, or `Answered(False, by=["user:ana", "user:bo"])` when `bo` denies after
+  `ana` approved.
 
 ## When a step fails
 
@@ -656,8 +666,12 @@ await w.sleep("gather", seconds=120)                               # 1 second to
 await w.sleep_until("later", event["due_ms"], timeout_s=604800)
 ```
 
+`answer["value"]` is what was sent. `answer["answered_by"]` is who sent it: `user:<user ID>` or `apikey:<key ID>`,
+never an email address, and `None` when it came through the workflow's webhook. When nobody answers there is no
+`answer`: the run ends as `timed_out`, or goes on in `except NoAnswer:`.
+
 A signal has no form. Whoever answers can send any JSON value. Give it to an activity as one input:
-`await w.activity("check", "check_answer", {"answer": answer})`. A value that does not fit the input
+`await w.activity("check", "check_answer", {"answer": answer["value"]})`. A value that does not fit the input
 schema ends the run as `failed`, so require only the fields that the run cannot go on without, and let
 the activity say what happens without the others. To ask the question itself, send it with
 `notify.person@2` before the wait.
@@ -952,7 +966,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1, timeout=300, cause=None)` | One offline run. `cause` is the event of a start of kind `dr`, for `run.about`. `timeout` is in seconds of real time, at most 3600: raise it for slow fakes, such as real searches |
 | `Fakes(clock_ms=...)` | `reads`, `asks`, `effects`, `approvals`, `activities`, `children`, `signals`, `events`, `references`, `claims`, `tables`, `table_faults` |
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
-| `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal`. Without a time it comes when a step waits, once: setting it again replaces it, `del fakes.signals[name]` removes it, and a second signal of the name needs `at`. One that comes before the wait is kept, at most 8 |
+| `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value, by=None)` | Answer `w.signal`. It comes through the webhook, unless the test says who sent it: `by="user:ana"`, or `fakes.signals[name] = Answered(value, by="user:ana")`. Without a time it comes when a step waits, once: setting it again replaces it, `del fakes.signals[name]` removes it, and a second signal of the name needs `at`. One that comes before the wait is kept, at most 8 |
 | `fakes.claims[step_id] = {"joined": True, "run_id": "<64 hex digits>"}` | Another run owns the key. Without a fake this run owns it |
 | `fakes.references[step_id] = Fault("failed", "reference_in_use")` | Another run holds the reference. Without a fake it is bound |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
@@ -1090,10 +1104,12 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 - `ctx.read`: a `read` at the activity's step, with its `"key"`.
 - `w.ask`: `kind` `read`, `op` `ai.ask@1`, `request` `{"data": {...}}`, and the answer is the `value` in `result`.
 - Approval: `kind` `approval` at its step, `op` and `request` as the effect, and
-  `"result": {"status": "ok", "value": true}`, or false for a denial.
+  `"result": {"status": "ok", "value": true, "by": ["user:ana"]}`. `by` has all who approved, as many as the
+  quorum. For a denial `value` is false, and `by` ends with who denied.
 - Signal: at its step, without `request`, and `op` and `key` are both its name. The answer is in `result`, like that of a read:
   `{"kind": "signal", "at": {"step_id": "wait_human", "path": [], "attempt": 1}, "offset_ms": 0, "op": "answer",
   "key": "answer", "result": {"status": "ok", "value": {"reason": "Known host"}}}`.
+  With `"by": ["user:ana"]` in `result`, `ana` sent it, and without `by` it came through the webhook.
   When nobody answers: `"result": {"status": "timed_out", "code": "deadline"}`.
 - `kind` and `op` both `reference`, `claim` or `collect` at its step, no `request`: what another
   run did. A reference is `failed` with `reference_in_use`. A claim has the `value`

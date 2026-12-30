@@ -96,8 +96,9 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(..., reason="Isolate {host}", facts={"host": ...})` when reviewed |
 | Say in one line what a run is about | `subject` of `[about]` in `workflow.toml` |
 | Call another service | the operations `http.get@1` (a read), `http.query@1` (a search that is sent as a `POST`) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
-| Wait | `await w.signal(...)`, `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
+| Wait | `await w.signal(...)`: the answer is `["value"]`, and who sent it `["answered_by"]`. `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
 | Go on when a person denies, or nobody answers | `try:` / `except Denied:` / `except NoAnswer:` |
+| Know who decided | `ok["approved_by"]` of `w.approval`, and `denial["denied_by"]` in `except Denied as denial:` |
 | Go on, or tell somebody, when a step fails | `try:` / `except Failed as failure:`, with `raise` at its end when the run should fail |
 | Let an outside system answer by its own name, such as a ticket number | `await w.reference("step", "ticket", ticket_id)` before the `w.signal` |
 | Let one run handle what belongs together | `group = await w.claim("step", key=...)`, then `group.joined` |

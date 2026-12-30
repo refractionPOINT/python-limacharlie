@@ -972,6 +972,10 @@ with `TOO_MANY_WAITING`, and a name that the run does not wait for any more with
 `NO_SUCH_WAIT`. The command prints a new idempotency key on stderr before it sends. After an uncertain
 outcome repeat it with `--idempotency-key KEY`: the same request gets the first receipt.
 
+The flow gets the value and who sent it: `answer["value"]` and `answer["answered_by"]`, which is `user:<user ID>`,
+`apikey:<key ID>`, or `None` for an answer through the workflow's webhook. An approval has `approved_by`, the list of
+all who approved, and a denial `denied_by`. They are the same names as `decided_by` in `run events`, never an email address.
+
 To choose one of several waiting steps, add `--step` or `--job-id`. The step must wait
 now (`run jobs --state signal`). The command then reads the waiting job, its step and its revision
 from the run, and prints them on stderr as one line of JSON with the key. To repeat it, save

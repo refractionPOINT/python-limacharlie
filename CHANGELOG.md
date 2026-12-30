@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Workflows: a flow knows who answered and who decided.** `w.signal` gives `answer["value"]` and `answer["answered_by"]`
+  (`None` when the answer came through the workflow's webhook). The value of `w.approval` has `approved_by`, the list of all who
+  approved, and `except Denied as denial:` gives `denial["denied_by"]`. A name is `user:<user ID>` or `apikey:<key ID>`, never an
+  email address. **Change your flows:** what `answer` was is now `answer["value"]`.
+- Workflows: tests say who answered: `fakes.signals["go"] = Answered(value, by="user:ana")`, and
+  `Answered(True, by=["user:ana", "user:bo"])` for an approval. In a JSON test case an approval names who decided in `result.by`.
+
 ## 5.33.0 - December 30, 2026
 
 - **Workflows: why a release waits for a review although nobody saved its policy.** When a connection, a Secret or an AI agent of
