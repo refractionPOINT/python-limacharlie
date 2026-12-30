@@ -499,6 +499,19 @@ scope: https://graph.microsoft.com/.default
 the host of `token_url` in the policy's `http_hosts` too. `limacharlie workflow connection check` signs in and says what
 is wrong. A step that cannot sign in ends with nothing sent, and its `detail` says why.
 
+A service that takes a signature in place of a secret (Okta, Microsoft Entra ID) needs `client_auth: private_key_jwt` in the
+record, also of `kind: oauth2`. The platform signs with the private key and never sends it. The secret is then:
+
+| Service | The secret |
+|---|---|
+| Okta | `{"client_id": "...", "private_key": "...", "key_id": "..."}`, with the ID that Okta gave the public key |
+| Microsoft Entra ID | `{"client_id": "...", "private_key": "...", "certificate": "..."}`, with the certificate that is registered for the app |
+
+- `private_key` is PEM text without a passphrase, with `\n` for each line break in the JSON: RSA with 2048 to 4096 bits, or EC
+  with the curve P-256. A certificate needs an RSA key.
+- Use `key_id` or `certificate`, not both. The names of the fields are lower case, and no other field is taken.
+- In a secret of any `oauth2` connection a `scope` is refused: it belongs in the record.
+
 AWS and Google Cloud have kinds of their own. The platform signs each request, and no code of the workflow sees the key:
 
 ```yaml
@@ -1017,7 +1030,7 @@ What each step can report (the first code is the default):
 
 | Step | `Fault` |
 |---|---|
-| read | `failed` (`unknown`, `not_sent`, `conflict`, `send_window_passed`, `destination_busy`, `gateway_refused`, `request_refused`, or a code of the operation's `refusals` in the catalog), `denied` (`denied`, `authorization_revoked`), `timed_out` |
+| read | `failed` (`unknown`, `not_sent`, `conflict`, `send_window_passed`, `destination_busy`, `gateway_refused`, `request_refused`, or a code of the operation's `refusals` in the catalog), `denied` (`authorization_revoked`, `denied`), `timed_out` |
 | `w.poll` | as a read, for the check that the fake answers. It asks again after `unknown`, `not_sent`, `send_window_passed`, `destination_busy`, `capacity_busy` and `rate_limited`. `timed_out` (`not_ready`, or `unknown`: no check got an answer) ends it |
 | `w.ask` | as a read, and `failed` with one of the reasons under "Ask an AI". `rate_limited` is the end of the wait: a test does not wait |
 | effect | `failed` (`not_sent`, `conflict`, `not_applied` when a person or a check found that it did not happen, the four other codes of a read that say why nothing was sent, or one of the operation's `refusals`), `denied` as a read, `unknown` or `timed_out`: the change may or may not have happened (`needs_resolution`) |

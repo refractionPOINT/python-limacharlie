@@ -16,7 +16,7 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "a85b95def9c2e16092f477d5d0d5a978f7c44007bcccb617b26f9247f260d415",
+        "schema": "5ce3a8d01a733d4f48731a390805f87130f4e6bf901167ee45c743fd606b20a5",
         "routes": "333149b4c1711033b6360a2ad796e7b6448812fa40546bb5084d1506b088f9d9",
         "vectors": "84d1028c9521fb6fad2a66a7ec823a342a8341f9e825a9618d2279a4f372eb74",
         "catalog": "8eded6c8431d6834622dc98ea82984ac484c931f77f2b8626d27d852268adaab",
@@ -34,6 +34,14 @@ def test_contract_provenance():
         assert set(inspect.signature(method).parameters) - {"self"} == set(
             c.DEFS[route["request"]]["properties"]
         )
+
+
+def test_a_connection_says_how_its_client_signs_in():
+    record = {"host": "graph.example.com", "kind": "oauth2", "secret": "hive://secret/app", "token_url": "https://login.example.com/token"}
+    for way in ("body", "basic", "private_key_jwt"):
+        c.validate("WorkflowConnection", {**record, "client_auth": way})
+    with pytest.raises(ValueError, match="client_auth"):
+        c.validate("WorkflowConnection", {**record, "client_auth": "client_secret_jwt"})
 
 
 @pytest.mark.parametrize("case", VECTORS["reply"], ids=lambda case: case["name"])

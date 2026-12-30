@@ -257,13 +257,14 @@ def test_a_value_that_makes_no_request(args):
 def test_a_request_that_can_go_out():
     args = {
         "path": "/v2/{org}%2Fx/users/{id}..{to}", "params": {"org": "a b", "id": "x:y..z", "to": "v2;b"}, "query": {"q": "日/"},
-        "headers": {"X-Trace": "1", "X-Idempotency-Id": "2"},
+        "headers": {"X-Trace": "1", "X-Idempotency-Id": "2", "X-Record-Population": "3"},
     }
     assert wrong_template(args) is None and wrong_values(args) is None
 
 
 @pytest.mark.parametrize("name", [
     "Cookie", "X_Api_Key", "x-session-id", "If-Match", "X-Forwarded-For", "Idempotency_Key", "Remote-User", "X-Remote-Group", "Impersonate-User", "Proxy",
+    "DPoP",
 ])
 def test_headers_that_the_code_does_not_set(name):
     assert wrong_header(name)

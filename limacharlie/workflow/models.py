@@ -4065,7 +4065,7 @@ WaitCounts = TypedDict("WaitCounts", {
 })
 
 WorkflowConnection = TypedDict("WorkflowConnection", {
-    'client_auth': NotRequired["Literal['body', 'basic']"],
+    'client_auth': NotRequired["Literal['body', 'basic', 'private_key_jwt']"],
     'external_id': NotRequired['str'],
     'header': NotRequired['str'],
     'host': 'str',
