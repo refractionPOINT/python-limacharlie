@@ -918,8 +918,8 @@ both policies allow. So what the update takes away is gone at once, and what it 
 `status get`, `status list` and `fleet status` have that release in `standing`: its `release_sha256` and
 `package_sha256`, since when new starts use it (`since_ms`), its own `state` and `reason`, and in `lost_triggers` the ways
 to start it that the update took away. `state` and `release_sha256` beside it are those of the update, and
-`waiting_since_ms` says since when it waits. `renewed` is there too when the service made the release that waits because records
-changed. Without `standing` nothing starts until the approval: for the first release,
+`waiting_since_ms` says since when it waits. `status get` and `status list` also have `renewed` when the service made the
+release that waits because records changed. Without `standing` nothing starts until the approval: for the first release,
 and when the update was saved while the workflow was paused or turned off. A policy that takes something away that the running release needs is written with the warning
 `running_version_loses`, which says what stops.
 
