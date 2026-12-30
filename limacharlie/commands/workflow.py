@@ -953,7 +953,7 @@ def schema(ctx, name):
 
     A type comes with the types that it refers to, and no others.
 
-    For an operation such as cases.create@1 (without a version: the newest) it
+    For an operation such as cases.create@2 (without a version: the newest) it
     has the input and output types, the permissions of the API key, the
     extension that the policy must grant, the limits, and why it can fail.
     """

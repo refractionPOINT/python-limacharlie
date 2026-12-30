@@ -163,17 +163,4 @@ def check_sandbox(doc: Mapping[str, Any], files: Mapping[str, bytes]) -> list[di
             if name in _LIMITS and _module_file(files, name.rpartition(".")[0]) is None:
                 what, hint = _LIMITS[name]
                 out.append(_finding(f"{name} {what}: {_CANNOT}.", hint, _spans(files, path, call.func)))
-    # search.query@2 is made to be read page by page, which only the code of an activity can do.
-    searches = {alias for alias, read in _table(doc, "reads").items() if isinstance(read, dict) and read.get("operation") == "search.query@1"}
-    for path, tree in sources if searches else ():
-        for call in ast.walk(tree):
-            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute) or call.func.attr != "read":
-                continue
-            alias = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "alias"), None)
-            if isinstance(alias, ast.Constant) and alias.value in searches:
-                out.append(_finding(
-                    f"This search waits 2 minutes at most for its turn, because the code of an activity makes it (ctx.read({alias.value!r})).",
-                    "Search in a step w.read of the flow, which waits as long as the run has time, and give its rows to the activity.",
-                    _spans(files, path, call),
-                ))
     return sorted(out, key=lambda f: (f["span"]["path"], f["span"]["start_byte"]))

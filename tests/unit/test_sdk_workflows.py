@@ -248,7 +248,7 @@ def test_a_reply_that_shows_values_may_be_a_whole_step_input(sdk, gateway, name)
         "approval": (
             lambda: sdk.get_approval(run_id=ID, approval_id=ID),
             {
-                "approval_id": ID, "intent_sha256": ID, "operation": "cases.create@1", "binding": "cases", "target_ref": ID,
+                "approval_id": ID, "intent_sha256": ID, "operation": "cases.create@2", "binding": "cases", "target_ref": ID,
                 "arguments_sha256": ID, "quorum": 1, "votes": 0, "expires_at_ms": FUTURE,
             },
         ),

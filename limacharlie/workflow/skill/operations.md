@@ -89,10 +89,10 @@ Read the receipt of a case creation by its operation key. found: false when noth
 
 ### `detection.get@1`
 
-Read a detection by its ID.
+Read a detection by its ID, with the event that the rule matched (detect). detect_omitted: too_large says that the event has over 48 KiB and was left out.
 
 - args: `detection_id`
-- result: `cat`, `detect_mtd`, `detection_id`, `found`, `priority`, `routing`, `sid`, `source`, `ts_ms`
+- result: `cat`, `detect`?, `detect_mtd`, `detect_omitted`?, `detection_id`, `found`, `priority`, `routing`, `sid`, `source`, `ts_ms`
 - permissions of the key: `insight.det.get`
 
 ### `entity.resolve@1`
@@ -142,6 +142,7 @@ Compare a case with its linked Jira issue and plan the next sync step.
 
 - args: `case_id`, `case_number`, `case_status`?, `field`, `issue_id`, `jira_status`?, `origin`, `project_id`, `source_id`?, `transition_id`?
 - result: `case_revision`, `case_status`, `content_sha256`, `cursor`, `decision`, `jira_revision`, `jira_status`, `peer_id`
+- permissions of the key: `investigation.get`
 
 ### `lookup.get@1`
 
@@ -210,15 +211,6 @@ Compare sensor usage with the quota and plan a raise.
 - args: `ceiling`, `cooldown_seconds`, `headroom`, `increment`
 - result: `cooldown_until_ms`, `decision`, `desired`, `last_requested`, `observed_at_ms`, `pending`, `quota`, `revision`, `usage`
 - permissions of the key: `sensor.list`
-
-### `search.query@1`
-
-Run a search over a time window, only when it costs nothing; a search that would be billed is refused before it starts.
-
-- args: `end_ms`, `limit`?, `query`, `start_ms`, `stream`?
-- result: `count`, `partial`, `rows`
-- permissions of the key: `insight.evt.get`
-- can refuse with: `search_not_free`
 
 ### `search.query@2`
 
@@ -292,13 +284,14 @@ Add an entity to a case. One that the case already has stays as it is, with chan
 - permissions of the key: `investigation.get`, `investigation.set`
 - can refuse with: `access_denied`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `request_refused`
 
-### `cases.create@1`
+### `cases.create@2`
 
-Open a case, or return the case that already holds the detection.
+Open a case, or return the case that already holds the detection. The case shows the detection as the workflow gave it: it is not compared with the stored one.
 
 - args: `ai_client`?, `ai_session_id`?, `detection`?, `severity`?, `summary`
 - result: `case_number`, `created`, `receipt`, `replayed`, `resource_state`
 - permissions of the key: `ext.request`
+- can refuse with: `ambiguous_detection`, `destination_busy`, `gateway_refused`, `operation_conflict`, `request_refused`, `tenant_inactive`
 
 ### `cases.link@1`
 
@@ -353,6 +346,7 @@ Copy a case's status or comment to its linked Jira issue, once.
 - args: `event_id`, `link`, `plan`
 - result: `case_revision`, `comment_id`, `content_sha256`, `cursor`, `field`, `jira_revision`, `note_id`, `origin`
 - needs an approval
+- permissions of the key: `ext.request`, `investigation.get`, `investigation.set`
 
 ### `mail.quarantine@2`
 

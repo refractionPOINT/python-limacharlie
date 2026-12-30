@@ -259,6 +259,9 @@
         "description": {
           "$ref": "#/$defs/s"
         },
+        "extension": {
+          "$ref": "#/$defs/s"
+        },
         "inputs": {
           "$ref": "#/$defs/s"
         },
@@ -1825,6 +1828,34 @@
       ],
       "type": "object"
     },
+    "CaseDetection": {
+      "additionalProperties": false,
+      "properties": {
+        "cat": {
+          "$ref": "#/$defs/case_detection_cat"
+        },
+        "detection_id": {
+          "$ref": "#/$defs/detection_id"
+        },
+        "hostname": {
+          "$ref": "#/$defs/case_detection_hostname"
+        },
+        "priority": {
+          "$ref": "#/$defs/detection_priority"
+        },
+        "sid": {
+          "$ref": "#/$defs/case_detection_sid"
+        },
+        "source": {
+          "$ref": "#/$defs/case_detection_source"
+        }
+      },
+      "required": [
+        "detection_id",
+        "cat"
+      ],
+      "type": "object"
+    },
     "CaseEntityHit": {
       "additionalProperties": false,
       "properties": {
@@ -1962,10 +1993,10 @@
           "$ref": "#/$defs/s"
         },
         "detection": {
-          "$ref": "#/$defs/obj"
+          "$ref": "#/$defs/CaseDetection"
         },
         "severity": {
-          "$ref": "#/$defs/s"
+          "$ref": "#/$defs/case_severity"
         },
         "summary": {
           "$ref": "#/$defs/s"
@@ -3545,8 +3576,14 @@
         "cat": {
           "$ref": "#/$defs/s"
         },
+        "detect": {
+          "$ref": "#/$defs/obj"
+        },
         "detect_mtd": {
           "$ref": "#/$defs/obj"
+        },
+        "detect_omitted": {
+          "const": "too_large"
         },
         "detection_id": {
           "$ref": "#/$defs/detection_id"
@@ -11568,6 +11605,9 @@
         "expires_at_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "reason": {
+          "$ref": "#/$defs/replay_reason"
+        },
         "replay_id": {
           "$ref": "#/$defs/hash"
         },
@@ -12913,32 +12953,6 @@
       ],
       "type": "object"
     },
-    "SearchInput": {
-      "additionalProperties": false,
-      "properties": {
-        "end_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "limit": {
-          "$ref": "#/$defs/search_limit"
-        },
-        "query": {
-          "$ref": "#/$defs/search_query"
-        },
-        "start_ms": {
-          "$ref": "#/$defs/epoch"
-        },
-        "stream": {
-          "$ref": "#/$defs/search_stream"
-        }
-      },
-      "required": [
-        "query",
-        "start_ms",
-        "end_ms"
-      ],
-      "type": "object"
-    },
     "SearchInput2": {
       "additionalProperties": false,
       "properties": {
@@ -13027,30 +13041,6 @@
       },
       "required": [
         "table"
-      ],
-      "type": "object"
-    },
-    "SearchResult": {
-      "additionalProperties": false,
-      "properties": {
-        "count": {
-          "$ref": "#/$defs/u"
-        },
-        "partial": {
-          "$ref": "#/$defs/b"
-        },
-        "rows": {
-          "items": {
-            "$ref": "#/$defs/obj"
-          },
-          "maxItems": 100,
-          "type": "array"
-        }
-      },
-      "required": [
-        "rows",
-        "count",
-        "partial"
       ],
       "type": "object"
     },
@@ -15403,6 +15393,31 @@
       ],
       "type": "string"
     },
+    "case_detection_cat": {
+      "maxLength": 512,
+      "minLength": 1,
+      "pattern": "^[^\\x00]*$",
+      "type": "string",
+      "x-maxBytes": 2048
+    },
+    "case_detection_hostname": {
+      "maxLength": 512,
+      "pattern": "^[^\\x00]*$",
+      "type": "string",
+      "x-maxBytes": 2048
+    },
+    "case_detection_sid": {
+      "maxLength": 128,
+      "pattern": "^[^\\x00]*$",
+      "type": "string",
+      "x-maxBytes": 512
+    },
+    "case_detection_source": {
+      "maxLength": 256,
+      "pattern": "^[^\\x00]*$",
+      "type": "string",
+      "x-maxBytes": 1024
+    },
     "case_entity_note": {
       "maxLength": 2048,
       "minLength": 1,
@@ -15557,6 +15572,11 @@
       "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
       "type": "string",
       "x-maxBytes": 128
+    },
+    "detection_priority": {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer"
     },
     "entity_confidence": {
       "enum": [

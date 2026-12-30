@@ -26,16 +26,6 @@ _ASK = "ai.ask@1"
 _ASK_ADDED_TOKENS, _ASK_DATA_TOKENS = 2048, 16384
 # Adapters that act with the policy's identity. Any other takes a connection record of the profile.
 PLATFORM_ADAPTERS = ("lc@1", "cases@1", "feedback@1")
-_EXTENSIONS = {
-    "cases.create@1": "ext-cases/create_case",
-    "cases.receipt@2": "ext-cases/get_create_case_receipt",
-    "cases.note@2": "ext-cases/add_case_note",
-    "cases.note_receipt@2": "ext-cases/get_case_note_receipt",
-    "jira.sync@1": "ext-cases/add_case_note",
-    "notify.fleet@1": "ext-feedback/send_notification",
-    "notify.person@1": "ext-feedback/send_notification",
-    "notify.person@2": "ext-feedback/send_notification",
-}
 _START_FIELDS = {
     "manual": "allow_manual", "schedule": "allow_schedule", "subflow": "allow_subflow", "dr": "dr_rules",
     "webhook": "webhook_secret",
@@ -70,7 +60,7 @@ _MAX_DEPTH = 64
 
 def extension_grant(operation: str) -> str | None:
     """The entry that a policy's ``extensions`` needs for an operation, or None"""
-    return _EXTENSIONS.get(operation)
+    return CATALOG["operations"].get(operation, {}).get("extension")
 
 
 def closest_operation(name: str) -> str | None:

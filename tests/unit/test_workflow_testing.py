@@ -2283,7 +2283,7 @@ def test_a_fault_takes_the_codes_with_which_the_operation_refuses():
     fault = Fault("failed", "case_changed")
     assert fault.result("effect", "cases.update@2") == {"status": "failed", "code": "case_changed"}
     for kind, *operations in [
-        ("effect", "cases.create@1"), ("read", "cases.get@1"), ("activity", "cases.get@1"), ("activity",), ("approval",),
+        ("effect", "cases.create@2"), ("read", "cases.get@1"), ("activity", "cases.get@1"), ("activity",), ("approval",),
     ]:
         with pytest.raises(ValueError, match="is not a fault of"):
             fault.result(kind, *operations)
@@ -2412,8 +2412,7 @@ def test_one_note_or_a_page(reading):
 def test_a_search_ends_after_it_starts():
     # As the service: it refuses an empty or a reversed window.
     for end, why in ((999, "start_ms must be before end_ms"), (1000, "start_ms must be before end_ms"), (1001, None)):
-        for operation in ("search.query@1", "search.query@2"):
-            assert _wrong_request(operation, {"query": "*", "start_ms": 1000, "end_ms": end}) == why
+        assert _wrong_request("search.query@2", {"query": "*", "start_ms": 1000, "end_ms": end}) == why
 
 
 def test_a_faked_activity_fails_as_its_reads_can(scoring):

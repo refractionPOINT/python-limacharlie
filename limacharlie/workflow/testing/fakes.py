@@ -386,7 +386,7 @@ class Fakes:
       data talked the AI into, shows what the flow does then.
     - ``effects[operation]``: the operation's receipt (its ``outputs``
       model), or ``callable(intent) -> receipt``. :meth:`ok` writes it for
-      you: ``fakes.ok("cases.create@1", case_number=7)``.
+      you: ``fakes.ok("cases.create@2", case_number=7)``.
     - ``approvals[step_id]``: ``True``/``"approve"``, ``False``/``"deny"`` or
       ``callable(intent) -> bool``.
     - ``activities[alias]``: optional override of a real activity, a value or
@@ -447,11 +447,11 @@ class Fakes:
     def ok(self, operation: str, **fields: Any) -> "Fakes":
         """Answer an effect as the platform does when it worked, and return these fakes.
 
-        ``Fakes().ok("cases.create@1", case_number=7).ok("sensor.isolate@1")``.
+        ``Fakes().ok("cases.create@2", case_number=7).ok("sensor.isolate@1")``.
         The answer names what each request names, so it always fits. ``fields``
         are what the test chooses:
 
-        - ``cases.create@1``: ``case_number`` (default: 1, 2, ...), ``case_id``,
+        - ``cases.create@2``: ``case_number`` (default: 1, 2, ...), ``case_id``,
           ``outcome="existing_detection"`` for a case that already had the detection
         - ``cases.note@2``: ``event_id``; ``cases.link@1``: ``changed``
         - ``cases.update@2``, ``cases.merge@2``: ``last_updated_at``, ``changed``

@@ -771,7 +771,7 @@ class Fleet:
         An empty list does not say that nothing happened in that time, or that
         nothing goes out again. A run whose time was over at the restore ended
         without anything here, and its last action may have gone out. These go
-        out without a decision: ``cases.create@1`` and ``cases.note@2``, which
+        out without a decision: ``cases.create@2`` and ``cases.note@2``, which
         Cases takes once, a write whose approval was given after the restore,
         what a run undoes of its own changes, and an ``http.send@1`` that was
         being checked, on a connection with ``idempotency_header``.

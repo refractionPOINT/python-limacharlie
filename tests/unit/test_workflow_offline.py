@@ -86,17 +86,17 @@ def test_an_answer_may_not_know_who_made_the_change(operation):
 
 
 def test_a_ready_case_has_its_own_number():
-    fakes = Fakes().ok("cases.create@1")
+    fakes = Fakes().ok("cases.create@2")
     first, second = ({"args": {"summary": s}} for s in "ab")
-    numbers = [fakes.answer("effect", "cases.create@1", i)[1]["case_number"] for i in (first, second, first)]
+    numbers = [fakes.answer("effect", "cases.create@2", i)[1]["case_number"] for i in (first, second, first)]
     assert numbers == [1, 2, 1]
-    fakes.ok("cases.create@1", case_number=7, outcome="existing_detection")
-    value = fakes.answer("effect", "cases.create@1", first)[1]
+    fakes.ok("cases.create@2", case_number=7, outcome="existing_detection")
+    value = fakes.answer("effect", "cases.create@2", first)[1]
     assert (value["case_number"], value["receipt"]["case_number"], value["created"]) == (7, 7, 0)
 
 
 @pytest.mark.parametrize("operation,fields,why", [
-    ("cases.create@1", {"number": 7}, "has no field number: it takes case_number, case_id, outcome"),
+    ("cases.create@2", {"number": 7}, "has no field number: it takes case_number, case_id, outcome"),
     ("okta.suspend@1", {"status": 7}, "has no field status: it takes none"),
     ("cases.get@1", {}, "is a read: set fakes.reads"),
     ("cases.made@1", {}, "is not an effect"),
@@ -213,7 +213,7 @@ def test_a_schedule_and_its_trigger_go_together():
 DOC = {
     "name": "respond", "triggers": ["manual", "dr"], "inputs": "in.json", "config": "config.json",
     "connections": {
-        "cases": {"adapter": "cases@1", "operations": ["cases.create@1", "cases.get@1"]},
+        "cases": {"adapter": "cases@1", "operations": ["cases.create@2", "cases.get@1"]},
         "pager": {"adapter": "http@1", "operations": ["http.send@1"]},
     },
     "tables": {"seen": "write"}, "targets": [], "children": {},
@@ -240,7 +240,7 @@ def test_the_draft_is_what_the_check_wants():
         "allow_manual": True,
         "dr_rules": ["general.risky"],
         "identity": "hive://secret/change-me",
-        "operations": ["cases.create@1", "cases.get@1", "http.send@1"],
+        "operations": ["cases.create@2", "cases.get@1", "http.send@1"],
         "extensions": ["ext-cases/create_case"],
         "activity_classes": ["small"],
         "shared_connections": {"pager": "pager-eu"},
@@ -263,8 +263,8 @@ def test_what_a_policy_lacks_is_named():
     found = messages(check_policy(DOC, policy, PROFILE))
     assert found == [
         "policy: operations has http.sned@1, which is not an operation: did you mean http.send@1?",
-        "policy: operations must include cases.create@1, which the package uses",
-        "policy: extensions must include ext-cases/create_case, which cases.create@1 needs",
+        "policy: operations must include cases.create@2, which the package uses",
+        "policy: extensions must include ext-cases/create_case, which cases.create@2 needs",
         "policy: operations must include http.send@1, which the package uses",
         "policy: shared_connections has other for pager, and the profile has pager-eu",
         "policy: tables must grant write on seen-hosts, the record of the package's table seen",

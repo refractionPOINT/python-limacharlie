@@ -34,7 +34,6 @@ from typing import Any
 from ..contract import DEFS, LIMITS, MAX_SAFE, canonical, loads, sha256, validate
 from ..diagnostics import render as render_diagnostics
 from ..files import CHILD_CONFIGS, has_no_case
-from ..flowcheck import case_request_fault
 from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
 from ..withheld import Held, withhold
@@ -791,7 +790,7 @@ def _wrong_request(operation: str, args: dict[str, Any]) -> str | None:
     """Say what an operation refuses in arguments that fit its schema, or None"""
     if operation == "cases.notes@1" and "note_id" in args and ("cursor" in args or "page_size" in args):
         return "pass note_id alone to read that note, or page through the notes without it"
-    if operation.startswith("search.query@") and args["start_ms"] >= args["end_ms"]:
+    if operation == "search.query@2" and args["start_ms"] >= args["end_ms"]:
         return "start_ms must be before end_ms"
     return wrong_template(args) if operation.startswith("http.") else None
 
@@ -937,8 +936,6 @@ class _Session:
     def _effect(self, message):
         self.effects.append(copy.deepcopy(message["request"]))
         op = message["op"]
-        if op == "cases.create@1" and (wrong := case_request_fault(message["request"]["args"])):
-            raise WorkflowTestError(f"step {message['at']['step_id']!r}: Cases refuses this {wrong[0]}: {wrong[1]}")
         try:
             # An effect with a callback answers with the workflow's own output schema.
             callback = message["request"].get("callback")

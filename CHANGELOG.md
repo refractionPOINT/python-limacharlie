@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with
+  `workflow lock --upgrade`, then build them. The environment before it is gone from the service.
+- **Workflows: `cases.create@2` replaces `cases.create@1`.** `severity` is one of `critical`, `high`, `medium`, `low` and
+  `info`, and `detection` has named fields: `detection_id`, `cat`, and if you want `source`, `sid`, `hostname` and `priority`.
+- Workflows: `detection.get@1` also returns the event that the rule matched (`detect`).
+- Workflows: `search.query@1` is gone. `search.query@2` reads a search page by page.
+- **Workflows: `ctx.utc()` and `ctx.printable()` in the steps.** The first writes the run's time as text. The second makes one
+  line, or a quote, of text that others wrote, without characters that nobody sees, and cuts it to a number of bytes.
+- Workflows: `workflow validate` finds a fixed value that any operation refuses, at its place in the flow. Until now it
+  knew only the severity and the detection of a new case.
+
 ## 5.33.0 - December 30, 2026
 
 - **Workflows: why a release waits for a review although nobody saved its policy.** When a connection, a Secret or an AI agent of
