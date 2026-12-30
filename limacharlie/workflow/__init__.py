@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from random import Random
 from typing import Any, Awaitable, Callable, Generic, Literal, Protocol, TYPE_CHECKING, TypeVar, overload
 
 from typing_extensions import NotRequired, TypedDict
@@ -181,6 +182,24 @@ class ActivityContext(Protocol):
     The activity's code can read the files of its package. It cannot open a file
     to write, also not in ``/tmp``: that raises ``PermissionError``.
     """
+
+    clock: int
+    """When the step became ready, in ms since 1970. Use it instead of ``time``: a replay gets the same"""
+    random: Random
+    """Random numbers with a seed of the step's own. A retry and a replay draw the same"""
+
+    def utc(self, ms: int | None = None) -> str:
+        """The run's clock as ``2026-12-30T05:40:12Z``, or another moment in ms since 1970"""
+        ...
+
+    def printable(self, text: str, max_bytes: int | None = None, *, quote: bool = False) -> str:
+        """Text of others for people to read: each character that nobody sees or that turns the text around becomes a space.
+
+        It removes characters, nothing more: **Markdown and links in the text still work** where the
+        result is shown. The result is one line, or with ``quote`` every line behind ``> ``. A
+        result of more than ``max_bytes`` UTF-8 bytes (at least 16) is cut to that and ends in ``(cut)``.
+        """
+        ...
 
     def read(self, alias: str, args: dict[str, Any], *, key: str) -> Any:
         """Read a declared projection under a stable logical key"""

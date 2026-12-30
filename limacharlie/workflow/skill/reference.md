@@ -186,6 +186,13 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   `ctx.random` a `random.Random` with a seed of its own for every run, step and
   item. Use them instead of `time`, `datetime.now` and `random`: a replay gets the
   same time and numbers. A retry of the step gets the same numbers too.
+- `ctx.utc()` is that time as `2026-12-30T05:40:12Z`, and `ctx.utc(ms)` another moment, such
+  as a `last_seen_ms`.
+- `ctx.printable(text, max_bytes=None, quote=False)` is for text of others that people will read, such as a
+  hostname or a command line in a case. Each character that nobody sees or that turns
+  the text around becomes a space. The result is one line, or with `quote=True` every line behind `> `.
+  With `max_bytes` (at least 16) a longer one is cut to that many UTF-8 bytes and ends in `(cut)`.
+  **It removes characters, nothing more:** Markdown and links in the text still work.
 - `timeout_s` of a call is at most the `timeout_seconds` declared here, which is
   at most 120: to give a step longer, raise both. The `inputs` schema is an
   object; `outputs` can have any type.

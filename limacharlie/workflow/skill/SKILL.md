@@ -175,6 +175,8 @@ def test_low_priority_waits_then_scores():
   in the tests' `fakes.tables.define`: without it the step fails with
   `table_invalid`.
 - A raising activity fails its step; `repr(run)` shows the traceback.
+- For a timestamp write `ctx.utc()`, and for text of others in a case or a message
+  `ctx.printable(text, max_bytes=...)`, not a helper of your own.
 - A failed `ctx.read` ends the attempt. The activity cannot catch it, here
   or in production.
 - Promote a scenario into the build gate:

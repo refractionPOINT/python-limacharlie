@@ -12,6 +12,7 @@ from __future__ import annotations
 import _thread
 import base64
 import copy
+import datetime
 import errno
 import functools
 import importlib
@@ -54,6 +55,11 @@ _REGISTRIES = {"activity": "activities", "child": "children"}
 _SEED = 1
 # The wheels directory of `workflow test --wheels-dir`: that of every project here that names none.
 _DEFAULT_WHEELS: list[str | Path] = []
+# What str.isprintable lets through although nobody sees it: fillers, blanks and variation selectors.
+_UNSEEN = frozenset(
+    "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0\U0001d159"
+    + "".join(map(chr, [*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)]))
+)
 # Of each project root, the steps whose failure a handler took over in any run here.
 _TRIED: dict[Path, set[tuple[tuple[str, ...], str]]] = {}
 # Of each project root, the steps whose isolation of a host was not taken back when a run here ended.
@@ -268,6 +274,38 @@ class ActivityContext:
         self._calls = {"read": 0, "log": 0}
         # What ended the attempt. The platform stops the code there, so nothing that it does later counts.
         self._stop: _Stop | None = None
+
+    def utc(self, ms: int | None = None) -> str:
+        """The run's clock, or the moment ``ms``, as ``2026-12-30T05:40:12Z``"""
+        ms = self.clock if ms is None else ms
+        try:
+            moment = datetime.datetime(1970, 1, 1) + datetime.timedelta(milliseconds=ms)
+        except (OverflowError, ValueError):
+            raise ValueError(f"ctx.utc: {ms} ms is not in the years 1 to 9999") from None
+        return moment.isoformat(timespec="seconds") + "Z"
+
+    def printable(self, text: str, max_bytes: int | None = None, *, quote: bool = False) -> str:
+        """Text of others for people to read, without the characters that nobody sees or that turn it around.
+
+        The sandbox has the same code, and both run the cases of ``step_vectors.json``.
+        """
+        if not isinstance(text, str):
+            raise TypeError("ctx.printable: the text is not a str")
+        if max_bytes is not None and max_bytes < 16:
+            raise ValueError(f"ctx.printable: max_bytes is {max_bytes}, but at least 16")
+        lines = (
+            "".join(c if c.isprintable() and c not in _UNSEEN else " " for c in line)
+            for line in (text.splitlines() if quote else [text])
+        )
+        if quote:
+            out, mark = "\n".join(line.rstrip() for line in lines).strip("\n"), "\n\n(cut)"
+            out = "\n".join(f"> {line}" if line else ">" for line in out.split("\n")) if out else ""
+        else:
+            out, mark = " ".join("".join(lines).split()), " (cut)"
+        whole = out.encode()
+        if max_bytes is None or len(whole) <= max_bytes:
+            return out
+        return whole[: max_bytes - len(mark)].decode(errors="ignore").rstrip() + mark
 
     def _ending(self, call: Callable[..., Any], *args: Any) -> Any:
         """Make a call to the platform, which may end the attempt: then every later one ends in the same way"""

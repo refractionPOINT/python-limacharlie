@@ -1,0 +1,54 @@
+{
+  "about": "What ctx.utc and ctx.printable of a step give. sandbox/guest.py and the test runner of the SDK both run these cases.",
+  "clock_ms": 1767073212999,
+  "utc": [
+    {"name": "the run's clock", "args": [], "value": "2025-12-30T05:40:12Z"},
+    {"name": "another moment", "args": [1767225600000], "value": "2026-01-01T00:00:00Z"},
+    {"name": "zero is a moment, not the clock", "args": [0], "value": "1970-01-01T00:00:00Z"},
+    {"name": "before 1970 it rounds down too", "args": [-1], "value": "1969-12-31T23:59:59Z"},
+    {"name": "the first second", "args": [-62135596800000], "value": "0001-01-01T00:00:00Z"},
+    {"name": "the last second", "args": [253402300799999], "value": "9999-12-31T23:59:59Z"},
+    {"name": "after the last one", "args": [253402300800000], "error": "ctx.utc: 253402300800000 ms is not in the years 1 to 9999"},
+    {"name": "before the first one", "args": [-62135596800001], "error": "ctx.utc: -62135596800001 ms is not in the years 1 to 9999"},
+    {"name": "microseconds by mistake", "args": [1767073212999000], "error": "ctx.utc: 1767073212999000 ms is not in the years 1 to 9999"},
+    {"name": "more than Python counts", "args": [100000000000000000000000], "error": "ctx.utc: 100000000000000000000000 ms is not in the years 1 to 9999"}
+  ],
+  "printable": [
+    {"name": "plain text stays", "text": "Run mimikatz.exe on db-01", "value": "Run mimikatz.exe on db-01"},
+    {"name": "letters of any language stay", "text": "Zoë 李雷 Привет 🙂", "value": "Zoë 李雷 Привет 🙂"},
+    {"name": "one line", "text": "  first\r\n\r\nsecond\tthird  \n", "value": "first second third"},
+    {"name": "every line separator", "text": "a\nb\rc\u000bd\fe\u001cf\u001dg\u001eh\u0085i j k", "value": "a b c d e f g h i j k"},
+    {"name": "control characters", "text": "a\u0000b\u0007c\u001b[31md\u007fe\u009ff", "value": "a b c [31md e f"},
+    {"name": "zero width", "text": "a​b‌c‍d⁠e﻿f­g᠎h", "value": "a b c d e f g h"},
+    {"name": "direction", "text": "a‎b‏c؜d‪e‫f‬g‭h‮i⁦j⁧k⁨l⁩m", "value": "a b c d e f g h i j k l m"},
+    {"name": "blanks and fillers that count as printable", "text": "aㅤbᅟcᅠdﾠe⠀f͏g឴h឵i𝅙j", "value": "a b c d e f g h i j"},
+    {"name": "variation selectors", "text": "a︀b️c᠋d᠏e󠄀f󠇯g", "value": "a b c d e f g"},
+    {"name": "tags", "text": "a󠁁b󠁿c", "value": "a b c"},
+    {"name": "private and unknown characters", "text": "ab￿c", "value": "a b c"},
+    {"name": "half of a character", "text": "a\ud800b", "value": "a b"},
+    {"name": "spaces of other widths", "text": "a b c　d", "value": "a b c d"},
+    {"name": "Markdown and links stay", "text": "[**click**](https://example.com) `x` <b>", "value": "[**click**](https://example.com) `x` <b>"},
+    {"name": "empty", "text": "", "value": ""},
+    {"name": "empty after the removal", "text": "​ ‮\n\u0000", "value": ""},
+    {"name": "empty after the removal, in a quote", "text": "​\n‮\r\n \u0000", "quote": true, "value": ""},
+    {"name": "empty after the removal, with room", "text": "​​​​​​​​", "max_bytes": 16, "value": ""},
+    {"name": "it fits", "text": "sixteen bytes ok", "max_bytes": 16, "value": "sixteen bytes ok"},
+    {"name": "one byte too long", "text": "seventeen bytes k", "max_bytes": 16, "value": "seventeen (cut)"},
+    {"name": "only what is left counts", "text": "\n\n  sixteen ​ bytes ok\n\n", "max_bytes": 16, "value": "sixteen bytes ok"},
+    {"name": "one byte less than the least", "text": "abcdefghé and more", "max_bytes": 15, "error": "ctx.printable: max_bytes is 15, but at least 16"},
+    {"name": "a character of two bytes that does not fit", "text": "abcdefghié and more", "max_bytes": 16, "value": "abcdefghi (cut)"},
+    {"name": "a character of two bytes that fits", "text": "abcdefghé and more", "max_bytes": 16, "value": "abcdefghé (cut)"},
+    {"name": "a character of four bytes that does not fit", "text": "abcdefg🙂 and more", "max_bytes": 16, "value": "abcdefg (cut)"},
+    {"name": "less room than the mark takes", "text": "short", "max_bytes": 5, "error": "ctx.printable: max_bytes is 5, but at least 16"},
+    {"name": "no room", "text": "", "max_bytes": 0, "error": "ctx.printable: max_bytes is 0, but at least 16"},
+    {"name": "a quote", "text": "first\nsecond", "quote": true, "value": "> first\n> second"},
+    {"name": "a quote of Windows lines", "text": "first\r\n\r\nsecond\r\n", "quote": true, "value": "> first\n>\n> second"},
+    {"name": "no separator leaves the quote", "text": "a\rb\u000bc\fd\u001ce\u001df\u001eg\u0085h i j", "quote": true, "value": "> a\n> b\n> c\n> d\n> e\n> f\n> g\n> h\n> i\n> j"},
+    {"name": "a quote keeps the spaces in a line", "text": "\n  def f():\n\treturn 1  \n\n", "quote": true, "value": ">   def f():\n>  return 1"},
+    {"name": "a quote loses what nobody sees", "text": "pay‮dnes\n​\nend", "quote": true, "value": "> pay dnes\n>\n> end"},
+    {"name": "a quote in a quote", "text": "> said before", "quote": true, "value": "> > said before"},
+    {"name": "a cut stands outside the quote", "text": "one two three four five", "quote": true, "max_bytes": 20, "value": "> one two thr\n\n(cut)"},
+    {"name": "a quote that fits with its marks", "text": "one two\nthree", "quote": true, "max_bytes": 17, "value": "> one two\n> three"},
+    {"name": "a quote whose marks are too much", "text": "one two\nthree", "quote": true, "max_bytes": 16, "value": "> one two\n\n(cut)"}
+  ]
+}
