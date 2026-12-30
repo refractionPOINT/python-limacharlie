@@ -380,7 +380,10 @@ def test_low_priority_waits_then_scores():
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
   "suite/case")` turns a test into a version 3 suite case for the build gate,
   and checks it with the tool. A run that replaced an activity's code with a
-  fake is refused, because the build runs the real code.
+  fake is refused, because the build runs the real code. When the tests change the
+  suite, `workflow test` runs everything once more, with the new cases, and its
+  result is that of the second run. So one `workflow test` also brings back a suite
+  that a newer environment refuses.
 - `project(".").run(...)` does not read the JSON suite, so it works while the suite
   is still behind the flow. Everything else does: `workflow test`, `build` and
   `publish` refuse a suite that does not fit the flow, or that has no case yet.
@@ -972,6 +975,10 @@ with `TOO_MANY_WAITING`, and a name that the run does not wait for any more with
 `NO_SUCH_WAIT`. The command prints a new idempotency key on stderr before it sends. After an uncertain
 outcome repeat it with `--idempotency-key KEY`: the same request gets the first receipt.
 
+The flow gets the value and who sent it: `answer["value"]` and `answer["answered_by"]`, which is `user:<user ID>`,
+`apikey:<key ID>`, or `None` for an answer through the workflow's webhook. An approval has `approved_by`, the list of
+all who approved, and a denial `denied_by`. They are the same names as `decided_by` in `run events`, never an email address.
+
 To choose one of several waiting steps, add `--step` or `--job-id`. The step must wait
 now (`run jobs --state signal`). The command then reads the waiting job, its step and its revision
 from the run, and prints them on stderr as one line of JSON with the key. To repeat it, save
@@ -1056,7 +1063,8 @@ When you cannot, `cannot_decide` says why, and so does the refusal of a decision
 | `already_voted` | You voted on it already, with any of your keys |
 | `unnamed` | The service cannot tell who you are |
 
-Without `may_decide` the service does not know, which does not mean no. stderr says all this in words.
+Without `may_decide` the service does not know, which does not mean no. stderr says all this in words. When no policy
+lists `approvers`, `run approval` has no `deciders`: everybody with the permission `workflow.approve` may decide then.
 
 `run decide` reads the job, its revision and what the action would do from the run, which needs `workflow.run.get`. In
 the SDK, `waiting_approval` returns these for `decide`. With `--intent-sha256`, as `run approval` prints the command, a
@@ -1401,7 +1409,7 @@ When the workflow service of a region is away, the starts of D&R rules wait for 
 later than its rule asked has `late_ms`, in milliseconds, and the flow reads it as `trigger["late_ms"]`.
 A scheduled run has it too: how much later than the time of its schedule it began.
 The policy's `max_start_delay_seconds` says how late a run may still begin: 7200 by default, at most
-21600, and 0 for never late. An older start does not run, and the events `workflow_starts_late`
+21600, and 0 for never late. A value from 1 to 59 counts as 60. An older start does not run, and the events `workflow_starts_late`
 (`too_old`) and `workflow_trigger_refused` say so.
 
 #### Too many starts at once
@@ -1434,6 +1442,38 @@ Then `state` stays `ok`, and becomes `alerting` once one of them expires.
 
 The event `workflow_limit_reached` has `starts_wait: true` when alerts wait and are not refused, and `workflow_starts_late` has
 the `reason` `start_limit` for them. `fleet attention --kind start_limit` lists such workflows of all organizations.
+
+### Alerts that a rule could not hand over
+
+A D&R rule can match and still start nothing, for example because the event has no value for the `key`. Then no run begins, and
+trying again does not help: the rule has to change, or what it hands over. `rule_faults` in `health get` and `health list` has one
+entry for each reason: `reason`, `last_hour` (this clock hour and the one before), `last_ms` (when the last of these alerts
+matched) and `rule`, the rule of that last one, with its hive in front: `general.failed-login` is the rule `failed-login` in
+`dr-general`. `rule` is not there when it is a rule of another organization. stderr says it in words. With an entry, `state` is `alerting`. These alerts are in no other number, such as `lost_starts_last_hour`.
+
+| `reason` | Why the rule made no start |
+|---|---|
+| `inputs_render` | A template in `inputs` failed |
+| `inputs_missing` | A field that `inputs` names is not in the event |
+| `inputs_too_large`, `inputs_too_complex` | The `inputs` are over the limit for their size, or for their depth and number of values |
+| `inputs_ambiguous` | A path in `inputs` finds more than one value |
+| `inputs_unsupported` | A value in `inputs` has a type that JSON does not have |
+| `acl_restricted` | The event is restricted content that must not go to this workflow |
+| `field_render`, `field_missing` | The template of `key`, `delay` or `flush` failed, or names a field that is not in the event |
+| `key_empty`, `key_invalid` | `key` came out empty, or as more than 256 bytes or with control characters |
+| `delay_invalid`, `flush_invalid` | `delay` came out as no duration of whole seconds up to 7 days, or `flush` as neither `true`, `false` nor nothing |
+| `other` | A reason that the service does not know yet |
+
+What to do is in the rule, except for two reasons:
+
+- `acl_restricted`: the event comes from a sensor with an `acl:` tag. Somebody who may change the scopes of the rule adds each
+  scope of the sensor to its `acl_scopes`. When the workflow should not see the events of this sensor, leave the sensor out in
+  the rule's `detect`, and the entry goes away within two hours.
+- `other`: `event/reason` of the event `workflow_trigger_refused` in the rule's organization has the code, and the rule's error
+  list has the text.
+
+`fleet attention --kind rule_fault` lists such workflows of all organizations. `workflow validate --rules` finds many of these
+rules before they run: it warns when a rule needs a field that an alert may not have.
 
 ### Connections that cannot sign in
 
@@ -1595,6 +1635,7 @@ limacharlie workflow fleet attention --ends-first
 limacharlie workflow fleet attention --by-workflow --since 7d --all
 limacharlie workflow fleet attention --kind waiting_for_sandbox
 limacharlie workflow fleet attention --kind start_limit
+limacharlie workflow fleet attention --kind rule_fault
 ```
 
 `failed` are the runs that failed in the last 24 hours, or since `--since` (up to 30 days). `waiting` are the runs that
@@ -1624,6 +1665,10 @@ steps than a region reads is in `incomplete`, and the exit status is 4.
 `--kind start_limit` lists workflows, not runs: alerts of D&R rules wait for a place in an hourly limit of the policy, or
 expired while they waited, in this clock hour or the one before. See "Alerts above an hourly limit". Such a row has `limits`,
 and no `run_id`, `release_sha256` or `state`. It too is in the list only when you ask for it.
+
+`--kind rule_fault` lists workflows as well: a D&R rule matched and could not start them, in this clock hour or the one before.
+See "Alerts that a rule could not hand over". Such a row has `rule_faults` instead of `limits`, and is in the list only when you
+ask for it.
 
 Two options put the most urgent rows first:
 
@@ -1879,7 +1924,9 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   `replays list [--run-id ID] [--workflow NAME]` returns the replays that the
   same user or API key created, newest first, until they expire (24 hours at
   most). One also leaves the list when you can no longer read the evidence of its
-  run, or when a revocation covers the run.
+  run, or when a revocation covers the run. A replay that is `timed_out` with the
+  `reason` `no_sandbox` found no free sandbox in time, which says nothing about the
+  workflow: submit it again with a new idempotency key.
 - `policy preview-revocation --selector SELECTOR --value VALUE` shows what a
   revocation would stop before you send it, and changes nothing: the releases it
   covers, also through a pinned child (`via_child`), and their unfinished runs.

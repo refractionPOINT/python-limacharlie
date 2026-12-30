@@ -406,7 +406,8 @@ class CaseSession(_Session):
     def _reply(self, o):
         result = o["result"]
         if result["status"] == "ok" and not result.get("by_person"):
-            return {"result": result.get("value"), "offset_ms": o["offset_ms"]}
+            who = {"by": result["by"]} if "by" in result else {}
+            return {"result": result.get("value"), **who, "offset_ms": o["offset_ms"]}
         return {"fault": result, "offset_ms": o["offset_ms"]}
 
     def _events(self, message):

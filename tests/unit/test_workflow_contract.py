@@ -16,10 +16,10 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "ca45a178d565d29fcf45150d8efdc8abdfcf7723deda0daec70c1159d3e6f9f1",
+        "schema": "69860a2e135b8a2c68c9755063918a841b49f2558f12d079970db8cf29367abc",
         "routes": "333149b4c1711033b6360a2ad796e7b6448812fa40546bb5084d1506b088f9d9",
-        "vectors": "fb8af4029bc455cac481e3a6db9060dbfc158f58eaea5e3424eef1381f5bdbca",
-        "catalog": "15b5d68caf1f20462460dc01b44003d3c840b49b95e440c6c377849595e99240",
+        "vectors": "84d1028c9521fb6fad2a66a7ec823a342a8341f9e825a9618d2279a4f372eb74",
+        "catalog": "8eded6c8431d6834622dc98ea82984ac484c931f77f2b8626d27d852268adaab",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -217,8 +217,9 @@ def described(name):
     operation = dict(c.CATALOG["operations"][name])
     assert operation.pop("description")
     # Only an operation on a third party's service needs no permission of the organization.
-    assert operation.pop("permissions", None) or operation["adapter"] in ("okta", "jira")
+    assert operation.pop("permissions", None) or operation["adapter"] == "okta"
     operation.pop("refusals", None)
+    assert ("ext.request" in c.CATALOG["operations"][name].get("permissions", [])) == bool(operation.pop("extension", None))
     return operation
 
 

@@ -33,7 +33,7 @@ from ..workflow.contract import canonical, sha256, validate
 from ..workflow.toolchain import read_file, write_file
 from . import workflow as cli
 from ._output_helpers import note
-from ._workflow_review import expiry_lines, repair_lines
+from ._workflow_review import expiry_lines, renewed_lines, repair_lines
 
 # Organizations that are read or written at the same time.
 _AT_ONCE = 8
@@ -267,11 +267,12 @@ def _fails(page, selected):
 
 
 def _attention_row(row, ends_first=False):
-    if row["kind"] == _START_LIMIT:
+    if row["kind"] in _OF_WORKFLOWS:
         # It is about a workflow: there is no run.
+        why = map(cli._limit_shown, row["limits"]) if row["kind"] == _START_LIMIT else map(cli._rule_fault_shown, row["rule_faults"])
         return {
             "kind": row["kind"], "since (UTC)": cli._utc(row["at_ms"]).removesuffix(" UTC"), "subject": "-",
-            "workflow": row["workflow"], "state": "; ".join(map(cli._limit_shown, row["limits"])),
+            "workflow": row["workflow"], "state": "; ".join(why),
             "organization": _shown(row), "run_id": "-",
         }
     until = f" (until {cli._utc(row['expires_at_ms'])})" if "expires_at_ms" in row and not ends_first else ""
@@ -321,9 +322,10 @@ def _attention_lines(page, missing):
             "unclear": "with an outcome that nobody knows",
             "waiting_for_sandbox": "waiting for a sandbox for more than 5 minutes",
             "start_limit": "with alerts that wait for an hourly limit",
+            "rule_fault": "that a D&R rule could not start",
         }
-        # This one counts workflows, and the others count runs.
-        of = {_START_LIMIT: " workflow" if totals.get(_START_LIMIT) == 1 else " workflows"}
+        # These count workflows, and the others count runs.
+        of = {kind: " workflow" if totals.get(kind) == 1 else " workflows" for kind in _OF_WORKFLOWS}
         if counted := [f"{few}{totals[kind]}{of.get(kind, '')} {said}" for kind, said in words.items() if kind in totals]:
             lines.append(", ".join(counted) + "." + _not_counted(missing))
         if waits := _waits_line(page.get("orgs", ()), missing):
@@ -338,18 +340,21 @@ def _attention_lines(page, missing):
 _OPTION_REFUSED = (("invalid", None), ("invalid", "order"), ("invalid", "by_workflow"))
 # What a list with one of the two options says where it cannot be complete: the flag and the kind of its runs.
 _FIRST = {"ends_first": ("--ends-first", "waiting"), "by_workflow": ("--by-workflow", "failed")}
-_SANDBOX, _START_LIMIT = "waiting_for_sandbox", "start_limit"
+_SANDBOX, _START_LIMIT, _RULE_FAULT = "waiting_for_sandbox", "start_limit", "rule_fault"
+# The kinds whose rows are workflows and not runs.
+_OF_WORKFLOWS = (_START_LIMIT, _RULE_FAULT)
 # What an organization that is not whole has too many of, and what may be missing then, by the kinds that need no option.
 _PARTLY = {
     _SANDBOX: ("waiting steps", "a run that waits for a sandbox"),
     _START_LIMIT: ("workflows with waiting alerts", "one of them"),
+    _RULE_FAULT: ("workflows that a rule could not start", "one of them"),
 }
 
 
 def _not_whole(rows, flag, kinds):
     """The organizations with more rows than a region reads for such a list"""
     if flag is None:
-        many, one = (" or ".join(words) for words in zip(*(_PARTLY[kind] for kind in kinds)))
+        many, one = (" or ".join(dict.fromkeys(words)) for words in zip(*(_PARTLY[kind] for kind in kinds)))
         return (
             f"{_orgs(len(rows))} {'has' if len(rows) == 1 else 'have'} more {many} than one list reads, and {one} may be "
             f"missing: {_names(rows)}. To see more of them, repeat this for one organization with --oid."
@@ -385,8 +390,10 @@ def attention(
     nobody knows whether it happened, however old. waiting_for_sandbox are those
     with a Python step that has waited for a sandbox for more than 5 minutes.
     start_limit are workflows, not runs: their alerts wait for a place in an
-    hourly limit of the policy, or expired while they waited. Both go on by
-    themselves, so they are listed and counted only when --kind names them.
+    hourly limit of the policy, or expired while they waited. rule_fault are
+    workflows too: a D&R rule matched and could not start them, for example
+    because the event has no value for the key. The rule has to change. These
+    three are listed and counted only when --kind names them.
     Needs workflow.run.get in each organization. stderr says how many are left out because you lack it.
     The exit status is then 4 if you named organizations or a group, or if
     nothing is left to ask. Members of a group that you cannot access at all
@@ -425,7 +432,7 @@ def attention(
     query: dict[str, Any] = {
         "kinds": list(dict.fromkeys(kinds)) or None, "workflow": workflow, "since_ms": since_ms,
         "group_id": group_id, "oids": named, "cursor": cursor, "limit": limit,
-        # The first page counts every kind but these two, unless one is named.
+        # The first page counts every kind but these three, unless one is named.
         **({"count_kinds": [*ATTENTION_DEFAULT, *asked_for]} if asked_for else {}),
         **({"order": "ends_first"} if ends_first else {}), **({"by_workflow": True} if by_workflow else {}),
     }
@@ -657,7 +664,7 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
     shown = "connections" if any("connection_problems" in row for row in page["items"]) else "runs"
     page.rows = [_status_row({**row, "health": shown} if health else row) for row in page["items"]]
     lines = [
-        line for say in (cli._stop_lines, repair_lines, cli._standing_lines, expiry_lines, _sign_in_lines)
+        line for say in (cli._stop_lines, repair_lines, cli._standing_lines, renewed_lines, expiry_lines, _sign_in_lines)
         for line in say(page["items"])
     ]
     if not all_pages and "cursor" in page:

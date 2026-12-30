@@ -5,7 +5,7 @@ The expected errors must disappear only if the approval contract changes.
 
 from typing import assert_type
 
-from limacharlie.workflow import FlowControl
+from limacharlie.workflow import Approval, Denied, FlowControl
 from limacharlie.workflow.models import (
     MailDispatch,
     MailQuarantineInput,
@@ -56,3 +56,20 @@ async def review(
     await w.effect("unapproved_ticket", ticket_intent)  # type: ignore[call-overload]
     ticket_vote = await w.approval("review_ticket", ticket_intent, timeout_s=60)
     assert_type(await w.effect("send_ticket", ticket_intent, approval=ticket_vote), TicketReceipt)
+
+    # Who decided is there to read, and is not an approval.
+    assert_type(ticket_vote["approved_by"], list[str])
+    assert_type(ticket_vote.approved_by, list[str])
+    await w.effect("names", ticket_intent, approval=ticket_vote["approved_by"])  # type: ignore[call-overload]
+    await w.effect("made", ticket_intent, approval={"approved_by": ["user:ana"]})  # type: ignore[call-overload]
+    try:
+        again = await w.approval("again", ticket_intent, timeout_s=60)
+    except Denied as denial:
+        assert_type(denial["denied_by"], str)
+        assert_type(denial["approved_by"], list[str])
+        return
+    assert_type(again, Approval)
+
+    answer = await w.signal("wait", "go", timeout_s=60)
+    assert_type(answer["answered_by"], str | None)
+    answer["note"]  # type: ignore[typeddict-item]

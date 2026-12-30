@@ -32,7 +32,7 @@ from limacharlie.workflow.generation import newest
 from limacharlie.workflow.skills import skill_files
 from limacharlie.workflow.stubs import generate
 from limacharlie.workflow.toolchain import write_file
-from limacharlie.workflow.testing import Fakes, Fault, WorkflowTestError, project
+from limacharlie.workflow.testing import Answered, Fakes, Fault,WorkflowTestError, project
 from limacharlie.workflow.testing.http import wrong_header, wrong_template, wrong_values
 from limacharlie.workflow.testing.plugin import suite_case, suite_refs
 from limacharlie.workflow.testing.run import _Session, _Stop
@@ -120,6 +120,13 @@ def test_a_handler_runs_when_nobody_approves(handoff, approval, result, state, b
     assert run.state == "completed" and run.output["result"] == result
     assert (run.step("ask").state, run.step("ask").branch) == (state, branch)
     assert not run.ran("send") and replayed(handoff, run)["passed"]
+
+
+def test_the_handler_of_a_denial_reads_who_denied(handoff):
+    run = handoff.run(inputs=TICKET, fakes=answered(Answered(False, by="apikey:soc")))
+    assert run.output == {"result": "denied", "detail": "apikey:soc"}
+    assert run.step("ask").output == {"denied_by": "apikey:soc", "approved_by": []}
+    assert replayed(handoff, run)["passed"]
 
 
 def test_a_handler_runs_when_no_signal_comes(handoff):

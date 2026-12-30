@@ -1,5 +1,37 @@
 # Changelog
 
+## 5.34.0 - December 30, 2026
+
+- **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with
+  `workflow lock --upgrade`, then build them. The environment before it is gone from the service.
+- **Workflows: a flow knows who answered and who decided.** `w.signal` gives `answer["value"]` and `answer["answered_by"]`
+  (`None` when the answer came through the workflow's webhook). The value of `w.approval` has `approved_by`, the list of all who
+  approved, and `except Denied as denial:` gives `denial["denied_by"]`. A name is `user:<user ID>` or `apikey:<key ID>`, never an
+  email address. **Change your flows:** what `answer` was is now `answer["value"]`.
+- Workflows: tests say who answered: `fakes.signals["go"] = Answered(value, by="user:ana")`, and
+  `Answered(True, by=["user:ana", "user:bo"])` for an approval. In a JSON test case an approval names who decided in `result.by`.
+- **Workflows: `cases.create@2` replaces `cases.create@1`.** `severity` is one of `critical`, `high`, `medium`, `low` and
+  `info`, and `detection` has named fields: `detection_id`, `cat`, and if you want `source`, `sid`, `hostname` and `priority`.
+- Workflows: `detection.get@1` also returns the event that the rule matched (`detect`).
+- Workflows: `search.query@1` is gone. `search.query@2` reads a search page by page.
+- **Workflows: `ctx.utc()` and `ctx.printable()` in the steps.** The first writes the run's time as text. The second makes one
+  line, or a quote, of text that others wrote, without characters that nobody sees, and cuts it to a number of bytes.
+- Workflows: `workflow validate` finds a fixed value that any operation refuses, at its place in the flow. Until now it
+  knew only the severity and the detection of a new case.
+- **Workflows: `workflow validate --rules` warns when a rule needs a field that an alert may not have**, such as
+  `{{ .detect_mtd.level }}` or `$path: priority`. For an alert without it the rule starts nothing. The warning shows how to
+  write it with a default.
+- **Workflows: alerts that a rule could not hand over.** When a D&R rule matches and cannot start its workflow, for example
+  because the event has no value for the `key`, `workflow health get` says why, how often and which rule (`rule_faults`). The
+  `state` is then `alerting`. `workflow fleet attention --kind rule_fault` lists such workflows of all organizations.
+- Workflows: when your tests write a test case with `write_case`, `workflow test` runs everything once more with the new case.
+  Until now the first run failed on the case of before, for example after `workflow lock --upgrade`. `workflow validate`
+  and `workflow build` say it in the hint.
+- Workflows: `workflow review list`, `workflow history` and `workflow fleet status` say which changed record made the service
+  prepare a release again (`renewed`), as `workflow status get` does since 5.33.0. The history says it for a workflow without
+  a required review too.
+- Workflows: `workflow replays list` says why a replay timed out (`reason`), as `workflow replays get` does.
+
 ## 5.33.0 - December 30, 2026
 
 - **Workflows: why a release waits for a review although nobody saved its policy.** When a connection, a Secret or an AI agent of

@@ -86,17 +86,17 @@ def test_an_answer_may_not_know_who_made_the_change(operation):
 
 
 def test_a_ready_case_has_its_own_number():
-    fakes = Fakes().ok("cases.create@1")
+    fakes = Fakes().ok("cases.create@2")
     first, second = ({"args": {"summary": s}} for s in "ab")
-    numbers = [fakes.answer("effect", "cases.create@1", i)[1]["case_number"] for i in (first, second, first)]
+    numbers = [fakes.answer("effect", "cases.create@2", i)[1]["case_number"] for i in (first, second, first)]
     assert numbers == [1, 2, 1]
-    fakes.ok("cases.create@1", case_number=7, outcome="existing_detection")
-    value = fakes.answer("effect", "cases.create@1", first)[1]
+    fakes.ok("cases.create@2", case_number=7, outcome="existing_detection")
+    value = fakes.answer("effect", "cases.create@2", first)[1]
     assert (value["case_number"], value["receipt"]["case_number"], value["created"]) == (7, 7, 0)
 
 
 @pytest.mark.parametrize("operation,fields,why", [
-    ("cases.create@1", {"number": 7}, "has no field number: it takes case_number, case_id, outcome"),
+    ("cases.create@2", {"number": 7}, "has no field number: it takes case_number, case_id, outcome"),
     ("okta.suspend@1", {"status": 7}, "has no field status: it takes none"),
     ("cases.get@1", {}, "is a read: set fakes.reads"),
     ("cases.made@1", {}, "is not an effect"),
@@ -213,7 +213,7 @@ def test_a_schedule_and_its_trigger_go_together():
 DOC = {
     "name": "respond", "triggers": ["manual", "dr"], "inputs": "in.json", "config": "config.json",
     "connections": {
-        "cases": {"adapter": "cases@1", "operations": ["cases.create@1", "cases.get@1"]},
+        "cases": {"adapter": "cases@1", "operations": ["cases.create@2", "cases.get@1"]},
         "pager": {"adapter": "http@1", "operations": ["http.send@1"]},
     },
     "tables": {"seen": "write"}, "targets": [], "children": {},
@@ -240,7 +240,7 @@ def test_the_draft_is_what_the_check_wants():
         "allow_manual": True,
         "dr_rules": ["general.risky"],
         "identity": "hive://secret/change-me",
-        "operations": ["cases.create@1", "cases.get@1", "http.send@1"],
+        "operations": ["cases.create@2", "cases.get@1", "http.send@1"],
         "extensions": ["ext-cases/create_case"],
         "activity_classes": ["small"],
         "shared_connections": {"pager": "pager-eu"},
@@ -263,8 +263,8 @@ def test_what_a_policy_lacks_is_named():
     found = messages(check_policy(DOC, policy, PROFILE))
     assert found == [
         "policy: operations has http.sned@1, which is not an operation: did you mean http.send@1?",
-        "policy: operations must include cases.create@1, which the package uses",
-        "policy: extensions must include ext-cases/create_case, which cases.create@1 needs",
+        "policy: operations must include cases.create@2, which the package uses",
+        "policy: extensions must include ext-cases/create_case, which cases.create@2 needs",
         "policy: operations must include http.send@1, which the package uses",
         "policy: shared_connections has other for pager, and the profile has pager-eu",
         "policy: tables must grant write on seen-hosts, the record of the package's table seen",
@@ -351,6 +351,53 @@ def test_a_rule_that_reads_what_no_live_event_has(tmp_path, target, action, read
         where, field, *more = read
         said = f"{found[0]['message']} {found[0]['hint']}"
         assert f"{where} reads {field}, and a live" in said and all(text in said for text in more), said
+
+
+LEVEL = '"{{ .detect_mtd.level }}"'
+
+
+@pytest.mark.parametrize("detect, action, read", [
+    ("op: exists, path: cat", f"inputs: {{n: 4, host: {LEVEL}}}",
+     ("inputs/host", "detect_mtd/level", """'{{ default "" .detect_mtd.level }}'""", "op: exists, path: detect_mtd/level")),
+    ("op: exists, path: cat", "inputs: {n: {$path: priority}}",
+     ("inputs/n", "priority", "A $path has no default", """'{{ default "" .priority }}'""")),
+    ("op: exists, path: cat", "inputs: {n: {$path: 'rule_tags/[0]'}}", ("inputs/n", "rule_tags/[0]", "path: rule_tags/[0].")),
+    # An empty key is refused, and a delay is a duration.
+    ("op: exists, path: cat", 'inputs: {n: 4}\n    key: "{{ .cat }}-{{- $.detect_data.user -}}"',
+     ("key", "detect_data/user", """'{{ default "none" .detect_data.user }}'""")),
+    ("op: exists, path: cat", 'inputs: {n: 4}\n    delay: "{{ .detect_mtd.wait }}"', ("delay", "detect_mtd/wait", 'default "0s"')),
+    ("op: exists, path: cat", 'inputs: {n: 4}\n    flush: "{{ .detect_mtd.now }}"', ("flush", "detect_mtd/now", 'default "false"')),
+    ("op: exists, path: cat", 'inputs: {n: 4, host: "{{ if .link }}x{{ end }}{{ .link }}"}', ("inputs/host", "link")),
+    # The detection is about something else, or leaves out the alerts that have it.
+    ("op: exists, path: detect_mtd/title", f"inputs: {{n: 4, host: {LEVEL}}}", ("inputs/host", "detect_mtd/level")),
+    ("op: is, path: cat, value: noise, not: true", f"inputs: {{n: 4, host: {LEVEL}}}", ("inputs/host", "detect_mtd/level")),
+    ("op: is greater than, path: priority, value: 3", f"inputs: {{n: 4, host: {LEVEL}}}", ("inputs/host", "detect_mtd/level")),
+    # Handled, or in a place where that cannot be seen.
+    ("op: exists, path: cat", """inputs: {n: 4, host: '{{ default "" .detect_mtd.level }}'}""", None),
+    ("op: exists, path: cat", """inputs: {n: 4, host: '{{ .detect_mtd.level | default "" }}'}""", None),
+    ("op: exists, path: cat", 'inputs: {n: 4, host: "{{ if .detect_mtd }}{{ .detect_mtd.level }}{{ else }}x{{ end }}"}', None),
+    ("op: exists, path: cat", 'inputs: {n: 4, host: "{{ with .detect_mtd }}{{ .link }}{{ end }}"}', None),
+    ("op: exists, path: cat", """inputs: {n: 4, host: '{{ "{{ .link }}" }} .link'}""", None),
+    ("op: exists, path: cat", "inputs: {n: 4}\n    delay: '{{ if ge .priority 4 }}0s{{ else }}15m{{ end }}'", None),
+    # Every alert has these, or it depends on the event.
+    ("op: exists, path: cat", 'inputs: {n: {$path: gen_time}, host: "{{ .cat }}{{ .source_rule }}{{ .routing.hostname }}"}', None),
+    ("op: exists, path: cat", "inputs: {n: {$path: detect/event/N}}", None),
+    # The rule takes only alerts that have it, or alerts of rules that its author knows.
+    ("op: exists, path: detect_mtd/level", f"inputs: {{n: 4, host: {LEVEL}}}", None),
+    ("op: is greater than, path: priority, value: 3", "inputs: {n: {$path: priority}}", None),
+    ("op: exists, path: detect_mtd/scores/total", "inputs: {n: {$path: detect_mtd/scores}}", None),
+    ("op: or, rules: [{op: is, path: cat, value: a}, {op: starts with, path: cat, value: b}]", f"inputs: {{n: 4, host: {LEVEL}}}", None),
+])
+def test_a_rule_that_reads_what_an_alert_may_not_have(tmp_path, detect, action, read):
+    (tmp_path / "rule.yaml").write_text(
+        f"detect: {{target: detection, {detect}}}\nrespond:\n  - action: start workflow\n    workflow: respond\n    {action}\n"
+    )
+    found = check_rules(DOC, FILES, "respond", [tmp_path])
+    assert [(f["code"], f["severity"]) for f in found] == ([("field_may_be_missing", "warning")] if read else []), found
+    if read:
+        where, field, *more = read
+        said = f"{found[0]['message']} {found[0]['hint']}"
+        assert f"{where} reads {field}, and not every alert has it" in said and all(text in said for text in more), said
 
 
 def test_an_action_outside_a_rule_has_no_rule_name(tmp_path):

@@ -12,7 +12,7 @@ from tests.unit.test_workflow_publish_again import run
 DOC = {
     "entry": "flow:main",
     "activities": {"look": {"entry": "activities:look"}},
-    "reads": {"events": {"operation": "search.query@1"}, "pages": {"operation": "search.query@2"}, "sensor": {"operation": "sensor.get@2"}},
+    "reads": {"sensor": {"operation": "sensor.get@2"}},
 }
 
 
@@ -71,13 +71,6 @@ def test_it_follows_what_the_activities_import_and_nothing_else():
     assert check("import json", tools=calls, flow=calls) == []
     # The project's own module has the name of a package.
     assert check(calls, requests="def get(x): return x") == []
-
-
-def test_a_search_in_the_code_of_an_activity():
-    code = "def look(ctx, inputs):\n    ctx.read('sensor', {})\n    ctx.read('pages', {})\n    return ctx.read(%s'events', {})"
-    for how in ("", "alias="):
-        ((_, called, message),) = check(code.replace("'events', {}", "'events'") % how)
-        assert called.startswith("ctx.read(") and "waits 2 minutes at most" in message
 
 
 def test_validate_shows_the_line_and_strict_does_not_count_it(install, tmp_path, monkeypatch):  # noqa: F811

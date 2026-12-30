@@ -1,4 +1,4 @@
-"""Settings that would have no effect, requests that Cases refuses, and one rendering for many organizations. Offline only."""
+"""Settings that would have no effect, requests that an operation refuses, and one rendering for many organizations. Offline only."""
 
 import json
 from pathlib import Path
@@ -113,33 +113,41 @@ def test_what_only_a_run_knows_is_not_judged():
     assert check_settings(DOC, {**FILES, "flow.py": b"def ("}, policy) == []
 
 
-# ---- what Cases refuses ----
+# ---- what an operation refuses ----
 
 
-def _creating(args):
-    intent = f'    made = w.intent("open", "cases.create@1", connection="lc", args={args})\n'
+def _creating(operation, args):
+    intent = f'    made = w.intent("open", "{operation}", connection="lc", args={args})\n'
     return {**FILES, "flow.py": FILES["flow.py"].replace(b"    ok = ", intent.encode() + b"    ok = ")}
 
 
-@pytest.mark.parametrize("args, said", [
-    ('{"summary": "é", "severity": "urgent"}', "severity is one of critical, high, medium, low, info"),
-    ('{"detection": {"cat": "x"}}', "with its detect_id, a text of 1 to 128 bytes"),
-    ('{"detection": {"detect_id": "%s"}}' % ("é" * 65), "1 to 128 bytes"),
-    ('{"detection": {"detect_id": "%s"}}' % ("é" * 64), None),
-    ('{"detection": {"detect_id": event["id"]}, "severity": event["s"]}', None),
-    ('{"detection": event["detection"], "severity": "high"}', None),
-    ('{"detection": {**event}}', None),
+@pytest.mark.parametrize("operation, args, said", [
+    ("cases.create@2", '{"summary": "é", "severity": "urgent"}', "severity must be one of the strings critical, high, medium, low or info"),
+    ("cases.create@2", '{"detection": {"cat": "x"}}', "detection.detection_id is required"),
+    ("cases.create@2", '{"detection": {"detect_id": event["id"], "cat": "x"}}', "detection.detect_id is not a known field"),
+    ("cases.create@2", '{"detection": {"detection_id": event["id"], "cat": "x", "priority": "3"}}', "detection.priority must be a whole number from 0"),
+    ("cases.create@2", '{"title": "x"}', "title is not a known field"),
+    ("sensor.tag@1", '{"sid": event["sid"], "add": "x"}', "add must be"),
+    ("cases.note@2", '{"case_number": 3, "content": 4}', "content must be a string"),
+    ("cases.create@2", '{"detection": {"detection_id": event["id"], "cat": event["cat"]}, "severity": event["s"]}', None),
+    ("cases.create@2", '{"detection": {"detection_id": "%s", "cat": "x"}, "severity": "high"}' % ("a" * 128), None),
+    ("cases.create@2", '{"detection": event["detection"], "severity": "high"}', None),
+    ("cases.create@2", '{"detection": {**event}}', None),
+    ("no.such@1", '{"severity": 4}', None),
+    # A map and free JSON, with a part that only a run knows.
+    ("http.send@1", '{"method": "POST", "path": "/x", "headers": {"X-Host": event["host"]}, "json": {"a": {"host": event["host"]}}}', None),
+    ("http.send@1", '{"method": "POST", "path": "/x", "headers": {"X-Host": 4}}', "headers.X-Host must be a string"),
 ])
-def test_a_fixed_value_that_cases_refuses_is_found_at_its_place(args, said):
-    files = _creating(args)
+def test_a_fixed_value_that_an_operation_refuses_is_found_at_its_place(operation, args, said):
+    files = _creating(operation, args)
     found = check_requests(DOC, files)
     if said is None:
         assert found == []
         return
     [wrong] = found
     assert (wrong["code"], wrong["severity"]) == ("invalid_request", "error") and said in wrong["message"]
-    text = files["flow.py"][wrong["span"]["start_byte"]:wrong["span"]["end_byte"]].decode()
-    assert text in ('"urgent"', args[len('{"detection": '):-1])
+    assert "request:" not in wrong["message"] and operation in wrong["message"]
+    assert files["flow.py"][wrong["span"]["start_byte"]:wrong["span"]["end_byte"]].decode() in args
 
 
 # ---- render ----
@@ -291,17 +299,3 @@ def test_a_schema_answer_has_only_what_the_type_needs():
     assert 0 < len(shown["$defs"]) < len(whole["$defs"])
     text = json.dumps(shown)
     assert all(f'"#/$defs/{name}"' in text or name == "Policy" for name in shown["$defs"])
-
-
-@pytest.mark.parametrize("request_args, said", [
-    ({"severity": "urgent"}, "severity is one of critical"), ({"detection": {"cat": "x"}}, "with its detect_id"),
-])
-def test_the_local_run_refuses_what_cases_refuses(request_args, said):
-    fakes = Fakes().ok("cases.create@1")
-    session = _Session(SimpleNamespace(manifest={}, steps={}, children={}), fakes, fakes.clock_ms)
-    message = {
-        "call": "effect", "at": {"step_id": "open", "path": [], "attempt": 1}, "now_ms": fakes.clock_ms, "alias": "cases",
-        "op": "cases.create@1", "request": {"operation": "cases.create@1", "args": {"summary": "s", **request_args}},
-    }
-    with pytest.raises(WorkflowTestError, match=f"step 'open': Cases refuses this .*{said}"):
-        session(message)

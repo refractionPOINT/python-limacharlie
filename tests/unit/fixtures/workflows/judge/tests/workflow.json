@@ -104,6 +104,9 @@
                 "target": "web-1"
               },
               "result": {
+                "by": [
+                  "user:approver-1"
+                ],
                 "status": "ok",
                 "value": true
               }

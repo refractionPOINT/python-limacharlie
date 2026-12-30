@@ -12,6 +12,7 @@ from __future__ import annotations
 import _thread
 import base64
 import copy
+import datetime
 import errno
 import functools
 import importlib
@@ -33,12 +34,11 @@ from typing import Any
 from ..contract import DEFS, LIMITS, MAX_SAFE, canonical, loads, sha256, validate
 from ..diagnostics import render as render_diagnostics
 from ..files import CHILD_CONFIGS, has_no_case
-from ..flowcheck import case_request_fault
 from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
 from ..withheld import Held, withhold
 from .answers import wrong_answer
-from .fakes import ASK, Fakes, Fault
+from .fakes import ASK, Answered, Fakes, Fault
 from .http import as_answered, wrong_template, wrong_values
 
 LOCAL_SUITE = "local"
@@ -54,6 +54,11 @@ _REGISTRIES = {"activity": "activities", "child": "children"}
 _SEED = 1
 # The wheels directory of `workflow test --wheels-dir`: that of every project here that names none.
 _DEFAULT_WHEELS: list[str | Path] = []
+# What str.isprintable lets through although nobody sees it: fillers, blanks and variation selectors.
+_UNSEEN = frozenset(
+    "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0\U0001d159"
+    + "".join(map(chr, [*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)]))
+)
 # Of each project root, the steps whose failure a handler took over in any run here.
 _TRIED: dict[Path, set[tuple[tuple[str, ...], str]]] = {}
 # Of each project root, the steps whose isolation of a host was not taken back when a run here ended.
@@ -268,6 +273,43 @@ class ActivityContext:
         self._calls = {"read": 0, "log": 0}
         # What ended the attempt. The platform stops the code there, so nothing that it does later counts.
         self._stop: _Stop | None = None
+
+    def utc(self, ms: int | None = None) -> str:
+        """The run's clock, or the moment ``ms``, as ``2026-12-30T05:40:12Z``"""
+        ms = self.clock if ms is None else ms
+        if isinstance(ms, bool) or not isinstance(ms, (int, float)):
+            raise ValueError(f"ctx.utc: a {type(ms).__name__} is not a number of milliseconds")
+        try:
+            moment = datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=ms // 1000)
+        except (OverflowError, ValueError):
+            raise ValueError(f"ctx.utc: {ms} ms is not in the years 1 to 9999") from None
+        return moment.isoformat(timespec="seconds") + "Z"
+
+    def printable(self, text: str, max_bytes: int | None = None, *, quote: bool = False) -> str:
+        """Text of others for people to read, without the characters that nobody sees or that turn it around.
+
+        The sandbox has the same code, and both run the cases of ``step_vectors.json``.
+        """
+        if not isinstance(text, str):
+            raise TypeError("ctx.printable: the text is not a str")
+        if max_bytes is not None:
+            if isinstance(max_bytes, bool) or not isinstance(max_bytes, int):
+                raise ValueError(f"ctx.printable: max_bytes is a {type(max_bytes).__name__}, not a whole number")
+            if max_bytes < 16:
+                raise ValueError(f"ctx.printable: max_bytes is {max_bytes}, but at least 16")
+        lines = (
+            "".join(c if c.isprintable() and c not in _UNSEEN else " " for c in line)
+            for line in (text.splitlines() if quote else [text])
+        )
+        if quote:
+            out, mark = "\n".join(line.rstrip() for line in lines).strip("\n"), "\n\n(cut)"
+            out = "\n".join(f"> {line}" if line else ">" for line in out.split("\n")) if out else ""
+        else:
+            out, mark = " ".join("".join(lines).split()), " (cut)"
+        whole = out.encode()
+        if max_bytes is None or len(whole) <= max_bytes:
+            return out
+        return whole[: max_bytes - len(mark)].decode(errors="ignore").rstrip() + mark
 
     def _ending(self, call: Callable[..., Any], *args: Any) -> Any:
         """Make a call to the platform, which may end the attempt: then every later one ends in the same way"""
@@ -598,6 +640,8 @@ class Run:
             return []  # a child that really ran, or a step that the engine's own rules answer
         fault = call.get("fault")
         result = {"status": "ok", "value": call["result"]} if fault is None else fault
+        if "by" in call:
+            result["by"] = call["by"]
         o = {"at": call["at"], "offset_ms": call.get("offset_ms", max(0, call["now_ms"] - self._start_ms))}
         if kind == "activity":
             if fault is not None and not call.get("own"):
@@ -753,7 +797,7 @@ def _wrong_request(operation: str, args: dict[str, Any]) -> str | None:
     """Say what an operation refuses in arguments that fit its schema, or None"""
     if operation == "cases.notes@1" and "note_id" in args and ("cursor" in args or "page_size" in args):
         return "pass note_id alone to read that note, or page through the notes without it"
-    if operation.startswith("search.query@") and args["start_ms"] >= args["end_ms"]:
+    if operation == "search.query@2" and args["start_ms"] >= args["end_ms"]:
         return "start_ms must be before end_ms"
     return wrong_template(args) if operation.startswith("http.") else None
 
@@ -899,8 +943,6 @@ class _Session:
     def _effect(self, message):
         self.effects.append(copy.deepcopy(message["request"]))
         op = message["op"]
-        if op == "cases.create@1" and (wrong := case_request_fault(message["request"]["args"])):
-            raise WorkflowTestError(f"step {message['at']['step_id']!r}: Cases refuses this {wrong[0]}: {wrong[1]}")
         try:
             # An effect with a callback answers with the workflow's own output schema.
             callback = message["request"].get("callback")
@@ -912,11 +954,26 @@ class _Session:
         return {"result": value}
 
     def _approval(self, message):
+        step_id, by = message["at"]["step_id"], None
         try:
-            value = self._fake("approval", message["at"]["step_id"], message["request"], message)
+            found, value = self.fakes.answer("approval", step_id, message["request"])
         except Fault as fault:
             return self._failed(fault, "approval", message)
-        return {"result": value in (True, "approve", "approved")}
+        if not found:
+            raise UnfakedCall("approval", step_id, step_id)
+        if isinstance(value, Answered):
+            value, by = value.value, value.by
+        approved = self._wire("approvals", step_id, value, message) in (True, "approve", "approved")
+        quorum = _node(self.project, message["at"])["with"].get("quorum", {}).get("literal", 1)
+        if by is None:
+            by = [f"user:approver-{i + 1}" for i in range(quorum if approved else 1)]
+        if len(set(by)) != len(by) or (len(by) != quorum if approved else len(by) > quorum):
+            raise WorkflowTestError(
+                f"step {step_id!r}: fakes.approvals[{step_id!r}] is decided by {', '.join(by)}, and the approval has a quorum "
+                f"of {quorum}. Name everybody once: all who approve, as many as the quorum, or for a denial those who approved "
+                "before, fewer than the quorum, and last who denied"
+            )
+        return {"result": approved, "by": by}
 
     def _signal(self, message):
         node = _node(self.project, message["at"])
@@ -925,6 +982,14 @@ class _Session:
         if taken is None:
             return self._failed(Fault("timed_out"), "signal", message)
         offset, value = taken
+        who = {}
+        if isinstance(value, Answered):
+            value, who = value.value, {"by": value.by}
+            if len(who["by"]) > 1:
+                raise WorkflowTestError(
+                    f"step {message['at']['step_id']!r}: fakes.signals[{name!r}] is sent by {', '.join(who['by'])}. "
+                    "One person or key sends an answer"
+                )
         value = self._wire("signals", name, value, message)
         size = len(canonical(value))
         if size > LIMITS["early_signal_bytes"]:
@@ -933,11 +998,11 @@ class _Session:
                 f"{LIMITS['early_signal_bytes']}"
             )
         if offset is None:
-            return {"result": value}
+            return {"result": value, **who}
         if offset < opened:
             self._check_kept(name, offset, self.fakes.signals.waiting(self._signal_names(), offset))
         self._signals_taken.append((offset, opened))
-        return {"result": value, "offset_ms": offset}
+        return {"result": value, **who, "offset_ms": offset}
 
     def check_left(self, clock_ms: int) -> None:
         """Refuse a signal that no step took, when the run had no place for it before it ended at ``clock_ms``"""

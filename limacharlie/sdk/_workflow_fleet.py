@@ -15,8 +15,10 @@ from ._workflow_http import WorkflowsError, _request
 from ._workflow_wire import _oid, _require, _text
 from .organization import Organization
 
-ATTENTION_KINDS = ("failed", "waiting", "unclear", "waiting_for_sandbox", "start_limit")
-# Those of a request that names none. A run that waits for a sandbox goes on by itself, as do alerts that wait for a limit.
+ATTENTION_KINDS = ("failed", "waiting", "unclear", "waiting_for_sandbox", "start_limit", "rule_fault")
+# The kinds whose rows are workflows and not runs, each with the field that says why.
+_WHY = {"start_limit": "limits", "rule_fault": "rule_faults"}
+# Those of a request that names none.
 ATTENTION_DEFAULT = ATTENTION_KINDS[:3]
 FLEET_ORGS = 10_000
 # Why nothing was done in an organization, for certain: the same call does not help, or it works later. With any other
@@ -178,13 +180,17 @@ class Fleet:
         approval or an answer), then ``unclear`` (a change whose outcome a
         person must settle), then ``waiting_for_sandbox`` (a Python step has
         waited for a sandbox for more than 5 minutes), then ``start_limit``,
-        each with the newest first. The last two are listed and counted only
-        when you name them. A run that waits for a sandbox goes on by itself.
+        then ``rule_fault``, each with the newest first. The last three are
+        listed and counted only when you name them. A run that waits for a sandbox goes on by itself.
         It can be waiting or unclear too, and then has a row in both. A row of
         ``start_limit`` is about a workflow and not a run: alerts wait for a
         place in an hourly limit of its policy, or expired while they waited,
         in this clock hour or the one before. It has ``limits``, and no
-        ``run_id``, ``release_sha256`` or ``state``. Organizations without
+        ``run_id``, ``release_sha256`` or ``state``. A row of ``rule_fault`` is
+        about a workflow too, with ``rule_faults`` instead: a D&R rule matched
+        and could not start it, in the same time. No run began, and the rule
+        has to change. ``at_ms`` is when the first of these alerts matched, and
+        ``last_ms`` in ``rule_faults`` when the last one of a reason did. Organizations without
         the permission are left out, and the first page says how many: with
         ``asked`` 0 an empty list says nothing about any organization.
 
@@ -199,13 +205,13 @@ class Fleet:
         reads a bounded number of runs for such a list. The organizations that
         have more are in ``incomplete``: their rows are right, but others may
         be missing, also one that belongs at the top. The same holds for the
-        kinds ``waiting_for_sandbox`` and ``start_limit``. Add up ``incomplete`` over all pages, as
-        ``unknown``.
+        kinds ``waiting_for_sandbox``, ``start_limit`` and ``rule_fault``. Add
+        up ``incomplete`` over all pages, as ``unknown``.
 
         Args:
             kinds: Only these of failed, waiting, unclear,
-                waiting_for_sandbox and start_limit. By default the first
-                three. A region with an older service refuses a kind that it
+                waiting_for_sandbox, start_limit and rule_fault. By default the
+                first three. A region with an older service refuses a kind that it
                 does not know, and its organizations are then in unknown.
             workflow: Only this workflow name.
             since_ms: Runs that failed since this time, by default in the last
@@ -254,7 +260,7 @@ class Fleet:
         if kinds is not None:
             _require(
                 0 < len(kinds) == len(set(kinds)) and set(kinds) <= set(ATTENTION_KINDS),
-                "kinds are failed, waiting, unclear, waiting_for_sandbox and start_limit, each at most once",
+                "kinds are failed, waiting, unclear, waiting_for_sandbox, start_limit and rule_fault, each at most once",
             )
             body["kinds"] = list(kinds)
         if workflow is not None:
@@ -277,7 +283,7 @@ class Fleet:
         if count_kinds is not None:
             _require(
                 len(count_kinds) == len(set(count_kinds)) and set(count_kinds) <= set(ATTENTION_KINDS),
-                "count_kinds are failed, waiting, unclear, waiting_for_sandbox and start_limit, each at most once",
+                "count_kinds are failed, waiting, unclear, waiting_for_sandbox, start_limit and rule_fault, each at most once",
             )
             body["count_kinds"] = list(count_kinds)
         if ends_first:
@@ -296,9 +302,9 @@ class Fleet:
             for row in out["items"]:
                 _named(row, "AttentionItem")
                 _require(row["kind"] in wanted and (workflow is None or row["workflow"] == workflow))
-                if row["kind"] == "start_limit":
+                if (why := _WHY.get(row["kind"])) is not None:
                     # The row has no run. In the order, the hash of the workflow's name stands for it.
-                    _require(row["limits"] and not {"run_id", "release_sha256", "state"} & row.keys())
+                    _require(row[why] and not {"run_id", "release_sha256", "state"} & row.keys())
                     last = sha256(row["workflow"].encode()).hexdigest()
                 else:
                     _require(row["release_sha256"] and row["state"])
@@ -771,7 +777,7 @@ class Fleet:
         An empty list does not say that nothing happened in that time, or that
         nothing goes out again. A run whose time was over at the restore ended
         without anything here, and its last action may have gone out. These go
-        out without a decision: ``cases.create@1`` and ``cases.note@2``, which
+        out without a decision: ``cases.create@2`` and ``cases.note@2``, which
         Cases takes once, a write whose approval was given after the restore,
         what a run undoes of its own changes, and an ``http.send@1`` that was
         being checked, on a connection with ``idempotency_header``.

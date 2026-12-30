@@ -111,7 +111,7 @@ if w.branch("is_vip", user["vip"]):
     team = "tier2"
 else:
     team = "tier1"
-i = w.intent("open_case", "cases.create@1", connection="cases", target=team, ...)
+i = w.intent("open_case", "cases.create@2", connection="cases", target=team, ...)
 ```
 
 A side may also assign a name again that was assigned before the `if`:
@@ -120,7 +120,7 @@ A side may also assign a name again that was assigned before the `if`:
 severity = "medium"
 if w.branch("on_server", host["kind"] in ["server", "domain_controller"] and user is not None):
     severity = "high"
-i = w.intent("open_case", "cases.create@1", connection="cases", target="soc", args={"severity": severity, ...}, ...)
+i = w.intent("open_case", "cases.create@2", connection="cases", target="soc", args={"severity": severity, ...}, ...)
 ```
 
 An `except` handler cannot do that (`branch_rebinding_unsupported`).
@@ -186,6 +186,13 @@ out = await w.activity("score", "score_entity", {"first": event, "more": batch},
   `ctx.random` a `random.Random` with a seed of its own for every run, step and
   item. Use them instead of `time`, `datetime.now` and `random`: a replay gets the
   same time and numbers. A retry of the step gets the same numbers too.
+- `ctx.utc()` is that time as `2026-12-30T05:40:12Z`, and `ctx.utc(ms)` another moment, such
+  as a `last_seen_ms`.
+- `ctx.printable(text, max_bytes=None, quote=False)` is for text of others that people will read, such as a
+  hostname or a command line in a case. Each character that nobody sees or that turns
+  the text around becomes a space. The result is one line, or with `quote=True` every line behind `> `.
+  With `max_bytes` (a whole number, at least 16) a longer one is cut to that many UTF-8 bytes and ends in `(cut)`.
+  **It removes characters, nothing more:** Markdown and links in the text still work.
 - `timeout_s` of a call is at most the `timeout_seconds` declared here, which is
   at most 120: to give a step longer, raise both. The `inputs` schema is an
   object; `outputs` can have any type.
@@ -320,7 +327,7 @@ Test the flow with an answer that is wrong, and with a function that raises
 ## Effects and approvals
 
 ```python
-i = w.intent("open_case", "cases.create@1", connection="cases", target=host,
+i = w.intent("open_case", "cases.create@2", connection="cases", target=host,
              args={...}, operation_key=event["detect_id"])
 ok = await w.approval("approve", i, timeout_s=3600,          # for reviewed operations
                       reason="Open a case for {host}: {count} files were renamed in a minute.",
@@ -332,6 +339,22 @@ receipt = await w.effect("do_open", i, approval=ok, timeout_s=10)
 through `facts`: at most 8, each a text, a number or a boolean. A value is cut at 100 bytes and shown in quotes, so it
 cannot pass for your words. Each fact is named in the reason, and each `{place}` has a fact. Write `{{` and `}}` for
 braces. In a test, `run.step("approve").approval_reason` is the text that the person reads.
+
+A case of `cases.create@2` holds a detection when you give what the flow knows of it, by these names:
+
+```python
+args={"summary": summary["text"], "detection": {"detection_id": event["detect_id"], "cat": event["cat"],
+      "sid": event["sid"], "hostname": event["hostname"], "priority": event["priority"]}}
+```
+
+`detection_id` and `cat` are required; `source`, `sid`, `hostname` and `priority` can be left out. The case shows the
+detection as you gave it, and nobody compares it with the stored one. Without a `severity` the case takes the one that
+fits the `priority`, else `low`. When a case holds the detection already, the answer is that case
+(`receipt.outcome` is `existing_detection`), and with several of them the step fails with `ambiguous_detection`.
+
+`detection.get@1` returns in `detect` what the rule matched, `{"event": {...}, "routing": {...}}`. An event of more than
+48 KiB is left out, and `detect_omitted` says `too_large`. So read it with `.get("detect")` in an activity. A
+`projection` with `/detect` needs `/detect_omitted` too, or `workflow validate` refuses it.
 
 `operation_key` makes the effect idempotent. Approval-gated operations
 (`quota.sensor_raise@1`, `mail.quarantine@2`, `mail.quarantine_copies@2`, `cases.merge@2`, `okta.suspend@1`,
@@ -384,23 +407,33 @@ from limacharlie.workflow import Denied, Flow, NoAnswer, workflow
 
 try:
     ok = await w.approval("ask", i, timeout_s=3600)
-except Denied:
-    return {"result": "denied"}
+except Denied as denial:
+    return {"result": "denied", "by": denial["denied_by"]}
 except NoAnswer:
-    return {"result": "no_answer"}
+    return {"result": "no_answer", "by": ""}
 receipt = await w.effect("do_it", i, approval=ok)
+return {"result": "done", "by": ok["approved_by"][0]}
 ```
+
+- `ok["approved_by"]` lists all who approved, in the order of their votes. In `except Denied as denial:`,
+  `denial["denied_by"]` is who denied, and `denial["approved_by"]` lists who had approved before that. A name is
+  `user:<user ID>` or `apikey:<key ID>`, never an email address: the same that `workflow run events` shows as `decided_by`.
+- Pass `ok` itself to `approval=`. No other value is an approval: not a name in it, not a copy, not an object that the
+  flow makes.
 
 - The `try` has exactly one awaited step. `except Denied:` is for `w.approval` only.
   `except NoAnswer:` is for `w.approval`, `w.signal`, `w.collect`, `w.subflow`, `w.poll`, a `w.read` or `w.ask` that
-  stays without an answer after its retries, and an effect with a callback. These two take no
-  `as`. There is no `else` or `finally` (`invalid_try`): steps after the `try` run on both paths,
-  and none of them runs after a cancel.
+  stays without an answer after its retries, and an effect with a callback. It takes no `as`:
+  nobody answered, so there is nothing to read. There is no `else` or `finally` (`invalid_try`): steps
+  after the `try` run on both paths, and none of them runs after a cancel.
 - The name that the step assigns has no value in a handler. After the `try` it has one only
   when every handler returns (`unanswered_name`, `handler_name`).
 - A step that fails still ends the run, unless you catch that too: see the next section.
 - In a test, `fakes.approvals["ask"] = False` is a denial and `Fault("timed_out")` no
-  answer. `run.step("ask").branch` is then `"denied"` or `"timed_out"`.
+  answer. `run.step("ask").branch` is then `"denied"` or `"timed_out"`. `user:approver-1` decides, and with a
+  quorum `user:approver-2` and so on approve too. To name others, use
+  `Answered(True, by=["user:ana", "user:bo"])`, or `Answered(False, by=["user:ana", "user:bo"])` when `bo` denies after
+  `ana` approved.
 
 ## When a step fails
 
@@ -649,8 +682,22 @@ await w.sleep("gather", seconds=120)                               # 1 second to
 await w.sleep_until("later", event["due_ms"], timeout_s=604800)
 ```
 
+`answer["value"]` is what was sent. `answer["answered_by"]` is who sent it: `user:<user ID>` or `apikey:<key ID>`,
+never an email address, and `None` when it came through the workflow's webhook. A field of the output schema has
+one type, so a flow that returns the name says what stands there for nobody:
+
+```python
+if w.branch("nobody_named", answer["answered_by"] is None):
+    who = "webhook"
+else:
+    who = answer["answered_by"]
+```
+
+When nobody answers there is no
+`answer`: the run ends as `timed_out`, or goes on in `except NoAnswer:`.
+
 A signal has no form. Whoever answers can send any JSON value. Give it to an activity as one input:
-`await w.activity("check", "check_answer", {"answer": answer})`. A value that does not fit the input
+`await w.activity("check", "check_answer", {"answer": answer["value"]})`. A value that does not fit the input
 schema ends the run as `failed`, so require only the fields that the run cannot go on without, and let
 the activity say what happens without the others. To ask the question itself, send it with
 `notify.person@2` before the wait.
@@ -945,11 +992,11 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `Project.run(workflow=None, *, inputs, trigger=None, config=None, fakes=None, seed=1, timeout=300, cause=None)` | One offline run. `cause` is the event of a start of kind `dr`, for `run.about`. `timeout` is in seconds of real time, at most 3600: raise it for slow fakes, such as real searches |
 | `Fakes(clock_ms=...)` | `reads`, `asks`, `effects`, `approvals`, `activities`, `children`, `signals`, `events`, `references`, `claims`, `tables`, `table_faults` |
 | `fakes.events.at(offset_ms, value, flush=False)` | Queue a keyed event |
-| `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value)` | Answer `w.signal`. Without a time it comes when a step waits, once: setting it again replaces it, `del fakes.signals[name]` removes it, and a second signal of the name needs `at`. One that comes before the wait is kept, at most 8 |
+| `fakes.signals[name] = value`, `fakes.signals.at(offset_ms, name, value, by=None)` | Answer `w.signal`. It comes through the webhook, unless the test says who sent it: `by="user:ana"`, or `fakes.signals[name] = Answered(value, by="user:ana")`. Without a time it comes when a step waits, once: setting it again replaces it, `del fakes.signals[name]` removes it, and a second signal of the name needs `at`. One that comes before the wait is kept, at most 8 |
 | `fakes.claims[step_id] = {"joined": True, "run_id": "<64 hex digits>"}` | Another run owns the key. Without a fake this run owns it |
 | `fakes.references[step_id] = Fault("failed", "reference_in_use")` | Another run holds the reference. Without a fake it is bound |
 | `fakes.tables.define(alias, definition)`, `fakes.tables[alias][key] = value` | Seed and inspect tables |
-| `fakes.ok(operation, **fields)` | Answer an effect as the platform does when it worked, such as `fakes.ok("cases.create@1", case_number=7)`. Every effect has one; `help(Fakes.ok)` lists the fields. Returns the fakes |
+| `fakes.ok(operation, **fields)` | Answer an effect as the platform does when it worked, such as `fakes.ok("cases.create@2", case_number=7)`. Every effect has one; `help(Fakes.ok)` lists the fields. Returns the fakes |
 | `later.tables = fakes.tables` | Give a later run the records of this one |
 | `run.run_id` | What the flow reads as `w.run_id`. Each further run with the same fakes or the same tables has another one |
 | `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case, and `Fault("failed", "http_refused", response={...})` what a service answered. `Fault("failed", "unknown", response={"status": 500})` is an error of the service that `http.get@1` asked |
@@ -1083,10 +1130,12 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 - `ctx.read`: a `read` at the activity's step, with its `"key"`.
 - `w.ask`: `kind` `read`, `op` `ai.ask@1`, `request` `{"data": {...}}`, and the answer is the `value` in `result`.
 - Approval: `kind` `approval` at its step, `op` and `request` as the effect, and
-  `"result": {"status": "ok", "value": true}`, or false for a denial.
+  `"result": {"status": "ok", "value": true, "by": ["user:ana"]}`. `by` has all who approved, as many as the
+  quorum. For a denial `value` is false, and `by` ends with who denied.
 - Signal: at its step, without `request`, and `op` and `key` are both its name. The answer is in `result`, like that of a read:
   `{"kind": "signal", "at": {"step_id": "wait_human", "path": [], "attempt": 1}, "offset_ms": 0, "op": "answer",
   "key": "answer", "result": {"status": "ok", "value": {"reason": "Known host"}}}`.
+  With `"by": ["user:ana"]` in `result`, `ana` sent it, and without `by` it came through the webhook.
   When nobody answers: `"result": {"status": "timed_out", "code": "deadline"}`.
 - `kind` and `op` both `reference`, `claim` or `collect` at its step, no `request`: what another
   run did. A reference is `failed` with `reference_in_use`. A claim has the `value`
@@ -1156,12 +1205,13 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_package` | A declaration does not match its use (also a `timeout_s` over the activity's `timeout_seconds`), or a schema is not closed. The message names the file, the place and what is missing. |
 | `invalid_plan` | A gated effect has no `approval=`, or a value is out of its limits. |
 | `question_unknown` | `monitor.questions` has a name that no `w.signal` waits for: write the name in the flow. |
-| `sandbox_limit` | A warning: the sandbox stops this call, and the message says why. Use an HTTP step to reach a service, `w.map` to do many things at once, and a step `w.read` for a search. Leave it only when the code catches the error. |
+| `sandbox_limit` | A warning: the sandbox stops this call, and the message says why. Use an HTTP step to reach a service, and `w.map` to do many things at once. Leave it only when the code catches the error. |
 | `no_effect` | A warning: the setting is valid and does nothing here, such as a reminder after the end of the approval. Correct or remove it. `--strict` makes it an error. |
-| `invalid_request` | Cases refuses this fixed value: `severity` is `critical`, `high`, `medium`, `low` or `info`, and `detection` has its `detect_id`. |
+| `invalid_request` | The operation refuses this fixed value of `args`: the message names the field and what it takes. |
 | `other_package`, `not_rendered` | From `workflow render --check`: render again and commit the files. A policy that was copied for an organization becomes a file in the folder of `--org-values`. |
 | `grant_exceeded`, `config_invalid`, `reference_invalid`, `never_starts` | From `workflow validate --policy-file F --profile-file F` and `render`: the message names the grant or the field. |
 | `rule_inputs`, `rule_not_granted` | A D&R rule that starts the workflow: correct its `inputs`, or add it to `dr_rules`. |
+| `field_not_live`, `field_may_be_missing` | A D&R rule reads a field that no live alert or event has, or that some alerts lack. A missing field starts nothing, also in `key`, `delay` and `flush`. In a template: `'{{ default "" .detect_mtd.level }}'`, and in `key` a default that is not empty. A `$path` has no default. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow deps add` without a name: it locks the packages of `pyproject.toml` again. After a merge conflict in `pylock.toml`, restore one side of it first. When the message names two files for one module, rename yours. |
 | `older_generation` | A warning beside the errors: the lock is for an older generation of the toolchain. If the step uses something newer, run `limacharlie workflow lock --upgrade`. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
@@ -1198,7 +1248,7 @@ workflow records put|merge|incr|delete|get|list --table T --key K ...
 workflow history NAME           workflow rollback NAME --back N | --to SHA
 workflow fleet status [--workflow W] [--package P] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
 workflow fleet status --workflow W --expect PACKAGE_SHA256 --all   # which organizations run another package: exit 4
-workflow fleet attention [--kind failed|waiting|unclear|waiting_for_sandbox|start_limit] [--since 24h] [--all]   # runs that need attention, in all organizations
+workflow fleet attention [--kind failed|waiting|unclear|waiting_for_sandbox|start_limit|rule_fault] [--since 24h] [--all]   # runs that need attention, in all organizations
 workflow fleet attention --ends-first | --by-workflow [--since 7d]   # the wait that ends first at the top | one row for each workflow that failed
 workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G | --all-orgs [--dry-run] [--yes] [--reconnect-file F]
 workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G | --all-orgs [--all] [--reconnect-file F]   # what a stop leaves behind, isolated hosts first; `limacharlie --output csv` for a file

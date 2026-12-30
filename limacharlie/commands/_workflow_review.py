@@ -122,12 +122,26 @@ def _renewed_text(renewed):
 
 
 def renewed_lines(items):
-    """Why releases of a list wait for a review although nobody saved the policy"""
-    return _most(
-        [f"{_line(item['workflow'])} waits for a review: its release was {_renewed_text(item['renewed'])}." for item in items
-         if "renewed" in item],
-        "wait for a review because a record changed: see renewed in the output as JSON",
-    )
+    """Why releases wait for a review although nobody saved the policy, in a list of activations"""
+    found = {}
+    for item in items:
+        if "renewed" in item:
+            found.setdefault((_line(item["workflow"]), _renewed_text(item["renewed"])), set()).add(item.get("oid"))
+    lines = [
+        f"{workflow} waits for a review" + (f" in {len(orgs)} organizations" if len(orgs) > 1 else "") + f": its release was {why}."
+        for (workflow, why), orgs in found.items()
+    ]
+    return _most(lines, "wait for a review because a record changed: see renewed in the output as JSON")
+
+
+def renewed_release_lines(items):
+    """Which releases of a list nobody saved, and why the service made them"""
+    lines = [
+        f"Release {item['release_sha256']}" + (f" of {_line(item['workflow'])}" if "workflow" in item else "")
+        + f" was {_renewed_text(item['renewed'])}" + (", and waits for a review." if item.get("review") == "awaiting_review" else ".")
+        for item in items if "renewed" in item
+    ]
+    return _most(lines, "were made again because a record changed: see renewed in the output as JSON")
 
 
 def _history_lines(target):

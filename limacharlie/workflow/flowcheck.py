@@ -16,9 +16,8 @@ import difflib
 from collections.abc import Iterator, Mapping
 from typing import Any, NamedTuple
 
-from .contract import sha256
+from .contract import CATALOG, DEFS, sha256, validate
 
-SEVERITIES = ("critical", "high", "medium", "low", "info")
 # What a run may take when limits.run_seconds is absent.
 _RUN_SECONDS = 86400
 # The steps that wait for somebody or for a time.
@@ -197,21 +196,6 @@ def check_settings(doc: Mapping[str, Any], files: Mapping[str, bytes], policy: M
     return out
 
 
-def case_request_fault(args: Mapping[str, Any]) -> tuple[str, str] | None:
-    """The field of a cases.create@1 request that Cases refuses, and why, or None"""
-    if "severity" in args and args["severity"] not in SEVERITIES:
-        return "severity", f"severity is one of {', '.join(SEVERITIES)}. Without it the case takes that of the detection"
-    if "detection" in args:
-        detection = args["detection"]
-        found = detection.get("detect_id") if isinstance(detection, Mapping) else None
-        if not isinstance(found, str) or not found or len(found.encode()) > 128:
-            return "detection", (
-                "detection is a detection as LimaCharlie writes it, with its detect_id, a text of 1 to 128 bytes. "
-                "Without a detection, leave the field out"
-            )
-    return None
-
-
 _LATER = object()
 
 
@@ -224,24 +208,47 @@ def _literal(node: ast.expr) -> Any:
     return _LATER
 
 
+def _is_late(value: Any) -> bool:
+    return value is _LATER or isinstance(value, dict) and any(map(_is_late, value.values()))
+
+
+def _field_fault(schema: Mapping[str, Any], field: str, value: Any) -> str | None:
+    """Why an operation refuses a field of its request, or None. Of an object, the fields that only a run knows count as good"""
+    kind = schema["properties"].get(field, {})
+    kind = DEFS.get(kind.get("$ref", "").rpartition("/")[-1], kind)
+    if isinstance(value, dict) and "properties" in kind:
+        later = {k for k, v in value.items() if _is_late(v) and k in kind["properties"]}
+        value = {k: None if _is_late(v) else v for k, v in value.items() if k not in later}
+        kind = {**kind, "required": [k for k in kind.get("required", []) if k not in later]}
+    if _is_late(value):
+        return None  # a map or free JSON, which cannot be judged without the part that only a run knows
+    only = {field: kind} if field in schema["properties"] else {}
+    try:
+        validate("request", {field: value}, defs={**DEFS, "request": {**schema, "properties": only, "required": []}})
+    except ValueError as error:
+        return str(error).removeprefix("request: ")
+    return None
+
+
 def check_requests(doc: Mapping[str, Any], files: Mapping[str, bytes]) -> list[dict[str, Any]]:
-    """Say which fixed values of the flow's requests the platform refuses, though their schema takes them"""
+    """Say which fixed values of the flow's requests do not fit their operation: a run would only find them there"""
     out, path = [], _flow_file(doc)
     for step in _steps(files, path):
         operation, args = step.argument("operation", 1), step.argument("args")
         if step.use != "intent" or not isinstance(operation, ast.Constant) or not isinstance(args, ast.Dict):
             continue
-        if operation.value != "cases.create@1":
+        schema = DEFS.get(CATALOG["operations"].get(operation.value, {}).get("inputs"), {})
+        if "properties" not in schema:
             continue
         for key, node in zip(args.keys, args.values):
-            if not isinstance(key, ast.Constant):
+            if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
                 continue
             value = _literal(node)
-            if value is _LATER or key.value == "detection" and isinstance(value, dict) and value.get("detect_id") is _LATER:
+            if value is _LATER:
                 continue
-            if wrong := case_request_fault({key.value: value}):
+            if wrong := _field_fault(schema, key.value, value):
                 out.append({
-                    **_finding("invalid_request", f"step {step.name}: Cases refuses this {wrong[0]}: {wrong[1]}.", "error"),
+                    **_finding("invalid_request", f"step {step.name}: `{operation.value}` refuses this: {wrong}.", "error"),
                     "span": _spans(files, path, node),
                 })
     return out

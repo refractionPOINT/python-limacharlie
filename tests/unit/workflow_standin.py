@@ -2,8 +2,8 @@
 
 It speaks the real tool's protocol (cmd/workflow-tool, ``--host callback``):
 the ToolRequest on line 1, ``{"call": ...}`` lines out, one line in for each
-(``{"result"}``, ``{"fault"}`` with an optional ``offset_ms``, or
-``{"missing": true}``) and ``{"response": ToolResponse}`` last. Without the
+(``{"result"}``, for a signal or an approval with ``by``, or ``{"fault"}``,
+each with an optional ``offset_ms``, or ``{"missing": true}``) and ``{"response": ToolResponse}`` last. Without the
 flag it answers a case from its own observations, as the build does, and
 cannot run activities.
 
@@ -84,7 +84,8 @@ class Callbacks:
     def ask(self, kind, now, **fields):
         out({"call": kind, "now_ms": now, **fields})
         reply = json.loads(sys.stdin.readline())
-        assert set(reply) - {"offset_ms"} in ({"result"}, {"fault"}, {"missing"}), reply
+        assert set(reply) - {"offset_ms", "by"} in ({"result"}, {"fault"}, {"missing"}), reply
+        assert "by" not in reply or kind in ("signal", "approval") and "result" in reply, reply
         assert 0 <= reply.get("offset_ms", 0) <= LAST_OFFSET_MS, reply
         if "missing" in reply:
             if kind in STATE_STEPS:
@@ -128,7 +129,8 @@ class Observations:
             self.left.remove(o)
             status = o["result"]["status"]
             body = {"result": o["result"].get("value")} if status == "ok" and not o["result"].get("by_person") else {"fault": o["result"]}
-            return {**body, "offset_ms": o["offset_ms"]}
+            who = {"by": o["result"]["by"]} if "by" in o["result"] else {}
+            return {**body, **who, "offset_ms": o["offset_ms"]}
         if kind == "activity":
             raise Stop("isolated_runtime_unavailable")
         if kind in STATE_STEPS:
@@ -413,8 +415,12 @@ class Interp:
                     "change_id": f"{n['id']}-{at['attempt']}", "run_id": self.env["run"]["run_id"],
                     "workflow": self.m["name"], "sent_ms": self.now,
                 })
-            if use == "approval" and reply.get("result") is False:
-                return {**reply, "fault": {"status": "denied", "code": "denied"}}
+            if use == "approval" and "result" in reply:
+                by = reply.pop("by")
+                if reply["result"] is False:
+                    said = {"denied_by": by[-1], "approved_by": by[:-1]}
+                    return {**reply, "fault": {"status": "denied", "code": "denied", "value": said}}
+                return {**reply, "result": {"id": n["id"], "approved_by": by}}
             if named := w.get("projection", {}).get("literal"):
                 said = reply.get("fault", reply)
                 part = "value" if "fault" in reply else "result"
@@ -432,7 +438,10 @@ class Interp:
                     raise
             return self.child(n["id"], alias, inputs, digest)
         if use == "signal":
-            return self.host.step(self, "signal", at, name=w["name"]["literal"])
+            reply = self.host.step(self, "signal", at, name=w["name"]["literal"])
+            if "result" in reply:
+                reply["result"] = {"value": reply["result"], "answered_by": reply.pop("by", [None])[0]}
+            return reply
         if use == "table_read":
             reply = self.host.step(self, use, at, keys=self.value(w["keys"]))
             if "result" in reply:

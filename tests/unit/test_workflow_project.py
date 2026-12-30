@@ -21,7 +21,7 @@ from limacharlie.workflow.files import check_path, collect, lock_bytes
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "b1570b59a42dc094b0329fcaed833cfd7ad09ec16caa6e60c2afb3a1b301dacd"
+ARTIFACT = "88d9af63fcabca4d5782d8f2a08704dc2f6f4d3460325a947fd1360033010f35"
 BUNDLE = loads(GOLDEN.read_bytes())
 SHIPPED = release.table()
 # The catalog and types of the newest generation, for which every package here is built. Tests with a table of their

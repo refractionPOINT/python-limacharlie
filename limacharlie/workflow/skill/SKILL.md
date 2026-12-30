@@ -96,8 +96,9 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(..., reason="Isolate {host}", facts={"host": ...})` when reviewed |
 | Say in one line what a run is about | `subject` of `[about]` in `workflow.toml` |
 | Call another service | the operations `http.get@1` (a read), `http.query@1` (a search that is sent as a `POST`) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
-| Wait | `await w.signal(...)`, `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
+| Wait | `await w.signal(...)`: the answer is `["value"]`, and who sent it `["answered_by"]`. `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
 | Go on when a person denies, or nobody answers | `try:` / `except Denied:` / `except NoAnswer:` |
+| Know who decided | `ok["approved_by"]` of `w.approval`, and `denial["denied_by"]` in `except Denied as denial:` |
 | Go on, or tell somebody, when a step fails | `try:` / `except Failed as failure:`, with `raise` at its end when the run should fail |
 | Let an outside system answer by its own name, such as a ticket number | `await w.reference("step", "ticket", ticket_id)` before the `w.signal` |
 | Let one run handle what belongs together | `group = await w.claim("step", key=...)`, then `group.joined` |
@@ -146,7 +147,7 @@ def test_low_priority_waits_then_scores():
   the test with its step ID (`UnfakedCall`). Fake reads by alias
   (`fakes.reads["sensor"] = lambda args: {...}`), questions to an AI too
   (`fakes.asks["verdict"] = {...}`), effects by operation
-  (`fakes.ok("cases.create@1", case_number=7)`, for every effect), approvals by
+  (`fakes.ok("cases.create@2", case_number=7)`, for every effect), approvals by
   step ID. Do not write a receipt by hand. A read or `fakes.effects[operation]`
   fake returns the operation's **full** result and must match its request
   (`limacharlie workflow schema sensor.get@2` prints it, offline); the error names
@@ -175,6 +176,8 @@ def test_low_priority_waits_then_scores():
   in the tests' `fakes.tables.define`: without it the step fails with
   `table_invalid`.
 - A raising activity fails its step; `repr(run)` shows the traceback.
+- For a timestamp write `ctx.utc()`, and for text of others in a case or a message
+  `ctx.printable(text, max_bytes=...)`, not a helper of your own.
 - A failed `ctx.read` ends the attempt. The activity cannot catch it, here
   or in production.
 - Promote a scenario into the build gate:
@@ -182,7 +185,8 @@ def test_low_priority_waits_then_scores():
   your real activity code, so a run that used `fakes.activities` is refused
   unless the fake only raised a `Fault`. It also runs the code of an attempt that
   failed by itself, so repair the code first or the case expects that failure. The
-  case checks the output, the intents and the records that the run wrote.
+  case checks the output, the intents and the records that the run wrote. When the
+  tests change the suite, `workflow test` runs everything once more with it.
 
 It needs CPython 3.13 on the machine. The first command that needs the
 toolchain downloads and verifies it. When that is not possible, the message
@@ -214,7 +218,9 @@ newest one.
    with `--org-values values --org-out 'orgs/{oid}/workflow-NAME.yaml'`. `limacharlie workflow policy draft --project .` prints the smallest
    policy for the project, and `workflow validate --profile-file F --policy-file F --rules DIR`
    says what a policy, a profile or a rule's `inputs` lacks. It also warns when a rule reads a field that no live
-   alert has, such as `$path: ts`: that one is added when the alert is stored, so use `gen_time`. For a rule file in
+   alert has, such as `$path: ts`: that one is added when the alert is stored, so use `gen_time`. And it warns when the rule
+   needs what only some alerts have, such as `{{ .detect_mtd.level }}` or `$path: priority`: for an alert without it
+   nothing starts. Write `'{{ default "" .detect_mtd.level }}'`. For a rule file in
    the form of `dr set`, which has no name, give `policy draft` `--rule-name NAME`. **Writing an enabled policy activates the release.**
 4. Check: `limacharlie workflow status get NAME`. States: `ready`,
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
@@ -224,7 +230,7 @@ newest one.
 Policy grants a flow needs: `tables: {RECORD_NAME: read | write}` (the names of the
 `workflow_table` records that the profile binds, not the aliases),
 `dr_rules`, `allow_manual`, `operations`, `connections`, and `extensions` for
-`cases.create@1` (`ext-cases/create_case`), `cases.note@2` (`ext-cases/add_case_note`),
+`cases.create@2` (`ext-cases/create_case`), `cases.note@2` (`ext-cases/add_case_note`),
 `notify.person@1` and `notify.person@2` (`ext-feedback/send_notification`): without it the policy is refused
 with `GRANT_EXCEEDED`. `http_hosts` lists each host that `http.get@1`, `http.query@1` and `http.send@1`
 may call. `ai_agents` lists the `ai_agent` records that `w.ask` may use, and `limits.ai_tokens` says how
@@ -246,6 +252,9 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   `limacharlie workflow run answer --workflow NAME --kind ticket --reference SEC-42 --name ticket_update --value-file F`.
   `kept: true` in the receipt says that no step waits for it yet: the run keeps the value for its next wait.
 - Backlog: `limacharlie workflow queue list NAME`, `limacharlie workflow health get NAME`.
+- A rule matched and no run began: `rule_faults` of `limacharlie workflow health get NAME` has the reason, the number and the
+  rule, for example `inputs_missing` or `key_empty`. Correct the rule: a field that some alerts lack needs a default. For all
+  orgs: `limacharlie workflow fleet attention --kind rule_fault --all`.
 - Flags (not a release): `limacharlie workflow records merge --table runtime_config --key flags --set shadow=true`.
   It prints its idempotency key on stderr first: pass it back with `--idempotency-key` if the outcome was uncertain.
 - History and rollback: `limacharlie workflow history NAME`, then
@@ -287,7 +296,7 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   policy or publish only when they ask for it.
 - A review although nobody saved the policy: when a connection, a Secret or an AI agent that the workflow uses changes, the
   service prepares the release again. With `require_review` it waits for a review, and nothing starts until then.
-  `review target` and `status get` name what changed (`renewed`).
+  `review target`, `review list`, `history`, `status get` and `fleet status` name what changed (`renewed`).
 - Plan for PR review: `limacharlie workflow graph --format mermaid`.
 
 ## Debugging

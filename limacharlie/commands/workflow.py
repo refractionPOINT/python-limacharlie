@@ -29,6 +29,7 @@ from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha25
 from ..workflow.check import check_policy, check_profile, check_rules, draft_policy, start_rules
 from ..workflow.contract import CATALOG, DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
 from ..workflow.describe import describe_operation, referenced
+from ..workflow.diagnostics import HINTS
 from ..workflow.generation import UPDATE, find, newest
 from ..workflow.files import collect, toml
 from ..workflow.clouds import check_clouds
@@ -39,7 +40,9 @@ from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note, note_warnings
 from ._workflow_publish import publish as publish_content
-from ._workflow_review import cannot_text, decides_text, expiry_lines, renewed_lines, repair_lines, target_lines
+from ._workflow_review import (
+    cannot_text, decides_text, expiry_lines, renewed_lines, renewed_release_lines, repair_lines, target_lines,
+)
 from ._workflow_review import utc as _utc
 
 
@@ -273,6 +276,33 @@ def _limit_shown(entry):
     return f"{entry['limit']}: {', '.join(said)}"
 
 
+# Why a D&R rule matched and could not start the workflow. A later service may have more reasons: they are shown as they are.
+_RULE_FAULTS = {
+    "inputs_render": "a template in inputs failed",
+    "inputs_missing": "the event does not have a field that inputs names",
+    "inputs_too_large": "inputs came out too large",
+    "inputs_too_complex": "inputs came out too deep, or with too many values",
+    "inputs_ambiguous": "a path in inputs finds more than one value",
+    "inputs_unsupported": "a value in inputs has a type that JSON does not have",
+    "acl_restricted": "the event is restricted content that must not go to this workflow",
+    "field_render": "the template of key, delay or flush failed",
+    "field_missing": "the event does not have a field that key, delay or flush names",
+    "key_empty": "key came out empty",
+    "key_invalid": "key came out longer than 256 bytes, or with control characters",
+    "delay_invalid": "delay came out as no duration of whole seconds up to 7 days",
+    "flush_invalid": "flush came out as neither true, false nor nothing",
+}
+
+
+def _rule_fault_shown(entry):
+    """The alerts that D&R rules could not hand over for one reason, in words"""
+    reason = entry["reason"]
+    words = f"{_RULE_FAULTS[reason]} ({reason})" if reason in _RULE_FAULTS else reason
+    # Without a name, the rule is one of another organization.
+    whose = f"rule {entry['rule']}" if "rule" in entry else "a rule of another organization"
+    return f"{entry['last_hour']} because {words}, the last at {_utc(entry['last_ms'])} by {whose}"
+
+
 def _health_lines(result):
     """What stderr says about the numbers of one workflow, or of a list of them"""
     lines = []
@@ -287,6 +317,11 @@ def _health_lines(result):
             )
         if limits := health.get("starts_waiting_for_limit"):
             lines.append(f"{of}Alerts that wait for an hourly limit of the policy. {'; '.join(map(_limit_shown, limits))}")
+        if faults := health.get("rule_faults"):
+            lines.append(
+                f"{of}D&R rules matched and could not start the workflow, in this clock hour and the one before. No run began, "
+                f"and none will until the rule changes, or what it hands over. {'; '.join(map(_rule_fault_shown, faults))}"
+            )
         if (slow := health.get("slow_handoffs_last_hour", "0")) != "0":
             lines.append(f"{of}Steps that waited in the last hour because the service was slow to send their request: {slow}")
         if (waits := health.get("sandbox_waits")) and (waits["runs"] or waits.get("at_least")):
@@ -651,6 +686,21 @@ def _standing_lines(items):
     return lines
 
 
+# What stderr says about the items of an answer, or about the one item that the answer is.
+_SAID_OF_ITEMS = {
+    **dict.fromkeys(
+        ("get_activation_status", "list_activation_status"),
+        (_stop_lines, repair_lines, _standing_lines, renewed_lines, expiry_lines),
+    ),
+    **dict.fromkeys(("list_releases", "list_release_history"), (renewed_release_lines,)),
+}
+
+
+def _list_lines(op, result):
+    items = result["items"] if "items" in result else [result]
+    return [line for say in _SAID_OF_ITEMS.get(op, ()) for line in say(items)]
+
+
 def _counts(counts):
     # What went wrong first: a narrow table cuts the end.
     return ", ".join(f"{k}: {counts[k]}" for k in sorted(counts, key=lambda k: k == "completed"))
@@ -953,7 +1003,7 @@ def schema(ctx, name):
 
     A type comes with the types that it refers to, and no others.
 
-    For an operation such as cases.create@1 (without a version: the newest) it
+    For an operation such as cases.create@2 (without a version: the newest) it
     has the input and output types, the permissions of the API key, the
     extension that the policy must grant, the limits, and why it can fail.
     """
@@ -1031,6 +1081,9 @@ _STRICT_HELP = "A warning fails the command, for a job in CI: a setting without 
 _COUNT_HELP = (
     " When the flow could start more activities than a build may, it also runs the test suite to count them, "
     "which runs the project's code."
+)
+_WRITES = (
+    "Tests of this project write cases with write_case, so `limacharlie workflow test` may already bring the suite up to date."
 )
 _RULES_HELP = (
     "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. With "
@@ -1111,6 +1164,17 @@ def _say_moved(before, lock):
     click.echo(f"workflow.lock was for {was}, and is now for generation {new} of the toolchain.", err=True)
 
 
+def _say_who_writes(result, root):
+    """Add to the hint of a suite that is behind the flow that the project's tests write it, when they do"""
+    wrong = [d for d in result.get("diagnostics") or () if d["code"] == "invalid_suite"]
+    for file in [*root.glob("*.py"), *root.glob("tests/**/*.py")] if wrong else []:
+        with suppress(OSError):  # A hint is no reason to stop.
+            if re.search(rb"^[^#\n]*\bwrite_case\(", file.read_bytes(), re.M):
+                for d in wrong:
+                    d["hint"] = f"{d.get('hint') or HINTS['invalid_suite']} {_WRITES}"
+                return
+
+
 def _project_command(name, description):
     def run(
         ctx, project, wheels_dir, locked=True, out=None, profile_file=None, policy_file=None, rules=(), strict=False,
@@ -1136,6 +1200,7 @@ def _project_command(name, description):
                 _check_around(p.root, result, profile_file, policy_file, rules, strict)
                 if strict and result["ok"] and (wrong := _count_suite(ctx, p.root, wheels_dir)):
                     result["diagnostics"], result["ok"] = [*result["diagnostics"], wrong], False
+            _say_who_writes(result, p.root)
             _explain_diagnostics(ctx, result, p.root)
             if name == "build":
                 return result
@@ -1255,7 +1320,8 @@ def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, no_
     suite case that calls a child workflow without faking it runs the project given with
     --child. Without one it is reported as "not decided locally" and the
     command does not succeed: the regional build runs the real child. A suite
-    that starts more activities than a build may start fails too. Local
+    that starts more activities than a build may start fails too. When the
+    tests change the suite, with write_case, everything runs once more. Local
     reports never confer release authority.
     """
     if package is not None:
@@ -1276,6 +1342,17 @@ def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, no_
                 write_file(junit, harness_report({"ok": False}))
             raise
     return _run_pytest(ctx, project, case, junit, no_suite, list(pytest_args), children, wheels_dir, no_install)
+
+
+# pytest's exit status after Ctrl-C.
+_INTERRUPTED = 2
+
+
+def _suite(root):
+    """The JSON suite of a project as it is now. None without one, which pytest then reports"""
+    with suppress(OSError, ValueError, KeyError, TypeError):
+        return (root / toml((root / "workflow.toml").read_bytes())["suite"]).read_bytes()
+    return None
 
 
 def _run_pytest(ctx, project, case, junit, no_suite, extra, children=(), wheels_dir=None, no_install=False):
@@ -1321,8 +1398,13 @@ def _run_pytest(ctx, project, case, junit, no_suite, extra, children=(), wheels_
     ) as folder:
         if folder:
             args[5:5] = ["--workflow-packages", str(folder)]
+        before = None if no_suite else _suite(root)
         # pytest's report goes to stderr so stdout carries only this command's result.
         code = subprocess.call(args, cwd=root, stdout=2)
+        if code != _INTERRUPTED and not no_suite and _suite(root) != before:
+            # The cases that ran are those of before. Once only: a test may write another case each time.
+            note(ctx, "The tests changed the JSON suite, so everything runs once more, with the suite as it is now.")
+            code = subprocess.call(args, cwd=root, stdout=2)
     result = {"ok": code == 0, "pytest_exit_code": code, "project": str(root)}
     if folder:
         result["packages_dir"] = str(folder)
@@ -2570,12 +2652,7 @@ def _remote(op, path):
             if op == "list_run_changes":
                 result = _Page(result)
                 result.more = "\n".join(_change_lines(result))
-            if op in {"get_activation_status", "list_activation_status"} and (
-                lines := [
-                    line for say in (_stop_lines, repair_lines, _standing_lines, renewed_lines, expiry_lines)
-                    for line in say(result["items"] if "items" in result else [result])
-                ]
-            ):
+            if lines := _list_lines(op, result):
                 result = _Page(result)
                 result.more = "\n".join(lines)
             if op in {"get_release", "get_current_release"} and (lines := repair_lines([result])):

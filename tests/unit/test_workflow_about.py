@@ -84,6 +84,19 @@ def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send): 
         "Alerts that wait for an hourly limit of the policy. max_starts_per_hour: 7 waiting since 2027-01-15 08:00:00 UTC, "
         "2 expired; max_events_per_source_hour: 0 waiting, 1000+ source organizations over it\n"
     )
+    faults = [
+        {"reason": "inputs_missing", "last_hour": "41", "last_ms": 1_800_000_000_000, "rule": "general.to-triage"},
+        {"reason": "other", "last_hour": "1", "last_ms": 1_800_000_000_000},
+    ]
+    send.return_value = 200, canonical({**HEALTH, "state": "alerting", "rule_faults": faults})
+    result = invoke("health", "get", "triage")
+    assert json.loads(result.stdout)["rule_faults"] == faults
+    assert result.stderr == (
+        "D&R rules matched and could not start the workflow, in this clock hour and the one before. No run began, and none will "
+        "until the rule changes, or what it hands over. 41 because the event does not have a field that inputs names "
+        "(inputs_missing), the last at 2027-01-15 08:00:00 UTC by rule general.to-triage; 1 because other, the last at "
+        "2027-01-15 08:00:00 UTC by a rule of another organization\n"
+    )
     # An older service says none of it.
     send.return_value = 200, canonical(HEALTH)
     assert not invoke("health", "get", "triage").stderr

@@ -79,6 +79,7 @@ AdapterOperation = TypedDict("AdapterOperation", {
     'approval_args': NotRequired['list[str]'],
     'confirmation': NotRequired['str'],
     'description': NotRequired['str'],
+    'extension': NotRequired['str'],
     'inputs': 'str',
     'kind': "Literal['read', 'effect']",
     'lookup': NotRequired['str'],
@@ -285,6 +286,7 @@ AttentionCounts = TypedDict("AttentionCounts", {
     'at_least': NotRequired['bool'],
     'failed': NotRequired['int'],
     'oid': 'str',
+    'rule_fault': NotRequired['int'],
     'start_limit': NotRequired['int'],
     'unclear': NotRequired['int'],
     'waiting': NotRequired['int'],
@@ -296,11 +298,12 @@ AttentionItem = TypedDict("AttentionItem", {
     'about': NotRequired['RunAbout'],
     'at_ms': 'int',
     'expires_at_ms': NotRequired['int'],
-    'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox', 'start_limit']",
+    'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox', 'start_limit', 'rule_fault']",
     'limits': NotRequired['list[StartsWaitingForLimit]'],
     'oid': 'str',
     'reason': NotRequired['str'],
     'release_sha256': NotRequired['str'],
+    'rule_faults': NotRequired['list[RuleFault]'],
     'run_id': NotRequired['str'],
     'runs': NotRequired['int'],
     'runs_at_least': NotRequired['bool'],
@@ -487,6 +490,15 @@ CaseCreateResult = TypedDict("CaseCreateResult", {
     'resource_state': "Literal['present', 'deleted']",
 })
 
+CaseDetection = TypedDict("CaseDetection", {
+    'cat': 'str',
+    'detection_id': 'str',
+    'hostname': NotRequired['str'],
+    'priority': NotRequired['int'],
+    'sid': NotRequired['str'],
+    'source': NotRequired['str'],
+})
+
 CaseEntityHit = TypedDict("CaseEntityHit", {
     'added_at': 'str',
     'case_number': 'int',
@@ -526,8 +538,8 @@ CaseEntityResult = TypedDict("CaseEntityResult", {
 CaseInput = TypedDict("CaseInput", {
     'ai_client': NotRequired['str'],
     'ai_session_id': NotRequired['str'],
-    'detection': NotRequired['dict[str, Any]'],
-    'severity': NotRequired['str'],
+    'detection': NotRequired['CaseDetection'],
+    'severity': NotRequired["Literal['critical', 'high', 'medium', 'low', 'info']"],
     'summary': 'str',
 })
 
@@ -943,7 +955,9 @@ Delivery = TypedDict("Delivery", {
 
 Detection = TypedDict("Detection", {
     'cat': 'str',
+    'detect': NotRequired['dict[str, Any]'],
     'detect_mtd': 'dict[str, Any]',
+    'detect_omitted': NotRequired["Literal['too_large']"],
     'detection_id': 'str',
     'found': 'bool',
     'priority': 'int',
@@ -1175,6 +1189,7 @@ FleetActivation = TypedDict("FleetActivation", {
     'rebuild_required': NotRequired['bool'],
     'release_sha256': NotRequired['str'],
     'remedy': NotRequired["Literal['restore_record', 'correct_record', 'save_policy', 'publish_version', 'fix_child']"],
+    'renewed': NotRequired['Renewed'],
     'revision': NotRequired['str'],
     'selected_ms': NotRequired['int'],
     'stale_reference': NotRequired['StaleReference'],
@@ -1201,9 +1216,9 @@ FleetActivationStatusRequest = TypedDict("FleetActivationStatusRequest", {
 FleetAttentionRequest = TypedDict("FleetAttentionRequest", {
     'after': NotRequired['AttentionPosition'],
     'by_workflow': NotRequired['bool'],
-    'count_kinds': NotRequired["list[Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox', 'start_limit']]"],
+    'count_kinds': NotRequired["list[Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox', 'start_limit', 'rule_fault']]"],
     'counts': NotRequired['bool'],
-    'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox', 'start_limit']",
+    'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox', 'start_limit', 'rule_fault']",
     'limit': 'int',
     'oids': 'list[str]',
     'order': NotRequired["Literal['newest', 'ends_first']"],
@@ -1443,6 +1458,7 @@ Health = TypedDict("Health", {
     'rebuild_required': NotRequired['bool'],
     'recent_runs': NotRequired['list[RecentRun]'],
     'refusals_last_hour': 'dict[str, str]',
+    'rule_faults': NotRequired['list[RuleFault]'],
     'sandbox_waits': NotRequired['SandboxWaits'],
     'slow_handoffs_last_hour': NotRequired['str'],
     'starts_dropped_last_hour': NotRequired['str'],
@@ -3028,6 +3044,7 @@ ReleaseHistoryEntry = TypedDict("ReleaseHistoryEntry", {
     'policy': 'dict[str, Any]',
     'profile': 'str',
     'release_sha256': 'str',
+    'renewed': NotRequired['Renewed'],
     'review': NotRequired["Literal['awaiting_review', 'approved', 'denied', 'revoked']"],
     'review_note': NotRequired['str'],
     'reviewer': NotRequired['str'],
@@ -3064,6 +3081,7 @@ ReleaseSummary = TypedDict("ReleaseSummary", {
     'profile': 'str',
     'proof_sha256': 'str',
     'release_sha256': 'str',
+    'renewed': NotRequired['Renewed'],
     'review': "Literal['awaiting_review', 'approved', 'denied', 'revoked']",
     'review_note': NotRequired['str'],
     'reviewer': NotRequired['str'],
@@ -3103,6 +3121,7 @@ ReplaySummary = TypedDict("ReplaySummary", {
     'candidate_sha256': NotRequired['str'],
     'created_ms': 'int',
     'expires_at_ms': 'int',
+    'reason': NotRequired["Literal['no_sandbox']"],
     'replay_id': 'str',
     'run_id': 'str',
     'state': 'str',
@@ -3129,6 +3148,7 @@ ReportLostStartsRequest = TypedDict("ReportLostStartsRequest", {
     'first_ms': 'int',
     'idempotency_key': 'str',
     'last_ms': 'int',
+    'reason': NotRequired['str'],
     'workflow': 'str',
 })
 
@@ -3152,6 +3172,7 @@ Restored = TypedDict("Restored", {
 })
 
 Result = TypedDict("Result", {
+    'by': NotRequired['list[str]'],
     'by_person': NotRequired['bool'],
     'code': NotRequired['str'],
     'status': 'str',
@@ -3255,6 +3276,13 @@ Route = TypedDict("Route", {
     'request': 'str',
     'response': 'str',
     'success_status': 'int',
+})
+
+RuleFault = TypedDict("RuleFault", {
+    'last_hour': 'str',
+    'last_ms': 'int',
+    'reason': "Literal['inputs_render', 'inputs_missing', 'inputs_too_large', 'inputs_too_complex', 'inputs_ambiguous', 'inputs_unsupported', 'acl_restricted', 'field_render', 'field_missing', 'key_empty', 'key_invalid', 'delay_invalid', 'flush_invalid', 'other']",
+    'rule': NotRequired['str'],
 })
 
 Run = TypedDict("Run", {
@@ -3465,14 +3493,6 @@ SearchEvidenceRequest = TypedDict("SearchEvidenceRequest", {
     'run_id': 'str',
 })
 
-SearchInput = TypedDict("SearchInput", {
-    'end_ms': 'int',
-    'limit': NotRequired['int'],
-    'query': 'str',
-    'start_ms': 'int',
-    'stream': NotRequired["Literal['event', 'detect', 'audit']"],
-})
-
 SearchInput2 = TypedDict("SearchInput2", {
     'cursor': NotRequired['str'],
     'end_ms': 'int',
@@ -3497,12 +3517,6 @@ SearchRecordsRequest = TypedDict("SearchRecordsRequest", {
     'key': NotRequired['str'],
     'limit': NotRequired['int'],
     'table': 'str',
-})
-
-SearchResult = TypedDict("SearchResult", {
-    'count': 'int',
-    'partial': 'bool',
-    'rows': 'list[dict[str, Any]]',
 })
 
 SearchResult2 = TypedDict("SearchResult2", {

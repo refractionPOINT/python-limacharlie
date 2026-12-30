@@ -444,10 +444,11 @@
       ],
       "version": "1"
     },
-    "cases.create@1": {
+    "cases.create@2": {
       "adapter": "cases",
       "approval": false,
-      "description": "Open a case, or return the case that already holds the detection.",
+      "description": "Open a case, or return the case that already holds the detection. The case shows the detection as the workflow gave it: it is not compared with the stored one.",
+      "extension": "ext-cases/create_case",
       "inputs": "CaseInput",
       "kind": "effect",
       "lookup": "cases.receipt@2",
@@ -456,6 +457,14 @@
         "ext.request"
       ],
       "receipt": "atomic",
+      "refusals": [
+        "ambiguous_detection",
+        "destination_busy",
+        "gateway_refused",
+        "operation_conflict",
+        "request_refused",
+        "tenant_inactive"
+      ],
       "version": "1"
     },
     "cases.find_by_entity@1": {
@@ -566,6 +575,7 @@
         "public"
       ],
       "description": "Add a note to a case, once. A merged case is refused, and the refusal names the one that is left. A public note, which a customer reads, needs an approval by default.",
+      "extension": "ext-cases/add_case_note",
       "inputs": "CaseNoteInput",
       "kind": "effect",
       "lookup": "cases.note_receipt@2",
@@ -590,6 +600,7 @@
       "adapter": "cases",
       "approval": false,
       "description": "Read the receipt of a case note by its operation key. found: false when nothing is stored under the key now.",
+      "extension": "ext-cases/get_case_note_receipt",
       "inputs": "CaseLookup",
       "kind": "read",
       "outputs": "CaseNoteReceiptRecord",
@@ -626,6 +637,7 @@
       "adapter": "cases",
       "approval": false,
       "description": "Read the receipt of a case creation by its operation key. found: false when nothing is stored under the key now.",
+      "extension": "ext-cases/get_create_case_receipt",
       "inputs": "CaseLookup",
       "kind": "read",
       "outputs": "CaseReceiptRecord",
@@ -667,7 +679,7 @@
     "detection.get@1": {
       "adapter": "lc",
       "approval": false,
-      "description": "Read a detection by its ID.",
+      "description": "Read a detection by its ID, with the event that the rule matched (detect). detect_omitted: too_large says that the event was left out: it has over 48 KiB, or the answer would pass 64 KiB.",
       "inputs": "DetectionRef",
       "kind": "read",
       "outputs": "Detection",
@@ -781,6 +793,9 @@
       "inputs": "TicketLink",
       "kind": "read",
       "outputs": "TicketPlan",
+      "permissions": [
+        "investigation.get"
+      ],
       "receipt": "none",
       "version": "1"
     },
@@ -788,9 +803,15 @@
       "adapter": "jira",
       "approval": true,
       "description": "Copy a case's status or comment to its linked Jira issue, once.",
+      "extension": "ext-cases/add_case_note",
       "inputs": "TicketSync",
       "kind": "effect",
       "outputs": "TicketReceipt",
+      "permissions": [
+        "ext.request",
+        "investigation.get",
+        "investigation.set"
+      ],
       "receipt": "none",
       "version": "1"
     },
@@ -941,6 +962,7 @@
       "adapter": "feedback",
       "approval": false,
       "description": "Send a fixed notice that a workflow needs attention in one or more organizations, with a link to the page of all organizations.",
+      "extension": "ext-feedback/send_notification",
       "inputs": "NotifyFleetInput",
       "kind": "effect",
       "outputs": "NotifyResult",
@@ -960,6 +982,7 @@
       "adapter": "feedback",
       "approval": false,
       "description": "Send a fixed notice with a link to this run to a feedback channel. It holds no text of yours, so it reaches channels that do not allow workflow text; for your own text take notify.person@2.",
+      "extension": "ext-feedback/send_notification",
       "inputs": "NotifyInput",
       "kind": "effect",
       "outputs": "NotifyResult",
@@ -979,6 +1002,7 @@
       "adapter": "feedback",
       "approval": false,
       "description": "Send the workflow's own text, marked as written by it, with a link to this run, to a feedback channel that allows it. Links in it cannot be clicked.",
+      "extension": "ext-feedback/send_notification",
       "inputs": "NotifyMessageInput",
       "kind": "effect",
       "outputs": "NotifyResult",
@@ -1040,22 +1064,6 @@
         "sensor.list"
       ],
       "receipt": "none",
-      "version": "1"
-    },
-    "search.query@1": {
-      "adapter": "lc",
-      "approval": false,
-      "description": "Run a search over a time window, only when it costs nothing; a search that would be billed is refused before it starts.",
-      "inputs": "SearchInput",
-      "kind": "read",
-      "outputs": "SearchResult",
-      "permissions": [
-        "insight.evt.get"
-      ],
-      "receipt": "none",
-      "refusals": [
-        "search_not_free"
-      ],
       "version": "1"
     },
     "search.query@2": {

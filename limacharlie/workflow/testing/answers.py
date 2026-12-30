@@ -83,6 +83,13 @@ def _case_create(value, request, args):
     return _receipt(value, created=True)
 
 
+def _detection(value, request, args):
+    event = [k for k in ("detect", "detect_omitted") if k in value]
+    if not value["found"] and event:
+        return f"{' and '.join(event)} must be left out when found is false"
+    return "detect must be left out when detect_omitted is there" if len(event) == 2 else None
+
+
 def _case_note(value, request, args):
     return _same(value, "receipt.case_number", args["case_number"])
 
@@ -511,7 +518,7 @@ _CHECKS: dict[str, Callable[..., str | None]] = {
     "adapter.get@1": _adapter_get,
     "adapter.restart@1": _same_adapter,
     "cases.add_entity@1": _case_add_entity,
-    "cases.create@1": _case_create,
+    "cases.create@2": _case_create,
     "cases.find_by_entity@1": _case_find,
     "cases.get@1": _case_get,
     "cases.link@1": _same_case,
@@ -521,6 +528,7 @@ _CHECKS: dict[str, Callable[..., str | None]] = {
     "cases.note_receipt@2": _look(None),
     "cases.receipt@2": _look(lambda value: _receipt(value, created=False)),
     "cases.update@2": _same_case,
+    "detection.get@1": _detection,
     "entity.resolve@1": _entity,
     "event.around@2": _event_around,
     "http.get@1": _http("http.get@1"),
@@ -756,7 +764,7 @@ READY: dict[str, Callable[..., dict[str, Any]]] = {
     "adapter.enable@3": _ok_adapter(True),
     "adapter.restart@1": _ok_adapter_restart,
     "cases.add_entity@1": _ok_case_add_entity,
-    "cases.create@1": _ok_case_create,
+    "cases.create@2": _ok_case_create,
     "cases.link@1": _ok_case_link,
     "cases.merge@2": _ok_case_merge,
     "cases.note@2": _ok_case_note,

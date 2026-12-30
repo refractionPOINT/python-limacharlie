@@ -1072,16 +1072,6 @@ def test_every_refusal_says_why(op, status, body, want):
     assert "proxy text" not in str(e)
 
 
-def test_only_workflow_routes_ask_for_detail(monkeypatch):
-    seen = []
-    monkeypatch.setattr(http, "_http", lambda url, verb, body, headers, *a: seen.append(headers) or (200, b"{}"))
-    given = {"Content-Type": "application/json"}
-    http._request(None, "start_run", "POST", "x", b"{}", mutation=True, headers=given)
-    http._request(None, "hive", "POST", "x", b"{}", mutation=True, headers=given)
-    assert [h.get("Accept") for h in seen] == ["application/json; errors=detailed", None]
-    assert given == {"Content-Type": "application/json"}
-
-
 @pytest.mark.parametrize("status, body, text", [
     (400, _REFUSED, "API error (400): dr_rules[1] must be a string, not a number (invalid, field dr_rules[1])"),
     (422, {"error_code": "unprocessable", "reason_code": "TEST_FAILED", "retryable": False, "http_status": 422,

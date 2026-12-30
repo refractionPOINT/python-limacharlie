@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from random import Random
 from typing import Any, Awaitable, Callable, Generic, Literal, Protocol, TYPE_CHECKING, TypeVar, overload
 
 from typing_extensions import NotRequired, TypedDict
@@ -45,6 +46,7 @@ __all__ = [
     "workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain",
     "package_sha256", "profile_sha256", "ReadRetry", "Retry", "TableKey", "TableRecord",
     "RecordOp", "RecordChanges", "TriggerEnv", "Denied", "NoAnswer", "Failed", "ClaimResult", "HttpResponse",
+    "Answer",
 ]
 
 # ``trigger`` is a reserved name in a flow, next to the input parameter and
@@ -103,8 +105,8 @@ class Denied(Exception):
 
         try:
             ok = await w.approval("ask", plan, timeout_s=3600)
-        except Denied:
-            return {"result": "denied"}
+        except Denied as denial:
+            return {"result": "denied", "by": denial["denied_by"]}
         except NoAnswer:
             return {"result": "nobody answered"}
 
@@ -115,6 +117,18 @@ class Denied(Exception):
     again in the same run.
     """
 
+    denied_by: str
+    """Who denied: ``user:<user ID>`` or ``apikey:<key ID>``, never an email address"""
+    approved_by: list[str]
+    """Who had approved before the denial, in the order of their votes. Often nobody"""
+
+    @overload
+    def __getitem__(self, field: Literal["denied_by"], /) -> str: ...
+    @overload
+    def __getitem__(self, field: Literal["approved_by"], /) -> list[str]: ...
+    def __getitem__(self, field: str, /) -> Any:
+        raise NotImplementedError("a flow is compiled, not run")
+
 
 class NoAnswer(Exception):
     """Time ran out for the step in the ``try:`` of a flow.
@@ -123,7 +137,8 @@ class NoAnswer(Exception):
     ``w.approval``, ``w.signal``, ``w.collect``, ``w.subflow``, ``w.read``, ``w.ask``
     or a ``w.effect`` with a callback. For a read or a question it also means that
     it was still lost after its retries, but not that the destination refused it.
-    Without a handler the run ends as ``timed_out``.
+    Without a handler the run ends as ``timed_out``. Nobody answered, so the handler
+    has nothing to read: it takes no ``as``.
     """
 
 
@@ -182,6 +197,25 @@ class ActivityContext(Protocol):
     to write, also not in ``/tmp``: that raises ``PermissionError``.
     """
 
+    clock: int
+    """When the step became ready, in ms since 1970. Use it instead of ``time``: a replay gets the same"""
+    random: Random
+    """Random numbers with a seed of the step's own. A retry and a replay draw the same"""
+
+    def utc(self, ms: int | None = None) -> str:
+        """The run's clock as ``2026-12-30T05:40:12Z``, or another moment in ms since 1970"""
+        ...
+
+    def printable(self, text: str, max_bytes: int | None = None, *, quote: bool = False) -> str:
+        """Text of others for people to read: each character that nobody sees or that turns the text around becomes a space.
+
+        It removes characters, nothing more: **Markdown and links in the text still work** where the
+        result is shown. The result is one line, or with ``quote`` every line behind ``> ``. A
+        result of more than ``max_bytes`` UTF-8 bytes (a whole number, at least 16) is cut to
+        that and ends in ``(cut)``.
+        """
+        ...
+
     def read(self, alias: str, args: dict[str, Any], *, key: str) -> Any:
         """Read a declared projection under a stable logical key"""
         ...
@@ -196,7 +230,26 @@ class Intent:
 
 
 class Approval:
-    """Represent a decision bound to a specific intent"""
+    """Represent a decision bound to a specific intent.
+
+    Pass it to ``w.effect(..., approval=ok)`` as it is: the names in it are for the
+    flow to read, and nothing that the flow makes itself is an approval.
+    """
+
+    approved_by: list[str]
+    """All who approved, in the order of their votes: ``user:<user ID>`` or ``apikey:<key ID>``, never an email address"""
+
+    def __getitem__(self, field: Literal["approved_by"], /) -> list[str]:
+        raise NotImplementedError("a flow is compiled, not run")
+
+
+class Answer(TypedDict):
+    """What ``w.signal`` gives: the value that was sent, and who sent it"""
+
+    value: Any
+    """What was sent. It has no form: whoever answers can send any JSON value"""
+    answered_by: str | None
+    """``user:<user ID>`` or ``apikey:<key ID>``, never an email address. None when the workflow's webhook sent it"""
 
 
 Result = TypeVar("Result", covariant=True)
@@ -237,7 +290,7 @@ class FlowControl(Protocol):
         self,
         step: str,
         /,
-        operation: Literal["cases.create@1"],
+        operation: Literal["cases.create@2"],
         *,
         connection: str,
         target: Any,
@@ -536,6 +589,8 @@ class FlowControl(Protocol):
     ) -> Approval:
         """Ask a person. Catch :class:`Denied` and :class:`NoAnswer` to go on without a yes.
 
+        ``ok["approved_by"]`` lists who approved.
+
         ``reason`` tells the person why the run asks. It is fixed text, and each
         ``{name}`` in it is the place of the fact of that name::
 
@@ -569,8 +624,10 @@ class FlowControl(Protocol):
         only these members of the answer. Read one that may be missing with ``.get``.
         """
         ...
-    async def signal(self, step: str, /, name: str, *, timeout_s: int) -> Any:
+    async def signal(self, step: str, /, name: str, *, timeout_s: int) -> Answer:
         """Wait for a value sent to this run under ``name``.
+
+        ``answer["value"]`` is what was sent, and ``answer["answered_by"]`` who sent it.
 
         A value that came before the step waited was kept, and the step takes
         the oldest one of its name. Catch :class:`NoAnswer` to go on when none comes.
