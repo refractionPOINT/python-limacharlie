@@ -15,9 +15,6 @@ from ..errors import ApiError, AuthenticationError, is_refusal, one_sentence, pa
 from ..workflow.contract import DEFS, REASON, loads, project
 
 
-# A refusal is an error of the contract. The service may know more reasons than
-# this version, and sends them and a sentence only to a client that asks.
-_DETAIL = "application/json; errors=detailed"
 _MISSING = re.compile(r"unauthorized: missing permission ([a-z][a-z0-9_.]{0,63})")
 # A refused record: the record store's codes for "this record is not valid".
 _INVALID = re.compile(r"lc_error_code:(?:INVALID|INVALID_RECORD)\b[ :-]*")
@@ -347,8 +344,6 @@ def _request(
             raise WorkflowsError("unavailable")
     for attempt in range(2):
         attempt_headers = headers.copy()
-        if op != "hive":
-            attempt_headers["Accept"] = _DETAIL
         payload = body
         if client is not None:
             jwt = kept or client._jwt

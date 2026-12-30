@@ -380,7 +380,10 @@ def test_low_priority_waits_then_scores():
 - `run.to_case("suite/case")` or `write_case("tests/workflow.json", run,
   "suite/case")` turns a test into a version 3 suite case for the build gate,
   and checks it with the tool. A run that replaced an activity's code with a
-  fake is refused, because the build runs the real code.
+  fake is refused, because the build runs the real code. When the tests change the
+  suite, `workflow test` runs everything once more, with the new cases, and its
+  result is that of the second run. So one `workflow test` also brings back a suite
+  that a newer environment refuses.
 - `project(".").run(...)` does not read the JSON suite, so it works while the suite
   is still behind the flow. Everything else does: `workflow test`, `build` and
   `publish` refuse a suite that does not fit the flow, or that has no case yet.

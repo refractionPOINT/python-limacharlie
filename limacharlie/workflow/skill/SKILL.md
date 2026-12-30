@@ -185,7 +185,8 @@ def test_low_priority_waits_then_scores():
   your real activity code, so a run that used `fakes.activities` is refused
   unless the fake only raised a `Fault`. It also runs the code of an attempt that
   failed by itself, so repair the code first or the case expects that failure. The
-  case checks the output, the intents and the records that the run wrote.
+  case checks the output, the intents and the records that the run wrote. When the
+  tests change the suite, `workflow test` runs everything once more with it.
 
 It needs CPython 3.13 on the machine. The first command that needs the
 toolchain downloads and verifies it. When that is not possible, the message

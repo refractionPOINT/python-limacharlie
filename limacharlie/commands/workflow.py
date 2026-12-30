@@ -29,6 +29,7 @@ from ..workflow import Toolchain, WorkflowProject, package_sha256, profile_sha25
 from ..workflow.check import check_policy, check_profile, check_rules, draft_policy, start_rules
 from ..workflow.contract import CATALOG, DEFS, ROUTES, SCHEMA, canonical, loads, sha256, validate
 from ..workflow.describe import describe_operation, referenced
+from ..workflow.diagnostics import HINTS
 from ..workflow.generation import UPDATE, find, newest
 from ..workflow.files import collect, toml
 from ..workflow.clouds import check_clouds
@@ -1064,6 +1065,9 @@ _COUNT_HELP = (
     " When the flow could start more activities than a build may, it also runs the test suite to count them, "
     "which runs the project's code."
 )
+_WRITES = (
+    "Tests of this project write cases with write_case, so `limacharlie workflow test` may already bring the suite up to date."
+)
 _RULES_HELP = (
     "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. With "
     "--profile-file or --policy-file also workflow_connection records, for what the service refuses in the "
@@ -1143,6 +1147,15 @@ def _say_moved(before, lock):
     click.echo(f"workflow.lock was for {was}, and is now for generation {new} of the toolchain.", err=True)
 
 
+def _say_who_writes(result, root):
+    """Add to the hint of a suite that is behind the flow that the project's tests write it, when they do"""
+    wrong = [d for d in result.get("diagnostics") or () if d["code"] == "invalid_suite"]
+    files = [*root.glob("*.py"), *root.glob("tests/**/*.py")] if wrong else []
+    if any(re.search(rb"^[^#\n]*\bwrite_case\(", file.read_bytes(), re.M) for file in files):
+        for d in wrong:
+            d["hint"] = f"{d.get('hint') or HINTS['invalid_suite']} {_WRITES}"
+
+
 def _project_command(name, description):
     def run(
         ctx, project, wheels_dir, locked=True, out=None, profile_file=None, policy_file=None, rules=(), strict=False,
@@ -1168,6 +1181,7 @@ def _project_command(name, description):
                 _check_around(p.root, result, profile_file, policy_file, rules, strict)
                 if strict and result["ok"] and (wrong := _count_suite(ctx, p.root, wheels_dir)):
                     result["diagnostics"], result["ok"] = [*result["diagnostics"], wrong], False
+            _say_who_writes(result, p.root)
             _explain_diagnostics(ctx, result, p.root)
             if name == "build":
                 return result
@@ -1287,7 +1301,8 @@ def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, no_
     suite case that calls a child workflow without faking it runs the project given with
     --child. Without one it is reported as "not decided locally" and the
     command does not succeed: the regional build runs the real child. A suite
-    that starts more activities than a build may start fails too. Local
+    that starts more activities than a build may start fails too. When the
+    tests change the suite, with write_case, everything runs once more. Local
     reports never confer release authority.
     """
     if package is not None:
@@ -1308,6 +1323,17 @@ def test(ctx, project, package, case, junit, no_suite, children, wheels_dir, no_
                 write_file(junit, harness_report({"ok": False}))
             raise
     return _run_pytest(ctx, project, case, junit, no_suite, list(pytest_args), children, wheels_dir, no_install)
+
+
+# pytest's exit status after Ctrl-C.
+_INTERRUPTED = 2
+
+
+def _suite(root):
+    """The JSON suite of a project as it is now. None without one, which pytest then reports"""
+    with suppress(OSError, ValueError, KeyError, TypeError):
+        return (root / toml((root / "workflow.toml").read_bytes())["suite"]).read_bytes()
+    return None
 
 
 def _run_pytest(ctx, project, case, junit, no_suite, extra, children=(), wheels_dir=None, no_install=False):
@@ -1353,8 +1379,13 @@ def _run_pytest(ctx, project, case, junit, no_suite, extra, children=(), wheels_
     ) as folder:
         if folder:
             args[5:5] = ["--workflow-packages", str(folder)]
+        before = None if no_suite else _suite(root)
         # pytest's report goes to stderr so stdout carries only this command's result.
         code = subprocess.call(args, cwd=root, stdout=2)
+        if code != _INTERRUPTED and not no_suite and _suite(root) != before:
+            # The cases that ran are those of before. Once only: a test may write another case each time.
+            note(ctx, "The tests changed the JSON suite, so everything runs once more, with the suite as it is now.")
+            code = subprocess.call(args, cwd=root, stdout=2)
     result = {"ok": code == 0, "pytest_exit_code": code, "project": str(root)}
     if folder:
         result["packages_dir"] = str(folder)

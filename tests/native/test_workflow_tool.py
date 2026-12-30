@@ -3,6 +3,7 @@
 Nothing here is skipped: without the tool these tests fail. README.md says how to get it.
 """
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -500,3 +501,59 @@ def test_a_whole_test_with_other_versions_than_limacharlie_has(tmp_path, monkeyp
     result, said = workflow("test", "--project", str(project.root), "--", "-s")
     assert result["packages_dir"].startswith(str(tmp_path / ".limacharlie.d/workflow-packages"))
     assert "LATER []" in said, said
+
+
+def test_a_suite_that_the_tests_write_runs_as_they_leave_it(tmp_path, monkeypatch):
+    """After a new environment, or a change of the flow, one `workflow test` brings the suite back"""
+    native_install(tmp_path, monkeypatch, home=tmp_path / ".limacharlie.d" / "workflow-tool")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[2]))
+    root = tmp_path / "respond"
+    shutil.copytree(Path(__file__).parents[1] / "unit/fixtures/workflows/respond", root)
+    suite = root / "tests/workflow.json"
+    behind = loads(suite.read_bytes())
+    behind["suites"][0]["cases"] = [case] = [c for c in behind["suites"][0]["cases"] if c["id"] == "approved"]
+    [approval] = [o for o in case["observations"] if o["kind"] == "approval"]
+    del approval["result"]["by"]
+    behind = canonical(behind)
+    suite.write_bytes(behind)
+    WorkflowProject(root).lock()
+
+    def workflow(command, *args):
+        command = [sys.executable, "-m", "limacharlie", "--output", "json", "workflow", command, "--project", str(root), *args]
+        done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=300)
+        return done.returncode, loads(done.stdout.encode()), done.stderr
+
+    code, result, _ = workflow("validate")
+    assert code == 4 and "write_case" not in str(result), result
+    # Tests that write nothing: a suite that is behind stays wrong, and nothing runs twice.
+    test = root / "tests/test_flow.py"
+    test.write_text("# write_case() would do it\ndef test_it():\n    pass\n")
+    assert "write_case" not in str(workflow("validate")[1])
+    code, result, said = workflow("test")
+    assert code == 4 and not result["ok"] and said.count("test session starts") == 1, said
+
+    write = (
+        "from limacharlie.workflow.testing import Answered, Fakes, project, write_case\n\n\n"
+        "def test_it():\n"
+        "    fakes = Fakes()\n"
+        "    fakes.signals['go'] = Answered({'note': 'ok'}, by='user:ana')\n"
+        "    fakes.approvals['ask'] = Answered(True, by='user:bo')\n"
+        "    fakes.ok('adapter.disable@3')\n"
+        "    run = project('.').run(inputs={'name': 'one'}, fakes=fakes)\n"
+        "    assert run.state == 'completed', repr(run)\n"
+        "    write_case('tests/workflow.json', run, 'loop/approved')\n"
+    )
+    test.write_text(write)
+    code, result, _ = workflow("validate")
+    assert code == 4 and all("limacharlie workflow test" in d["hint"] for d in result["diagnostics"]), result
+    code, result, said = workflow("test")
+    assert code == 0 and result["ok"], said
+    assert said.count("test session starts") == 2 and "everything runs once more" in said, said
+    assert suite.read_bytes() != behind and workflow("validate")[0] == 0
+    code, _, said = workflow("test")
+    assert code == 0 and said.count("test session starts") == 1, said
+    # With --no-suite nothing depends on the suite.
+    suite.write_bytes(behind)
+    code, _, said = workflow("test", "--no-suite")
+    assert code == 0 and said.count("test session starts") == 1, said
