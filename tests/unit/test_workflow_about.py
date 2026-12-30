@@ -106,7 +106,7 @@ def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send): 
     (1, "token_refused", "1 connection cannot sign in: its token service refused the client (token_refused)"),
     (1, "token_refused.invalid_client",
      "1 connection cannot sign in: its token service refused the client (token_refused.invalid_client)"),
-    (2, "credential_incomplete", "2 connections cannot sign in. One of them: its secret is not what its kind needs (credential_incomplete)"),
+    (2, "credential_incomplete", "2 connections cannot sign in. One of them: its secret is not what the connection needs (credential_incomplete)"),
     (3, "a_later_code", "3 connections cannot sign in. One of them: a_later_code"),
 ])
 def test_health_says_that_connections_cannot_sign_in(cli_sdk, send, count, code, said):  # noqa: F811

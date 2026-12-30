@@ -21,7 +21,8 @@ MAX_ENTERED = 64 << 10
 
 _ADAPTER_FAULTS = {
     "failed": ("unknown", "not_sent", "conflict"),
-    "denied": ("denied", "authorization_revoked"),
+    # Of a policy. A person denies an approval only.
+    "denied": ("authorization_revoked", "denied"),
     "timed_out": ("deadline",),
 }
 # Reasons that the engine itself gives a read or an effect, whatever the operation. In all of them nothing was done.
@@ -42,7 +43,7 @@ _FAULTS: dict[str, dict[str, tuple[str, ...]]] = {
     "effect": {
         **_ADAPTER_FAULTS, "failed": ("not_sent", "conflict", *_REFUSED, "not_applied"), "unknown": ("outcome_unknown",),
     },
-    "approval": {"denied": _ADAPTER_FAULTS["denied"], "timed_out": ("deadline",)},
+    "approval": {"denied": ("denied", "authorization_revoked"), "timed_out": ("deadline",)},
     "signal": {"timed_out": ("deadline",)},
     "reference": {"failed": ("reference_in_use",)},
     "claim": {"failed": ("budget_exceeded",)},
@@ -72,7 +73,7 @@ class Fault(Exception):
     ``status`` and the ``code`` each step can report (the first is the default):
 
     - read: ``failed`` (``unknown``, ``not_sent``, ``conflict``), ``denied``
-      (``denied``, ``authorization_revoked``), ``timed_out``
+      (``authorization_revoked``, ``denied``), ``timed_out``
     - ``w.poll``: as a read, for the check that the fake answers. After
       ``failed`` with ``unknown``, ``not_sent``, ``rate_limited`` and others that say
       nothing about the answer it asks again. ``timed_out`` ends the poll:

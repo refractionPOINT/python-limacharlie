@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from limacharlie.workflow.contract import CATALOG, LIMITS
-from limacharlie.workflow.testing import Fakes, project
+from limacharlie.workflow.testing import Fakes, Fault, project
 from limacharlie.workflow.testing.fakes import _FAULTS
 from tests.unit.test_workflow_testing import PROJECTS, package, raising, replayed, tool  # noqa: F401
 
@@ -108,6 +108,14 @@ CODE_READS = table("read", refusals=RECORD_REFUSALS, rows={
     ("failed", ("conflict", "gateway_refused", "request_refused", *RECORD_REFUSALS)): ("failed", None, 1),
     ("denied", ("denied", "authorization_revoked")): ("failed", "user_error", 3),
 })
+
+
+@pytest.mark.parametrize("kind,code", [
+    *((kind, "authorization_revoked") for kind in ("read", "ask", "poll", "effect", "table")), ("approval", "denied"),
+])
+def test_a_denied_step_has_the_code_of_a_live_run_by_default(kind, code):
+    # A person denies an approval. Everything else is refused by the policy.
+    assert Fault("denied").result(kind) == {"status": "denied", "code": code}
 
 
 @pytest.mark.parametrize("status,code,expected", READS)

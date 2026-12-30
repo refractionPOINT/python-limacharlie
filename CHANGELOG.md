@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.36.0 - December 30, 2026
+
+- **Workflows: a connection can sign in with a private key** in place of a client secret, as Okta and Microsoft Entra ID want it. The
+  record of a connection of `kind: oauth2` takes `client_auth: private_key_jwt`, and its secret has `client_id`, `private_key`, and
+  `key_id` (Okta) or `certificate` (Microsoft). The guide for assistants has both forms.
+  `workflow connection check` signs in with the key and says what is wrong with it.
+- Workflows: in a local test, `Fault("denied")` of a read or an effect has the code `authorization_revoked`, the one that the service
+  gives. The step ended with that reason before too. A denied approval keeps `denied`.
+
 ## 5.35.0 - December 30, 2026
 
 - **Workflows: a run that a person denied is no failure.** The approval did its job. `workflow run list` and `workflow run events`

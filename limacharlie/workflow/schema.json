@@ -15141,7 +15141,8 @@
         "client_auth": {
           "enum": [
             "body",
-            "basic"
+            "basic",
+            "private_key_jwt"
           ]
         },
         "external_id": {

@@ -243,7 +243,7 @@ def _begins_later(run):
 
 # Why a connection cannot sign in. A later service may have more codes: they are shown as they are.
 _CANNOT_SIGN_IN = {
-    "credential_incomplete": "its secret is not what its kind needs",
+    "credential_incomplete": "its secret is not what the connection needs",
     "token_refused": "its token service refused the client",
 }
 

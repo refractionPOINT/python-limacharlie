@@ -1488,7 +1488,7 @@ rules before they run: it warns when a rule needs a field that an alert may not 
 
 A workflow whose connections cannot sign in stays `ready`, and `state` of its health stays as it is. `connection_problems`
 says it, in `health get`, `health list` and `fleet status --health`, and stderr says it in words. `count` is how many
-connections cannot sign in, and `code` is one of their codes: `credential_incomplete` (the secret is not what the kind of the
+connections cannot sign in, and `code` is one of their codes: `credential_incomplete` (the secret is not what the
 connection needs) or `token_refused` (the token service refused the client). A cause can follow after a dot, such as
 `token_refused.invalid_client`, so compare the part before the dot. A later service may have more codes: they are
 shown as they are. The field is not there when every connection can sign in, or when the service could not read it.
