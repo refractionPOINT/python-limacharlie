@@ -25,7 +25,7 @@ HINTS = {
     "at": "Step ID, ordered scope path and one-based attempt.",
     "body": "Exact signed UTF-8 object text including newlines.",
     "etag": "Current record hash, or an empty string for create only.",
-    "expired": "Only the workflows whose policy expired, the last one first. Not with workflow.",
+    "expired": "Only the workflows whose policy expired, the last one first. A workflow can take up to a minute to appear after its policy expired. Not with workflow.",
     "offset": "Byte offset in the complete object.",
     "generation": "newest, or the id of a generation in the answer to newest.",
     "targets": "Unique same-region organization IDs. Requires workflow.set in each.",

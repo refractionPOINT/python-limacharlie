@@ -171,9 +171,9 @@ def target_lines(target):
     """What a reviewer has to know before the decision, the most important first"""
     cannot = target.get("review") == "awaiting_review" and target.get("can_review") is False
     return [
-        *([f"You cannot approve this release (can_review is false). Another release may have taken its place, or you are not one "
-           f"of those who may approve it. limacharlie workflow status get {_line(target['workflow'])} shows the release that "
-           "waits now"] if cannot else []),
+        *([f"You cannot approve this release (can_review is false). Either another release took its place, and then nobody can "
+           "approve it any more, or you are not one of those who may approve it. limacharlie workflow status get "
+           f"{_line(target['workflow'])} shows the release that waits now"] if cannot else []),
         *_history_lines(target),
         *_call_lines(target),
         *expiry_lines([target]),

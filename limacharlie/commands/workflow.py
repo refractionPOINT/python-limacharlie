@@ -1999,7 +1999,10 @@ _REVIEW_HELP = {
     "note": "Why, in one line. It is shown beside who decided. No workflow can read it.",
 }
 _FLAG_HELP = {
-    "expired": "Only the workflows whose policy expired, the last one first. No other list has them. Not with --workflow.",
+    "expired": (
+        "Only the workflows whose policy expired, the last one first. No other list has them. A workflow can take up to a "
+        "minute to appear after its policy expired. Not with --workflow."
+    ),
     "flush": "Start now, and wake the run that owns this key if it is waiting.",
     "release": "Release ownership of the key after this step.",
     "dry_run": "Run every check without changing anything.",

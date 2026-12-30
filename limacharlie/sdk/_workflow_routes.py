@@ -1224,7 +1224,7 @@ class WorkflowRoutes:
 
         Args:
             cursor: Opaque next page token for the unchanged query.
-            expired: Only the workflows whose policy expired, the last one first. Not with workflow.
+            expired: Only the workflows whose policy expired, the last one first. A workflow can take up to a minute to appear after its policy expired. Not with workflow.
             limit: Page size up to 100, or a decimal string for a monthly budget.
             workflow: Workflow.
 
