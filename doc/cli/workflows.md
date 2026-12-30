@@ -1063,7 +1063,8 @@ When you cannot, `cannot_decide` says why, and so does the refusal of a decision
 | `already_voted` | You voted on it already, with any of your keys |
 | `unnamed` | The service cannot tell who you are |
 
-Without `may_decide` the service does not know, which does not mean no. stderr says all this in words.
+Without `may_decide` the service does not know, which does not mean no. stderr says all this in words. When no policy
+lists `approvers`, `run approval` has no `deciders`: everybody with the permission `workflow.approve` may decide then.
 
 `run decide` reads the job, its revision and what the action would do from the run, which needs `workflow.run.get`. In
 the SDK, `waiting_approval` returns these for `decide`. With `--intent-sha256`, as `run approval` prints the command, a
