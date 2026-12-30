@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.34.0 - December 30, 2026
 
 - **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with
   `workflow lock --upgrade`, then build them. The environment before it is gone from the service.
@@ -27,6 +27,9 @@
 - Workflows: when your tests write a test case with `write_case`, `workflow test` runs everything once more with the new case.
   Until now the first run failed on the case of before, for example after `workflow lock --upgrade`. `workflow validate`
   and `workflow build` say it in the hint.
+- Workflows: `workflow review list`, `workflow history` and `workflow fleet status` say which changed record made the service
+  prepare a release again (`renewed`), as `workflow status get` does since 5.33.0. The history says it for a workflow without
+  a required review too.
 - Workflows: `workflow replays list` says why a replay timed out (`reason`), as `workflow replays get` does.
 
 ## 5.33.0 - December 30, 2026
@@ -34,7 +37,6 @@
 - **Workflows: why a release waits for a review although nobody saved its policy.** When a connection, a Secret or an AI agent of
   a workflow changes, the service makes its release again. `workflow review target` and `workflow status get` now name what
   changed (`renewed`), and stderr says it in words: "made again because the Secret crm-key changed".
-  `workflow review list`, `workflow history` and `workflow fleet status` say it too.
 - Workflows: `workflow review target` says when you cannot approve the release, for example because another one took its place.
 - **Workflows: `workflow status list --expired`** lists the workflows whose policy expired. In the SDK: `expired=True` of
   `list_activation_status`.
