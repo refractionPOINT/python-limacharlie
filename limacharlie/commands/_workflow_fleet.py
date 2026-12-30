@@ -33,7 +33,7 @@ from ..workflow.contract import canonical, sha256, validate
 from ..workflow.toolchain import read_file, write_file
 from . import workflow as cli
 from ._output_helpers import note
-from ._workflow_review import expiry_lines, repair_lines
+from ._workflow_review import expiry_lines, renewed_lines, repair_lines
 
 # Organizations that are read or written at the same time.
 _AT_ONCE = 8
@@ -664,7 +664,7 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
     shown = "connections" if any("connection_problems" in row for row in page["items"]) else "runs"
     page.rows = [_status_row({**row, "health": shown} if health else row) for row in page["items"]]
     lines = [
-        line for say in (cli._stop_lines, repair_lines, cli._standing_lines, expiry_lines, _sign_in_lines)
+        line for say in (cli._stop_lines, repair_lines, cli._standing_lines, renewed_lines, expiry_lines, _sign_in_lines)
         for line in say(page["items"])
     ]
     if not all_pages and "cursor" in page:

@@ -40,7 +40,9 @@ from ..workflow.schedule import NoTimeZones, next_starts
 from ..workflow.toolchain import MAX_REQUEST, read_file, write_file
 from ._output_helpers import command_output, note, note_warnings
 from ._workflow_publish import publish as publish_content
-from ._workflow_review import cannot_text, decides_text, expiry_lines, renewed_lines, repair_lines, target_lines
+from ._workflow_review import (
+    cannot_text, decides_text, expiry_lines, renewed_lines, renewed_release_lines, repair_lines, target_lines,
+)
 from ._workflow_review import utc as _utc
 
 
@@ -682,6 +684,21 @@ def _standing_lines(items):
     if lost := last.get("lost_triggers"):
         lines.append(f"The update took these ways to start it away: {', '.join(lost)}")
     return lines
+
+
+# What stderr says about the items of an answer, or about the one item that the answer is.
+_SAID_OF_ITEMS = {
+    **dict.fromkeys(
+        ("get_activation_status", "list_activation_status"),
+        (_stop_lines, repair_lines, _standing_lines, renewed_lines, expiry_lines),
+    ),
+    **dict.fromkeys(("list_releases", "list_release_history"), (renewed_release_lines,)),
+}
+
+
+def _list_lines(op, result):
+    items = result["items"] if "items" in result else [result]
+    return [line for say in _SAID_OF_ITEMS.get(op, ()) for line in say(items)]
 
 
 def _counts(counts):
@@ -2635,12 +2652,7 @@ def _remote(op, path):
             if op == "list_run_changes":
                 result = _Page(result)
                 result.more = "\n".join(_change_lines(result))
-            if op in {"get_activation_status", "list_activation_status"} and (
-                lines := [
-                    line for say in (_stop_lines, repair_lines, _standing_lines, renewed_lines, expiry_lines)
-                    for line in say(result["items"] if "items" in result else [result])
-                ]
-            ):
+            if lines := _list_lines(op, result):
                 result = _Page(result)
                 result.more = "\n".join(lines)
             if op in {"get_release", "get_current_release"} and (lines := repair_lines([result])):

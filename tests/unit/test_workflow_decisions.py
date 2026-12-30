@@ -253,6 +253,51 @@ def test_a_review_although_nobody_saved(cli_sdk, send, renewed, said):  # noqa: 
     assert "contain waits for a review: its release was made again because" in shown.stderr and f"{said}.\n" in shown.stderr
 
 
+def test_the_releases_of_a_list_that_nobody_saved(cli_sdk, send):  # noqa: F811
+    known = {k: v for k, v in _release().items() if k not in ("state", "policy", "policy_etag")}
+    rows = [
+        {**known, "release_sha256": f"{n}" * 64, "review": "awaiting_review", "can_review": True, "frozen_ms": 1} for n in (1, 2)
+    ]
+    rows[0]["renewed"] = {"records": [CRM]}
+    send.return_value = pages({"items": rows})[0]
+    shown = invoke("review", "list")
+    assert shown.exit_code == 0 and json.loads(shown.stdout)["items"] == rows, shown.stderr
+    assert shown.stderr.splitlines() == [
+        f"Release {'1' * 64} of {rows[0]['workflow']} was made again because the Secret crm-key changed, and waits for a review.",
+    ]
+
+
+def test_the_releases_of_the_history_that_nobody_saved(cli_sdk, send):  # noqa: F811
+    renewed = [
+        {"review": "awaiting_review", "renewed": {"records": [CRM]}}, {"review": "approved", "renewed": {"more": 1}},
+        {"review": "approved"}, {"renewed": {}},  # The last one needed no review.
+    ]
+    rows = [
+        {"release_sha256": f"{n}" * 64, "package_sha256": ID, "profile": "default", "selected_ms": 9 - n, "author": "ana",
+         "policy": {"package_sha256": ID, "profile": "default"}, "live": n == 1, **more} for n, more in enumerate(renewed, 1)
+    ]
+    send.return_value = pages({"workflow": "contain", "items": rows})[0]
+    shown = invoke("history", "contain")
+    assert shown.exit_code == 0 and json.loads(shown.stdout)["items"] == rows, shown.stderr
+    assert shown.stderr.splitlines() == [
+        f"Release {'1' * 64} was made again because the Secret crm-key changed, and waits for a review.",
+        f"Release {'2' * 64} was made again because at least 1 record changed.",
+        f"Release {'4' * 64} was made again because a record that it uses changed.",
+    ]
+
+
+def test_a_changed_record_in_many_organizations(cli_sdk, send):  # noqa: F811
+    waits = {"workflow": "contain", "state": "awaiting_review", "reason": "REVIEW_REQUIRED", "renewed": {"records": [CRM]}}
+    rows = [
+        *({**waits, "oid": f"00000000-0000-4000-8000-00000000000{n}"} for n in (1, 2)),
+        {**waits, "oid": "00000000-0000-4000-8000-000000000003", "renewed": {"records": [CRM], "more": 2}},
+    ]
+    send.return_value = pages({"items": rows, "asked": 3, "not_allowed": [], "not_allowed_count": 0})[0]
+    said = invoke("fleet", "status").stderr
+    assert "contain waits for a review in 2 organizations: its release was made again because the Secret crm-key changed.\n" in said
+    assert "contain waits for a review: its release was made again because the Secret crm-key and at least 2 more changed.\n" in said
+
+
 @pytest.mark.parametrize("review, can_review, told", [
     ("awaiting_review", False, True), ("awaiting_review", True, False), ("approved", False, False),
 ])
