@@ -253,6 +253,18 @@ def test_a_review_although_nobody_saved(cli_sdk, send, renewed, said):  # noqa: 
     assert "contain waits for a review: its release was made again because" in shown.stderr and f"{said}.\n" in shown.stderr
 
 
+@pytest.mark.parametrize("review, can_review, told", [
+    ("awaiting_review", False, True), ("awaiting_review", True, False), ("approved", False, False),
+])
+def test_a_release_that_the_caller_cannot_approve(cli_sdk, send, review, can_review, told):  # noqa: F811
+    target = {**TARGET, "review": review, "can_review": can_review, "renewed": {"records": [CRM]}}
+    send.return_value = pages(target)[0]
+    shown = invoke("review", "target", "--release-sha256", target["release_sha256"])
+    first = shown.stderr.splitlines()[0]
+    assert first.startswith("You cannot approve this release") is told, shown.stderr
+    assert (f"workflow status get {target['workflow']} " in first) is told, shown.stderr
+
+
 def test_the_workflows_whose_policy_expired(cli_sdk, send):  # noqa: F811
     gone = {"workflow": "contain", "state": "disabled", "disabled_because": "expired", "expired_at_ms": 7}
     send.return_value = pages({"items": [gone], "cursor": "c"})[0]

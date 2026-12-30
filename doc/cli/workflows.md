@@ -1530,7 +1530,8 @@ it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_refer
 Without `remedy` the service cannot tell, or something else blocks the workflow: see `lift` and `reason`. A refused start has
 `remedy` in its error too. With the state `disabled`,
 `disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status list --expired` lists the
-workflows whose policy expired, the last one first: `status list` alone does not have them. `status get` and `status list` have
+workflows whose policy expired, the last one first: `status list` alone does not have them. A workflow comes into that list
+a little after its policy expired; `status get` says it at once. `status get` and `status list` have
 these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says.
 
 `expires_at_ms` is when the policy expires, and nothing starts from then on. stderr says it in the last 30 days.

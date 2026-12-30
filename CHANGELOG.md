@@ -5,6 +5,7 @@
 - **Workflows: why a release waits for a review although nobody saved its policy.** When a connection, a Secret or an AI agent of
   a workflow changes, the service makes its release again. `workflow review target` and `workflow status get` now name what
   changed (`renewed`), and stderr says it in words: "made again because the Secret crm-key changed".
+- Workflows: `workflow review target` says when you cannot approve the release, for example because another one took its place.
 - **Workflows: `workflow status list --expired`** lists the workflows whose policy expired. In the SDK: `expired=True` of
   `list_activation_status`.
 - Workflows: `workflow status get` names the child workflow whose change keeps the parent from running.
