@@ -291,13 +291,13 @@ def test_cli_says_what_an_answer_lacks(cli_sdk, send, tmp_path):  # noqa: F811
     at = tmp_path / "at.json"
     at.write_text(json.dumps(JOB["at"]))
     # The command asks for nothing: the service took the answer without the field.
-    for lacks in (["/json/url"], None):
+    for lacks, told in ((["/json/url"], "/json/url"), ([""], "a value"), (None, None)):
         receipt = {"run_id": "c" * 64, "state": "applied", "revision": "5", **({"answer_missing": lacks} if lacks else {})}
         send.return_value = 200, canonical(receipt)
         done = reconcile("--at-file", str(at), "--outcome", "applied", "--answer", '{"json": {"id": "7"}}')
         assert done.exit_code == 0, done.output
         assert json.loads(done.output[:done.output.index("\n}") + 2]) == receipt
-        assert ("The answer lacks /json/url. Only some paths" in done.output) == bool(lacks)
+        assert (f"The answer lacks {told}. Only some paths" in done.output) == bool(lacks)
 
 
 def test_cli_shows_when_a_refused_write_goes_out_again(cli_sdk, send):  # noqa: F811

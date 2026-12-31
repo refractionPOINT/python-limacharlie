@@ -683,8 +683,9 @@ def _verify(op, oid, req, out):
                 and not out["output_truncated"]
                 and not out.get("response_truncated")
             )
-        # A step returned something, or it was refused.
-        _require(not {"output", "response"} <= out.keys())
+        # A step returned something, or it was refused. A value that is too large
+        # to show leaves only its flag.
+        _require(not all(side in out or out.get(f"{side}_truncated") for side in ("output", "response")))
     elif model == "Release":
         policy = out["policy"]
         _policy(policy)

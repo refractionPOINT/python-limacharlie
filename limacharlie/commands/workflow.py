@@ -2701,9 +2701,10 @@ def _remote(op, path):
                 result = _Page(result)
                 result.more = _NO_VALUES[result["reason"]]
             if op == "reconcile_run" and (missing := result.get("answer_missing")):
+                lacks = ", ".join(pointer or "a value" for pointer in missing)
                 result = _Page(result)
                 result.more = (
-                    f"The answer lacks {output.format_line_for_reading(', '.join(missing))}. Only some paths of the flow read "
+                    f"The answer lacks {output.format_line_for_reading(lacks)}. Only some paths of the flow read "
                     "that: a run that takes such a path fails there (invalid_input)."
                 )
             if op == "cancel_run":
