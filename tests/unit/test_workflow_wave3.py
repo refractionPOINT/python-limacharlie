@@ -522,6 +522,7 @@ def test_cli_names_the_sensor_of_an_approval(cli_sdk, send):  # noqa: F811
     run = {**RUN, "pending_approvals": [WAITING, child], "more_approvals": True}
     said = say(run, "get", "--run-id", ID)
     assert said == (
+        f"Approval {ID}: sensor.isolate@1\n"
         f"{line}(ws1), of a child run, decide it with --run-id {OTHER_RUN}\n"
         "More approvals may wait than are listed (more_approvals).\n"
     )
