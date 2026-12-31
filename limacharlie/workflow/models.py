@@ -884,6 +884,7 @@ Connection = TypedDict("Connection", {
 
 ConnectionCheck = TypedDict("ConnectionCheck", {
     'at_ms': 'int',
+    'checked': NotRequired["Literal['signed_in', 'form_only']"],
     'code': NotRequired['str'],
     'ok': 'bool',
 })
@@ -2009,6 +2010,7 @@ Job = TypedDict("Job", {
     'at': 'Occurrence',
     'blocking_child': NotRequired['BlockingChild'],
     'call': NotRequired['OutsideCall'],
+    'can_check_again': NotRequired['bool'],
     'child_run_id': NotRequired['str'],
     'child_workflow': NotRequired['str'],
     'decided_by': NotRequired['str'],
@@ -4102,7 +4104,7 @@ Step = TypedDict("Step", {
 })
 
 StepData = TypedDict("StepData", {
-    'kept': "Literal['all', 'failed', 'none']",
+    'kept': "Literal['all', 'none']",
     'kept_until_ms': NotRequired['int'],
 })
 

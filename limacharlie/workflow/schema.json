@@ -3316,6 +3316,12 @@
         "at_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "checked": {
+          "enum": [
+            "signed_in",
+            "form_only"
+          ]
+        },
         "code": {
           "$ref": "#/$defs/s"
         },
@@ -7667,6 +7673,9 @@
         },
         "call": {
           "$ref": "#/$defs/OutsideCall"
+        },
+        "can_check_again": {
+          "$ref": "#/$defs/b"
         },
         "child_run_id": {
           "$ref": "#/$defs/hash"
@@ -15327,7 +15336,6 @@
         "kept": {
           "enum": [
             "all",
-            "failed",
             "none"
           ]
         },

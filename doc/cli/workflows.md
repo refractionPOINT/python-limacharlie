@@ -1286,7 +1286,9 @@ the action, because the run or the step was over: look at the destination yourse
     enter a part: `answer_missing` names it too, and the step gets that part.
   - Neither: the flow has a default for it.
   - `members`: what later steps read below that place, and have no default for. An answer without one of these is refused.
-- `--note` is for either one, and the run's history shows it.
+- `--outcome lookup`: the service looks again what became of the action, and settles it if it can tell. A job with
+  `can_check_again` takes it, and `run jobs` names those. Others, such as an `http.send@1`, have nothing to look at.
+- `--note` is for any of them, and the run's history shows it.
 
 `run reconcile` reads the job, its revision and the action from the run. When several actions are open,
 choose one with `--step`, or with `--job-id` for an item of a map. In a script that already has the job,
@@ -1993,7 +1995,7 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   earlier version of the record, such as another secret or host: it cannot use the
   connection any more, and each of its unfinished runs ends at its next call.
   `last_check` is what the last `connection check` found, whoever ran it, and is there
-  for 30 days. It needs `workflow_policy.get`.
+  for 30 days. `checked` says what it stands on: `signed_in` or `form_only`. It needs `workflow_policy.get`.
 - `records uses --selector table --value GUID` shows in the same way what uses a
   `workflow_table` record.
 - `policy revocations` lists the revocations in force, the latest change first,

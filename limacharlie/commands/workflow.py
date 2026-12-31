@@ -145,7 +145,7 @@ def _below(ctx, column, title, values):
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
     rows, children, errors, answers, waits, polls, approvals, addresses = [], [], [], [], [], [], [], []
-    questions, held, unclear, sandbox, notes = [], [], [], [], []
+    questions, held, unclear, sandbox, notes, lookups = [], [], [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         step = _step(at)
@@ -185,6 +185,8 @@ def _output_steps(ctx, page):
             held.append((step, f"{_utc(hold['ends_ms'])}{asks}"))
         if item.get("reason") == "restored_unclear":
             unclear.append((step, "look at its target"))
+        if item.get("can_check_again"):
+            lookups.append((step, f"--job-id {item['job_id']}"))
         if "sandbox_wait_since_ms" in item:
             sandbox.append((step, _utc(item["sandbox_wait_since_ms"])))
         if item.get("reason") == "not_ready" and "next_check_ms" in item:
@@ -204,6 +206,7 @@ def _output_steps(ctx, page):
         ("reason", "Waits for a sandbox, and goes on by itself, since", sandbox),
         ("reason", "May have been done before a restore. Waits for workflow held send or held drop until", held),
         ("reason", "Unclear since a restore: the action may have been done", unclear),
+        ("state", "The service can look again whether it was done (run reconcile --outcome lookup --evidence-ref TICKET)", lookups),
         ("state", "Last question of the step to an AI (run events has all of them)", questions),
     ):
         _below(ctx, column, title, values)
@@ -567,6 +570,8 @@ def _cause_lines(service, run):
             "Nobody knows whether this action happened. Look at its destination, then say what you found: limacharlie "
             f"workflow run reconcile --run-id {run_id} --outcome applied (or not_applied) --evidence-ref TICKET"
         )
+        if any(job.get("can_check_again") for job in jobs["items"]):
+            lines.append("Or let the service look again itself: the same command with --outcome lookup")
     return lines
 
 
@@ -799,8 +804,9 @@ def _uses_lines(result):
             "unfinished runs ends blocked at its next call. New runs use a release that is made again after the change."
         )
     if check := result.get("last_check"):
-        found = "it worked" if check["ok"] else f"it did not work ({check.get('code', 'no reason given')})"
-        lines.append(f"Last checked at {_utc(check['at_ms'])}: {found}.")
+        found = "no problem found" if check["ok"] else f"it did not work ({check.get('code', 'no reason given')})"
+        words = f" {_CHECKED[check['checked']]}" if check["ok"] and check.get("checked") in _CHECKED else ""
+        lines.append(f"Last checked at {_utc(check['at_ms'])}: {found}.{words}")
     elif result["selector"] == "connection":
         lines.append("Nobody checked the connection in the last 30 days: limacharlie workflow connection check")
     return [output.format_line_for_reading(line) for line in lines]

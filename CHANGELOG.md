@@ -15,7 +15,8 @@
   `pending_outcomes`, with the command that settles it. An approval that you cannot decide says who can (`deciders`).
 - Workflows: `workflow run approval` has `may_decide`, `cannot_decide` and `may_decide_from_ms` at the top and no longer in
   `deciders`, so it also says that you voted already when the policy names nobody.
-- Workflows: `workflow run jobs` says in `members` which parts of an open value an answer to `workflow run reconcile` must have.
+- Workflows: `workflow run jobs` says in `members` which parts of an open value an answer to `workflow run reconcile` must have, and
+  in `can_check_again` where the service can look again itself what became of an action (`--outcome lookup`).
 - Workflows: `workflow fleet status --tag TAG` lists the workflows with a tag. `workflow fleet attention --longest-wait` has the run
   that has waited longest for a sandbox at the top, and says how many approvals only others can decide.
 - Workflows: `workflow status get` shows the warnings that saving the policy would give now. The remedy `remove_access_tag` says that an

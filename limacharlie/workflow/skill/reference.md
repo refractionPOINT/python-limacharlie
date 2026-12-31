@@ -1404,7 +1404,7 @@ workflow run decide --run-id ID --approval-id A --decision deny [--note WHY]
 workflow run list --find TEXT [--find-in case]            # by subject or a word of it, host, sensor, key, detection, case, rule, person
 workflow run changes --run-id ID [--hosts-isolated] [--all]   # what the run and its child runs changed, or only the hosts it left isolated
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
-workflow run reconcile --run-id ID --outcome applied|not_applied --evidence-ref REF [--answer JSON] [--note TEXT]   # run jobs says in answer_fields what the answer needs
+workflow run reconcile --run-id ID --outcome applied|not_applied|lookup --evidence-ref REF [--answer JSON] [--note TEXT]   # run jobs says in answer_fields what the answer needs, and in can_check_again where lookup works
 workflow held list [--workflow W] [--group G | --oid O ... | --all-orgs] [--all]   # actions that wait since the service was restored from a backup
 workflow held send|drop --run-id ID [--step S] [--job-id J] [--effect-id E] | --workflow W | --everything --reason R [--group G | --all-orgs] [--dry-run] [--yes]   # send: each may happen a second time
 workflow policy update NAME [--max-start-delay 30m] [--monitor-approvals] [--unset CONTROL]

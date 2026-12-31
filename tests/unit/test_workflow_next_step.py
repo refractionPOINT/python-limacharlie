@@ -315,9 +315,11 @@ def test_an_unclear_action_names_the_command_that_settles_it(cli_sdk, send):  # 
     job = {"job_id": "a" * 64, "at": AT, "state": "needs_resolution", "revision": "4", "reason": "outcome_unknown"}
     run = {**RUN, "state": "needs_resolution"}
     refused = 403, canonical({"error_code": "denied", "retryable": False})
-    for more, said in (({"effect_id": "b" * 64}, True), ({}, False)):
+    ours = {"effect_id": "b" * 64}
+    for more, said in ((ours, True), ({}, False), ({**ours, "can_check_again": True}, True)):
         send.side_effect = [*pages(run, {"items": [{**job, **more}]}), refused]
         shown = invoke("run", "get", "--run-id", ID).stderr
+        assert ("the same command with --outcome lookup" in shown) is ("can_check_again" in more)
         assert "Step ask needs_resolution: outcome_unknown" in shown
         assert (f"workflow run reconcile --run-id {ID} --outcome applied" in shown) is said
 
@@ -562,7 +564,7 @@ def test_the_value_that_a_step_lacked(cli_sdk, send, value, said):  # noqa: F811
 
 
 def test_when_a_failed_step_is_tried_again(cli_sdk, send):  # noqa: F811
-    run = {**RUN, "state": "active", "next_try_ms": 1798617600000, "sandbox_wait_ms": 90000, "step_data": {"kept": "failed"}}
+    run = {**RUN, "state": "active", "next_try_ms": 1798617600000, "sandbox_wait_ms": 90000, "step_data": {"kept": "all"}}
     send.side_effect = pages(run)
     result = invoke("run", "get", "--run-id", ID)
     assert result.exit_code == 0 and json.loads(result.stdout) == run

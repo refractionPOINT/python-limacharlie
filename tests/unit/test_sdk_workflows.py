@@ -1449,6 +1449,16 @@ def test_what_uses_a_record(sdk, send, monkeypatch):
     assert "Last checked at 2026-12-30 08:00:00 UTC: it did not work (token_refused)." in result.stderr
     assert "--cursor=next" in result.stderr
 
+    for check, said in (
+        ({"checked": "signed_in"}, "no problem found. The service took the credential.\n"),
+        ({"checked": "form_only"}, "no problem found. The secret has the right form. Nobody asked the service"),
+        ({}, "no problem found.\n"), ({"checked": "a_later_way"}, "no problem found.\n"),
+    ):
+        # A later service's way to check is not in the contract: it is left out, and nothing is said of it.
+        send.return_value = 200, canonical(_uses(last_check={"at_ms": 1798617600000, "ok": True, **check}))
+        result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
+        assert result.exit_code == 0 and f"Last checked at 2026-12-30 08:00:00 UTC: {said}" in result.stderr
+
     table = _uses(selector="table", last_check=None, items=_uses()["items"][:1])
     send.return_value = 200, canonical(table)
     result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "table"])
