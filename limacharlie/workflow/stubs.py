@@ -34,6 +34,12 @@ class _Hint(str):
     """A type of the models module, made here. Text from a project is never one."""
 
 
+def _resolved(schema, defs):
+    while "$ref" in schema:
+        schema = defs[schema["$ref"].split("/")[-1]]
+    return schema
+
+
 def _projection(operation, pointers, defs):
     # The broker returns the selected members, preserving their object paths.
     def obj():
@@ -45,15 +51,19 @@ def _projection(operation, pointers, defs):
     for pointer in pointers:
         if not isinstance(pointer, str) or not pointer.startswith("/"):
             raise ValueError("invalid projection pointer")
+        if any(pointer.startswith(f"{above}/") for above in pointers):
+            continue  # The member that it is in has it.
         source, dest = {"$ref": operation["outputs"]}, result
-        parts = pointer[1:].split("/")
+        parts = [part.replace("~1", "/").replace("~0", "~") for part in pointer[1:].split("/")]
         for i, field in enumerate(parts):
-            while "$ref" in source:
-                source = defs[source["$ref"].split("/")[-1]]
-            if field not in source.get("properties", {}) or not isinstance(dest, dict):
+            shape = _resolved(source, defs)
+            # What a service or an extension answers has a form of its own. The contract declares
+            # nothing below that member ({}), and the answer can lack it.
+            if shape and field not in shape.get("properties", {}):
                 raise ValueError(f"unknown read projection {pointer!r}")
-            source = source["properties"][field]
-            if field not in dest["required"]:
+            source = shape["properties"][field] if shape else shape
+            certain = _resolved(source, defs) or field in shape.get("required", ())
+            if certain and field not in dest["required"]:
                 dest["required"].append(field)
             if i == len(parts) - 1:
                 dest["properties"][field] = _Hint(_model_hint(source, defs))

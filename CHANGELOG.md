@@ -19,6 +19,10 @@
   as the extension, the action and the data, and prints the whole command. Without the value nothing is sent, also with `--file`.
   Denying works as before. The lists of runs name the operation of every approval that waits.
 - Workflows: `entity.get@1` says with `account` whether a user is a `person` or a `service`, when a source says so.
+- Workflows: `workflow init` and `workflow stubs` no longer stop at a read that selects a part of an answer in a form of its own, such as
+  `/json/id` of `http.get@1` or `/data/id` of `extension.read@1`. Its type is `Any`, and it can be missing.
+- Workflows: `workflow validate` and `workflow render` warn when a D&R rule that starts the workflow does not name its events, because the
+  service refuses such a rule when you save it (`rule_refused`). With `--strict` it is an error. The service checks more than that.
 - Workflows: `workflow validate` finds a wrong fixed value and a wrong call to a cloud service in such a `w.effect` too. Editors and type
   checkers know the arguments and the result of each operation.
 

@@ -1107,9 +1107,11 @@ _WRITES = (
     "Tests of this project write cases with write_case, so `limacharlie workflow test` may already bring the suite up to date."
 )
 _RULES_HELP = (
-    "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. With "
-    "--profile-file or --policy-file also workflow_connection records, for what the service refuses in the "
-    "connections and in the calls that use them. Repeatable. The project folder is always read."
+    "File or folder with D&R rules as YAML. Of those that start this workflow it checks the inputs against the input "
+    "schema, the fields that they read, and that a rule on events names them (event or events). The service checks more "
+    "when you save a rule, and has the last word. With --profile-file or --policy-file it also reads "
+    "workflow_connection records, for what the service refuses in the connections and in the calls that use them. "
+    "Repeatable. The project folder is always read."
 )
 
 

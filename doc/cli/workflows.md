@@ -564,6 +564,12 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
   they are added when the alert is stored, so a rule that you test on stored alerts passes, and live it starts nothing.
   Use `gen_time`, or `routing/event_time`. It is a warning, and an error with `--strict`. Rules with another target are
   not checked for this.
+- They also warn when the service would refuse such a rule because it does not name its events (`rule_refused`). A rule
+  without a `target`, or with `target: edr`, needs `event` or `events` at the top of `detect`, for example `event: json`
+  for the events of a webhook adapter. It can also start with `op: is tagged` or `path: routing/investigation_id`, itself
+  or as the first of the `rules` of an `and` or an `or`.
+- No finding does not mean that a rule is accepted. The service checks the whole rule, and what you may do, when you save
+  it, and it has the last word.
 - `limacharlie workflow schema cases.create@1` has the permissions and the extension
   that one operation needs, what is missing without a permission that it can do without, its
   limits, and why it can fail. Without a version it is the
@@ -1490,7 +1496,7 @@ What to do is in the rule, except for two reasons:
   list has the text.
 
 `fleet attention --kind rule_fault` lists such workflows of all organizations. `workflow validate --rules` finds many of these
-rules before they run: it warns when a rule needs a field that an alert may not have.
+rules before they run: it warns when a rule needs a field that an alert may not have. It does not check all that the service does.
 
 ### Connections that cannot sign in
 

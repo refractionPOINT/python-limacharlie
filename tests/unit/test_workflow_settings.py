@@ -285,6 +285,25 @@ def test_validate_is_strict_on_request(local_project, tmp_path, monkeypatch):  #
     assert refused.exit_code == 4 and loads(refused.stdout)["ok"] is False
 
 
+def test_a_rule_that_the_service_refuses_when_it_is_saved(local_project, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(type(local_project), "validate", lambda self: {"ok": True, "diagnostics": []})
+    manifest = local_project.root / "workflow.toml"
+    manifest.write_text(manifest.read_text().replace('triggers = ["manual"]', 'triggers = ["dr", "manual"]'))
+    rule = {"detect": {"op": "exists", "path": "event/flag"}, "respond": [
+        {"action": "start workflow", "workflow": local_project.root.name, "inputs": {"flag": True}}]}
+    rules = tmp_path / "rules.yaml"
+    args = ("validate", "--project", local_project.root, "--rules", rules)
+    rules.write_text(json.dumps({"hives": {"dr-general": {"ticket-changed": {"data": rule}}}}))
+    warned, refused = invoke(*args), invoke(*args, "--strict")
+    said = [(d["code"], d["severity"], "general.ticket-changed: the service refuses this rule" in d["message"])
+            for result in (warned, refused) for d in loads(result.stdout)["diagnostics"]]
+    assert said == [("rule_refused", "warning", True), ("rule_refused", "error", True)]
+    assert (warned.exit_code, refused.exit_code) == (0, 4)
+    rule["detect"]["event"] = "json"
+    rules.write_text(json.dumps({"hives": {"dr-general": {"ticket-changed": {"data": rule}}}}))
+    assert invoke(*args, "--strict").exit_code == 0
+
+
 @pytest.mark.parametrize("suites", [[], [{"id": "main", "name": "main", "cases": []}]])
 def test_a_project_without_a_case_can_be_locked(local_project, suites):  # noqa: F811
     suite = local_project.root / "tests" / "workflow.json"

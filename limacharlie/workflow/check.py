@@ -467,6 +467,39 @@ def _not_live(action: dict[str, Any], detect: dict[str, Any] | None) -> Iterator
             )
 
 
+def _picks_events(detect: dict[str, Any]) -> bool:
+    """Whether a rule on events says at the top of its detection which ones it is for, as the service requires"""
+
+    def early(node: Any) -> bool:
+        return isinstance(node, dict) and (node.get("op") == "is tagged" or node.get("path") == "routing/investigation_id")
+
+    target, events, rules = detect.get("target"), detect.get("events"), detect.get("rules")
+    if isinstance(target, str) and target != "edr":
+        return True
+    if isinstance(detect.get("event"), str) or isinstance(events, list) and all(isinstance(e, str) for e in events):
+        return True
+    if early(detect):
+        return True
+    if detect.get("op") not in ("and", "or") or not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
+        return False
+    return bool(rules) and early(rules[0])
+
+
+def _refused_when_saved(rule: str | None, detect: dict[str, Any] | None) -> Iterator[dict[str, str]]:
+    """What the service refuses in a rule when somebody saves it. It checks more than this"""
+    name = (rule or "").partition(".")[2]
+    if detect is None or _picks_events(detect) or name.startswith("svc-") and name.endswith("-ex"):
+        return
+    yield _finding(
+        "rule_refused",
+        "the service refuses this rule when you save it, because its detection does not say at the top which events it "
+        "is for: add event, for example event: json for the events of a webhook adapter, or events with a list",
+        "warning",
+        "It also takes a detection that starts with op: is tagged or path: routing/investigation_id, itself or as the "
+        "first of the rules of an and or an or.",
+    )
+
+
 def start_rules(
     name: str, paths: Iterable[Path]
 ) -> tuple[list[tuple[str, str | None, dict[str, Any], dict[str, Any] | None]], list[str]]:
@@ -506,6 +539,9 @@ def check_rules(
 ) -> list[dict[str, str]]:
     """Compare the rules that start this workflow with its input schema, and with what a rule can read.
 
+    Of what the service checks when a rule is saved, this has only whether a
+    rule on events names them. So a rule without a finding can still be refused.
+
     Args:
         doc: The parsed workflow.toml.
         files: The files of the project, for the schema.
@@ -519,7 +555,12 @@ def check_rules(
         where = found[0][0]
         out.append(_finding("rule_inputs", f'{where} starts this workflow, and triggers does not have "dr"', "warning"))
     schema = _json_file(files, doc.get("inputs"))
+    seen: list[dict[str, Any]] = []
     for where, rule, action, detect in found:
+        if detect is not None and not any(detect is other for other in seen):
+            seen.append(detect)  # A rule can start it more than once.
+            for refused in _refused_when_saved(rule, detect):
+                out.append({**refused, "message": f"{where}: {refused['message']}"})
         inputs = action.get("inputs", {})
         try:
             wrong = _wrong_input(schema, {} if inputs is None else inputs) if schema is not None else None
