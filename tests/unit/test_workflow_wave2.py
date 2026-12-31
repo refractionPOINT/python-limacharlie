@@ -626,6 +626,14 @@ def test_step_io_carries_values_only_when_available(sdk, send):
         (refused, True),
         (dict(refused, input={"a": 1}), False),
         (dict(refused, output_truncated=True), False),
+        (dict(base, available=True, response={"status": 409}, response_truncated=False), True),
+        (dict(base, available=True, response_truncated=True), True),
+        (dict(base, available=True), True),
+        (dict(base, available=True, output=1, response={"status": 409}), False),
+        (dict(base, available=True, output=1, response_truncated=True), False),
+        (dict(base, available=True, output_truncated=True, response={"status": 409}), False),
+        (dict(refused, response={"status": 409}), False),
+        (dict(refused, response_truncated=True), False),
     ):
         send.return_value = 200, canonical(reply)
         if valid:

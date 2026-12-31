@@ -183,6 +183,7 @@ AnswerField = TypedDict("AnswerField", {
     'pointer': 'str',
     'required': 'bool',
     'schema': 'Any',
+    'some_paths': NotRequired['bool'],
 })
 
 AnswerProblem = TypedDict("AnswerProblem", {
@@ -1772,9 +1773,11 @@ HealthThresholds = TypedDict("HealthThresholds", {
 })
 
 HeldAction = TypedDict("HeldAction", {
+    'action': NotRequired['str'],
     'at': 'Occurrence',
     'connection': NotRequired['str'],
     'effect_id': 'str',
+    'extension': NotRequired['str'],
     'host_isolated': 'bool',
     'job_id': 'str',
     'job_revision': 'str',
@@ -2864,9 +2867,11 @@ PathItem = TypedDict("PathItem", {
 })
 
 PendingApproval = TypedDict("PendingApproval", {
+    'action': NotRequired['str'],
     'approval_id': 'str',
     'cannot_decide': NotRequired["Literal['not_listed', 'not_yet', 'already_voted', 'unnamed']"],
     'expires_at_ms': 'int',
+    'extension': NotRequired['str'],
     'may_decide': NotRequired['bool'],
     'may_decide_from_ms': NotRequired['int'],
     'operation': 'str',
@@ -3128,6 +3133,7 @@ ReasonPart = TypedDict("ReasonPart", {
 })
 
 Receipt = TypedDict("Receipt", {
+    'answer_missing': NotRequired['list[str]'],
     'artifact_sha256': NotRequired['str'],
     'content_restricted': NotRequired['bool'],
     'kept': NotRequired['bool'],
@@ -3598,11 +3604,13 @@ RunCause = TypedDict("RunCause", {
 })
 
 RunChange = TypedDict("RunChange", {
+    'action': NotRequired['str'],
     'ai_asks': NotRequired['list[str]'],
     'at': 'Occurrence',
     'by_person': NotRequired['bool'],
     'change_id': 'str',
     'connection': NotRequired['str'],
+    'extension': NotRequired['str'],
     'host_isolated': NotRequired['bool'],
     'made_by_run_id': NotRequired['str'],
     'maker_unknown': NotRequired['bool'],
@@ -4017,6 +4025,8 @@ StepIO = TypedDict("StepIO", {
     'output_truncated': 'bool',
     'path': NotRequired['list[PathItem]'],
     'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'response': NotRequired['Any'],
+    'response_truncated': NotRequired['bool'],
     'run_id': 'str',
     'step_id': NotRequired['str'],
 })

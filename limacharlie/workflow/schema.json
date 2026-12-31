@@ -644,6 +644,9 @@
         },
         "schema": {
           "$ref": "#/$defs/json"
+        },
+        "some_paths": {
+          "$ref": "#/$defs/b"
         }
       },
       "required": [
@@ -6654,6 +6657,9 @@
     "HeldAction": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "$ref": "#/$defs/ext_action"
+        },
         "at": {
           "$ref": "#/$defs/Occurrence"
         },
@@ -6662,6 +6668,9 @@
         },
         "effect_id": {
           "$ref": "#/$defs/hash"
+        },
+        "extension": {
+          "$ref": "#/$defs/ext_name"
         },
         "host_isolated": {
           "$ref": "#/$defs/b"
@@ -10638,6 +10647,9 @@
     "PendingApproval": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "$ref": "#/$defs/ext_action"
+        },
         "approval_id": {
           "$ref": "#/$defs/hash"
         },
@@ -10651,6 +10663,9 @@
         },
         "expires_at_ms": {
           "$ref": "#/$defs/epoch"
+        },
+        "extension": {
+          "$ref": "#/$defs/ext_name"
         },
         "may_decide": {
           "$ref": "#/$defs/b"
@@ -11679,6 +11694,14 @@
     "Receipt": {
       "additionalProperties": false,
       "properties": {
+        "answer_missing": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
         "artifact_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -13483,6 +13506,9 @@
     "RunChange": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "$ref": "#/$defs/ext_action"
+        },
         "ai_asks": {
           "items": {
             "$ref": "#/$defs/id"
@@ -13502,6 +13528,9 @@
         },
         "connection": {
           "$ref": "#/$defs/s"
+        },
+        "extension": {
+          "$ref": "#/$defs/ext_name"
         },
         "host_isolated": {
           "$ref": "#/$defs/b"
@@ -15001,6 +15030,12 @@
         },
         "reason": {
           "$ref": "#/$defs/reason"
+        },
+        "response": {
+          "$ref": "#/$defs/json"
+        },
+        "response_truncated": {
+          "$ref": "#/$defs/b"
         },
         "run_id": {
           "$ref": "#/$defs/hash"

@@ -416,6 +416,7 @@ class Interp:
                     "at": at, "operation": intent["operation"], "connection": intent["connection"], "state": state,
                     "change_id": f"{n['id']}-{at['attempt']}", "run_id": self.env["run"]["run_id"],
                     "workflow": self.m["name"], "sent_ms": self.now,
+                    **({k: intent["args"][k] for k in ("extension", "action")} if intent["operation"] == "extension.request@1" else {}),
                 })
             if use == "approval" and "result" in reply:
                 by = reply.pop("by")
