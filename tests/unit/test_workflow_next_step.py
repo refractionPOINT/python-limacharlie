@@ -315,7 +315,8 @@ def test_a_folder_that_is_no_project(command, tmp_path, local_project):  # noqa:
 def test_init_says_what_comes_next(tmp_path, local_project):  # noqa: F811
     made = invoke("init", str(tmp_path / "my flow"))
     assert made.exit_code == 0, made.stderr
-    assert json.loads(made.stdout) == {"project": str(tmp_path / "my flow")}
+    said = json.loads(made.stdout)
+    assert set(said) == {"project", "project_sha256"} and said["project"] == str(tmp_path / "my flow")
     assert f"Next: cd '{tmp_path}/my flow', then limacharlie workflow lock" in made.stderr
 
 

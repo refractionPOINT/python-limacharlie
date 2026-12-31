@@ -97,6 +97,7 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Change something that a person approves first | `plan = w.intent(...)`, `ok = await w.approval(..., plan, reason="Isolate {host}", facts={"host": ...})`, then `await w.effect("step", plan, approval=ok)` |
 | Say in one line what a run is about | `subject` of `[about]` in `workflow.toml` |
 | Call another service | the operations `http.get@1` (a read), `http.query@1` (a search that is sent as a `POST`) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
+| Call an action of an extension | the operations `extension.request@1` (an effect) and `extension.read@1` (a read), through a connection of the adapter `lc@1` |
 | Wait | `await w.signal(...)`: the answer is `["value"]`, and who sent it `["answered_by"]`. `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
 | Go on when a person denies, or nobody answers | `try:` / `except Denied:` / `except NoAnswer:` |
 | Know who decided | `ok["approved_by"]` of `w.approval`, and `denial["denied_by"]` in `except Denied as denial:` |

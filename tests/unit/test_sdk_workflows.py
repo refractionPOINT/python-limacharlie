@@ -389,9 +389,9 @@ def test_webhook_exact_bytes_and_no_bearer(sdk, send):
 
 @pytest.fixture
 def directory(tmp_path):
-    from tests.unit.test_workflow_authoring import catalog
+    from tests.unit.test_workflow_authoring import starter
 
-    for name, encoded in catalog()["starters"][0]["files"].items():
+    for name, encoded in starter()["files"].items():
         path = tmp_path / name
         path.parent.mkdir(exist_ok=True)
         path.write_bytes(base64.b64decode(encoded))

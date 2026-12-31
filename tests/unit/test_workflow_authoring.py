@@ -10,11 +10,15 @@ from limacharlie.cli import cli
 from limacharlie.commands import workflow
 from limacharlie.sdk.workflows import WorkflowsError
 from limacharlie.workflow.contract import canonical, loads
+from limacharlie.workflow.generation import newest
 from tests.unit.test_sdk_workflows import ID, sdk, send
 from tests.unit.test_workflow_project import ARTIFACT, BUNDLE, LOCK
 
 
-def catalog():
+GENERATION = newest().id
+
+
+def starter():
     manifest = BUNDLE["manifest"]
     files = {f["path"]: BUNDLE["blobs"][f["blob"]["sha256"]] for f in manifest["source"]}
     files.update(
@@ -24,9 +28,13 @@ def catalog():
             "tests/workflow.json": BUNDLE["blobs"][manifest["suite"]["sha256"]],
         }
     )
+    return {"name": "decision", "files": files}
+
+
+def catalog():
     return {
         **{key: deepcopy(LOCK[key]) for key in ("runtime", "compiler", "catalog", "adapters")},
-        "starters": [{"name": "decision", "files": files}],
+        "starters": [{"name": "decision", "purpose": "Decide", "uses": ["detections"]}],
     }
 
 
@@ -89,20 +97,37 @@ def report():
     }
 
 
-def test_starter_catalog_keeps_exact_files(sdk, send):
+def test_the_catalog_names_each_starter_once(sdk, send):
     expected = catalog()
     send.return_value = 200, canonical(expected)
     assert sdk.get_authoring_catalog() == expected
     assert send.call_args.args[0].endswith("/packages/authoring/catalog")
     assert send.call_args.args[1] == "GET"
+    expected["starters"] *= 2
+    send.return_value = 200, canonical(expected)
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.get_authoring_catalog()
 
 
-@pytest.mark.parametrize("change", ["pin", "lock", "size", "case", "suite", "name"])
+@pytest.mark.parametrize("asked", [None, "newest", GENERATION])
+def test_a_starter_keeps_its_exact_files(sdk, send, asked):
+    send.return_value = 200, canonical(starter())
+    assert sdk.get_starter(name="decision", generation=asked) == starter()
+    query = f"?generation={asked}" if asked else ""
+    assert send.call_args.args[0].endswith(f"/packages/authoring/starters/decision{query}")
+    assert send.call_args.args[1] == "GET"
+
+
+@pytest.mark.parametrize("change", ["generation", "lock", "size", "case", "suite", "name", "missing"])
 def test_inconsistent_starter_is_rejected(sdk, send, change):
-    value = catalog()
-    files = value["starters"][0]["files"]
-    if change == "pin":
-        value["compiler"]["blob"]["sha256"] = "f" * 64
+    value = starter()
+    files = value["files"]
+    if change == "generation":
+        lock = loads(base64.b64decode(files["workflow.lock"]))
+        lock["compiler"]["blob"]["sha256"] = "f" * 64
+        files["workflow.lock"] = base64.b64encode(canonical(lock)).decode()
+    elif change == "missing":
+        del files["pyproject.toml"]
     elif change == "lock":
         files["pylock.toml"] = base64.b64encode(b"changed lock").decode()
     elif change == "size":
@@ -112,10 +137,10 @@ def test_inconsistent_starter_is_rejected(sdk, send, change):
     elif change == "suite":
         files["workflow.toml"] = base64.b64encode(b'runtime = "x"\nsuite = []\n').decode()
     else:
-        value["starters"].append(deepcopy(value["starters"][0]))
+        value["name"] = "another"
     send.return_value = 200, canonical(value)
     with pytest.raises(WorkflowsError, match="invalid_response"):
-        sdk.get_authoring_catalog()
+        sdk.get_starter(name="decision", generation=GENERATION)
     assert send.call_count == 1
 
 

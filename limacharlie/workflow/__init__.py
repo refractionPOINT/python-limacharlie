@@ -25,6 +25,8 @@ from .models import (
     CaseUpdateInput2,
     CaseUpdateResult,
     ClaimResult,
+    ExtensionInput,
+    ExtensionResponse,
     HttpResponse,
     HttpSendInput,
     MailCopiesDispatch,
@@ -55,7 +57,7 @@ __all__ = [
     "workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain",
     "package_sha256", "profile_sha256", "ReadRetry", "Retry", "TableKey", "TableRecord",
     "RecordOp", "RecordChanges", "TriggerEnv", "Denied", "NoAnswer", "Failed", "ClaimResult", "HttpResponse",
-    "Answer",
+    "ExtensionResponse", "Answer",
 ]
 
 # ``trigger`` is a reserved name in a flow, next to the input parameter and
@@ -193,7 +195,8 @@ class Failed(Exception):
     def get(self, field: str, default: Any, /) -> Any:
         """Read a field that not every failure has.
 
-        ``response`` is what the service answered (``http_refused`` only), and
+        ``response`` is what the service answered (``http_refused``) or
+        ``{"message": ...}``, the extension's own words (``extension_refused``), and
         ``merged_into`` the surviving case (``case_merged`` only).
         """
         raise NotImplementedError("a flow is compiled, not run")
@@ -336,6 +339,25 @@ class FlowControl(Protocol):
         operation_key: str,
     ) -> Intent:
         """Target is args.name. A few events may arrive twice. It never enables or disables the adapter"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["extension.request@1"],
+        *,
+        connection: str,
+        target: str,
+        args: ExtensionInput,
+        operation_key: str,
+    ) -> Intent:
+        """Call an action of an extension, once. The policy lists it in extensions.
+
+        ``extension`` and ``action`` are literals, and ``data`` has the parameters
+        of the action. The extension acts with its own key. Give the step time:
+        ``timeout_s=160``.
+        """
         ...
     @overload
     def intent(
@@ -711,6 +733,46 @@ class FlowControl(Protocol):
         timeout_s: int = 10,
     ) -> AdapterRestartResult:
         """Target is args.name. A few events may arrive twice. It never enables or disables the adapter"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["extension.request@1"],
+        *,
+        connection: str,
+        target: str,
+        args: ExtensionInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> ExtensionResponse:
+        """Call an action of an extension, once. The policy lists it in extensions.
+
+        ``extension`` and ``action`` are literals, and ``data`` has the parameters
+        of the action. The extension acts with its own key. Give the step time:
+        ``timeout_s=160``. Read ``data`` with ``.get``: its form is the
+        extension's own.
+        """
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["extension.request@1"],
+        *,
+        connection: str,
+        target: str,
+        args: ExtensionInput,
+        operation_key: str = ...,
+        projection: list[str],
+        timeout_s: int = 10,
+    ) -> Any:
+        """Get only these members of the answer, such as ``["/data/number"]``.
+
+        Read one that may be missing with ``.get``.
+        """
         ...
     @overload
     async def effect(

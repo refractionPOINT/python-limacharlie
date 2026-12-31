@@ -441,6 +441,7 @@ Capabilities = TypedDict("Capabilities", {
     'children': 'dict[str, str]',
     'connections': 'dict[str, Connection]',
     'effects': 'list[str]',
+    'extensions': NotRequired['list[str]'],
     'reads': 'dict[str, Read]',
     'tables': "dict[str, Literal['read', 'write']]",
     'targets': 'list[str]',
@@ -1299,6 +1300,36 @@ ExportEvidenceRequest = TypedDict("ExportEvidenceRequest", {
     'idempotency_key': 'str',
 })
 
+ExtensionCall = TypedDict("ExtensionCall", {
+    'action': 'str',
+    'activity': NotRequired['str'],
+    'approval': NotRequired['bool'],
+    'code_chooses': NotRequired['bool'],
+    'credential_fields': NotRequired['list[str]'],
+    'extension': 'str',
+    'parameters': NotRequired['list[str]'],
+    'read': NotRequired['bool'],
+    'run_chooses': NotRequired['bool'],
+    'secrets': NotRequired['list[str]'],
+})
+
+ExtensionInput = TypedDict("ExtensionInput", {
+    'action': 'str',
+    'data': 'dict[str, Any]',
+    'extension': 'str',
+})
+
+ExtensionRefusal = TypedDict("ExtensionRefusal", {
+    'message': 'str',
+})
+
+ExtensionResponse = TypedDict("ExtensionResponse", {
+    'data': NotRequired['Any'],
+    'omitted': NotRequired["Literal['too_large', 'too_deep', 'inexact_number']"],
+    'withheld_fields': NotRequired['list[str]'],
+    'withheld_more': NotRequired['bool'],
+})
+
 FailedInput = TypedDict("FailedInput", {
     'count': 'int',
     'feeds_action': 'bool',
@@ -1560,6 +1591,11 @@ GetRunRequest = TypedDict("GetRunRequest", {
 
 GetScheduleRequest = TypedDict("GetScheduleRequest", {
     'workflow': 'str',
+})
+
+GetStarterRequest = TypedDict("GetStarterRequest", {
+    'generation': NotRequired['str'],
+    'name': 'str',
 })
 
 GetStepIoRequest = TypedDict("GetStepIoRequest", {
@@ -3053,6 +3089,7 @@ QuotaRaiseResult = TypedDict("QuotaRaiseResult", {
 Read = TypedDict("Read", {
     'binding': 'str',
     'entries': NotRequired['list[str]'],
+    'extensions': NotRequired['list[str]'],
     'max_calls': 'int',
     'operation': 'str',
     'paths': NotRequired['list[str]'],
@@ -3419,6 +3456,7 @@ ReviewTarget = TypedDict("ReviewTarget", {
     'constant_tags': NotRequired['list[str]'],
     'dynamic_tags': NotRequired['bool'],
     'expires_at_ms': NotRequired['int'],
+    'extension_calls': NotRequired['list[ExtensionCall]'],
     'http_calls': NotRequired['list[HttpEndpoint]'],
     'package_sha256': 'str',
     'policy_saves': NotRequired['list[PolicySave]'],
@@ -3942,12 +3980,16 @@ StartWebhookRunRequest = TypedDict("StartWebhookRunRequest", {
 
 Starter = TypedDict("Starter", {
     'category': NotRequired['str'],
-    'files': 'dict[str, str]',
     'name': 'str',
     'prerequisites': NotRequired['list[str]'],
     'purpose': NotRequired['str'],
     'title': NotRequired['str'],
     'uses': NotRequired['list[str]'],
+})
+
+StarterProject = TypedDict("StarterProject", {
+    'files': 'dict[str, str]',
+    'name': 'str',
 })
 
 StartsWaitingForLimit = TypedDict("StartsWaitingForLimit", {

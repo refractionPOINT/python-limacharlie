@@ -29,9 +29,11 @@ from click.testing import CliRunner
 
 from limacharlie.cli import cli
 from limacharlie.workflow import Toolchain, WorkflowProject, skills, toolchain
+from limacharlie.workflow.check import draft_policy
 from limacharlie.workflow.contract import CATALOG, SCHEMA, canonical, loads, sha256, validate
 from limacharlie.workflow.dependencies import other_versions
 from limacharlie.workflow.diagnostics import render
+from limacharlie.workflow.files import collect
 from limacharlie.workflow.generation import newest
 from limacharlie.workflow.testing import (
     Answered, Fakes, Fault, NotDecidedLocally, UnfakedCall, WorkflowTestError, project, write_case,
@@ -2194,6 +2196,68 @@ async def act(w, event):
 
         fakes.effects[operation] = refuse
         assert wf.run(inputs={"id": "e1"}, fakes=fakes).output == {"why": reason, "left": merged.get("merged_into", 0)}
+
+    ASK_DESK = """from limacharlie.workflow import Failed
+
+
+@workflow
+async def ask_desk(w, event):
+    known = await w.read("known", "desk", args={"extension": "ext-desk", "action": "get_queue", "data": {}}, timeout_s=60)
+    found = await w.activity("look", "look", {"id": event["id"]})
+    try:
+        made = await w.effect(
+            "create", "extension.request@1", connection="lc", target=event["id"],
+            args={"extension": "ext-desk", "action": "create_ticket",
+                  "data": {"summary": event["id"], "api_key": "hive://secret/desk"}},
+            projection=["/data/number"], timeout_s=160,
+        )
+    except Failed as failure:
+        return {"said": failure.get("response", {}).get("message", ""), "number": 0, "last": known["data"]["last"]}
+    return {"said": found["title"], "number": made.get("data", {}).get("number", 0), "last": known["data"]["last"]}
+"""
+    LOOK = """def look(ctx, inputs):
+    data = {"id": inputs["id"]} if inputs["id"] != "secret" else {"id": " HIVE://secret/desk"}
+    action = "drop_ticket" if inputs["id"] == "undeclared" else "find_ticket"
+    answer = ctx.read("tickets", {"extension": "ext-desk", "action": action, "data": data}, key="t")
+    assert "token" not in answer["data"] and answer["withheld_fields"] == ["/data/token"]
+    return {"title": answer["data"]["title"]}
+"""
+
+    def test_native_an_action_of_an_extension(tmp_path, monkeypatch):
+        native_install(tmp_path, monkeypatch)
+        read = '[reads.{}]\noperation = "extension.read@1"\nbinding = "lc"\nprojection = ["/data"]\nmax_calls = 1\n'
+        toml = LC.format('"extension.read@1", "extension.request@1"') + read.format("desk") + read.format("tickets")
+        wf = skill_project(
+            tmp_path, ASK_DESK, LOOK, closed(id=TEXT), closed(last={"type": "integer"}, number={"type": "integer"}, said=TEXT),
+            {"look": ("look", closed(id=TEXT), closed(title=TEXT))},
+            toml=toml + 'extensions = ["ext-desk/find_ticket"]\n', head='effects = ["extension.request@1"]\n',
+            case={"inputs": {"id": "1"}, "observations": [], "expect": {"state": "completed", "assertions": []}})
+        path = wf.root / "workflow.toml"
+        path.write_text(path.read_text().replace("reads = []", 'reads = ["tickets"]'))
+        WorkflowProject(wf.root).lock()
+        built = project(wf.root)
+        built.build()
+        assert built.manifest["capabilities"]["extensions"] == ["ext-desk/create_ticket", "ext-desk/find_ticket", "ext-desk/get_queue"]
+        doc, files = collect(wf.root, locked=False, check_suite=False)
+        policy, _ = draft_policy(doc, files=files)
+        assert policy["extensions"] == ["ext-desk/create_ticket", "ext-desk/find_ticket", "ext-desk/get_queue"]
+
+        fakes = Fakes().ok("extension.request@1", data={"number": 9, "more": 1})
+        fakes.reads["desk"] = {"data": {"last": 3}}
+        fakes.reads["tickets"] = {"data": {"title": "Known", "token": "abcdefgh"}}
+        run = built.run(inputs={"id": "1"}, fakes=fakes)
+        assert run.output == {"said": "Known", "number": 9, "last": 3}, run
+        assert run.effects[0]["args"]["data"] == {"summary": "1", "api_key": "hive://secret/desk"}
+
+        def refuse(intent):
+            raise Fault("failed", "extension_refused", response={"message": "The queue is closed"})
+
+        fakes.effects["extension.request@1"] = refuse
+        assert built.run(inputs={"id": "1"}, fakes=fakes).output == {"said": "The queue is closed", "number": 0, "last": 3}
+        run = built.run(inputs={"id": "secret"}, fakes=fakes)
+        assert run.state == "failed" and run.step("look").reason == "extension_secret_refused", run
+        with pytest.raises(WorkflowTestError, match="list 'ext-desk/drop_ticket' in the extensions of this read"):
+            built.run(inputs={"id": "undeclared"}, fakes=fakes)
 
     TWO_NAMES = """from limacharlie.workflow import Denied
 

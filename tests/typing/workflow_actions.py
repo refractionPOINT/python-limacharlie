@@ -3,7 +3,7 @@
 from typing import Any, assert_type
 
 from limacharlie.workflow import FlowControl
-from limacharlie.workflow.models import CaseCreateResult, CaseInput, HttpResponse, HttpSendInput, SensorIsolation, SensorRef
+from limacharlie.workflow.models import CaseCreateResult, CaseInput, ExtensionInput, ExtensionResponse, HttpResponse, HttpSendInput, SensorIsolation, SensorRef
 
 
 async def act(w: FlowControl, case: CaseInput, request: HttpSendInput, sensor: SensorRef) -> None:
@@ -14,6 +14,8 @@ async def act(w: FlowControl, case: CaseInput, request: HttpSendInput, sensor: S
     assert_type(await w.effect("send", "http.send@1", connection="web", target="host", args=request), HttpResponse)
     part = await w.effect("part", "http.send@1", connection="web", target="host", args=request, projection=["/status"])
     assert_type(part, Any)
+    call: ExtensionInput = {"extension": "ext-desk", "action": "create_ticket", "data": {"summary": "text"}}
+    assert_type(await w.effect("ticket", "extension.request@1", connection="lc", target="host", args=call), ExtensionResponse)
     assert_type(
         await w.effect("rejoin", "sensor.rejoin@1", connection="lc", target=sensor["sid"], args=sensor), SensorIsolation
     )

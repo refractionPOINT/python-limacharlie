@@ -170,8 +170,9 @@ limacharlie workflow template list
 limacharlie workflow init sample --template NAME
 ```
 
-Use `--template-sha256` with a digest from `template list` to check the
-template's files before creation. The default project includes an async
+Use `--template-sha256` to check the template's files before creation. The hash
+is the `project_sha256` that an earlier `init` of the template returned, and
+`template list` has it for the built-in ones. The default project includes an async
 `@workflow` function, closed JSON schemas and a version 3 suite with both
 branch outcomes. The compiler parses source without importing it. Use
 literal step IDs and aliases and the named operations on `Flow`. Generate
@@ -932,9 +933,10 @@ workflow or of its policy. The `artifact_sha256` of the answer is what `package 
 
 ### Diagnostics and runs
 
-`authoring catalog` returns starter files and pins. With `--generation newest`
+`authoring catalog` returns the pins and the list of starters. With `--generation newest`
 or `--generation ID` they are those of that [generation](#generations), and
-`generations` lists all that the region builds with. For low-level publication,
+`generations` lists all that the region builds with. `authoring starter --name NAME`, with
+the same `--generation`, returns the files of one starter in base64. For low-level publication,
 use `package upload` for source, project, source tree, both locks, suite and
 wheels, then `builds compile` with the upload ID and source digests. The
 service generates the plan and source map. For optional tenant diagnostics,
@@ -2012,6 +2014,7 @@ deadline of the build.
 | After `workflow` | SDK method | Request | HTTP response | Required access |
 |---|---|---|---|---|
 | `authoring catalog` | `get_authoring_catalog` | `GetAuthoringCatalogRequest` | 200 `AuthoringCatalog` | `workflow.get` |
+| `authoring starter` | `get_starter` | `GetStarterRequest` | 200 `StarterProject` | `workflow.get` |
 | `budget get` | `get_run_budget` | `GetRunBudgetRequest` | 200 `Budget` | `workflow_policy.get` |
 | `budget set` | `set_run_budget` | `SetRunBudgetRequest` | 200 `Budget` | `workflow_policy.set` |
 | `builds cancel` | `cancel_build` | `CancelBuildRequest` | 200 `Build` | `workflow.set` |

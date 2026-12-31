@@ -8,6 +8,13 @@
   names the step and all that it sends. `operation_key` can be left out: the action is then done once per run. The build says
   when a run could use that key twice (`shared_key`). `w.intent` stays for a plan that a person approves before it is sent.
   **Change your flows:** a plan that nobody approves and nothing else uses is refused (`separate_intent`).
+- **Workflows: a flow can call the actions of extensions**, also of your own ones: `extension.request@1`, and `extension.read@1` for an
+  action that only reads. The policy lists each action in `extensions`. `workflow policy draft` and `workflow validate` know which ones a
+  project needs, and `workflow review target` shows them to who approves the release.
+- Workflows: the files of a template of the service come only when you ask for that template, so there can be many more of them.
+  `workflow template list` has no `project_sha256` for these any more. `workflow init` returns it for every template, for
+  `--template-sha256`. New is `workflow authoring starter`. In the SDK, `WorkflowProject.init(starter=...)` takes the answer of
+  `Workflows.get_starter()`.
 - Workflows: `workflow validate` finds a wrong fixed value and a wrong call to a cloud service in such a `w.effect` too. Editors and type
   checkers know the arguments and the result of each operation.
 

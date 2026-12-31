@@ -675,6 +675,55 @@ page = await w.read("devices", args={"entry": "search_devices", "params": {"tena
   in a `--rules` path, and `--profile-file` or `--policy-file` names it.
 - When an entry changes, the next start of a workflow that uses it makes a new release, which waits for an approval with `require_review`. Other workflows on that connection keep theirs.
 
+## Actions of extensions
+
+A flow can call an action of any extension that the organization is subscribed to, also of one that the organization wrote:
+
+```python
+try:
+    made = await w.effect(
+        "create_ticket", "extension.request@1", connection="lc", target=event["host"],
+        args={"extension": "ext-servicedesk", "action": "create_ticket",
+              "data": {"summary": event["summary"], "api_key": "hive://secret/servicedesk"}},
+        operation_key=event["detect_id"], timeout_s=160)
+except Failed as failure:
+    return {"number": "", "why": failure.get("response", {}).get("message", "")}
+return {"number": made.get("data", {}).get("number", ""), "why": ""}
+```
+
+- `extension` and `action` are literals (`invalid_extension_call`), and `data` has the parameters of the action. For the actions of an
+  extension and their parameters: `limacharlie extension schema --name ext-servicedesk`.
+- The connection has the adapter `lc@1`. The policy lists each action in `extensions` (`ext-servicedesk/create_ticket`), and its
+  identity has `ext.request`. **The extension acts with its own key**, which can do more than the identity of the policy.
+- `extension.request@1` is sent once. When nobody knows how it ended, the run waits for a person. The step ends with the first
+  answer, and what the extension does after it is not in it. One request takes up to 150 seconds: `timeout_s=160`.
+- The `operation_key` counts for one action of one extension, so a detection's ID can be the key in two services.
+- `extension.read@1` calls an action that the extension marks as one that only reads. Declare it under `[reads.x]`, with a `projection`
+  such as `["/data/items"]`, and pass `extension`, `action` and `data` as `args` of `w.read` or `w.poll`. An activity that uses it with
+  `ctx.read` lists the actions there, sorted: `extensions = ["ext-servicedesk/find_ticket"]`.
+- A parameter that the extension declares as a secret takes only `"hive://secret/<name>"`, written there as text. No value of the run and
+  no other parameter can have such a reference (`extension_secret_refused`).
+- The answer has `data` in the extension's own form, or in `omitted` why it is not there: `too_large` (over 64 KiB), `too_deep` or
+  `inexact_number`. The action was done all the same. Read it with `.get`. `projection=["/data/number"]` keeps only these members, and
+  a larger answer then fits. Credentials in it are withheld, as in an answer of `http.send@1`.
+- Some actions need an approval, as those that isolate a machine, suspend a user, run a command or a task, quarantine email or call any
+  endpoint of a service (`api_call`). The build names them. For any other action, ask when it matters.
+- What LimaCharlie has an operation for, such as a case or a message, takes that operation (`extension_use_operation`). Actions that act
+  as the person who asks, or on many organizations, cannot be called.
+
+| `reason` | What happened. Nothing was done |
+|---|---|
+| `extension_refused` | The extension says that it did nothing. `failure.get("response", {})` has its `message` |
+| `extension_not_found` | The organization is not subscribed to it |
+| `extension_action_unknown`, `extension_parameter_unknown` | It has no such action or parameter, or a needed parameter is missing |
+| `extension_not_read_only` | `extension.read@1` of an action that does more than read |
+| `extension_impersonated`, `extension_fleet_action` | The action is for a person, or for many organizations |
+| `extension_misconfigured`, `extension_not_reached` | It is not set up here, or could not be reached |
+
+In a test, `Fakes().ok("extension.request@1", data={"number": 7})` answers it. For several actions, use a function of the request:
+`fakes.effects["extension.request@1"] = lambda request: {"data": ANSWERS[request["args"]["action"]]}`. A refusal of the extension is
+`Fault("failed", "extension_refused", response={"message": "The queue is closed"})`.
+
 ## Searching in pages
 
 `search.query@2` reads one page of a search: up to `limit` rows (1 to 100, 10 by default) and 48 KiB of them. Pass its
@@ -1289,6 +1338,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_sleep` | `await w.sleep("pause", seconds=30)`, 1 to 2592000. |
 | `invalid_reference`, `invalid_claim` | A literal kind, and a text of 1 to 256 bytes. |
 | `invalid_http_call` | The method, path and the names in `params`, `query` and `headers` are literals. An activity declares its `paths`. |
+| `invalid_extension_call` | `extension` and `action` are literals, and `args` and `data` dicts. An activity's read lists its `extensions`. |
 | `invalid_module` | Only imports and `async def name(w, inputs)` in a flow module. A docstring may come first. No constant, class or plain helper. |
 | `undefined_name` | Use the input, `config`, `trigger` or a name assigned above. Constants go where they are used, or in config. |
 | `branch_name` | Only one side assigns the name. Assign it on both sides, or let the other side return. |

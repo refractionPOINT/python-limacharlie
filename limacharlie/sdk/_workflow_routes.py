@@ -737,7 +737,7 @@ class WorkflowRoutes:
         has generations: all that the region builds with, the newest first. Without it
         the answer is for the generation that the region has always listed. A generation
         that the region does not build with is refused with UNSUPPORTED_VERSION. An older
-        service refuses the argument with status 400.
+        service refuses the argument with status 400. The starters come without their files.
 
         Args:
             generation: newest, or the id of a generation in the answer to newest.
@@ -1158,6 +1158,33 @@ class WorkflowRoutes:
         """
         return self._invoke("get_schedule", {
             "workflow": workflow,
+        })
+
+    def get_starter(self,
+        *,
+        generation: str | None = None,
+        name: str,
+    ) -> m.StarterProject:
+        """Get starter with workflow.get.
+
+        A complete project, locked for the generation: the files in base64, with both locks
+        and the suite. Use the generation that the catalog was asked for. A name that this
+        catalog does not list is refused with status 404.
+
+        Args:
+            generation: newest, or the id of a generation in the answer to newest.
+            name: Name.
+
+        Returns:
+            StarterProject: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_starter", {
+            **({"generation": generation} if generation is not None else {}),
+            "name": name,
         })
 
     def get_step_io(self,

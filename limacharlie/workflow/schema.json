@@ -1258,7 +1258,7 @@
           "items": {
             "$ref": "#/$defs/Starter"
           },
-          "maxItems": 16,
+          "maxItems": 64,
           "minItems": 1,
           "type": "array"
         }
@@ -1622,6 +1622,15 @@
             "$ref": "#/$defs/s"
           },
           "type": "array"
+        },
+        "extensions": {
+          "items": {
+            "$ref": "#/$defs/ext_call"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
         },
         "reads": {
           "additionalProperties": {
@@ -4860,6 +4869,118 @@
       ],
       "type": "object"
     },
+    "ExtensionCall": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ext_action"
+        },
+        "activity": {
+          "$ref": "#/$defs/id"
+        },
+        "approval": {
+          "$ref": "#/$defs/b"
+        },
+        "code_chooses": {
+          "$ref": "#/$defs/b"
+        },
+        "credential_fields": {
+          "items": {
+            "$ref": "#/$defs/withheld_data"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "extension": {
+          "$ref": "#/$defs/ext_name"
+        },
+        "parameters": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "array"
+        },
+        "read": {
+          "$ref": "#/$defs/b"
+        },
+        "run_chooses": {
+          "$ref": "#/$defs/b"
+        },
+        "secrets": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "extension",
+        "action"
+      ],
+      "type": "object"
+    },
+    "ExtensionInput": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ext_action"
+        },
+        "data": {
+          "$ref": "#/$defs/obj"
+        },
+        "extension": {
+          "$ref": "#/$defs/ext_name"
+        }
+      },
+      "required": [
+        "extension",
+        "action",
+        "data"
+      ],
+      "type": "object"
+    },
+    "ExtensionRefusal": {
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "$ref": "#/$defs/extension_words"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "ExtensionResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/json"
+        },
+        "omitted": {
+          "enum": [
+            "too_large",
+            "too_deep",
+            "inexact_number"
+          ]
+        },
+        "withheld_fields": {
+          "items": {
+            "$ref": "#/$defs/withheld_data"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "withheld_more": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
     "FailedInput": {
       "additionalProperties": false,
       "properties": {
@@ -5798,6 +5919,21 @@
       },
       "required": [
         "workflow"
+      ],
+      "type": "object"
+    },
+    "GetStarterRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "$ref": "#/$defs/generation_name"
+        },
+        "name": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -10742,7 +10878,7 @@
         },
         "extensions": {
           "items": {
-            "$ref": "#/$defs/s"
+            "$ref": "#/$defs/ext_call"
           },
           "type": "array"
         },
@@ -11389,6 +11525,15 @@
         "entries": {
           "items": {
             "$ref": "#/$defs/id"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "extensions": {
+          "items": {
+            "$ref": "#/$defs/ext_call"
           },
           "maxItems": 16,
           "minItems": 1,
@@ -12760,6 +12905,14 @@
         },
         "expires_at_ms": {
           "$ref": "#/$defs/epoch"
+        },
+        "extension_calls": {
+          "items": {
+            "$ref": "#/$defs/ExtensionCall"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "type": "array"
         },
         "http_calls": {
           "items": {
@@ -14701,17 +14854,6 @@
           "maxLength": 32,
           "minLength": 1
         },
-        "files": {
-          "additionalProperties": {
-            "$ref": "#/$defs/data"
-          },
-          "maxProperties": 2051,
-          "minProperties": 1,
-          "propertyNames": {
-            "$ref": "#/$defs/path"
-          },
-          "type": "object"
-        },
         "name": {
           "$ref": "#/$defs/id"
         },
@@ -14742,6 +14884,29 @@
           },
           "maxItems": 8,
           "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "StarterProject": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "additionalProperties": {
+            "$ref": "#/$defs/data"
+          },
+          "maxProperties": 2051,
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/path"
+          },
+          "type": "object"
+        },
+        "name": {
+          "$ref": "#/$defs/id"
         }
       },
       "required": [
@@ -16662,6 +16827,26 @@
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
       "type": "string"
     },
+    "ext_action": {
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "type": "string"
+    },
+    "ext_call": {
+      "maxLength": 257,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "type": "string"
+    },
+    "ext_name": {
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "type": "string"
+    },
+    "extension_words": {
+      "maxLength": 1024,
+      "type": "string",
+      "x-maxBytes": 1024
+    },
     "failure_detail": {
       "maxLength": 256,
       "minLength": 1,
@@ -17517,6 +17702,13 @@
       "maximum": 600,
       "minimum": 0,
       "type": "integer"
+    },
+    "withheld_data": {
+      "maxLength": 256,
+      "minLength": 6,
+      "pattern": "^/data/",
+      "type": "string",
+      "x-maxBytes": 256
     },
     "withheld_path": {
       "maxLength": 256,

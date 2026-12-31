@@ -231,6 +231,9 @@ def messages(findings, severity=None):
 
 def test_every_extension_request_has_its_grant():
     for name, op in CATALOG["operations"].items():
+        if op["inputs"] == "ExtensionInput":
+            assert extension_grant(name) is None  # the action that each call names, see extension_actions
+            continue
         assert (extension_grant(name) is not None) == ("ext.request" in op.get("permissions", []) or name == "jira.sync@1")
 
 

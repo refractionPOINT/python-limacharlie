@@ -318,7 +318,14 @@ def methods():
                 "        has generations: all that the region builds with, the newest first. Without it",
                 "        the answer is for the generation that the region has always listed. A generation",
                 "        that the region does not build with is refused with UNSUPPORTED_VERSION. An older",
-                "        service refuses the argument with status 400.",
+                "        service refuses the argument with status 400. The starters come without their files.",
+            ])
+        if op == "get_starter":
+            out.extend([
+                "",
+                "        A complete project, locked for the generation: the files in base64, with both locks",
+                "        and the suite. Use the generation that the catalog was asked for. A name that this",
+                "        catalog does not list is refused with status 404.",
             ])
         if op == "get_release":
             out.extend(

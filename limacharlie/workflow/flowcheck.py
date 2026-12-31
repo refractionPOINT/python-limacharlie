@@ -230,6 +230,31 @@ def _field_fault(schema: Mapping[str, Any], field: str, value: Any) -> str | Non
     return None
 
 
+def extension_actions(doc: Mapping[str, Any], files: Mapping[str, bytes]) -> list[str]:
+    """The actions of extensions that a project calls, as ``extensions`` of a policy lists them
+
+    One whose name is not written out is left out: such a call does not build.
+    """
+    found: set[str] = set()
+    reads = doc.get("reads")
+    asks = {k: v for k, v in (reads if isinstance(reads, dict) else {}).items() if isinstance(v, dict) and v.get("operation") == "extension.read@1"}
+    for read in asks.values():
+        listed = read.get("extensions")
+        found |= {x for x in (listed if isinstance(listed, list) else ()) if isinstance(x, str)}
+    for path in files:
+        if not path.endswith(".py"):
+            continue
+        for step in _steps(files, path):
+            named, args = step.argument("alias" if step.use in ("read", "poll") else "operation", 1), step.argument("args")
+            if not isinstance(named, ast.Constant) or not isinstance(args, ast.Dict):
+                continue
+            if step.use in ("read", "poll") and named.value in asks or step.use in ("intent", "effect") and named.value == "extension.request@1":
+                fixed = {k.value: v.value for k, v in zip(args.keys, args.values) if isinstance(k, ast.Constant) and isinstance(v, ast.Constant)}
+                if isinstance(fixed.get("extension"), str) and isinstance(fixed.get("action"), str):
+                    found.add(f"{fixed['extension']}/{fixed['action']}")
+    return sorted(found)
+
+
 def check_requests(doc: Mapping[str, Any], files: Mapping[str, bytes]) -> list[dict[str, Any]]:
     """Say which fixed values of the flow's requests do not fit their operation: a run would only find them there"""
     out, path = [], _flow_file(doc)

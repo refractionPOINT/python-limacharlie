@@ -79,6 +79,21 @@ def test_what_its_calls_can_do(target):
     )
 
 
+def test_the_actions_of_extensions_that_it_calls(target):
+    call = {"extension": "ext-desk", "action": "create_ticket"}
+    own = "the extension does this with its own key, not with that of the workflow"
+    assert target(extension_calls=[
+        {**call, "parameters": ["api_key", "summary"], "secrets": ["desk"], "credential_fields": ["/data/token"]},
+        {**call, "action": "wipe", "approval": True, "run_chooses": True},
+        {**call, "action": "find", "read": True, "activity": "look", "code_chooses": True},
+    ]) == (
+        f"ext-desk/create_ticket: {own}. It gets api_key, summary. With the secret desk\n"
+        f"ext-desk/wipe: {own}. A person approves each call. What it gets comes from the run, also the names of the parameters\n"
+        f"ext-desk/find: {own}. It says that this only reads. The code of activity look decides what it gets\n"
+        "The workflow reads /data/token, a field that looks like a credential\n"
+    )
+
+
 def test_a_policy_that_ends_soon(target, monkeypatch):
     monkeypatch.setattr(time, "time", lambda: AT / 1000 - 86400)
     assert target(expires_at_ms=AT) == "The policy expires at 2026-12-28 23:20:00 UTC, and nothing starts from then on\n"
