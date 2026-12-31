@@ -16,10 +16,10 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "5ce3a8d01a733d4f48731a390805f87130f4e6bf901167ee45c743fd606b20a5",
+        "schema": "714694528d62bb5c3cc8c3726cd4893af248d758ea148c71ec95032002a61f63",
         "routes": "333149b4c1711033b6360a2ad796e7b6448812fa40546bb5084d1506b088f9d9",
         "vectors": "84d1028c9521fb6fad2a66a7ec823a342a8341f9e825a9618d2279a4f372eb74",
-        "catalog": "8eded6c8431d6834622dc98ea82984ac484c931f77f2b8626d27d852268adaab",
+        "catalog": "2bf3b23964df22b69c3cb4a57ae81c9f231886937e2a74784a771808f4ac98df",
     }.items():
         assert c.sha256((DIR / f"{name}.json").read_bytes()) == digest
     generator = runpy.run_path(str(Path(__file__).parents[2] / "tools/generate_workflows.py"))
@@ -231,56 +231,40 @@ def described(name):
     return operation
 
 
-def test_host_lookup_contract():
-    assert described("entity.resolve@1") == {
-        "inputs": "EntityInput", "outputs": "EntityResult", "adapter": "lc", "kind": "read",
-        "version": "1", "receipt": "none", "approval": False,
-    }
-    identifier: models.EntityInput = {"type": "hostname", "value": "é" * 512}
-    result: models.EntityResult = {
-        "input": identifier,
-        "index_ready": True,
-        "match_count": 0,
+def test_people_and_machines_contract():
+    for name, inputs, outputs in (
+        ("entity.resolve@2", "EntityResolveInput", "EntityResolved"), ("entity.get@1", "EntityGetInput", "EntityCard"),
+        ("entity.activity@1", "EntityActivityInput", "EntityActivity"),
+    ):
+        operation = described(name)
+        assert operation.pop("optional_permissions")
+        assert operation == {
+            "inputs": inputs, "outputs": outputs, "adapter": "lc", "kind": "read",
+            "version": "1", "receipt": "none", "approval": False,
+        }
+    asked: models.EntityResolveInput = {"type": "hostname", "value": "é" * 512}
+    c.validate("EntityResolveInput", asked)
+    for wrong in ({"value": asked["value"] + "a"}, {"value": ""}, {"value": "host\n"}, {"type": "name"}, {"at_ms": 999}):
+        with pytest.raises(ValueError):
+            c.validate("EntityResolveInput", {**asked, **wrong})
+    result: models.EntityResolved = {
+        "outcome": "possible",
+        "candidates": [
+            {"entity_id": "eh_abc", "kind": "host", "confidence": "possible", "via_type": "hostname", "approximate": True},
+        ],
+        "confirmed_count": 0,
         "possible_count": 1,
-        "ambiguous": False,
-        "entity_id": "",
-        "confidence": "none",
-        "approximate": False,
-        "source_count": 1,
-        "stale_source_count": 1,
+        "logons_status": "no_permission",
         "observed_at_ms": 1700000000000,
+        "freshness": [{"source": "okta", "stale": True}],
     }
-    c.validate("EntityResult", result)
+    c.validate("EntityResolved", result)
     for invalid in (
-        {"input": {"type": "ip", "value": "localhost"}},
-        {"input": dict(identifier, value=identifier["value"] + "a")},
-        {"possible_count": 17},
-        {"entity_id": "eu_other"},
-        {"confidence": "possible"},
-        {"sightings": []},
+        {"outcome": "found"}, {"entity_id": "eu_OTHER"}, {"confidence": "possible"}, {"observed_at_ms": 0},
+        {"candidates": result["candidates"] * 21}, {"match_count": 1},
     ):
         with pytest.raises(ValueError):
-            c.validate("EntityResult", {**result, **invalid})
-
-
-def test_entity_limits():
-    # Follow-up to the host lookup: empty or control-character input, too many
-    # sources and a zero observation time are not valid results.
-    result = {
-        "input": {"type": "hostname", "value": "desk"}, "index_ready": True,
-        "match_count": 0, "possible_count": 0, "ambiguous": False, "entity_id": "",
-        "confidence": "none", "approximate": False, "source_count": 32,
-        "stale_source_count": 0, "observed_at_ms": 1,
-    }
-    c.validate("EntityResult", result)
-    for patch in (
-        {"input": {"type": "hostname", "value": ""}},
-        {"input": {"type": "hostname", "value": "host\n"}},
-        {"source_count": 33},
-        {"observed_at_ms": 0},
-    ):
-        with pytest.raises(ValueError):
-            c.validate("EntityResult", {**result, **patch})
+            c.validate("EntityResolved", {**result, **invalid})
 
 
 PROVIDER_OPERATIONS = {

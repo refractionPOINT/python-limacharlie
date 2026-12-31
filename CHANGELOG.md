@@ -7,6 +7,18 @@
   the SDK take `playbook_credentials`. Without it the playbook gets no SDK, as before. You need access to the secret yourself.
 - `feedback channel add` and `feedback channel update` take `--slack-signing-secret hive://secret/<name>`, with which every click in
   Slack is verified. A Slack channel needs it for requests with `--playbook-credentials`.
+- **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with
+  `workflow lock --upgrade`, then build them. The environment before it is gone from the service.
+- **Workflows: a flow can ask who and what is behind an indicator.** `entity.resolve@2` finds the one person or machine that has an
+  email address, a host name, an IP address, a sensor or an account, `entity.get@1` reads what belongs to it, and
+  `entity.activity@1` what happened around it: flagged email, detections, sensors and findings. They need Cloud Security.
+  `entity.resolve@1` is gone: a flow that uses it takes the new one, whose answer has other fields.
+- **Workflows: a flow can ask where IP addresses are**, and whose network announces them, with `ip.locate@1`. It is free, for up to
+  1,000 addresses in one read.
+- Workflows: `workflow schema <operation>` and `workflow policy draft` say which permissions a step can do without, and what is
+  missing then (`optional_permissions`). `workflow schema` has the operation's own `limits` too.
+- Workflows: when a step of a local test refuses its own arguments (`invalid_request`), the case that `run.to_case` makes has that
+  refusal, and no longer the answer of the fake, which no run would get.
 
 ## 5.36.0 - December 30, 2026
 

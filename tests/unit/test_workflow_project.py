@@ -818,13 +818,13 @@ def test_identity_read_hints(project):
 
     doc, files = collect(project.root, locked=True)
     doc["reads"] = {"host": {
-        "operation": "entity.resolve@1",
+        "operation": "entity.resolve@2",
         "projection": ["/entity_id", "/observed_at_ms"],
     }}
     stub = generate(doc, files)
-    assert "m.EntityInput" in stub
+    assert "m.EntityResolveInput" in stub
     assert "'entity_id': str" in stub and "'observed_at_ms': int" in stub
-    assert "'confidence':" not in stub and "m.EntityResult" not in stub
+    assert "'confidence':" not in stub and "m.EntityResolved" not in stub
 
 
 OPERATIONS = {

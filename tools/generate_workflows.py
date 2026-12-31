@@ -425,6 +425,10 @@ def operations() -> str:
                 out.append("- may need an approval, by " + ", ".join(f"`{a}`" for a in o["approval_args"]))
             if "permissions" in o:
                 out.append("- permissions of the key: " + ", ".join(f"`{p}`" for p in o["permissions"]))
+            for permission, without in o.get("optional_permissions", {}).items():
+                out.append(f"- can do without the permission `{permission}`. {without}")
+            if "limits" in o:
+                out.append("- limits: " + ", ".join(f"`{k}` {v:,}" for k, v in o["limits"].items()))
             if "refusals" in o:
                 out.append("- can refuse with: " + ", ".join(f"`{r}`" for r in o["refusals"]))
     return "\n".join(out) + "\n"

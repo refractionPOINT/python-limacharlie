@@ -55,9 +55,10 @@ SENSOR_READ = {
 KEYED = {"kind": "dr", "key": "ws1", "delay_seconds": 900}
 TARGET = {"name": "a1"}
 RECEIPT = {"changed": True, "enabled": False, "name": "a1"}
+HOST = {"approximate": False, "confidence": "authoritative", "entity_id": "eh_abc", "kind": "host"}
 OWNER = {
-    "ambiguous": False, "approximate": False, "confidence": "direct", "entity_id": "eh_abc", "index_ready": True,
-    "match_count": 1, "observed_at_ms": 1, "possible_count": 1, "source_count": 1, "stale_source_count": 0,
+    **HOST, "outcome": "matched", "candidates": [{**HOST, "via_type": "hostname"}], "confirmed_count": 1,
+    "possible_count": 0, "logons_status": "ok", "observed_at_ms": 1, "freshness": [],
 }
 
 
@@ -140,7 +141,7 @@ def scoring_fakes(mode=None):
     if mode:
         fakes.tables["runtime_config"]["flags"] = {"mode": mode}
     fakes.reads["sensor"] = lambda args: {**SENSOR_READ, "sid": args["sid"]}
-    fakes.reads["owner"] = lambda args: {**OWNER, "input": args}
+    fakes.reads["owner"] = lambda args: OWNER
     return fakes
 
 
@@ -424,7 +425,7 @@ def test_an_activity_cannot_write_files(scoring, monkeypatch, tmp_path, write):
 
     def owner(args):
         answered.write_text("new")
-        return {**OWNER, "input": args}
+        return OWNER
 
     scoring.run(inputs=START, fakes=scoring_fakes())
     monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", score)
@@ -465,7 +466,7 @@ def test_an_activity_reaches_nothing_outside(scoring, monkeypatch, call, said, h
 
     def owner(args):
         socket.socket().close()
-        return {**OWNER, "input": args}
+        return OWNER
 
     scoring.run(inputs=START, fakes=scoring_fakes())
     monkeypatch.setattr(sys.modules["workflow_loop_scoring"], "score", score)
@@ -521,7 +522,7 @@ def test_an_activity_cannot_catch_a_failed_read(scoring):
     def owner(args):
         if args["value"] == "other":
             raise Fault("denied")
-        return {**OWNER, "input": args}
+        return OWNER
 
     fakes.reads["owner"] = owner
     run = scoring.run(inputs=START, fakes=fakes)
@@ -546,7 +547,7 @@ def test_activities_run_in_process(scoring, monkeypatch):
     [
         (lambda ctx: ctx.read("sensor", {"sid": SID}, key="k"), "list the alias"),
         (lambda ctx: ctx.read("owner", {"type": "hostname", "value": "h"}, key=""), "key is a string"),
-        (lambda ctx: ctx.read("owner", {"type": "ip", "value": "h"}, key="k"), "arguments are not"),
+        (lambda ctx: ctx.read("owner", {"type": "name", "value": "h"}, key="k"), "arguments are not"),
         (lambda ctx: [ctx.read("owner", {"type": "hostname", "value": v}, key="k") for v in "ab"], "already used"),
         (lambda ctx: [ctx.read("owner", {"type": "hostname", "value": v}, key=v) for v in "abc"], "allows 2 calls"),
     ],
@@ -900,7 +901,7 @@ def test_a_merged_case_goes_through_a_run_and_its_case(respond):
     session = _Session(respond, fakes, fakes.clock_ms)
     fault = {"status": "failed", "code": "case_merged", "value": {"merged_into": 9}}
     assert session(message) == {"fault": fault}
-    (observed,) = Run._observed(SimpleNamespace(_start_ms=fakes.clock_ms), session.calls[0], set())
+    (observed,) = Run._observed(SimpleNamespace(_start_ms=fakes.clock_ms, _refused={}), session.calls[0], set())
     assert observed["result"] == fault
     base = CaseSession(respond, "loop/approved").case
     replay = CaseSession(respond, "loop/approved", case={**base, "observations": [observed]})
@@ -1083,7 +1084,7 @@ IN_CHILD = [{"scope": "lookup", "key": "host-owner"}]
 def family_fakes():
     fakes = Fakes()
     fakes.signals.at(1000, "go", {"team": "it"})
-    fakes.reads["entity"] = lambda args: {**OWNER, "input": args}
+    fakes.reads["entity"] = lambda args: OWNER
     return fakes
 
 
@@ -1125,14 +1126,14 @@ def test_a_fake_wins_over_the_real_child(family):
 
 def test_a_fake_that_lacks_fields_names_all_of_them(family):
     fakes = family_fakes()
-    fakes.reads["entity"] = lambda args: {k: v for k, v in {**OWNER, "input": args}.items() if k not in ("entity_id", "confidence")}
-    with pytest.raises(WorkflowTestError, match=" is required and must be (?s:.*)it lacks (confidence, entity_id|entity_id, confidence)$"):
+    fakes.reads["entity"] = lambda args: {k: v for k, v in OWNER.items() if k not in ("outcome", "freshness")}
+    with pytest.raises(WorkflowTestError, match=" is required and must be (?s:.*)it lacks (freshness, outcome|outcome, freshness)$"):
         family.run(inputs=TARGET, fakes=fakes)
 
 
 def test_a_step_of_the_real_child_fails_as_its_own(family):
     fakes = family_fakes()
-    fakes.reads["entity"] = lambda args: {**OWNER, "input": args, "entity_id": 7}
+    fakes.reads["entity"] = lambda args: {**OWNER, "entity_id": 7}
     with pytest.raises(WorkflowTestError, match="fakes.reads\\['entity'\\] is not a"):
         family.run(inputs=TARGET, fakes=fakes)
     fakes = family_fakes()
@@ -1512,7 +1513,7 @@ def test_a_read_key_is_one_request_over_all_attempts(scoring, monkeypatch):
         def owner(args):
             if len(tries) == 1:
                 raise Fault("failed", "not_sent")
-            return {**OWNER, "input": args}
+            return OWNER
 
         fakes.reads["owner"] = owner
         return fakes

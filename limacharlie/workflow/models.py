@@ -82,7 +82,9 @@ AdapterOperation = TypedDict("AdapterOperation", {
     'extension': NotRequired['str'],
     'inputs': 'str',
     'kind': "Literal['read', 'effect']",
+    'limits': NotRequired['dict[str, int]'],
     'lookup': NotRequired['str'],
+    'optional_permissions': NotRequired['dict[str, str]'],
     'outputs': 'str',
     'permissions': NotRequired['list[str]'],
     'receipt': "Literal['atomic', 'none']",
@@ -999,23 +1001,201 @@ DraftReadRequest = TypedDict("DraftReadRequest", {
 Empty = TypedDict("Empty", {
 })
 
-EntityInput = TypedDict("EntityInput", {
-    'type': "Literal['hostname', 'sensor_id']",
+EntityActivity = TypedDict("EntityActivity", {
+    'complete': 'bool',
+    'detections': NotRequired['EntityDetections'],
+    'email': NotRequired['EntityMails'],
+    'entity_id': NotRequired['str'],
+    'findings': NotRequired['EntityFindings'],
+    'hidden_by_scope': NotRequired['bool'],
+    'logons_status': "Literal['ok', 'no_permission']",
+    'merged': NotRequired['bool'],
+    'observed_at_ms': 'int',
+    'outcome': "Literal['found', 'none', 'not_ready']",
+    'sensors': NotRequired['EntitySensors'],
+    'since_ms': NotRequired['int'],
+    'until_ms': NotRequired['int'],
+})
+
+EntityActivityInput = TypedDict("EntityActivityInput", {
+    'entity_id': 'str',
+    'since_ms': NotRequired['int'],
+    'sources': NotRequired["list[Literal['email', 'detections', 'sensors', 'findings']]"],
+    'until_ms': NotRequired['int'],
+})
+
+EntityCandidate = TypedDict("EntityCandidate", {
+    'approximate': 'bool',
+    'confidence': "Literal['authoritative', 'corroborated', 'possible']",
+    'entity_id': 'str',
+    'kind': "Literal['user', 'host']",
+    'name': NotRequired['str'],
+    'via_type': 'str',
+})
+
+EntityCard = TypedDict("EntityCard", {
+    'cloud': NotRequired['list[EntityCloud]'],
+    'directory': NotRequired['list[EntityDirectory]'],
+    'emails': NotRequired['list[str]'],
+    'entity_id': NotRequired['str'],
+    'external': NotRequired['bool'],
+    'freshness': 'list[EntityFreshness]',
+    'hidden_by_scope': NotRequired['bool'],
+    'identifiers': NotRequired['list[EntityIdentifier]'],
+    'kind': NotRequired["Literal['user', 'host']"],
+    'left_out': NotRequired['EntityLeftOut'],
+    'logons': NotRequired['list[EntityLogon]'],
+    'logons_status': "Literal['ok', 'no_permission', 'incomplete']",
+    'merged': NotRequired['bool'],
+    'name': NotRequired['str'],
+    'observed_at_ms': 'int',
+    'outcome': "Literal['found', 'none', 'not_ready']",
+    'platform': NotRequired['str'],
+    'related': NotRequired['list[EntityRelated]'],
+    'sensor_ids': NotRequired['list[str]'],
+})
+
+EntityCloud = TypedDict("EntityCloud", {
+    'exposed': NotRequired['bool'],
+    'open_findings': NotRequired['int'],
+    'type': 'str',
+    'urn': 'str',
+})
+
+EntityDetection = TypedDict("EntityDetection", {
+    'cat': 'str',
+    'detection_id': 'str',
+    'hostname': NotRequired['str'],
+    'priority': 'int',
+    'sid': 'str',
+    'ts_ms': 'int',
+})
+
+EntityDetections = TypedDict("EntityDetections", {
+    'items': NotRequired['list[EntityDetection]'],
+    'more': 'bool',
+    'status': "Literal['ok', 'partial', 'nothing_to_search', 'no_permission', 'not_enabled', 'timed_out', 'unavailable']",
+})
+
+EntityDirectory = TypedDict("EntityDirectory", {
+    'admin_roles': 'list[str]',
+    'department': NotRequired['str'],
+    'job_title': NotRequired['str'],
+    'manager_email': NotRequired['str'],
+    'mfa': "Literal['on', 'off', 'unknown']",
+    'source': 'str',
+    'status': NotRequired['str'],
+})
+
+EntityFinding = TypedDict("EntityFinding", {
+    'finding_id': 'str',
+    'known_exploited': NotRequired['bool'],
+    'resource_urn': 'str',
+    'severity': "Literal['critical', 'high', 'medium', 'low', 'info']",
+    'title': 'str',
+})
+
+EntityFindings = TypedDict("EntityFindings", {
+    'items': NotRequired['list[EntityFinding]'],
+    'more': 'bool',
+    'status': "Literal['ok', 'partial', 'nothing_to_search', 'no_permission', 'not_enabled', 'timed_out', 'unavailable']",
+})
+
+EntityFreshness = TypedDict("EntityFreshness", {
+    'last_success_ms': NotRequired['int'],
+    'source': 'str',
+    'stale': 'bool',
+})
+
+EntityGetInput = TypedDict("EntityGetInput", {
+    'entity_id': 'str',
+    'logon_days': NotRequired['int'],
+})
+
+EntityIdentifier = TypedDict("EntityIdentifier", {
+    'confidence': "Literal['authoritative', 'corroborated', 'possible']",
+    'last_seen_ms': NotRequired['int'],
+    'type': 'str',
     'value': 'str',
 })
 
-EntityResult = TypedDict("EntityResult", {
-    'ambiguous': 'bool',
-    'approximate': 'bool',
-    'confidence': "Literal['none', 'direct', 'corroborated']",
+EntityLeftOut = TypedDict("EntityLeftOut", {
+    'admin_roles': NotRequired['int'],
+    'cloud': NotRequired['int'],
+    'directory': NotRequired['int'],
+    'emails': NotRequired['int'],
+    'identifiers': NotRequired['int'],
+    'logons': NotRequired['int'],
+    'related': NotRequired['int'],
+    'sensor_ids': NotRequired['int'],
+})
+
+EntityLogon = TypedDict("EntityLogon", {
+    'account': 'str',
+    'confidence': "Literal['authoritative', 'corroborated', 'possible']",
+    'entity_id': NotRequired['str'],
+    'first_ms': 'int',
+    'hostname': NotRequired['str'],
+    'last_ms': 'int',
+    'rel': "Literal['logged_on', 'active_on']",
+    'sid': 'str',
+})
+
+EntityMail = TypedDict("EntityMail", {
+    'direction': NotRequired["Literal['inbound', 'internal', 'outbound']"],
+    'disposition': NotRequired["Literal['malicious', 'spam', 'graymail', 'benign', 'simulation']"],
+    'msg_uuid': 'str',
+    'ts_ms': 'int',
+    'verdict': "Literal['malicious', 'suspicious', 'graymail', 'benign', 'unknown', 'error']",
+})
+
+EntityMails = TypedDict("EntityMails", {
+    'items': NotRequired['list[EntityMail]'],
+    'more': 'bool',
+    'status': "Literal['ok', 'partial', 'nothing_to_search', 'no_permission', 'not_enabled', 'timed_out', 'unavailable']",
+})
+
+EntityRelated = TypedDict("EntityRelated", {
+    'confidence': "Literal['authoritative', 'corroborated', 'possible']",
+    'direction': "Literal['in', 'out']",
     'entity_id': 'str',
-    'index_ready': 'bool',
-    'input': 'EntityInput',
-    'match_count': 'int',
+    'kind': "Literal['user', 'host']",
+    'name': NotRequired['str'],
+    'rel': "Literal['owns', 'logged_on', 'active_on']",
+})
+
+EntityResolveInput = TypedDict("EntityResolveInput", {
+    'at_ms': NotRequired['int'],
+    'type': NotRequired["Literal['email', 'github_user_id', 'github_login', 'entra_object_id', 'okta_user_id', 'gws_user_id', 'aws_arn', 'windows_sid', 'ad_account', 'ad_account_short', 'username', 'sensor_id', 'device_id', 'cloud_instance_id', 'graph_urn', 'serial', 'mac', 'hostname', 'fqdn', 'ip']"],
+    'value': 'str',
+})
+
+EntityResolved = TypedDict("EntityResolved", {
+    'approximate': NotRequired['bool'],
+    'candidates': 'list[EntityCandidate]',
+    'confidence': NotRequired["Literal['authoritative', 'corroborated']"],
+    'confirmed_count': 'int',
+    'entity_id': NotRequired['str'],
+    'freshness': 'list[EntityFreshness]',
+    'hidden_by_scope': NotRequired['bool'],
+    'kind': NotRequired["Literal['user', 'host']"],
+    'logons_status': "Literal['ok', 'no_permission']",
     'observed_at_ms': 'int',
+    'outcome': "Literal['matched', 'ambiguous', 'possible', 'none', 'not_ready']",
     'possible_count': 'int',
-    'source_count': 'int',
-    'stale_source_count': 'int',
+})
+
+EntitySensor = TypedDict("EntitySensor", {
+    'hostname': NotRequired['str'],
+    'online': NotRequired['bool'],
+    'platform': 'str',
+    'sid': 'str',
+})
+
+EntitySensors = TypedDict("EntitySensors", {
+    'items': NotRequired['list[EntitySensor]'],
+    'more': 'bool',
+    'status': "Literal['ok', 'partial', 'nothing_to_search', 'no_permission', 'not_enabled', 'timed_out', 'unavailable']",
 })
 
 Error = TypedDict("Error", {
@@ -1717,6 +1897,37 @@ IocPrevalence = TypedDict("IocPrevalence", {
     'hosts_30_365d': 'int',
     'hosts_7_30d': 'int',
     'seen': 'bool',
+})
+
+IpCredit = TypedDict("IpCredit", {
+    'text': 'str',
+    'url': 'str',
+})
+
+IpLocateInput = TypedDict("IpLocateInput", {
+    'fields': NotRequired["list[Literal['ip', 'scope', 'country_code', 'country', 'continent_code', 'is_eu', 'region', 'city', 'latitude', 'longitude', 'asn', 'as_org']]"],
+    'ips': 'list[str]',
+})
+
+IpLocateResult = TypedDict("IpLocateResult", {
+    'attribution': 'IpCredit',
+    'data_version': 'str',
+    'results': 'list[IpLocation]',
+})
+
+IpLocation = TypedDict("IpLocation", {
+    'as_org': NotRequired['str'],
+    'asn': NotRequired['int'],
+    'city': NotRequired['str'],
+    'continent_code': NotRequired['str'],
+    'country': NotRequired['str'],
+    'country_code': NotRequired['str'],
+    'ip': NotRequired['str'],
+    'is_eu': NotRequired['bool'],
+    'latitude': NotRequired['float'],
+    'longitude': NotRequired['float'],
+    'region': NotRequired['str'],
+    'scope': NotRequired["Literal['public', 'private', 'reserved', 'invalid']"],
 })
 
 Issue = TypedDict("Issue", {

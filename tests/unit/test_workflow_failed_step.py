@@ -47,7 +47,7 @@ def answers(ticket=None, page=None, owner=None):
         return {"status": 201}
 
     fakes.effects["http.send@1"] = answer
-    fakes.reads["owner"] = owner or (lambda args: {**OWNER, "input": args})
+    fakes.reads["owner"] = owner or (lambda args: OWNER)
     return fakes
 
 

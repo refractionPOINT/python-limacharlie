@@ -15,10 +15,10 @@ owners = "write"
 
 [connections.lc]
 adapter = "lc@1"
-operations = ["entity.resolve@1"]
+operations = ["entity.resolve@2"]
 
 [reads.entity]
-operation = "entity.resolve@1"
+operation = "entity.resolve@2"
 binding = "lc"
 projection = ["/entity_id"]
 max_calls = 1

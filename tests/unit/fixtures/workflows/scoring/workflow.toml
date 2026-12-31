@@ -16,7 +16,7 @@ runtime_config = "read"
 
 [connections.lc]
 adapter = "lc@1"
-operations = ["entity.resolve@1", "sensor.get@2"]
+operations = ["entity.resolve@2", "sensor.get@2"]
 
 [connections.cases]
 adapter = "cases@1"
@@ -29,9 +29,9 @@ projection = ["/hostname"]
 max_calls = 1
 
 [reads.owner]
-operation = "entity.resolve@1"
+operation = "entity.resolve@2"
 binding = "lc"
-projection = ["/entity_id", "/match_count"]
+projection = ["/confirmed_count", "/entity_id"]
 max_calls = 2
 
 [reads.case]

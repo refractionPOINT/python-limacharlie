@@ -9,6 +9,7 @@ field it is.
 from __future__ import annotations
 
 import inspect
+import ipaddress
 import re
 import uuid
 from collections.abc import Callable, Mapping
@@ -22,6 +23,8 @@ _TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,](\d+))?(Z|[+-]\d\d:\
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _NUMBER = re.compile(r"[1-9][0-9]{0,18}")
 _NO_CONTENT = sha256(b"")
+_HOUR_MS = 3600 * 1000
+_WINDOW_MS = 30 * 24 * _HOUR_MS
 
 
 def _seconds(text: Any) -> float | None:
@@ -316,8 +319,138 @@ def _event_around(value, request, args):
     return None
 
 
-def _entity(value, request, args):
-    return _same(value, "input", args)
+def _is_address(text: str) -> bool:
+    try:
+        ipaddress.ip_address(text.strip())
+    except ValueError:
+        return False
+    return True
+
+
+def wrong_time(operation: str, args: Mapping[str, Any], now_ms: int) -> str | None:
+    """Say which time the index of people and machines cannot answer for, or None.
+
+    The step fails with ``invalid_request`` then. Whether a value can be an
+    identifier of its type is not checked here: the simulator knows that, for
+    the steps of a flow.
+    """
+    if operation == "entity.resolve@2" and "at_ms" in args:
+        if args.get("type", "ip") != "ip" or not _is_address(args["value"]):
+            return "at_ms asks who had an IP address at that time, and this asks for no IP address"
+    if operation == "entity.activity@1" and "since_ms" in args:
+        since, until = args["since_ms"], args.get("until_ms")
+        if until is None:
+            # The hour is for a flow that takes 30 days off the time at which its run began.
+            if now_ms - since > _WINDOW_MS + _HOUR_MS:
+                return "since_ms is more than 30 days ago: give until_ms too, at most 30 days after it"
+        elif until < since:
+            return "until_ms must not be before since_ms"
+        elif until - since > _WINDOW_MS:
+            return "until_ms must be at most 30 days after since_ms"
+    return None
+
+
+def _is_kind(entity_id: Any, kind: Any) -> bool:
+    return str(entity_id).startswith({"user": "eu_", "host": "eh_"}.get(kind, "?"))
+
+
+def _resolved(value, request, args):
+    confirmed, possible, candidates = value["confirmed_count"], value["possible_count"], value["candidates"]
+    if confirmed:
+        want = "matched" if confirmed == 1 else "ambiguous"
+    elif possible:
+        want = "possible"
+    else:
+        want = "not_ready" if value["outcome"] == "not_ready" else "none"
+    why = f"what follows from confirmed_count {confirmed} and possible_count {possible}"
+    if wrong := _same(value, "outcome", want, why):
+        return wrong
+    if len(candidates) != min(20, confirmed + possible):
+        return f"candidates must have {min(20, confirmed + possible)} items: {why}, at most 20"
+    for i, one in enumerate(candidates):
+        if not _is_kind(one["entity_id"], one["kind"]):
+            return f"candidates[{i}].entity_id must begin with eu_ for a user and with eh_ for a host"
+        if (one["confidence"] != "possible") != (i < confirmed):
+            return f"candidates[{i}].confidence must be {'authoritative or corroborated' if i < confirmed else 'possible'}: {why}"
+    of_one = ("entity_id", "kind", "confidence", "approximate")
+    if want != "matched":
+        given = [k for k in of_one if k in value]
+        return f"{' and '.join(given)} must be left out when outcome is {want}" if given else None
+    return _first(*(_same(value, k, candidates[0][k], "the one of the first candidate") for k in of_one))
+
+
+def _same_entity(value, args):
+    if (value.get("entity_id") != args["entity_id"]) == value.get("merged", False):
+        return None
+    return (
+        f"entity_id must be the one of the request: {args['entity_id']!r}. Only one that was merged into another has "
+        "the ID of that one, and merged true"
+    )
+
+
+def _card(value, request, args):
+    if value["outcome"] != "found":
+        may = {"outcome", "logons_status", "hidden_by_scope", "observed_at_ms", "freshness"}
+        given = [k for k in sorted(value) if k not in may and value[k] is not False]
+        return f"{' and '.join(given)} must be left out when outcome is {value['outcome']}" if given else None
+    needed = ("entity_id", "kind", "emails", "sensor_ids", "identifiers", "related", "cloud")
+    if missing := [k for k in needed if k not in value]:
+        return f"{' and '.join(missing)} must be there when outcome is found"
+    if not _is_kind(value["entity_id"], value["kind"]):
+        return "entity_id must begin with eu_ for a user and with eh_ for a host"
+    if ("logons" in value) == (value["logons_status"] == "no_permission"):
+        return "logons must be left out when logons_status is no_permission, and be there otherwise"
+    if "left_out" in value and not any(value["left_out"].values()):
+        return "left_out must be left out when it counts nothing"
+    return _same_entity(value, args)
+
+
+_SOURCES = ("email", "detections", "sensors", "findings")
+_BY_SENSOR = ("detections", "sensors")
+
+
+def _activity_source(name: str, source: Mapping[str, Any], logons: str) -> str | None:
+    status, items, more = source["status"], source.get("items"), source["more"]
+    if status == "partial":
+        return None if items and more else f"{name} must have items and more true when its status is partial"
+    if status == "ok":
+        if items is None:
+            return f"{name}.items must be there when its status is ok, also when it is empty"
+        return f"{name}.more must be false when there are no items" if more and not items else None
+    if items is not None or more:
+        return f"{name} must have no items and more false when its status is {status}"
+    if status == "nothing_to_search" and name in _BY_SENSOR and logons != "ok":
+        # There may be sensors that only the logons know.
+        return f"{name}.status must not be nothing_to_search when logons_status is {logons}"
+    return None
+
+
+def _activity(value, request, args):
+    # The answer comes after the check of the request, so a minute more is right.
+    if "until_ms" not in args and wrong_time("entity.activity@1", args, value["observed_at_ms"] - 60 * 1000):
+        return "observed_at_ms must be at most 30 days after the since_ms of the request, which has no until_ms"
+    there = [name for name in _SOURCES if name in value]
+    if value["outcome"] != "found":
+        given = there + [k for k in ("entity_id", "since_ms", "until_ms") if k in value]
+        given += [k for k in ("merged", "complete") if value.get(k)]
+        return f"{' and '.join(given)} must be left out or false when outcome is {value['outcome']}" if given else None
+    if missing := [k for k in ("entity_id", "since_ms", "until_ms") if k not in value]:
+        return f"{' and '.join(missing)} must be there when outcome is found"
+    if value["since_ms"] > value["until_ms"]:
+        return "since_ms must not be after until_ms"
+    asked = [name for name in _SOURCES if name in args.get("sources", _SOURCES)]
+    if there != asked:
+        return f"it must have {', '.join(asked)}, which the request asks for, and no other source"
+    if wrong := _first(
+        _same_entity(value, args), *(_activity_source(name, value[name], value["logons_status"]) for name in there)
+    ):
+        return wrong
+    whole = not value.get("hidden_by_scope", False) and all(
+        not value[name]["more"] and value[name]["status"] in ("ok", "nothing_to_search")
+        and (name not in _BY_SENSOR or value["logons_status"] == "ok")
+        for name in there
+    )
+    return _same(value, "complete", whole, "what follows from the sources, logons_status and hidden_by_scope")
 
 
 def _same_mail(value, request, args):
@@ -512,6 +645,35 @@ def _ticket_sync(value, request, args):
     )
 
 
+def too_many_addresses(limits: Mapping[str, int], args: Mapping[str, Any]) -> str | None:
+    """Say that a read of ip.locate@1 asks for more addresses than one takes, or None.
+
+    ``limits`` is that of the operation in the catalog. How many a read takes
+    depends only on its fields, so a test with this many says what a run does.
+    """
+    sizes = {name.removesuffix("_bytes"): size for name, size in limits.items() if name.endswith("_bytes")}
+    whole, answer = sizes.pop("request"), sizes.pop("results")
+    most = min(answer // sum(sizes[f] for f in args.get("fields") or sizes) // 10 * 10, limits["addresses"])
+    if len(args["ips"]) <= most and len(canonical(args)) <= whole:
+        return None
+    return (
+        f"one read takes at most {most} addresses with these fields, in {whole >> 10} KiB of arguments. "
+        "Ask for the rest in another read, or for fewer fields"
+    )
+
+
+def _locations(value, request, args):
+    results, fields = value["results"], args.get("fields")
+    if len(results) != len(args["ips"]):
+        return f"results must have {len(args['ips'])} items, one for each address of the request and in its order"
+    for i, found in enumerate(results):
+        if fields and (other := sorted(set(found) - set(fields))):
+            return f"results[{i}].{other[0]} must be left out: the request does not name it in fields"
+        if found.get("scope") == "invalid" and len(found) > 1:
+            return f"results[{i}] must have nothing but its scope, as invalid means that the text is no address"
+    return None
+
+
 _CHECKS: dict[str, Callable[..., str | None]] = {
     "adapter.disable@3": _adapter(False),
     "adapter.enable@3": _adapter(True),
@@ -529,11 +691,14 @@ _CHECKS: dict[str, Callable[..., str | None]] = {
     "cases.receipt@2": _look(lambda value: _receipt(value, created=False)),
     "cases.update@2": _same_case,
     "detection.get@1": _detection,
-    "entity.resolve@1": _entity,
+    "entity.activity@1": _activity,
+    "entity.get@1": _card,
+    "entity.resolve@2": _resolved,
     "event.around@2": _event_around,
     "http.get@1": _http("http.get@1"),
     "http.query@1": _http("http.query@1"),
     "http.send@1": _http("http.send@1"),
+    "ip.locate@1": _locations,
     "jira.inspect@1": _ticket_plan,
     "jira.sync@1": _ticket_sync,
     "mail.action@1": _mail_action,

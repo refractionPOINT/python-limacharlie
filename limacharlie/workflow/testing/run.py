@@ -37,7 +37,7 @@ from ..files import CHILD_CONFIGS, has_no_case
 from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
 from ..withheld import Held, withhold
-from .answers import wrong_answer
+from .answers import too_many_addresses, wrong_answer, wrong_time
 from .fakes import ASK, Answered, Fakes, Fault
 from .http import as_answered, wrong_template, wrong_values
 
@@ -401,6 +401,10 @@ class Run:
         self.detail = self.report.get("detail", "")
         self.output = self.report.get("output")
         self.steps = self.report["steps"]
+        # The steps that refused their own arguments, whatever a fake answered.
+        self._refused = {
+            _key(s["at"]): s["reason"] for s in self.steps if s.get("reason") in ("invalid_request", "too_many_addresses")
+        }
         # Its one line for people and the links to a sensor, detection, case and event, as [about] says them.
         self.about = self.report.get("about") or {}
         self.subject = self.about.get("subject")
@@ -661,6 +665,9 @@ class Run:
                 }
                 for r in new
             ]
+        if kind in ("read", "effect") and (refused := self._refused.get(_key(call["at"]))):
+            # The step's own refusal, not what the fake said.
+            result = {"status": "failed", "code": refused}
         if kind in ("table_read", "table_write"):
             # The seeds replay an ordinary table step; only a failure is recorded.
             return [] if fault is None else [{**o, "kind": "table_fault", "op": kind, "result": fault}]
@@ -916,7 +923,8 @@ class _Session:
             value = self._fake("read", alias, message["request"], message, message["op"])
         except Fault as fault:
             return self._failed(fault, "poll" if _polls(_node(self.project, message["at"])) else "read", message)
-        self._answers(f"fakes.reads[{alias!r}]", message["op"], value, message["request"], message["at"])
+        if not wrong_time(message["op"], message["request"], message["now_ms"]):  # else the step fails, whatever a fake says
+            self._answers(f"fakes.reads[{alias!r}]", message["op"], value, message["request"], message["at"])
         return {"result": value}
 
     def _ask(self, message):
@@ -1163,6 +1171,12 @@ class _Session:
         if outside and (wrong := wrong_values(args)):
             self.failures.append((step_id, f"ctx.read({alias!r}): {wrong}"))
             raise _Stop(fault={"status": "failed", "code": "invalid_request"})
+        if wrong := wrong_time(read["operation"], args, message["now_ms"]):
+            self.failures.append((step_id, f"ctx.read({alias!r}): {wrong}"))
+            raise _Stop(fault={"status": "failed", "code": "invalid_request"})
+        if read["operation"] == "ip.locate@1" and (wrong := too_many_addresses(operation["limits"], args)):
+            self.failures.append((step_id, f"ctx.read({alias!r}): {wrong}"))
+            raise _Stop(fault={"status": "failed", "code": "too_many_addresses"})
         # Only an outside service may get a credential that a step named in its projection.
         held = Held(() if outside else message.get("credentials", ()))
         if name := next((name for name in sorted(args) if held.in_(args[name])), None):

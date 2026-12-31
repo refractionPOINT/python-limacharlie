@@ -437,10 +437,10 @@ def test_host_read(tmp_path):
         manifest.write("""
 [connections.native]
 adapter = "lc@1"
-operations = ["entity.resolve@1"]
+operations = ["entity.resolve@2"]
 
 [reads.host]
-operation = "entity.resolve@1"
+operation = "entity.resolve@2"
 binding = "native"
 projection = ["/entity_id", "/observed_at_ms"]
 max_calls = 1

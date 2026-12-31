@@ -38,6 +38,8 @@ def describe_operation(name: str) -> dict[str, Any]:
     ``inputs`` and ``outputs`` refer to ``$defs``, so the document is also a
     JSON schema of them. ``failures`` has the codes with which a step can
     fail, by status, as :class:`limacharlie.workflow.testing.Fault` takes them.
+    ``optional_permissions`` says what is missing without a permission that the
+    operation can do without.
 
     Raises:
         ValueError: There is no such operation. The message has the closest one.
@@ -59,10 +61,14 @@ def describe_operation(name: str) -> dict[str, Any]:
         "approval": op["approval"],
         **({"approval_args": op["approval_args"]} if "approval_args" in op else {}),
         "permissions": op.get("permissions", []),
+        "optional_permissions": op.get("optional_permissions", {}),
         "extensions": [grant] if grant else [],
         "refusals": op.get("refusals", []),
         "failures": failures(op["kind"], found),
-        "limits": {k: v for k, v in LIMITS.items() if k == "result_bytes" or http and k.startswith("http_")},
+        "limits": {
+            **{k: v for k, v in LIMITS.items() if k == "result_bytes" or http and k.startswith("http_")},
+            **op.get("limits", {}),
+        },
         "inputs": {"$ref": f"#/$defs/{op['inputs']}"},
         "outputs": {"$ref": f"#/$defs/{op['outputs']}"},
         "$defs": referenced(op["inputs"], op["outputs"]),
