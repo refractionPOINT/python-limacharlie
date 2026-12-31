@@ -134,7 +134,7 @@ def test_the_pins_are_the_key(two):
 
 def test_the_id_is_that_of_the_service():
     """The service computes the same one from the pins. A client asks for a generation with it"""
-    assert numbered(10).id == "d04dff8e5f34efdb95df03e46f761f2b2748098e88beab4958991cd88f0e79d9"
+    assert numbered(11).id == "1a5d763f923404490f0b9753e5d28a74f415bede4fc53eee171d1e211cbf375d"
 
 
 def test_a_new_project_gets_the_newest(both, tmp_path):
