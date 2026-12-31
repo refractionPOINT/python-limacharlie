@@ -86,6 +86,8 @@ class WorkflowsError(ApiError):
         # unnamed. What a person has to do before a refused workflow starts again, such as restore_record. None is unknown.
         self.cannot_decide: str | None = None
         self.remedy: str | None = None
+        # Which cause of the reason_code it is, where there are several, such as connection_not_granted.
+        self.detail_code: str | None = None
         # What this package adds about the operation that failed, and the CLI shows.
         self.hint: str | None = None
         self.exit_code = {401: 2, 403: 2, 404: 3, 409: 4, 400: 4, 422: 4, 429: 5}.get(
@@ -200,6 +202,7 @@ def _error(op, status, data, mutation):
             failure.unknown_fields = unknown
             failure.record = data.get("record")
             failure.cannot_decide, failure.remedy = data.get("cannot_decide"), data.get("remedy")
+            failure.detail_code = data.get("detail_code")
             return failure
         if code not in DEFS["Error"]["properties"]["error_code"]["enum"]:
             # A code of a later service: the status says what it means here.

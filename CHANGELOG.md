@@ -7,6 +7,21 @@
 - **Workflows: `rule_faults` says which inputs did not fit.** It counts the starts of rules that began no run, with one of three reasons:
   `input_missing`, `input_invalid` and `key_missing`. They take the place of all reasons of before. `inputs` names the inputs.
   `workflow health get` and `workflow fleet attention --kind rule_fault` say it in words.
+- **Workflows: `workflow records uses` shows what uses a connection or a table**: the releases, also through a child workflow, and
+  their unfinished runs. For a connection it says which releases were made before it changed and cannot use it any more, and
+  what the last `workflow connection check` found. It needs `workflow_policy.get`. It takes the place of
+  `workflow policy preview-revocation` with the selectors `connection` and `table`, which are gone.
+- **Workflows: a list of runs shows more of what waits for a person.** An action whose outcome nobody knows is in
+  `pending_outcomes`, with the command that settles it. An approval that you cannot decide says who can (`deciders`).
+- Workflows: `workflow run approval` has `may_decide`, `cannot_decide` and `may_decide_from_ms` at the top and no longer in
+  `deciders`, so it also says that you voted already when the policy names nobody.
+- Workflows: `workflow run jobs` says in `members` which parts of an open value an answer to `workflow run reconcile` must have.
+- Workflows: `workflow fleet status --tag TAG` lists the workflows with a tag. `workflow fleet attention --longest-wait` has the run
+  that has waited longest for a sandbox at the top, and says how many approvals only others can decide.
+- Workflows: `workflow status get` shows the warnings that saving the policy would give now. The remedy `remove_access_tag` says that an
+  access tag on the workflow's own record keeps it from running. Some refusals have a `detail_code`, which names the exact cause.
+- Workflows: `workflow run get` says when a failed step is tried again, which value a step lacked, how long the run waited for a
+  sandbox, and whether and until when the values of its steps are kept.
 - Workflows: `workflow validate --rules` no longer warns about an input that some alerts lack when the workflow does not require it.
 
 ## 5.40.0 - December 31, 2026

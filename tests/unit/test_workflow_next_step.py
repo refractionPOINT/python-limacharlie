@@ -535,3 +535,35 @@ def test_a_refused_step_shows_what_the_service_said(cli_sdk, send):  # noqa: F81
 def test_a_draft_of_a_policy_names_the_setting_for_values(local_project):  # noqa: F811
     drafted = invoke("policy", "draft", "--project", str(local_project.root))
     assert "inspect_step_values: true" in drafted.stderr and "inspect_step_values" not in json.loads(drafted.stdout)
+
+
+# ---- a value that a step lacked, and the next try ----
+
+
+@pytest.mark.parametrize("value, said", [
+    ({"step_id": "lookup", "pointer": "/json/id"}, "It needs /json/id of the value of step lookup"),
+    ({"pointer": "/host"}, "It needs /host of a value from outside the steps, such as the run's input"),
+    ({"step_id": "lookup", "pointer": ""}, "It needs all of the value of step lookup"),
+])
+def test_the_value_that_a_step_lacked(cli_sdk, send, value, said):  # noqa: F811
+    run = {**RUN, "state": "failed", "reason": "invalid_input", "failed_step": "send", "detail_code": "value_missing"}
+    job = {
+        "job_id": "a" * 64, "at": {"step_id": "send", "path": [], "attempt": 1}, "state": "failed", "revision": "3",
+        "reason": "invalid_input", "detail_code": "value_missing", "missing_value": value,
+    }
+    left = {
+        "items": [], "complete": True,
+        "counts": dict.fromkeys(("applied", "not_applied", "unclear", "in_progress", "already_done", "hosts_isolated"), 0),
+    }
+    send.side_effect = pages(run, {"items": [job]}, left)
+    result = invoke("run", "get", "--run-id", ID)
+    assert json.loads(result.stdout) == run
+    assert f"Step send failed: invalid_input. {said}\n" in result.stderr
+
+
+def test_when_a_failed_step_is_tried_again(cli_sdk, send):  # noqa: F811
+    run = {**RUN, "state": "active", "next_try_ms": 1798617600000, "sandbox_wait_ms": 90000, "step_data": {"kept": "failed"}}
+    send.side_effect = pages(run)
+    result = invoke("run", "get", "--run-id", ID)
+    assert result.exit_code == 0 and json.loads(result.stdout) == run
+    assert "A step did not work, and the service tries it again at 2026-12-30 08:00:00 UTC.\n" in result.stderr

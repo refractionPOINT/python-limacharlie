@@ -1410,11 +1410,12 @@ workflow held send|drop --run-id ID [--step S] [--job-id J] [--effect-id E] | --
 workflow policy update NAME [--max-start-delay 30m] [--monitor-approvals] [--unset CONTROL]
 workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...
+workflow records uses --selector connection|table --value GUID   # which releases and runs use a record: look before you change or disable it
 workflow history NAME           workflow rollback NAME --back N | --to SHA
-workflow fleet status [--workflow W] [--package P] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
+workflow fleet status [--workflow W] [--package P] [--tag T] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
 workflow fleet status --workflow W --expect PACKAGE_SHA256 --all   # which organizations run another package: exit 4
 workflow fleet attention [--kind failed|waiting|unclear|waiting_for_sandbox|start_limit|rule_fault] [--since 24h] [--all]   # runs that need attention, in all organizations
-workflow fleet attention --ends-first | --by-workflow [--since 7d]   # the wait that ends first at the top | one row for each workflow that failed
+workflow fleet attention --ends-first | --longest-wait | --by-workflow [--since 7d]   # the wait that ends first | the longest wait for a sandbox | one row for each workflow that failed
 workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G | --all-orgs [--dry-run] [--yes] [--reconnect-file F]
 workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G | --all-orgs [--all] [--reconnect-file F]   # what a stop leaves behind, isolated hosts first; `limacharlie --output csv` for a file
 workflow fleet stop-status --stop-id ID [--group G | --oid O ...] [--all]   # where a stop holds or was lifted, by whom and why

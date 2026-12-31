@@ -71,7 +71,9 @@ def left(*items, later=False, unknown=(), not_allowed=(), ending=False, at_least
     totals = {"runs": len(items), "hosts_isolated": hosts, "changes": len(items)}
     first = {} if later else {
         "totals": {**totals, "at_least": at_least, "ending": ending},
-        "orgs": [{"oid": items[0]["oid"], "name": "Tenant", **totals}] if items else [],
+        "orgs": [{
+            "oid": items[0]["oid"], "name": "Tenant", **totals, "unclear": sum(row["change"]["state"] == "unclear" for row in items),
+        }] if items else [],
         **reach(not_allowed=not_allowed),
     }
     return 200, {
@@ -610,7 +612,7 @@ def test_a_dry_run_lists_what_stays_behind_the_hosts_first(gateway):
     said = result.stderr.splitlines()
     at = said.index(STAYS)
     assert said[at + 1:at + 6] == [
-        "What stays behind: 4 changes by 4 runs. Hosts that stay isolated: 2.", HOST_1,
+        "What stays behind: 4 changes by 4 runs, 1 of them with an outcome that nobody knows. Hosts that stay isolated: 2.", HOST_1,
         f"  isolated: sensor {org(93)} (ws-3) (nobody knows whether it was), in Tenant 3 ({org(3)}), run {ID}",
         f"  http.send@1 applied: ticket 7\\U0000202E, in Tenant 2 ({org(2)}), run {ID}",
         f"  ext-okta/suspend_user applied: ana, in Tenant 4 ({org(4)}), run {ID}",
@@ -1176,7 +1178,7 @@ def test_what_a_page_says_of_its_organizations_is_checked(gateway, sdk, monkeypa
 
 
 def test_since_when_and_for_what_a_run_waits(gateway):
-    waits = {"approval": 1, "answer": 2, "signal": 0}
+    waits = {"approval": 1, "approval_on_caller": 1, "approval_on_others": 0, "answer": 2, "signal": 0}
     orgs = [{"oid": org(1), "failed": 1, "waiting": 3, "unclear": 0, "waiting_for": {**waits, "unknown": 1}}]
     totals = {"failed": 1, "waiting": 3, "unclear": 0, "at_least": False}
     rows = [needs("failed", 1_500_000, 1), needs("waiting", 1_200_000, 1, waiting_since_ms=3_600_000), needs("waiting", 1_100_000, 2)]
@@ -1357,6 +1359,38 @@ def test_the_wait_that_ends_first_is_at_the_top(gateway):
     assert "ends (UTC)" in result.stdout and "1970-01-02 00:00:00" in rows[2] and "until" not in result.stdout
 
 
+def test_the_longest_wait_for_a_sandbox_is_at_the_top(gateway, sdk):  # noqa: F811
+    kind = "waiting_for_sandbox"
+    first = needs(kind, 1200, 1)
+    counts = {"failed": 0, "waiting": 0, "unclear": 0, kind: 3}
+    gateway.attention = [
+        look(first, needs(kind, 1900, 2), cursor="c1", orgs=[{"oid": org(1), **counts}], totals={**counts, "at_least": False}),
+        # Its first wait ended meanwhile, and the run waits for the next sandbox.
+        look(needs(kind, 2100, 3), {**first, "at_ms": 86400000}, later=True, incomplete=[{"oid": org(3)}]),
+    ]
+    result = run("attention", "--since-ms", "1000", "--longest-wait", "--all", output="table")
+    asked = {
+        "since_ms": 1000, "kinds": [kind], "order": "longest_wait", "count_kinds": ["failed", "waiting", "unclear", kind],
+    }
+    assert gateway.sent("attention") == [asked, {**asked, "cursor": "c1"}]
+    rows = [line for line in result.stdout.splitlines() if "Tenant" in line]
+    assert [re.search(r"Tenant \d", line)[0] for line in rows] == ["Tenant 2", "Tenant 3", "Tenant 1"]
+    # The usual order reads the same steps, so it is no way to see more of them.
+    assert result.exit_code == 4 and "1 organization has more waiting steps than one list reads" in result.stderr
+    assert "without --longest-wait" not in result.stderr
+    gateway.attention = [look(needs(kind, 1900, 1), needs(kind, 1200, 2))]
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.fleet_attention(kinds=[kind], order="longest_wait", count_kinds=[])
+
+
+def test_the_approvals_that_only_others_can_decide(gateway):
+    waits = {"approval": 5, "approval_on_caller": 2, "approval_on_others": 3, "answer": 0, "signal": 0}
+    counts = {"failed": 0, "waiting": 5, "unclear": 0}
+    gateway.attention = [look(orgs=[{"oid": org(1), **counts, "waiting_for": waits}], totals={**counts, "at_least": False})]
+    said = run("attention", "--since-ms", "1000").stderr
+    assert "They wait: 5 for an approval (3 of them only others can decide)." in said
+
+
 def test_one_row_for_each_workflow_that_fails(gateway):
     totals = {"failed": 130, "waiting": 0, "unclear": 0, "at_least": False, "workflows": 2}
     gateway.attention = [
@@ -1409,7 +1443,9 @@ def test_an_older_service_does_not_know_the_order(gateway, answer):
 
 def test_an_order_is_for_one_kind(gateway, sdk):  # noqa: F811
     for args, said in (
-        (("--ends-first", "--by-workflow"), "give --ends-first or --by-workflow"),
+        (("--ends-first", "--by-workflow"), "give one of --ends-first, --longest-wait and --by-workflow"),
+        (("--ends-first", "--longest-wait"), "give one of --ends-first, --longest-wait and --by-workflow"),
+        (("--longest-wait", "--kind", "waiting"), "--longest-wait is only for --kind waiting_for_sandbox"),
         (("--ends-first", "--kind", "failed"), "--ends-first is only for --kind waiting"),
         (("--by-workflow", "--kind", "failed", "--kind", "waiting"), "--by-workflow is only for --kind failed"),
     ):
@@ -1417,6 +1453,7 @@ def test_an_order_is_for_one_kind(gateway, sdk):  # noqa: F811
         assert result.exit_code == 4 and said in result.stderr
     for query in (
         {"order": "ends_first"}, {"order": "ends_first", "kinds": ["waiting", "failed"]}, {"order": "oldest"},
+        {"order": "longest_wait"}, {"order": "longest_wait", "kinds": ["waiting"]},
         {"by_workflow": True}, {"by_workflow": True, "kinds": ["waiting"]},
     ):
         with pytest.raises(ValueError):
@@ -1619,6 +1656,21 @@ def test_the_last_run_and_the_stop_of_every_organization(gateway, monkeypatch, s
     assert "‮" not in result.output and f"fleet lift --stop-id {STOP}" in result.stderr
 
 
+def test_the_workflows_with_a_tag(gateway, monkeypatch, sdk):  # noqa: F811
+    row = {
+        "oid": org(1), "workflow": "contain", "package_sha256": ID, "state": "ready", "description": "Contains a host",
+        "tags": ["tier-1", "soc"], "tags_more": True,
+    }
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": [row]}))
+    result = run("status", "--tag", "tier-1")
+    assert result.exit_code == 0 and json.loads(result.stdout)["items"] == [row], result.stderr
+    assert gateway.calls[0][2] == {"tag": "tier-1"}
+    calls = len(gateway.calls)
+    with pytest.raises(ValueError):
+        sdk.fleet_activations(tag="")
+    assert len(gateway.calls) == calls
+
+
 def test_the_connections_that_cannot_sign_in_of_every_organization(gateway, monkeypatch):
     ready = {"workflow": "contain", "package_sha256": ID, "state": "ready", "open_alerts": 0}
     items = [
@@ -1742,6 +1794,7 @@ def test_a_named_organization_without_the_workflow_is_behind_too(gateway, monkey
 @pytest.mark.parametrize("args, said", [
     (("--expect", ID), "--expect goes with --workflow"),
     (("--expect", ID, "--workflow", "contain", "--package", ID), "without --package"),
+    (("--expect", ID, "--workflow", "contain", "--tag", "tier-1"), "without --package and --tag"),
     (("--expect", "v2", "--workflow", "contain"), "hash must be a string of 64"),
 ])
 def test_an_expectation_without_effect_is_refused(gateway, args, said):

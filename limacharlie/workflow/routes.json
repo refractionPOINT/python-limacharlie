@@ -702,6 +702,17 @@
     "response": "QueuePage",
     "success_status": 200
   },
+  "list_record_uses": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/records/uses",
+    "permission": [
+      "workflow_policy.get"
+    ],
+    "request": "ListRecordUsesRequest",
+    "response": "RecordUses",
+    "success_status": 200
+  },
   "list_release_history": {
     "method": "POST",
     "mutation": false,

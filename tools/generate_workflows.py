@@ -46,8 +46,13 @@ OBSERVE_HINTS = {
 }
 
 PREVIEW_HINTS = {
-    "selector": "What the revocation would name. connection and table give what uses a record, alone.",
-    "value": "The organization ID, workflow name, digest, or GUID of the workflow_connection or workflow_table record.",
+    "selector": "What the revocation would name.",
+    "value": "The organization ID, workflow name or digest.",
+}
+
+USES_HINTS = {
+    "selector": "The kind of the record: connection or table.",
+    "value": "The GUID of the workflow_connection or workflow_table record.",
 }
 
 REVOCATION_HINTS = {
@@ -101,6 +106,7 @@ ANSWER_HINTS = {
 }
 
 SUMMARIES = {
+    "list_record_uses": "List what uses a connection or a table",
     "answer": "Answer a waiting run by an outside reference",
     "answer_webhook": "Send a signed answer to a waiting run",
 }
@@ -215,7 +221,18 @@ def methods():
                 [
                     "",
                     "        The generation is the expected_generation of the next revoke or",
-                    "        clear_revocation. A connection has none: no revocation names it. The",
+                    "        clear_revocation. The totals are current on every page. With incomplete",
+                    "        they are lower bounds.",
+                ]
+            )
+        if op == "list_record_uses":
+            out.extend(
+                [
+                    "",
+                    "        The releases that use a connection or a table, also through a pinned child",
+                    "        (via_child), with their unfinished runs. earlier_version marks one that was",
+                    "        made from an earlier version of the connection and cannot use it any more.",
+                    "        last_check is what the last check_connection of the connection found. The",
                     "        totals are current on every page. With incomplete they are lower bounds.",
                 ]
             )
@@ -349,6 +366,8 @@ def methods():
                     hint = OBSERVE_HINTS[k]
                 elif op == "preview_revocation" and k in PREVIEW_HINTS:
                     hint = PREVIEW_HINTS[k]
+                elif op == "list_record_uses" and k in USES_HINTS:
+                    hint = USES_HINTS[k]
                 elif op == "list_revocations" and k in REVOCATION_HINTS:
                     hint = REVOCATION_HINTS[k]
                 elif op == "list_jobs" and k in JOB_HINTS:

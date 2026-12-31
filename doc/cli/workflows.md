@@ -1036,6 +1036,10 @@ limacharlie workflow run list --wait-counts --limit 1
 for an approval and for none that you may decide. An approval of which the service cannot tell is in the first list. A signal
 and an outcome are listed as `--waits-for` says, so with `--waits-for approval` no run is in both lists.
 
+An action whose outcome nobody knows is in `pending_outcomes` of its run in the list, at most 5 of them, for a caller who may
+say what happened. Each has the `operation`, its target, and the `job_id` (with `run_id` for one of a child run). stderr has
+the `run reconcile` command for it. `more_outcomes` says that there may be others: see `run jobs --state needs_resolution`.
+
 These options set `--state needs_person` by themselves. A run with a wait of `unknown` kind is in the list
 for `approval` and in the one for `signal`. `wait_counts` has the number of `runs` for each kind, and
 `approval_or_outcome` counts a run with both once. `on_caller` and `on_others` split the number for `approval` as
@@ -1070,18 +1074,19 @@ A denial can say why with `--note`, one line of at most 512 characters. `run eve
 `decision_note` beside `decided_by`, and so does `run jobs` until the workflow goes on after the denial. No workflow can read
 it. An approval takes none.
 
-Each of the `pending_approvals` of a run, and `deciders` of `run approval`, say in `may_decide` whether you can decide now.
+Each of the `pending_approvals` of a run, and `run approval`, say in `may_decide` whether you can decide now.
 When you cannot, `cannot_decide` says why, and so does the refusal of a decision (`DECIDER_NOT_ALLOWED`):
 
 | `cannot_decide` | Why |
 |---|---|
 | `not_listed` | The policy names others as its `approvers` |
-| `not_yet` | The approval is escalated to you later: at `may_decide_from_ms`, or `escalates_at_ms` in `deciders` |
+| `not_yet` | The approval is escalated to you later: at `may_decide_from_ms` |
 | `already_voted` | You voted on it already, with any of your keys |
 | `unnamed` | The service cannot tell who you are |
 
 Without `may_decide` the service does not know, which does not mean no. stderr says all this in words. When no policy
-lists `approvers`, `run approval` has no `deciders`: everybody with the permission `workflow.approve` may decide then.
+lists `approvers`, there are no `deciders`: everybody with the permission `workflow.approve` may decide then. In a list of
+runs, `deciders` of an approval has at most 5 of those who may decide it now, and `deciders_more` how many others there are.
 
 `run decide` reads the job, its revision and what the action would do from the run, which needs `workflow.run.get`. In
 the SDK, `waiting_approval` returns these for `decide`: take the `intent_sha256` of the `get_approval` that you showed. A
@@ -1280,6 +1285,7 @@ the action, because the run or the step was over: look at the destination yourse
     a run that takes such a path fails there with `invalid_input`. Of a list or an object that the flow takes whole, you can
     enter a part: `answer_missing` names it too, and the step gets that part.
   - Neither: the flow has a default for it.
+  - `members`: what later steps read below that place, and have no default for. An answer without one of these is refused.
 - `--note` is for either one, and the run's history shows it.
 
 `run reconcile` reads the job, its revision and the action from the run. When several actions are open,
@@ -1582,7 +1588,7 @@ older than `keep_releases` must be re-published from its commit. The SDK
 helpers are `release_history`, `rollback_policy` and
 `rollback_policy_document`.
 
-`fleet status [--workflow W] [--package SHA] [--group G] [--oid OID ...]
+`fleet status [--workflow W] [--package SHA] [--tag TAG] [--group G] [--oid OID ...]
 [--all]` (SDK `fleet_activations`) lists which release each org runs, across
 the orgs you can read with `workflow_policy.get`. Filtering is server side. An
 org whose region gave no answer that could be used is listed as `unknown` with
@@ -1602,6 +1608,7 @@ it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_refer
 | `save_policy` | Save the policy again to accept the change, or change what it allows. With `blocking_child`, that child workflow was changed |
 | `publish_version` | The policy names another package than the published one. Publish that version again, or save the policy with the published one |
 | `fix_child` | Look at the status of the workflow in `blocking_child` first, and at `allow_subflow` of its policy |
+| `remove_access_tag` | Remove the `acl:` or `segment:` tag from the `workflow` record itself: with such a tag it cannot run |
 
 Without `remedy` the service cannot tell, or something else blocks the workflow: see `lift` and `reason`. A refused start has
 `remedy` in its error too. With the state `disabled`,
@@ -1614,6 +1621,9 @@ these fields too. With `--health`, `last_reason` says why the last run ended as 
 The event `workflow_policy_expiring` comes 7 days before, with the same `expires_at_ms`. At the end comes
 `workflow_activation_changed`, with the state `disabled` and `disabled_because` `expired`. That event also has the state before it, in
 `state_before`.
+
+`--tag TAG` lists only the workflows whose record has that tag, in all of these orgs. A row has the `description` of the
+workflow and at most 16 of its `tags`: with `tags_more` there are others, and `--tag` looks at all of them.
 
 A page can be empty and still have a `cursor`: only a page
 without one is the last. `--all` follows them. If the site of an org that a
@@ -1669,7 +1679,7 @@ limacharlie workflow fleet attention --kind waiting --workflow contain-host --gr
 limacharlie workflow fleet attention --since 7d --all --output json
 limacharlie workflow fleet attention --ends-first
 limacharlie workflow fleet attention --by-workflow --since 7d --all
-limacharlie workflow fleet attention --kind waiting_for_sandbox
+limacharlie workflow fleet attention --longest-wait
 limacharlie workflow fleet attention --kind start_limit
 limacharlie workflow fleet attention --kind rule_fault
 ```
@@ -1678,7 +1688,8 @@ limacharlie workflow fleet attention --kind rule_fault
 wait for an approval or an answer, and `unclear` those with a change of which nobody knows whether it happened: both
 are listed however old they are. The table says since when a run waits, and `-` when the service cannot tell: that is
 `waiting_since_ms`, and `at_ms` can be hours earlier. Without an option below, the rows are in the order of `at_ms`. `waiting_for` in `orgs` counts
-what the runs wait for: an `approval`, an `answer` of a person, another `signal`, or `unknown`, which may need a person
+what the runs wait for: an `approval` (split into `approval_on_caller`, those that you may decide or of which nobody can tell,
+and `approval_on_others`), an `answer` of a person, another `signal`, or `unknown`, which may need a person
 too. A run with two kinds of wait is in both. `subject` says what the run is about: its subject, or else its host. `totals` has the
 number of each kind. `at_least` says that counting stopped, so there may be more, also when a number is 0. When the
 region of an organization does not answer, the command asks again for some seconds. Then it names the organization, lists
@@ -1706,10 +1717,11 @@ and no `run_id`, `release_sha256` or `state`. It too is in the list only when yo
 or the one before. See "Starts that do not fit the workflow". Such a row has `rule_faults` instead of `limits`, and is in the list only when you
 ask for it.
 
-Two options put the most urgent rows first:
+Three options put the most urgent rows first:
 
 - `--ends-first` lists what waits, and the wait that ends first is at the top. When a wait ends while the command reads
   the pages, its run is listed once, with the end of its next wait.
+- `--longest-wait` lists what waits for a sandbox, and the run that has waited longest is at the top.
 - `--by-workflow` lists one row for each workflow that failed in an organization: its newest failed run, with the number
   of them in `runs`. Counting stops at 100, and `runs_at_least` says that there may be more. `totals.workflows` is the
   number of rows of the whole list.
@@ -1717,7 +1729,8 @@ Two options put the most urgent rows first:
 A region reads a bounded number of runs for such a list. An organization that has more is in `incomplete`: its rows are
 right, but others may be missing, also one that belongs at the top. stderr names it, and the exit status is 4. The same
 list for this organization alone (`--oid`) reads more, and the list without the option has all of its runs. In the SDK
-the options are `order="ends_first"` with `kinds=["waiting"]`, and `by_workflow=True` with `kinds=["failed"]`.
+the options are `order="ends_first"` with `kinds=["waiting"]`, `order="longest_wait"` with `kinds=["waiting_for_sandbox"]`,
+and `by_workflow=True` with `kinds=["failed"]`.
 
 In the SDK, `count_kinds` says whose numbers the first page has. A kind that was not counted has no number in `totals` and
 `orgs`: that is not 0.
@@ -1972,13 +1985,17 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   reconnects them. The totals are for
   the whole scope on every page. With `incomplete` they are lower bounds. A run
   that needs a resolution is not counted as unfinished.
-- `--selector connection --value GUID` shows what uses a `workflow_connection`
-  record as it is now, without a `generation`: no revocation names a connection.
-  To stop it, disable the record: every later use is refused, also in runs that
-  have started. A release frozen with an earlier version of the record, such as
-  another secret or host, cannot use it any more and is not listed.
-- `--selector table --value GUID` shows in the same way what uses a `workflow_table`
-  record.
+- `records uses --selector connection --value GUID` shows the releases that use a
+  `workflow_connection` record, also through a pinned child (`via_child`), with their
+  unfinished runs. `GUID` is `sys_mtd.guid` of the record. No revocation names a
+  connection: to stop it, disable the record. Every later use is then refused, also in
+  runs that have started. `earlier_version` marks a release that was made from an
+  earlier version of the record, such as another secret or host: it cannot use the
+  connection any more, and each of its unfinished runs ends at its next call.
+  `last_check` is what the last `connection check` found, whoever ran it, and is there
+  for 30 days. It needs `workflow_policy.get`.
+- `records uses --selector table --value GUID` shows in the same way what uses a
+  `workflow_table` record.
 - `policy revocations` lists the revocations in force, the latest change first,
   with who revoked, when and why. `--selector` and `--value` narrow it; `--value`
   needs `--selector`. `policy clear` takes the `revocation_id` and
@@ -2076,6 +2093,7 @@ deadline of the build.
 | `reads preview` | `preview_read` | `PreviewReadRequest` | 200 `Sample` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
 | `reads sample` | `draft_read` | `DraftReadRequest` | 200 `Sample` | `workflow.get`, `workflow_policy.get`, `workflow.exec`, `workflow.evidence.get` |
 | `records change` | `change_records` | `ChangeRecordsRequest` | 200 `RecordChanges` | `workflow_policy.get`, `workflow_policy.set`, `workflow.evidence.get` |
+| `records uses` | `list_record_uses` | `ListRecordUsesRequest` | 200 `RecordUses` | `workflow_policy.get` |
 | `records search` | `search_records` | `SearchRecordsRequest` | 200 `RecordPage` | `workflow_policy.get`, `workflow.evidence.get` |
 | `release current` | `get_current_release` | `GetCurrentReleaseRequest` | 200 `Release` | `workflow_policy.get` |
 | `release details` | `get_release_details` | `GetReleaseDetailsRequest` | 200 `ReleaseDetails` | `workflow.get`, `workflow_policy.get` |

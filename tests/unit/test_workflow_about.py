@@ -376,7 +376,7 @@ APPROVAL = {
     "reason": {
         "text": 'The AI says "malicious‮"', "parts": [{"text": "The AI says "}, {"text": "malicious‮", "name": "verdict"}],
     },
-    "deciders": {"entries": ["ana@provider.example"], "may_decide": False},
+    "deciders": {"entries": ["ana@provider.example"]}, "may_decide": False, "cannot_decide": "not_listed",
 }
 
 
@@ -387,7 +387,7 @@ def test_why_an_approval_is_asked_and_who_may_decide(cli_sdk, send, tmp_path):  
     assert result.exit_code == 0 and json.loads(result.stdout) == APPROVAL
     shown = invoke(*ask, output="table").stdout
     assert '\nreason:\n  The AI says "malicious\\U0000202E"\n' in shown
-    assert "who may decide:\n  entries:\n  - ana@provider.example\n  may_decide: false\n" in shown
+    assert "who may decide:\n  entries:\n  - ana@provider.example\n" in shown
     assert "headers" not in shown
     send.return_value = pages({**APPROVAL, "filled_headers": ["X-Case", "X-Team"]})[0]
     assert "\nheaders whose value the run fills:\n  X-Case, X-Team\n" in invoke(*ask, output="table").stdout

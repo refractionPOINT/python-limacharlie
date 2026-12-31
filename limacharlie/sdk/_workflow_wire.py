@@ -613,10 +613,14 @@ def _verify(op, oid, req, out):
             _require(all((c["table"], c["key"]) in pairs for c in out["conflicts"]))
     if op in ("start_run", "start_webhook_run") and "key" in out:
         _require(out["key"] == req.get("key"))
+    if op in ("start_run", "start_webhook_run") and "workflow" in out:
+        _require(out["workflow"] == req["workflow"])
     if op == "preview_revocation":
-        # Only a revocation has a generation, and a connection cannot have one.
+        _require((out["selector"], out["value"]) == (req["selector"], req["value"]) and "generation" in out)
+    if op == "list_record_uses":
         _require((out["selector"], out["value"]) == (req["selector"], req["value"]))
-        _require(("generation" in out) == (req["selector"] != "connection"))
+        # Nobody checks a table, and it has no version of its own in a release.
+        _require(req["selector"] == "connection" or "last_check" not in out and not any("earlier_version" in r for r in rows))
     if op == "list_revocations":
         for row in rows:
             _require(all(row[k] == req[k] for k in ("selector", "value") if k in req))

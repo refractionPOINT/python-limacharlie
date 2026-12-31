@@ -1431,6 +1431,41 @@ class WorkflowRoutes:
             "workflow": workflow,
         })
 
+    def list_record_uses(self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+        selector: Literal['connection', 'table'],
+        value: str,
+    ) -> m.RecordUses:
+        """List what uses a connection or a table with workflow_policy.get.
+
+        The releases that use a connection or a table, also through a pinned child
+        (via_child), with their unfinished runs. earlier_version marks one that was
+        made from an earlier version of the connection and cannot use it any more.
+        last_check is what the last check_connection of the connection found. The
+        totals are current on every page. With incomplete they are lower bounds.
+
+        Args:
+            cursor: Opaque next page token for the unchanged query.
+            limit: Page size up to 100, or a decimal string for a monthly budget.
+            selector: The kind of the record: connection or table.
+            value: The GUID of the workflow_connection or workflow_table record.
+
+        Returns:
+            RecordUses: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("list_record_uses", {
+            **({"cursor": cursor} if cursor is not None else {}),
+            **({"limit": limit} if limit is not None else {}),
+            "selector": selector,
+            "value": value,
+        })
+
     def list_release_history(self,
         *,
         cursor: str | None = None,
@@ -1761,20 +1796,20 @@ class WorkflowRoutes:
         *,
         cursor: str | None = None,
         limit: int | None = None,
-        selector: Literal['org', 'workflow', 'artifact', 'bindings', 'connection', 'table'],
+        selector: Literal['org', 'workflow', 'artifact', 'bindings'],
         value: str,
     ) -> m.RevocationPreview:
         """Preview revocation with workflow.revoke.
 
         The generation is the expected_generation of the next revoke or
-        clear_revocation. A connection has none: no revocation names it. The
-        totals are current on every page. With incomplete they are lower bounds.
+        clear_revocation. The totals are current on every page. With incomplete
+        they are lower bounds.
 
         Args:
             cursor: Opaque next page token for the unchanged query.
             limit: Page size up to 100, or a decimal string for a monthly budget.
-            selector: What the revocation would name. connection and table give what uses a record, alone.
-            value: The organization ID, workflow name, digest, or GUID of the workflow_connection or workflow_table record.
+            selector: What the revocation would name.
+            value: The organization ID, workflow name or digest.
 
         Returns:
             RevocationPreview: Validated response.

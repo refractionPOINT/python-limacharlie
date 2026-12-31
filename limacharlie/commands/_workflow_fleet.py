@@ -298,11 +298,14 @@ def _waits_line(orgs, missing):
         return None
     # An organization whose region does not say it yet has runs that are in none of these numbers.
     short = missing or any(org.get("at_least") or org.get("waiting") and "waiting_for" not in org for org in orgs)
+    others = sum(row.get("approval_on_others", 0) for row in waits)
     words = {
         "approval": "for an approval", "answer": "for an answer", "signal": "for a signal",
         "unknown": "for something that nobody can tell, which may need a person",
     }
     sums = {kind: sum(row.get(kind, 0) for row in waits) for kind in words}
+    if others:
+        words["approval"] += f" ({others} of them only others can decide)"
     said = [f"{count} {words[kind]}" for kind, count in sums.items() if count]
     if not said:
         return None
@@ -339,7 +342,10 @@ def _attention_lines(page, missing):
 # An older service refuses an option by its status alone, or names it.
 _OPTION_REFUSED = (("invalid", None), ("invalid", "order"), ("invalid", "by_workflow"))
 # What a list with one of the two options says where it cannot be complete: the flag and the kind of its runs.
-_FIRST = {"ends_first": ("--ends-first", "waiting"), "by_workflow": ("--by-workflow", "failed")}
+_FIRST = {
+    "ends_first": ("--ends-first", "waiting"), "by_workflow": ("--by-workflow", "failed"),
+    "longest_wait": ("--longest-wait", "waiting_for_sandbox"),
+}
 _SANDBOX, _START_LIMIT, _RULE_FAULT = "waiting_for_sandbox", "start_limit", "rule_fault"
 # The kinds whose rows are workflows and not runs.
 _OF_WORKFLOWS = (_START_LIMIT, _RULE_FAULT)
@@ -353,7 +359,8 @@ _PARTLY = {
 
 def _not_whole(rows, flag, kinds):
     """The organizations with more rows than a region reads for such a list"""
-    if flag is None:
+    # Without --longest-wait the same waiting steps are read.
+    if flag is None or kinds == (_SANDBOX,):
         many, one = (" or ".join(dict.fromkeys(words)) for words in zip(*(_PARTLY[kind] for kind in kinds)))
         return (
             f"{_orgs(len(rows))} {'has' if len(rows) == 1 else 'have'} more {many} than one list reads, and {one} may be "
@@ -374,6 +381,7 @@ def _not_whole(rows, flag, kinds):
 @click.option("--since", help="Runs that failed in this time: 12h, 7d (up to 30d). Default: 24h.")
 @click.option("--since-ms", type=int, help="The same as a time in milliseconds, to go on with a list.")
 @click.option("--ends-first", is_flag=True, help="Only what waits, and the wait that ends first at the top.")
+@click.option("--longest-wait", is_flag=True, help="Only what waits for a sandbox, and the longest wait at the top.")
 @click.option("--by-workflow", is_flag=True, help="Only failed runs: one row for each workflow of an organization.")
 @_ORGS
 @click.option("--cursor", help="Go on where a list ended, with the same filters and its --since-ms.")
@@ -381,7 +389,8 @@ def _not_whole(rows, flag, kinds):
 @click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
 @cli._command
 def attention(
-    ctx, kinds, workflow, since, since_ms, ends_first, by_workflow, group_id, oids, oids_file, cursor, limit, all_pages,
+    ctx, kinds, workflow, since, since_ms, ends_first, longest_wait, by_workflow, group_id, oids, oids_file, cursor, limit,
+    all_pages,
 ):
     """List the runs that need attention, in every organization that you can read.
 
@@ -404,7 +413,8 @@ def attention(
     nothing about it. Where Workflows is not open (NOT_OPEN) nothing is missing,
     so that is no failure.
 
-    --ends-first shows which approval or question ends first. --by-workflow
+    --ends-first shows which approval or question ends first, and
+    --longest-wait which run has waited longest for a sandbox. --by-workflow
     shows one row for each workflow that failed in an organization, its newest
     failed run, with the number of them. Where an organization has more runs
     than such a list reads, stderr names it and the exit status is 4: a row may
@@ -412,9 +422,10 @@ def attention(
     """
     if since is not None and since_ms is not None:
         raise ValueError("give --since or --since-ms")
-    if ends_first and by_workflow:
-        raise ValueError("give --ends-first or --by-workflow")
-    option = "ends_first" if ends_first else "by_workflow" if by_workflow else None
+    chosen = [name for name, given in zip(_FIRST, (ends_first, by_workflow, longest_wait)) if given]
+    if len(chosen) > 1:
+        raise ValueError("give one of --ends-first, --longest-wait and --by-workflow")
+    option = chosen[0] if chosen else None
     if option is not None:
         flag, only = _FIRST[option]
         if set(kinds) - {only}:
@@ -434,7 +445,7 @@ def attention(
         "group_id": group_id, "oids": named, "cursor": cursor, "limit": limit,
         # The first page counts every kind but these three, unless one is named.
         **({"count_kinds": [*ATTENTION_DEFAULT, *asked_for]} if asked_for else {}),
-        **({"order": "ends_first"} if ends_first else {}), **({"by_workflow": True} if by_workflow else {}),
+        **({"order": option} if ends_first or longest_wait else {}), **({"by_workflow": True} if by_workflow else {}),
     }
     whole: dict[str, Any] = {}
     unknown: dict[str, dict[str, Any]] = {}
@@ -443,8 +454,8 @@ def attention(
     try:
         for page in cli._get_workflows(ctx).fleet_attention_pages(max_pages=1000 if all_pages else 1, **query):
             items = whole.get("items", [])
-            if ends_first:
-                # A run comes again when its wait ended between two pages: the later row has the end of its next wait.
+            if ends_first or longest_wait:
+                # A run comes again when its wait ended between two pages: the later row is about its next wait.
                 again = {(row["oid"], row["run_id"]) for row in page["items"]}
                 items = [row for row in items if (row["oid"], row["run_id"]) not in again]
             items = items + page["items"]
@@ -596,6 +607,7 @@ def _releases(page, workflow, expect, whole, named=None):
 @cli._parent("fleet").command("status")
 @click.option("--workflow", help="Only this workflow.")
 @click.option("--package", "package_sha256", help="Only policies on this package_sha256.")
+@click.option("--tag", help="Only workflows whose record has this tag.")
 @click.option(
     "--expect", metavar="PACKAGE_SHA256",
     help="The release that every organization should run. One on another is marked as behind. Needs --workflow.",
@@ -606,7 +618,7 @@ def _releases(page, workflow, expect, whole, named=None):
 @click.option("--limit", type=click.IntRange(1, 2048), help="Orgs per page.")
 @click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
 @cli._command
-def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_file, health, cursor, limit, all_pages):
+def fleet_status(ctx, workflow, package_sha256, tag, expect, group_id, oids, oids_file, health, cursor, limit, all_pages):
     """Show which release each org runs, across every org you can read.
 
     Filtering happens server side. An org whose region gave no answer that
@@ -643,15 +655,15 @@ def fleet_status(ctx, workflow, package_sha256, expect, group_id, oids, oids_fil
             validate("hash", expect)
         except ValueError as exc:
             raise ValueError(f"--expect: {exc}") from None
-        if not workflow or package_sha256:
-            raise ValueError("--expect goes with --workflow, and without --package, which leaves the others out")
+        if not workflow or package_sha256 or tag:
+            raise ValueError("--expect goes with --workflow, and without --package and --tag, which leave the others out")
     named = _selected(oids, oids_file)
     if group_id is not None:
         _needed(group_id, named)
     service = cli._get_workflows(ctx)
     query = dict(
         workflow=workflow, package_sha256=package_sha256, group_id=group_id,
-        oids=named, cursor=cursor, limit=limit, **({"health": True} if health else {}),
+        oids=named, cursor=cursor, limit=limit, **({"health": True} if health else {}), **({"tag": tag} if tag else {}),
     )
     if all_pages:
         page = cli._all_pages(service.fleet_pages(**query))
@@ -1021,11 +1033,13 @@ def _left_totals(left, made):
     totals, lines = left["totals"], []
     missing = len(_split(left["unknown"])[0]) + _refused(left)[0]
     few = "at least " if totals["at_least"] or missing else ""
+    count = sum(row["unclear"] for row in left["orgs"])
+    unclear = f", {few}{count} of them with an outcome that nobody knows" if count else ""
     if left.get("asked") == 0:
         pass  # no number is about anything
     elif few or totals["changes"] or totals["hosts_isolated"]:
         lines.append(
-            f"What stays behind: {few}{_many(totals['changes'], 'change')} by {few}{_many(totals['runs'], 'run')}. "
+            f"What stays behind: {few}{_many(totals['changes'], 'change')} by {few}{_many(totals['runs'], 'run')}{unclear}. "
             f"Hosts that stay isolated: {few}{totals['hosts_isolated']}." + _not_counted(missing)
         )
     elif not (totals["ending"] or left["items"]):

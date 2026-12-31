@@ -49,9 +49,9 @@ def cannot_text(why):
     return _CANNOT.get(why) or _line(why)
 
 
-def decides_text(approval, from_ms=None):
+def decides_text(approval):
     """Whether the caller may decide an approval, or None when the service does not know, which does not mean no"""
-    may, why = approval.get("may_decide"), approval.get("cannot_decide")
+    may, why, from_ms = (approval.get(key) for key in ("may_decide", "cannot_decide", "may_decide_from_ms"))
     if may is True:
         return "you can decide it"
     if may is None and why is None:
@@ -85,6 +85,8 @@ def _repair(item):
         "again to accept the change, or change what the policy allows",
         "publish_version": "its policy names another package than the published one. Publish that version again, or save the "
         "policy with the published one",
+        "remove_access_tag": f"an access tag (acl: or segment:) on the workflow record {_line(item.get('workflow', ''))} keeps it from "
+        "running. Remove that tag from the record",
         "fix_child": f"its {child} cannot be started. Look at the status of that one first, and at allow_subflow of its policy",
     }.get(item["remedy"])
 
@@ -154,7 +156,8 @@ def _history_lines(target):
             if count := save.get(word):
                 what.append(f"{count} grant{'s' if count > 1 else ''} {word}")
         policy = f"The policy of the child workflow {_line(save['child'])}" if "child" in save else "The policy"
-        lines.append(f"{policy} was saved by {_who(save)}{_at(save['at_ms'])}" + (f": {', '.join(what)}" if what else ""))
+        done = "saved for the first time" if save.get("first") else "saved"
+        lines.append(f"{policy} was {done} by {_who(save)}{_at(save['at_ms'])}" + (f": {', '.join(what)}" if what else ""))
     if more := target.get("policy_saves_more"):
         lines.append(f"{more} more saves of a policy since the last approval")
     if taken := target.get("approval_taken_back"):
