@@ -2011,6 +2011,7 @@ Job = TypedDict("Job", {
     'blocking_child': NotRequired['BlockingChild'],
     'call': NotRequired['OutsideCall'],
     'can_check_again': NotRequired['bool'],
+    'can_go_on': NotRequired['bool'],
     'child_run_id': NotRequired['str'],
     'child_workflow': NotRequired['str'],
     'decided_by': NotRequired['str'],

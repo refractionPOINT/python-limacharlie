@@ -316,10 +316,11 @@ def test_an_unclear_action_names_the_command_that_settles_it(cli_sdk, send):  # 
     run = {**RUN, "state": "needs_resolution"}
     refused = 403, canonical({"error_code": "denied", "retryable": False})
     ours = {"effect_id": "b" * 64}
-    for more, said in ((ours, True), ({}, False), ({**ours, "can_check_again": True}, True)):
+    for more, said in ((ours, True), ({}, False), ({**ours, "can_check_again": True}, True), ({**ours, "can_go_on": True}, True)):
         send.side_effect = [*pages(run, {"items": [{**job, **more}]}), refused]
         shown = invoke("run", "get", "--run-id", ID).stderr
         assert ("the same command with --outcome lookup" in shown) is ("can_check_again" in more)
+        assert ("what you say is only recorded" in shown) is (said and "can_go_on" not in more)
         assert "Step ask needs_resolution: outcome_unknown" in shown
         assert (f"workflow run reconcile --run-id {ID} --outcome applied" in shown) is said
 

@@ -572,6 +572,8 @@ def _cause_lines(service, run):
         )
         if any(job.get("can_check_again") for job in jobs["items"]):
             lines.append("Or let the service look again itself: the same command with --outcome lookup")
+        if not any(job.get("can_go_on") for job in jobs["items"]):
+            lines.append("The run does not go on after that: what you say is only recorded.")
     return lines
 
 

@@ -7677,6 +7677,9 @@
         "can_check_again": {
           "$ref": "#/$defs/b"
         },
+        "can_go_on": {
+          "$ref": "#/$defs/b"
+        },
         "child_run_id": {
           "$ref": "#/$defs/hash"
         },

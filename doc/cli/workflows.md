@@ -1288,6 +1288,8 @@ the action, because the run or the step was over: look at the destination yourse
   - `members`: what later steps read below that place, and have no default for. An answer without one of these is refused.
 - `--outcome lookup`: the service looks again what became of the action, and settles it if it can tell. A job with
   `can_check_again` takes it, and `run jobs` names those. Others, such as an `http.send@1`, have nothing to look at.
+- `can_go_on` of the job says that the run goes on from this step once you settled it. Without it the run was stopped or
+  is out of time, or its package is gone: what you say is only recorded.
 - `--note` is for any of them, and the run's history shows it.
 
 `run reconcile` reads the job, its revision and the action from the run. When several actions are open,
