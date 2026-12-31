@@ -960,7 +960,9 @@ goes on then. When the run waits for a person, stderr names the command for it, 
 Follow the receipt with `run get`,
 `run jobs`, `run events`, `run graph` (per-step counts) and `run io`, which
 shows what a step took and returned. For a step that ended `http_refused` or `extension_refused` it shows in `response`
-what the service or the extension said, in the form that a handler of the flow gets. `run io` needs the permission
+what the service or the extension said, in the form that a handler of the flow gets. Give that step with `--step-id` when the
+job went on after it: to a handler, or to the `raise` that ends one. `run get` prints the whole command for a run that failed
+this way. `run io` needs the permission
 `workflow.evidence.get`, and a policy that had `inspect_step_values: true` and
 `inspect_seconds` when the run began: it works for that many seconds from the begin. When a run failed
 because a value is missing or does not fit its schema, the `detail` of the step

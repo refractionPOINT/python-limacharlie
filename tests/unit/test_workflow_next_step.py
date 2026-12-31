@@ -256,6 +256,31 @@ def test_a_failed_run_says_why(cli_sdk, send):  # noqa: F811
     assert json.loads(result.stdout) == run and f"To see why: limacharlie workflow run jobs --run-id {ID}" in result.stderr
 
 
+@pytest.mark.parametrize("reason, who", [("http_refused", "service"), ("extension_refused", "extension"), ("invalid_output", None)])
+def test_a_refused_step_names_the_command_that_shows_the_answer(cli_sdk, send, reason, who):  # noqa: F811
+    job = {"job_id": "a" * 64, "state": "failed", "revision": "4", "reason": reason}
+    # A handler raised the failure of `send` again, so the main line ended at its `raise`. An item has a job of its own.
+    raised = {**job, "at": {**AT, "step_id": "send_raise"}}
+    path = [{"scope": "each", "key": "k"}]
+    item = {**job, "job_id": "b" * 64, "parent_id": "a" * 64, "at": {**AT, "step_id": "close", "path": path}}
+    again = {**item, "job_id": "c" * 64, "at": {**item["at"], "step_id": "post_raise"}}
+    handled = {"seq": "1", "job_id": "c" * 64, "at": {**item["at"], "step_id": "post"}, "state": "completed", "failure": reason,
+               "committed_at": "2026-12-30T15:00:00.5Z"}
+    refused = 403, canonical({"error_code": "denied", "retryable": False})
+    replies = [{**RUN, "state": "failed", "failed_step": "send"}, {"items": [raised, item, again]}, *([{"items": [handled]}] if who else [])]
+    send.side_effect = [*pages(*replies), refused]
+    shown = invoke("run", "get", "--run-id", ID).stderr
+    for job_id, step in (("a" * 64, "send"), ("b" * 64, "close"), ("c" * 64, "post")):
+        command = f"limacharlie workflow run io --run-id {ID} --job-id {job_id} --step-id {step}\n"
+        assert (f"To see what the {who} said (response): {command}" in shown) is bool(who), shown
+        assert (command in shown) is bool(who)
+    if who:
+        # A step that the author named so, or a history that nobody can read: the job's own step.
+        for history in (pages({"items": []})[0], refused):
+            send.side_effect = [*pages(replies[0], {"items": [again]}), history, refused]
+            assert f"--job-id {'c' * 64} --step-id post_raise\n" in invoke("run", "get", "--run-id", ID).stderr
+
+
 def test_a_run_that_a_person_denied_is_no_failure(cli_sdk, send):  # noqa: F811
     none = {"complete": True, "items": [], "counts": dict.fromkeys(
         ("applied", "not_applied", "unclear", "in_progress", "already_done", "hosts_isolated"), 0)}

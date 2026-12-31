@@ -489,6 +489,23 @@ _WENT_WRONG = ("failed", "timed_out", "blocked", "needs_resolution")
 _CAUSES = 3
 
 
+def _refused_step(service, run, job):
+    """The ID of the step that a service or an extension refused. A job whose handler raised the failure again stands at the `raise`"""
+    at = job["at"]
+    if "parent_id" not in job and not at["path"]:
+        return run.get("failed_step") or at["step_id"]
+    # The run names only the map of an item. The build calls a `raise` after the step whose failure it is.
+    step = at["step_id"].removesuffix("_raise")
+    if step != at["step_id"]:
+        try:
+            events = service.list_events(run_id=run["run_id"], job_id=job["job_id"], limit=100)["items"]
+        except WorkflowsError:
+            events = []
+        if any(event["at"]["step_id"] == step and event.get("failure") == job["reason"] for event in events):
+            return step
+    return at["step_id"]
+
+
 def _cause_lines(service, run):
     """Why a run went wrong or stands still, step by step, and the command to go on with"""
     state, run_id = run["state"], run["run_id"]
@@ -512,6 +529,12 @@ def _cause_lines(service, run):
         ))
         if hint := failure.get("hint"):
             lines.append(f"  {output.format_line_for_reading(hint)}")
+        if job.get("reason") in ("http_refused", "extension_refused"):
+            step = _refused_step(service, run, job)
+            lines.append(
+                f"  To see what the {'service' if job['reason'] == 'http_refused' else 'extension'} said (response): limacharlie "
+                f"workflow run io --run-id {run_id} --job-id {job['job_id']} --step-id {step}"
+            )
     if len(lines) == told:
         return [*lines, f"The cause is in another state or in a child run. To see all steps: {look} --all"]
     if jobs.get("cursor"):
