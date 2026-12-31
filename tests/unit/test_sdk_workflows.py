@@ -1409,9 +1409,6 @@ def _revocation(**over):
 def test_preview_revocation(sdk, send):
     send.return_value = 200, canonical(_preview())
     assert sdk.preview_revocation(selector="workflow", value="triage") == _preview()
-    impact = _preview(selector="connection", value=GUID, generation=None, items=[], cursor="next")
-    send.return_value = 200, canonical(impact)
-    assert sdk.preview_revocation(selector="connection", value=GUID) == impact
     for bad in (
         _preview(value="other"),
         _preview(selector="org"),
@@ -1422,9 +1419,69 @@ def test_preview_revocation(sdk, send):
         send.return_value = 200, canonical(bad)
         with pytest.raises(WorkflowsError, match="invalid_response"):
             sdk.preview_revocation(selector="workflow", value="triage", limit=1)
-    send.return_value = 200, canonical({**impact, "generation": "1"})
-    with pytest.raises(WorkflowsError, match="invalid_response"):
+    send.reset_mock()
+    with pytest.raises(ValueError):
         sdk.preview_revocation(selector="connection", value=GUID)
+    assert not send.called
+
+
+def _uses(**over):
+    out = {
+        "selector": "connection", "value": GUID, "affected_workflows": 1, "affected_releases": 2, "active_runs": 3,
+        "items": [
+            {"workflow": "triage", "release_sha256": ID, "active_runs": 2},
+            {"workflow": "triage", "release_sha256": "b" * 64, "active_runs": 1, "earlier_version": True},
+        ],
+        "last_check": {"at_ms": 1798617600000, "ok": False, "code": "token_refused"},
+    }
+    out.update(over)
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def test_what_uses_a_record(sdk, send, monkeypatch):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    ask = ["--output", "json", "workflow", "records", "uses", "--value", GUID, "--selector"]
+    send.return_value = 200, canonical(_uses(cursor="next", incomplete=True))
+    result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
+    assert result.exit_code == 0 and loads(result.stdout) == _uses(cursor="next", incomplete=True)
+    assert "Workflows that use it: at least 1. Their releases: at least 2. Unfinished runs of these: at least 3." in result.stderr
+    assert "A release with earlier_version was made before the connection changed" in result.stderr
+    assert "Last checked at 2026-12-30 08:00:00 UTC: it did not work (token_refused)." in result.stderr
+    assert "--cursor=next" in result.stderr
+
+    for check, said in (
+        ({"checked": "signed_in"}, "no problem found. The service took the credential.\n"),
+        ({"checked": "form_only"}, "no problem found. The secret has the right form. Nobody asked the service"),
+        ({}, "no problem found.\n"), ({"checked": "a_later_way"}, "no problem found.\n"),
+    ):
+        # A later service's way to check is not in the contract: it is left out, and nothing is said of it.
+        send.return_value = 200, canonical(_uses(last_check={"at_ms": 1798617600000, "ok": True, **check}))
+        result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
+        assert result.exit_code == 0 and f"Last checked at 2026-12-30 08:00:00 UTC: {said}" in result.stderr
+
+    table = _uses(selector="table", last_check=None, items=_uses()["items"][:1])
+    send.return_value = 200, canonical(table)
+    result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "table"])
+    assert result.exit_code == 0 and loads(result.stdout) == table
+    assert result.stderr == "Workflows that use it: 1. Their releases: 2. Unfinished runs of these: 3.\n"
+
+    send.return_value = 200, canonical(_uses(last_check=None, items=[]))
+    result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
+    assert "No check of the connection is known" in result.stderr and "earlier_version" not in result.stderr
+
+    send.return_value = 200, canonical(_uses(last_check=None, items=[], affected_workflows=0, affected_releases=0, active_runs=0))
+    result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
+    assert result.stderr == "Workflows that use it: 0. Their releases: 0. Unfinished runs of these: 0.\n"
+
+
+@pytest.mark.parametrize("selector, answer", [
+    ("connection", {"value": "other"}), ("connection", {"selector": "table", "last_check": None}),
+    ("table", {"selector": "table"}), ("table", {"selector": "table", "last_check": None}),
+])
+def test_the_uses_of_another_record_are_refused(sdk, send, selector, answer):
+    send.return_value = 200, canonical(_uses(**answer))
+    with pytest.raises(WorkflowsError, match="invalid_response"):
+        sdk.list_record_uses(selector=selector, value=GUID)
 
 
 @pytest.mark.parametrize(

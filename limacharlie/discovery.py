@@ -115,7 +115,7 @@ PROFILES = {
             "workflow policy delete", "workflow policy draft", "workflow policy get", "workflow policy list", "workflow policy set", "workflow policy update",
             "workflow policy revoke", "workflow policy preview-revocation", "workflow policy revocations",
             "workflow reads close", "workflow reads get", "workflow reads open",
-            "workflow reads preview", "workflow reads sample", "workflow records change",
+            "workflow reads preview", "workflow reads sample", "workflow records change", "workflow records uses",
             "workflow records search", "workflow release current", "workflow release get",
             "workflow status get", "workflow status list", "workflow review target",
             "workflow package-sha256", "workflow profile-sha256", "workflow review approve",

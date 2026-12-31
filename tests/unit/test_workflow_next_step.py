@@ -279,6 +279,14 @@ def test_a_refused_step_names_the_command_that_shows_the_answer(cli_sdk, send, r
         for history in (pages({"items": []})[0], refused):
             send.side_effect = [*pages(replies[0], {"items": [again]}), history, refused]
             assert f"--job-id {'c' * 64} --step-id post_raise\n" in invoke("run", "get", "--run-id", ID).stderr
+        # A long history has pages. Reading stops where the step is found, and after a few pages.
+        others = [{"items": [{**handled, "at": item["at"]}], "cursor": f"c{n}"} for n in range(1, 6)]
+        for history, step in (([others[0], {"items": [handled], "cursor": "c2"}], "post"), (others, "post_raise")):
+            send.reset_mock()
+            send.side_effect = [*pages(replies[0], {"items": [again]}, *history), refused]
+            assert f"--job-id {'c' * 64} --step-id {step}\n" in invoke("run", "get", "--run-id", ID).stderr
+            read = [json.loads(c.args[2]).get("cursor") for c in send.call_args_list if c.args[0].endswith("/events")]
+            assert read == [None, *(page["cursor"] for page in history[:-1])]
 
 
 def test_a_run_that_a_person_denied_is_no_failure(cli_sdk, send):  # noqa: F811
@@ -307,9 +315,12 @@ def test_an_unclear_action_names_the_command_that_settles_it(cli_sdk, send):  # 
     job = {"job_id": "a" * 64, "at": AT, "state": "needs_resolution", "revision": "4", "reason": "outcome_unknown"}
     run = {**RUN, "state": "needs_resolution"}
     refused = 403, canonical({"error_code": "denied", "retryable": False})
-    for more, said in (({"effect_id": "b" * 64}, True), ({}, False)):
+    ours = {"effect_id": "b" * 64}
+    for more, said in ((ours, True), ({}, False), ({**ours, "can_check_again": True}, True), ({**ours, "can_go_on": True}, True)):
         send.side_effect = [*pages(run, {"items": [{**job, **more}]}), refused]
         shown = invoke("run", "get", "--run-id", ID).stderr
+        assert ("the same command with --outcome lookup" in shown) is ("can_check_again" in more)
+        assert ("what you say is only recorded" in shown) is (said and "can_go_on" not in more)
         assert "Step ask needs_resolution: outcome_unknown" in shown
         assert (f"workflow run reconcile --run-id {ID} --outcome applied" in shown) is said
 
@@ -527,3 +538,35 @@ def test_a_refused_step_shows_what_the_service_said(cli_sdk, send):  # noqa: F81
 def test_a_draft_of_a_policy_names_the_setting_for_values(local_project):  # noqa: F811
     drafted = invoke("policy", "draft", "--project", str(local_project.root))
     assert "inspect_step_values: true" in drafted.stderr and "inspect_step_values" not in json.loads(drafted.stdout)
+
+
+# ---- a value that a step lacked, and the next try ----
+
+
+@pytest.mark.parametrize("value, said", [
+    ({"step_id": "lookup", "pointer": "/json/id"}, "It needs /json/id of the value of step lookup"),
+    ({"pointer": "/host"}, "It needs /host of a value from outside the steps, such as the run's input"),
+    ({"step_id": "lookup", "pointer": ""}, "It needs all of the value of step lookup"),
+])
+def test_the_value_that_a_step_lacked(cli_sdk, send, value, said):  # noqa: F811
+    run = {**RUN, "state": "failed", "reason": "invalid_input", "failed_step": "send", "detail_code": "value_missing"}
+    job = {
+        "job_id": "a" * 64, "at": {"step_id": "send", "path": [], "attempt": 1}, "state": "failed", "revision": "3",
+        "reason": "invalid_input", "detail_code": "value_missing", "missing_value": value,
+    }
+    left = {
+        "items": [], "complete": True,
+        "counts": dict.fromkeys(("applied", "not_applied", "unclear", "in_progress", "already_done", "hosts_isolated"), 0),
+    }
+    send.side_effect = pages(run, {"items": [job]}, left)
+    result = invoke("run", "get", "--run-id", ID)
+    assert json.loads(result.stdout) == run
+    assert f"Step send failed: invalid_input. {said}\n" in result.stderr
+
+
+def test_when_a_failed_step_is_tried_again(cli_sdk, send):  # noqa: F811
+    run = {**RUN, "state": "active", "next_try_ms": 1798617600000, "sandbox_wait_ms": 90000, "step_data": {"kept": "all"}}
+    send.side_effect = pages(run)
+    result = invoke("run", "get", "--run-id", ID)
+    assert result.exit_code == 0 and json.loads(result.stdout) == run
+    assert "A step did not work, and the service tries it again at 2026-12-30 08:00:00 UTC.\n" in result.stderr

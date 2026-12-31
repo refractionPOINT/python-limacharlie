@@ -46,13 +46,13 @@ def test_what_happened_since_the_last_approval(target):
     assert target(
         policy_saves=[
             {"by": "u3", "at_ms": AT, "fields": ["http_hosts", "limits.run_seconds"], "added": 2, "removed": 1},
-            {"child": "owner", "at_ms": AT},
+            {"child": "owner", "at_ms": AT, "first": True},
         ],
         policy_saves_more=4,
         approval_taken_back={"release_sha256": ID, "by": "u4", "at_ms": AT},
     ).replace(" at 2026-12-28 23:20:00 UTC", "") == (
         "The policy was saved by u3: http_hosts, limits.run_seconds, 2 grants added, 1 grant removed\n"
-        "The policy of the child workflow owner was saved by somebody unknown\n"
+        "The policy of the child workflow owner was saved for the first time by somebody unknown\n"
         "4 more saves of a policy since the last approval\n"
         f"The approval of release {ID} was taken back by u4\n"
     )

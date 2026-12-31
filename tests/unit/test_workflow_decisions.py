@@ -117,12 +117,9 @@ def test_a_list_says_who_may_decide_and_hides_nothing(cli_sdk, send, known, said
     assert result.exit_code == 0 and json.loads(result.stdout)["items"] == [run]
     assert result.stderr == f"Approval {OTHER}: sensor.isolate@1, {said}\n"
 
-    from_ms = known.get("may_decide_from_ms")
-    deciders = {
-        "entries": ["ana@provider.example"], **{k: v for k, v in known.items() if k != "may_decide_from_ms"},
-        **({"escalates_at_ms": from_ms} if from_ms else {}),
-    }
-    send.return_value = pages({**APPROVAL, "deciders": deciders})[0]
+    # Also without deciders: whoever voted already may not vote again.
+    detail = {k: v for k, v in APPROVAL.items() if k not in ("deciders", "may_decide", "cannot_decide")}
+    send.return_value = pages({**detail, **known})[0]
     look = invoke("run", "approval", "--run-id", ID, "--approval-id", APPROVAL["approval_id"]).stderr
     assert ("To decide it: limacharlie workflow run decide" in look) is (known["may_decide"] is True)
     assert (said[1:] + "\n" in look) is (known["may_decide"] is False)
@@ -132,10 +129,38 @@ def test_unknown_is_no_refusal(cli_sdk, send):  # noqa: F811
     send.return_value = pages({"items": [{**RUN, "pending_approvals": [WAITING]}]})[0]
     assert "decide" not in invoke("run", "list").stderr
     for deciders in ({}, {"deciders": {"entries": ["ana@provider.example"]}}):
-        detail = {k: v for k, v in APPROVAL.items() if k != "deciders"}
+        detail = {k: v for k, v in APPROVAL.items() if k not in ("deciders", "may_decide", "cannot_decide")}
         send.return_value = pages({**detail, **deciders})[0]
         look = invoke("run", "approval", "--run-id", ID, "--approval-id", APPROVAL["approval_id"]).stderr
         assert "To decide it: limacharlie workflow run decide" in look and "cannot" not in look
+
+
+@pytest.mark.parametrize("who, said", [
+    ({"may_decide": False, "deciders": ["ana@provider.example", "key:k-1"], "deciders_more": 3},
+     "you cannot decide it, now it waits for ana@provider.example or key:k-1 and 3 more"),
+    ({"may_decide": False, "deciders": ["ana@provider.example"]}, "you cannot decide it, now it waits for ana@provider.example"),
+    # Who can decide needs no names of others.
+    ({"may_decide": True, "deciders": ["ana@provider.example"]}, "you can decide it"),
+])
+def test_a_list_says_for_whom_an_approval_waits(cli_sdk, send, who, said):  # noqa: F811
+    send.return_value = pages({"items": [{**RUN, "pending_approvals": [{**WAITING, **who}]}]})[0]
+    assert invoke("run", "list").stderr == f"Approval {OTHER}: sensor.isolate@1, {said}\n"
+
+
+def test_a_list_has_the_command_for_an_unknown_outcome(cli_sdk, send):  # noqa: F811
+    sensor = {"sid": "11111111-1111-4111-8111-111111111111", "hostname": "ws\x1b1"}
+    run = {**RUN, "more_outcomes": True, "pending_outcomes": [
+        {"job_id": ID, "effect_id": ID, "operation": "sensor.isolate@1", "target_sensor": sensor},
+        {"job_id": OTHER, "effect_id": ID, "run_id": OTHER, "operation": "extension.request@1", "extension": "ext-x", "action": "go"},
+    ]}
+    send.return_value = pages({"items": [run]})[0]
+    result = invoke("run", "list")
+    assert result.exit_code == 0 and json.loads(result.stdout)["items"] == [run]
+    first, second, more = result.stderr.splitlines()
+    assert first.startswith(f"Nobody knows whether sensor.isolate@1 on sensor {sensor['sid']} (ws") and "\x1b" not in first
+    assert f"run reconcile --run-id {run['run_id']} --job-id {ID} --outcome applied (or not_applied) --evidence-ref TICKET" in first
+    assert second.startswith("Nobody knows whether ext-x/go was done.") and f"--run-id {OTHER} --job-id {OTHER} " in second
+    assert more == "More actions with an unknown outcome may wait than are listed (more_outcomes)."
 
 
 def test_the_runs_that_wait_for_the_caller(cli_sdk, send):  # noqa: F811
@@ -180,6 +205,8 @@ BLOCKED = {"workflow": "contain", "state": "blocked", "reason": "STALE_REFERENCE
      "contain: its child workflow lookup changed. Save the policy of contain again to accept the change, or change what"),
     ({"remedy": "publish_version"}, "contain: its policy names another package than the published one."),
     ({"remedy": "fix_child", "blocking_child": "lookup"}, "contain: its child workflow lookup cannot be started."),
+    ({"remedy": "remove_access_tag"},
+     "contain: an access tag (acl: or segment:) on the workflow record contain keeps it from running. Remove that tag from"),
     ({"remedy": "restore_record", "stale_reference": {"kind": "secret", "name": "a‮ b"}}, "the Secret a\\U0000202E b was"),
     # Unknown is not said, and the word of a later service is in the output.
     (SECRET, ""),
@@ -190,6 +217,34 @@ def test_what_a_person_has_to_do(cli_sdk, send, more, said):  # noqa: F811
     send.return_value = pages(status)[0]
     one = invoke("status", "get", "contain")
     assert json.loads(one.stdout) == status and said in one.stderr and bool(one.stderr) is bool(said), one.stderr
+
+
+def test_the_warnings_of_a_policy_in_force(cli_sdk, send):  # noqa: F811
+    warning = {"code": "secret_unreadable", "field": "secrets", "message": "secrets: crm-key cannot be read", "secrets": ["crm-key"]}
+    status = {"workflow": "contain", "state": "ready", "warnings": [warning]}
+    send.return_value = pages(status)[0]
+    result = invoke("status", "get", "contain")
+    assert result.exit_code == 0 and json.loads(result.stdout) == status
+    assert result.stderr == "Warning: secrets: crm-key cannot be read\n"
+
+
+def test_a_refusal_names_its_exact_cause(cli_sdk, sdk, send):  # noqa: F811
+    send.return_value = refusal(
+        422, "unprocessable", reason_code="GRANT_EXCEEDED", field="shared_connections.crm", detail_code="connection_not_granted",
+    )
+    with pytest.raises(WorkflowsError) as refused:
+        sdk.start_run(workflow="contain", inputs={}, idempotency_key="k")
+    assert refused.value.detail_code == "connection_not_granted"
+    said = json.loads(invoke("status", "get", "contain").stderr.splitlines()[-1])
+    assert said["reason_code"] == "GRANT_EXCEEDED" and said["detail_code"] == "connection_not_granted"
+
+
+def test_a_start_of_another_workflow_is_refused(sdk, send):  # noqa: F811
+    receipt = {"run_id": ID, "state": "active", "revision": "1", "outcome": "started", "workflow": "contain"}
+    send.return_value = 202, canonical(receipt)
+    assert sdk.start_run(workflow="contain", inputs={}, idempotency_key="k") == receipt
+    with pytest.raises(WorkflowsError, match="outcome_unknown"):
+        sdk.start_run(workflow="other", inputs={}, idempotency_key="k")
 
 
 def test_the_repair_of_a_release(cli_sdk, send):  # noqa: F811

@@ -938,9 +938,11 @@ def test_the_jobs_say_until_when_an_action_waits_and_what_was_not_sent_again(gat
     one(gateway, held(1, restore_hold=asks))
     gateway.jobs.append({
         "job_id": OLD, "at": {"step_id": "tell", "path": [], "attempt": 1}, "state": "needs_resolution",
-        "reason": "restored_unclear", "revision": "4",
+        "reason": "restored_unclear", "revision": "4", "can_check_again": True,
     })
     shown = flow("jobs", "--run-id", ID).stdout
+    assert "(run reconcile --outcome lookup --evidence-ref TICKET):" in shown
+    assert f"tell  --job-id {OLD}" in shown and "act  --job-id" not in shown
     assert "Waits for workflow held send or held drop until" in shown
     assert "act  1970-01-08 02:13:20 UTC, send asks for its approval again" in shown
     assert "Unclear since a restore: the action may have been done" in shown

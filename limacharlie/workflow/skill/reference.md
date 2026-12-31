@@ -1374,7 +1374,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `grant_exceeded`, `config_invalid`, `reference_invalid`, `never_starts` | From `workflow validate --policy-file F --profile-file F` and `render`: the message names the grant or the field. |
 | `rule_refused` | A D&R rule that starts the workflow does not name its events, and the service refuses it: write `event:` or `events:` in its `detect`. `--strict` makes it an error. |
 | `rule_inputs`, `rule_not_granted` | A D&R rule that starts the workflow: correct its `inputs`, or add it to `dr_rules`. |
-| `field_not_live`, `field_may_be_missing` | A D&R rule reads a field that no live alert or event has, or that some alerts lack. A missing field starts nothing, also in `key`, `delay` and `flush`. In a template: `'{{ default "" .detect_mtd.level }}'`, and in `key` a default that is not empty. A `$path` has no default. |
+| `field_not_live`, `field_may_be_missing` | A D&R rule reads a field that no live alert or event has, or that some alerts lack. Without a value for the `key`, or for an input that the schema requires, no run begins. Without an optional input it begins, and `inputs_missing` of the run names it. In a template: `'{{ default "" .detect_mtd.level }}'`, and in `key` a default that is not empty. A `$path` has no default. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow deps add` without a name: it locks the packages of `pyproject.toml` again. After a merge conflict in `pylock.toml`, restore one side of it first. When the message names two files for one module, rename yours. |
 | `older_generation` | A warning beside the errors: the lock is for an older generation of the toolchain. If the step uses something newer, run `limacharlie workflow lock --upgrade`. |
 | `plan_limit` | At most 512 steps and 8 nested scopes. |
@@ -1404,17 +1404,18 @@ workflow run decide --run-id ID --approval-id A --decision deny [--note WHY]
 workflow run list --find TEXT [--find-in case]            # by subject or a word of it, host, sensor, key, detection, case, rule, person
 workflow run changes --run-id ID [--hosts-isolated] [--all]   # what the run and its child runs changed, or only the hosts it left isolated
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
-workflow run reconcile --run-id ID --outcome applied|not_applied --evidence-ref REF [--answer JSON] [--note TEXT]   # run jobs says in answer_fields what the answer needs
+workflow run reconcile --run-id ID --outcome applied|not_applied|lookup --evidence-ref REF [--answer JSON] [--note TEXT]   # run jobs says in answer_fields what the answer needs, and in can_check_again where lookup works
 workflow held list [--workflow W] [--group G | --oid O ... | --all-orgs] [--all]   # actions that wait since the service was restored from a backup
 workflow held send|drop --run-id ID [--step S] [--job-id J] [--effect-id E] | --workflow W | --everything --reason R [--group G | --all-orgs] [--dry-run] [--yes]   # send: each may happen a second time
 workflow policy update NAME [--max-start-delay 30m] [--monitor-approvals] [--unset CONTROL]
 workflow queue list NAME        workflow health get NAME | health list
 workflow records put|merge|incr|delete|get|list --table T --key K ...
+workflow records uses --selector connection|table --value GUID   # which releases and runs use a record: look before you change or disable it
 workflow history NAME           workflow rollback NAME --back N | --to SHA
-workflow fleet status [--workflow W] [--package P] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
+workflow fleet status [--workflow W] [--package P] [--tag T] [--health] [--group G] [--oid O ...] [--oids FILE] [--all]
 workflow fleet status --workflow W --expect PACKAGE_SHA256 --all   # which organizations run another package: exit 4
 workflow fleet attention [--kind failed|waiting|unclear|waiting_for_sandbox|start_limit|rule_fault] [--since 24h] [--all]   # runs that need attention, in all organizations
-workflow fleet attention --ends-first | --by-workflow [--since 7d]   # the wait that ends first at the top | one row for each workflow that failed
+workflow fleet attention --ends-first | --longest-wait | --by-workflow [--since 7d]   # the wait that ends first | the longest wait for a sandbox | one row for each workflow that failed
 workflow fleet stop --workflow W | --package-sha256 P | --everything --reason R --group G | --all-orgs [--dry-run] [--yes] [--reconnect-file F]
 workflow fleet stop-changes --stop-id ID | --workflow W | --everything --group G | --all-orgs [--all] [--reconnect-file F]   # what a stop leaves behind, isolated hosts first; `limacharlie --output csv` for a file
 workflow fleet stop-status --stop-id ID [--group G | --oid O ...] [--all]   # where a stop holds or was lifted, by whom and why

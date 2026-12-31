@@ -187,10 +187,11 @@ class Fleet:
         place in an hourly limit of its policy, or expired while they waited,
         in this clock hour or the one before. It has ``limits``, and no
         ``run_id``, ``release_sha256`` or ``state``. A row of ``rule_fault`` is
-        about a workflow too, with ``rule_faults`` instead: a D&R rule matched
-        and could not start it, in the same time. No run began, and the rule
-        has to change. ``at_ms`` is when the first of these alerts matched, and
-        ``last_ms`` in ``rule_faults`` when the last one of a reason did. Organizations without
+        about a workflow too, with ``rule_faults`` instead: a D&R rule matched,
+        and what it handed over does not fit the workflow, in the same time. No
+        run began. The rule or the input schema has to change. ``at_ms`` is
+        when the first of these starts came, and ``last_ms`` in ``rule_faults``
+        when the last one of a reason did. Organizations without
         the permission are left out, and the first page says how many: with
         ``asked`` 0 an empty list says nothing about any organization.
 
@@ -227,7 +228,9 @@ class Fleet:
             order: ``newest``, or ``ends_first`` for the wait that ends first,
                 only with kinds ["waiting"]. When the wait of a run ends
                 between two pages, the run can come again with the end of its
-                next wait: the later row is the right one.
+                next wait: the later row is the right one. Or ``longest_wait``
+                for the run that has waited longest at the top, only with kinds
+                ["waiting_for_sandbox"].
             by_workflow: One row for each organization and workflow, its
                 newest failed run, only with kinds ["failed"]. ``runs`` says
                 how many failed since since_ms, up to 100, and
@@ -275,8 +278,12 @@ class Fleet:
         if limit is not None:
             _require(type(limit) is int and 1 <= limit <= 500, "limit is 1-500")
             body["limit"] = limit
-        _require(order in ("newest", "ends_first"), "order is newest or ends_first")
-        ends_first = order == "ends_first"
+        _require(order in ("newest", "ends_first", "longest_wait"), "order is newest, ends_first or longest_wait")
+        ends_first, longest = order == "ends_first", order == "longest_wait"
+        _require(
+            not longest or body.get("kinds") == ["waiting_for_sandbox"],
+            'order longest_wait needs kinds ["waiting_for_sandbox"]',
+        )
         _require(not ends_first or body.get("kinds") == ["waiting"], 'order ends_first needs kinds ["waiting"]')
         _require(not by_workflow or body.get("kinds") == ["failed"], 'by_workflow needs kinds ["failed"]')
         # An older service refuses a field that it does not know, so a plain list has neither.
@@ -286,7 +293,7 @@ class Fleet:
                 "count_kinds are failed, waiting, unclear, waiting_for_sandbox, start_limit and rule_fault, each at most once",
             )
             body["count_kinds"] = list(count_kinds)
-        if ends_first:
+        if ends_first or longest:
             body["order"] = order
         if by_workflow:
             body["by_workflow"] = True
@@ -309,9 +316,8 @@ class Fleet:
                 else:
                     _require(row["release_sha256"] and row["state"])
                     last = row["run_id"]
-                position = (
-                    wanted.index(row["kind"]), row["expires_at_ms"] if ends_first else -row["at_ms"], row["oid"], last,
-                )
+                at = row["expires_at_ms"] if ends_first else row["at_ms"] if longest else -row["at_ms"]
+                position = (wanted.index(row["kind"]), at, row["oid"], last)
                 if by_workflow:
                     _require(row["runs"] > 0 and (row["oid"], row["workflow"]) not in groups)
                     groups.add((row["oid"], row["workflow"]))
@@ -559,7 +565,9 @@ class Fleet:
                 fleet_attention: ``not_allowed`` ends at 1000. An older service
                 has only ``not_allowed``, with all of them. ``at_least`` says
                 that there are more than were counted, and ``ending`` that the
-                stop is still ending runs: ask again. Without workflow.approve
+                stop is still ending runs: ask again. ``unclear`` of an
+                organization is how many of its ``changes`` are actions of which
+                nobody knows whether they were done. Without workflow.approve
                 in an organization its changes have ``targets_withheld``.
 
         Raises:

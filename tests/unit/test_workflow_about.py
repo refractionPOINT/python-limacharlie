@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 from click.testing import CliRunner
 
+from limacharlie import output
 from limacharlie.cli import cli
 from limacharlie.sdk.workflows import WorkflowsError, rollback_policy_document
 from limacharlie.workflow.contract import canonical, sha256
@@ -85,21 +86,36 @@ def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send): 
         "2 expired; max_events_per_source_hour: 0 waiting, 1000+ source organizations over it\n"
     )
     faults = [
-        {"reason": "inputs_missing", "last_hour": "41", "last_ms": 1_800_000_000_000, "rule": "general.to-triage"},
-        {"reason": "other", "last_hour": "1", "last_ms": 1_800_000_000_000},
+        {"reason": "input_missing", "last_hour": "41", "last_ms": 1_800_000_000_000, "rule": "general.to-triage",
+         "inputs": ["host", "by\x1b[2J.id"]},
+        {"reason": "key_missing", "last_hour": "2", "last_ms": 1_800_000_000_000, "rule": "general.to-triage"},
+        {"reason": "input_invalid", "last_hour": "1", "last_ms": 1_800_000_000_000},
     ]
     send.return_value = 200, canonical({**HEALTH, "state": "alerting", "rule_faults": faults})
     result = invoke("health", "get", "triage")
     assert json.loads(result.stdout)["rule_faults"] == faults
     assert result.stderr == (
-        "D&R rules matched and could not start the workflow, in this clock hour and the one before. No run began, and none will "
-        "until the rule changes, or what it hands over. 41 because the event does not have a field that inputs names "
-        "(inputs_missing), the last at 2027-01-15 08:00:00 UTC by rule general.to-triage; 1 because other, the last at "
-        "2027-01-15 08:00:00 UTC by a rule of another organization\n"
+        "D&R rules matched, and what they handed over does not fit the workflow, in this clock hour and the one before. No run "
+        "began for these. Change the rule or the input schema. 41 because there was no value for inputs that the workflow "
+        f"requires: {output.format_line_for_reading(', '.join(faults[0]['inputs']))} (input_missing), the last at 2027-01-15 "
+        "08:00:00 UTC by rule general.to-triage; 2 because the event had no value for the key (key_missing), the last at "
+        "2027-01-15 08:00:00 UTC by rule general.to-triage; 1 because the inputs were too large, or the workflow does not take "
+        "them (input_invalid), the last at 2027-01-15 08:00:00 UTC by a rule of another organization\n"
     )
+    assert "\x1b" not in result.stderr
     # An older service says none of it.
     send.return_value = 200, canonical(HEALTH)
     assert not invoke("health", "get", "triage").stderr
+
+
+def test_a_run_says_which_inputs_the_event_had_no_value_for(cli_sdk, send):  # noqa: F811
+    for missing in (["host", "hosts[1].name"], None):
+        run = {**RUN, **({"inputs_missing": missing} if missing else {})}
+        send.side_effect = lambda *a, run=run, **k: (200, canonical(run))
+        result = invoke("run", "get", "--run-id", ID)
+        assert json.loads(result.stdout) == run
+        said = "The event had no value for these inputs that the rule names, so the run began without them: host, hosts[1].name\n"
+        assert (said in result.stderr) is bool(missing)
 
 
 @pytest.mark.parametrize("count, code, said", [
@@ -360,7 +376,7 @@ APPROVAL = {
     "reason": {
         "text": 'The AI says "malicious‮"', "parts": [{"text": "The AI says "}, {"text": "malicious‮", "name": "verdict"}],
     },
-    "deciders": {"entries": ["ana@provider.example"], "may_decide": False},
+    "deciders": {"entries": ["ana@provider.example"]}, "may_decide": False, "cannot_decide": "not_listed",
 }
 
 
@@ -371,7 +387,7 @@ def test_why_an_approval_is_asked_and_who_may_decide(cli_sdk, send, tmp_path):  
     assert result.exit_code == 0 and json.loads(result.stdout) == APPROVAL
     shown = invoke(*ask, output="table").stdout
     assert '\nreason:\n  The AI says "malicious\\U0000202E"\n' in shown
-    assert "who may decide:\n  entries:\n  - ana@provider.example\n  may_decide: false\n" in shown
+    assert "who may decide:\n  entries:\n  - ana@provider.example\n" in shown
     assert "headers" not in shown
     send.return_value = pages({**APPROVAL, "filled_headers": ["X-Case", "X-Team"]})[0]
     assert "\nheaders whose value the run fills:\n  X-Case, X-Team\n" in invoke(*ask, output="table").stdout

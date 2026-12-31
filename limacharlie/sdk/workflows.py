@@ -111,7 +111,7 @@ def _fleet_retries(query, page):
 # What an org whose region did not answer never has.
 _FLEET_KNOWN = frozenset({
     "package_sha256", "release_sha256", "profile", "profile_sha256", "policy_sha256", "blocking_child", "waiting_since_ms",
-    "standing", "connection_problems",
+    "standing", "connection_problems", "description", "tags", "tags_more",
 })
 
 
@@ -1442,12 +1442,13 @@ class Workflows(Fleet, Packages):
         cursor: str | None = None,
         limit: int | None = None,
         health: bool = False,
+        tag: str | None = None,
     ) -> dict[str, Any]:
         """List activation status across every org the caller can read, with workflow_policy.get in each.
 
         The service resolves the org set (explicit oids, a group's members,
         or every org the caller holds workflow_policy.get in) and filters by
-        workflow and package. Items are sorted by org, then workflow. An org
+        workflow, package and tag. Items are sorted by org, then workflow. An org
         whose region gave no usable answer comes back as state unknown with reason
         SITE_UNAVAILABLE, never silently omitted. With the other reasons asking
         again does not help. NOT_OPEN means that Workflows is not open in its
@@ -1478,6 +1479,9 @@ class Workflows(Fleet, Packages):
                 ``connection_problems`` (absent when every connection can
                 sign in) to each item. This also needs workflow.run.get in the org: without
                 it the item has ``health_withheld``.
+            tag: Only workflows whose record has this tag. An item has at most 16
+                of its ``tags``, and ``tags_more`` when there are others: the
+                filter looks at all of them.
 
         Returns:
             dict: ``{"items": [FleetActivation + optional name], "cursor"?}``.
@@ -1499,6 +1503,9 @@ class Workflows(Fleet, Packages):
         if package_sha256 is not None:
             validate("hash", package_sha256)
             body["package_sha256"] = package_sha256
+        if tag is not None:
+            validate("find_text", tag)
+            body["tag"] = tag
         if group_id is not None:
             body["group_id"] = _oid(group_id)
         if oids is not None:
