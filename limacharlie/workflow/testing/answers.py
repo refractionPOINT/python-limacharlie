@@ -426,6 +426,8 @@ def _card(value, request, args):
         return "entity_id must begin with eu_ for a user and with eh_ for a host"
     if ("logons" in value) == (value["logons_status"] == "no_permission"):
         return "logons must be left out when logons_status is no_permission, and be there otherwise"
+    if "account" in value and value["kind"] != "user":
+        return "account must be left out when kind is host"
     if "left_out" in value and not any(value["left_out"].values()):
         return "left_out must be left out when it counts nothing"
     return _same_entity(value, args)

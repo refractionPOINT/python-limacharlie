@@ -3876,6 +3876,12 @@
     "EntityCard": {
       "additionalProperties": false,
       "properties": {
+        "account": {
+          "enum": [
+            "person",
+            "service"
+          ]
+        },
         "cloud": {
           "items": {
             "$ref": "#/$defs/EntityCloud"

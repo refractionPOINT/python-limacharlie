@@ -7,7 +7,8 @@ test failures and suite assertions.
 `timeout_s` is required for `approval`, `signal`, `sleep_until`, `collect`,
 `map`, `spawn`, `join`, `group`, `subflow` and `restore`. An activity defaults
 to its `timeout_seconds` in `workflow.toml`, and `ask` to 60 seconds, its most.
-Reads, effects and table steps default to 10 seconds. `sleep`, `reference` and
+Reads, effects and table steps default to 10 seconds, `extension.request@1` to
+160 and `extension.read@1` to 40. `sleep`, `reference` and
 `claim` take none.
 
 ## `workflow.toml`
@@ -333,7 +334,7 @@ opened = await w.effect("open_case", "cases.create@2", connection="cases", targe
 ```
 
 One call names the step, the operation and all that it needs, and returns the result. The operation is a literal.
-`operation_key`, `callback`, `projection` and `timeout_s` (10 seconds without it) can be left out.
+`operation_key`, `callback`, `projection` and `timeout_s` (10 seconds without it, 160 for `extension.request@1`) can be left out.
 
 `operation_key` makes the effect idempotent: the same request under the same key is sent once and gives the same answer,
 also in another run of the workflow. Another request under that key ends with `operation_conflict`. **Without a key the
@@ -685,7 +686,7 @@ try:
         "create_ticket", "extension.request@1", connection="lc", target=event["host"],
         args={"extension": "ext-servicedesk", "action": "create_ticket",
               "data": {"summary": event["summary"], "api_key": "hive://secret/servicedesk"}},
-        operation_key=event["detect_id"], timeout_s=160)
+        operation_key=event["detect_id"])
 except Failed as failure:
     return {"number": "", "why": failure.get("response", {}).get("message", "")}
 return {"number": made.get("data", {}).get("number", ""), "why": ""}
@@ -696,18 +697,23 @@ return {"number": made.get("data", {}).get("number", ""), "why": ""}
 - The connection has the adapter `lc@1`. The policy lists each action in `extensions` (`ext-servicedesk/create_ticket`), and its
   identity has `ext.request`. **The extension acts with its own key**, which can do more than the identity of the policy.
 - `extension.request@1` is sent once. When nobody knows how it ended, the run waits for a person. The step ends with the first
-  answer, and what the extension does after it is not in it. One request takes up to 150 seconds: `timeout_s=160`.
+  answer, and what the extension does after it is not in it. One request takes up to 150 seconds, so leave `timeout_s` out: the
+  step then has 160.
 - The `operation_key` counts for one action of one extension, so a detection's ID can be the key in two services.
 - `extension.read@1` calls an action that the extension marks as one that only reads. Declare it under `[reads.x]`, with a `projection`
   such as `["/data/items"]`, and pass `extension`, `action` and `data` as `args` of `w.read` or `w.poll`. An activity that uses it with
   `ctx.read` lists the actions there, sorted: `extensions = ["ext-servicedesk/find_ticket"]`.
 - A parameter that the extension declares as a secret takes only `"hive://secret/<name>"`, written there as text. No value of the run and
-  no other parameter can have such a reference (`extension_secret_refused`).
+  no other parameter can have such a reference (`extension_secret_refused`), and the build refuses one inside a longer text. Whoever
+  saves the policy is warned (`secret_unreadable`) when the secret is missing, disabled or expired.
 - The answer has `data` in the extension's own form, or in `omitted` why it is not there: `too_large` (over 64 KiB), `too_deep` or
-  `inexact_number`. The action was done all the same. Read it with `.get`. `projection=["/data/number"]` keeps only these members, and
-  a larger answer then fits. Credentials in it are withheld, as in an answer of `http.send@1`.
+  `inexact_number`. The action was done all the same. Read it with `.get`. `projection=["/data/number"]` keeps only these members. In
+  a read, a larger answer then fits (up to 256 KiB). For a request the whole answer counts. Credentials in it are withheld, as in an
+  answer of `http.send@1`.
 - Some actions need an approval, as those that isolate a machine, suspend a user, run a command or a task, quarantine email or call any
   endpoint of a service (`api_call`). The build names them. For any other action, ask when it matters.
+- `run` of `ext-cloud-cli` needs one with the `tool` `okta`, `m365` or `az`, and not with others such as `gcloud` or `aws`. Write `tool`
+  as text in quotes, and so `name` and `credentials` of `run_playbook` of `ext-playbook`. An activity cannot call these two actions.
 - What LimaCharlie has an operation for, such as a case or a message, takes that operation (`extension_use_operation`). Actions that act
   as the person who asks, or on many organizations, cannot be called.
 
@@ -718,7 +724,8 @@ return {"number": made.get("data", {}).get("number", ""), "why": ""}
 | `extension_action_unknown`, `extension_parameter_unknown` | It has no such action or parameter, or a needed parameter is missing |
 | `extension_not_read_only` | `extension.read@1` of an action that does more than read |
 | `extension_impersonated`, `extension_fleet_action` | The action is for a person, or for many organizations |
-| `extension_misconfigured`, `extension_not_reached` | It is not set up here, or could not be reached |
+| `extension_misconfigured` | It is not set up here |
+| `extension_not_reached` | It could not be reached, or the call could not be prepared just then. A read is made again within its `retry`. For a request, another run can send it again |
 
 In a test, `Fakes().ok("extension.request@1", data={"number": 7})` answers it. For several actions, use a function of the request:
 `fakes.effects["extension.request@1"] = lambda request: {"data": ANSWERS[request["args"]["action"]]}`. A refusal of the extension is
@@ -799,6 +806,8 @@ if w.branch("is_known", who["outcome"] == "matched"):
   both before you act on a machine: they have to be in the projection. Read `who.get("approximate", False)`, as it is there
   only with `matched`.
 - `entity.get@1` is the card: `emails`, `sensor_ids`, `logons`, `cloud`, `directory`. `left_out` counts what did not fit.
+  `account` of a user is `person` or `service`, and is missing when no source says so. A service that uses an ordinary account
+  counts as `person`. Ask the user only on `person`, and let somebody look when there is no `account`.
 - `entity.activity@1` has flagged `email`, `detections`, `sensors` and `findings`, each with its own `status`. Only `ok`
   with an empty list says that nothing was found. `complete` says that everything known was looked at, not that all is well.
 - The window is 30 days at most. `since_ms` alone means until now, so a start longer ago needs `until_ms` too, or the step ends

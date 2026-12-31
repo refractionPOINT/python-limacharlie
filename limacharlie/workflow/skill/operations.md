@@ -113,7 +113,7 @@ Read recent flagged email, detections, sensors and open findings of a user or ho
 Read what belongs to a user or host: addresses, sensors, logons, cloud and directory records. left_out counts what did not fit. With hidden_by_scope, something may be hidden.
 
 - args: `entity_id`, `logon_days`?
-- result: `cloud`?, `directory`?, `emails`?, `entity_id`?, `external`?, `freshness`, `hidden_by_scope`?, `identifiers`?, `kind`?, `left_out`?, `logons`?, `logons_status`, `merged`?, `name`?, `observed_at_ms`, `outcome`, `platform`?, `related`?, `sensor_ids`?
+- result: `account`?, `cloud`?, `directory`?, `emails`?, `entity_id`?, `external`?, `freshness`, `hidden_by_scope`?, `identifiers`?, `kind`?, `left_out`?, `logons`?, `logons_status`, `merged`?, `name`?, `observed_at_ms`, `outcome`, `platform`?, `related`?, `sensor_ids`?
 - permissions of the key: `cloudsec.get`
 - can do without the permission `insight.evt.get`. Without it there are no logons, and logons_status is no_permission.
 - can refuse with: `access_denied`, `cloud_security_not_enabled`, `destination_busy`, `entity_too_large`, `invalid_request`
@@ -382,7 +382,7 @@ Call an action of an extension, once. extension and action are fixed text, liste
 
 - args: `action`, `data`, `extension`
 - result: `data`?, `omitted`?, `withheld_fields`?, `withheld_more`?
-- may need an approval, by `action`, `extension`
+- may need an approval, by `action`, `data`, `extension`
 - permissions of the key: `ext.request`
 - limits: `levels` 32, `request_bytes` 65,536, `response_bytes` 262,144, `result_bytes` 65,536, `timeout_seconds` 150
 - can refuse with: `access_denied`, `capacity_busy`, `destination_busy`, `extension_action_unknown`, `extension_fleet_action`, `extension_impersonated`, `extension_misconfigured`, `extension_not_found`, `extension_not_reached`, `extension_parameter_unknown`, `extension_refused`, `extension_secret_refused`, `extension_use_operation`, `invalid_request`

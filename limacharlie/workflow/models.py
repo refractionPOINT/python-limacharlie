@@ -1035,6 +1035,7 @@ EntityCandidate = TypedDict("EntityCandidate", {
 })
 
 EntityCard = TypedDict("EntityCard", {
+    'account': NotRequired["Literal['person', 'service']"],
     'cloud': NotRequired['list[EntityCloud]'],
     'directory': NotRequired['list[EntityDirectory]'],
     'emails': NotRequired['list[str]'],

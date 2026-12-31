@@ -821,6 +821,7 @@
       "approval": false,
       "approval_args": [
         "action",
+        "data",
         "extension"
       ],
       "description": "Call an action of an extension, once. extension and action are fixed text, listed in the policy's extensions. The extension acts with its own key. Some actions need an approval by default.",

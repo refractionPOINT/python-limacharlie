@@ -15,6 +15,7 @@
   `workflow template list` has no `project_sha256` for these any more. `workflow init` returns it for every template, for
   `--template-sha256`. New is `workflow authoring starter`. In the SDK, `WorkflowProject.init(starter=...)` takes the answer of
   `Workflows.get_starter()`.
+- Workflows: `entity.get@1` says with `account` whether a user is a `person` or a `service`, when a source says so.
 - Workflows: `workflow validate` finds a wrong fixed value and a wrong call to a cloud service in such a `w.effect` too. Editors and type
   checkers know the arguments and the result of each operation.
 

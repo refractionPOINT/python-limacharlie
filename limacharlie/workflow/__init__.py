@@ -355,8 +355,7 @@ class FlowControl(Protocol):
         """Call an action of an extension, once. The policy lists it in extensions.
 
         ``extension`` and ``action`` are literals, and ``data`` has the parameters
-        of the action. The extension acts with its own key. Give the step time:
-        ``timeout_s=160``.
+        of the action. The extension acts with its own key.
         """
         ...
     @overload
@@ -745,14 +744,13 @@ class FlowControl(Protocol):
         target: str,
         args: ExtensionInput,
         operation_key: str = ...,
-        timeout_s: int = 10,
+        timeout_s: int = 160,
     ) -> ExtensionResponse:
         """Call an action of an extension, once. The policy lists it in extensions.
 
         ``extension`` and ``action`` are literals, and ``data`` has the parameters
-        of the action. The extension acts with its own key. Give the step time:
-        ``timeout_s=160``. Read ``data`` with ``.get``: its form is the
-        extension's own.
+        of the action. The extension acts with its own key. Read ``data`` with
+        ``.get``: its form is the extension's own.
         """
         ...
     @overload
@@ -767,7 +765,7 @@ class FlowControl(Protocol):
         args: ExtensionInput,
         operation_key: str = ...,
         projection: list[str],
-        timeout_s: int = 10,
+        timeout_s: int = 160,
     ) -> Any:
         """Get only these members of the answer, such as ``["/data/number"]``.
 
