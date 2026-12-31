@@ -3405,7 +3405,6 @@ ReportLostStartsRequest = TypedDict("ReportLostStartsRequest", {
     'first_ms': 'int',
     'idempotency_key': 'str',
     'last_ms': 'int',
-    'reason': NotRequired['str'],
     'workflow': 'str',
 })
 
@@ -3537,9 +3536,10 @@ Route = TypedDict("Route", {
 })
 
 RuleFault = TypedDict("RuleFault", {
+    'inputs': NotRequired['list[str]'],
     'last_hour': 'str',
     'last_ms': 'int',
-    'reason': "Literal['inputs_render', 'inputs_missing', 'inputs_too_large', 'inputs_too_complex', 'inputs_ambiguous', 'inputs_unsupported', 'acl_restricted', 'field_render', 'field_missing', 'key_empty', 'key_invalid', 'delay_invalid', 'flush_invalid', 'other']",
+    'reason': "Literal['input_missing', 'input_invalid', 'key_missing']",
     'rule': NotRequired['str'],
 })
 
@@ -3557,6 +3557,7 @@ Run = TypedDict("Run", {
     'failed_step': NotRequired['str'],
     'findings': NotRequired['Findings'],
     'handled_failures': NotRequired['HandledFailures'],
+    'inputs_missing': NotRequired['list[str]'],
     'key': NotRequired['str'],
     'late_ms': NotRequired['int'],
     'more_approvals': NotRequired['bool'],
@@ -3953,7 +3954,9 @@ StartDrRunRequest = TypedDict("StartDrRunRequest", {
     'flush': NotRequired['bool'],
     'idempotency_key': 'str',
     'inputs': 'dict[str, Any]',
+    'inputs_missing': NotRequired['list[str]'],
     'key': NotRequired['str'],
+    'key_missing': NotRequired['bool'],
     'origin': NotRequired['RunOrigin'],
     'start_at_ms': NotRequired['int'],
     'workflow': 'str',
