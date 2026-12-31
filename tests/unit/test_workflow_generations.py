@@ -134,7 +134,7 @@ def test_the_pins_are_the_key(two):
 
 def test_the_id_is_that_of_the_service():
     """The service computes the same one from the pins. A client asks for a generation with it"""
-    assert numbered(11).id == "1a5d763f923404490f0b9753e5d28a74f415bede4fc53eee171d1e211cbf375d"
+    assert numbered(12).id == "7f3762d5435185a9a8cbaed54c8e4befb3618586c551f4273917a23122796b3f"
 
 
 def test_a_new_project_gets_the_newest(both, tmp_path):
@@ -206,8 +206,11 @@ def test_templates_of_the_service_are_those_of_the_newest_generation(both, tmp_p
             seen.append(generation)
             if refusal and generation:
                 raise refusal
-            files = {name: base64.b64encode(raw).decode() for name, raw in template.items()}
-            return {"starters": [{"name": "from-service", "files": files}]}
+            return {"starters": [{"name": "from-service"}]}
+
+        def get_starter(self, name, generation=None):
+            files = {path: base64.b64encode(raw).decode() for path, raw in template.items()}
+            return {"name": name, "files": files} if self.get_authoring_catalog(generation) else None
 
     source = WorkflowProject(tmp_path / "source")
     source.init()
