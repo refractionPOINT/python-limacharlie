@@ -2728,7 +2728,7 @@ def _remote(op, path):
                 result = _Page(result)
                 result.more = (
                     f"The answer lacks {output.format_line_for_reading(lacks)}. Only some paths of the flow read "
-                    "that: a run that takes such a path fails there (invalid_input)."
+                    "that: a run that takes such a path can fail there (invalid_input)."
                 )
             if op == "cancel_run":
                 result = _Page(result)

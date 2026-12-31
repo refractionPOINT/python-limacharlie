@@ -1277,7 +1277,8 @@ the action, because the run or the step was over: look at the destination yourse
   don't know:
   - `required`: every path that the run can still take reads it. An answer without it is refused.
   - `some_paths`: only some paths read it. The answer can lack it. `answer_missing` of the receipt then names it, and
-    a run that takes such a path fails there with `invalid_input`.
+    a run that takes such a path fails there with `invalid_input`. Of a list or an object that the flow takes whole, you can
+    enter a part: `answer_missing` names it too, and the step gets that part.
   - Neither: the flow has a default for it.
 - `--note` is for either one, and the run's history shows it.
 
