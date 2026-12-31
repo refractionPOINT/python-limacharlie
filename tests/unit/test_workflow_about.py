@@ -255,11 +255,13 @@ def test_the_changes_of_a_run_and_of_the_runs_below_it(cli_sdk, send):  # noqa: 
     assert send.call_args_list[0].args[0].endswith(f"/runs/{ID}/changes")
 
     into_case = change(operation="cases.update@2", target_label="7")
-    send.side_effect = pages(changes(first, second, change(targets_withheld=True, by_person=True), into_case))
+    call = change(operation="extension.request@1", extension="ext-okta", action="suspend_user", target_label="ana")
+    send.side_effect = pages(changes(first, second, change(targets_withheld=True, by_person=True), into_case, call))
     table = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", *CHANGES])
     assert table.exit_code == 0 and "‮" not in table.stdout
     assert f"sensor {SID} (ws-14\\U0000202E)" in table.stdout and "needs workflow.approve" in table.stdout
     assert re.search(r"cases\.update@2 +applied +case 7 ", table.stdout)
+    assert re.search(r"ext-okta/suspend_user +applied +ana ", table.stdout) and "extension.request" not in table.stdout
     assert "owed at 1970-01-01 00:00:03 UTC" in table.stdout and "applied, says a person" in table.stdout
     assert "maybe not made" not in table.stdout
     send.side_effect = pages(changes(change(operation="cases.merge@2", target_label="7", maker_unknown=True)))

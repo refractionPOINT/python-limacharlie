@@ -105,6 +105,24 @@ def _step(at):
     return "/".join([*path, at["step_id"]])
 
 
+def _operation_shown(item):
+    """What an approval, a change or a held action calls. Of an extension the action says it, not the operation"""
+    if "extension" in item and "action" in item:
+        return output.format_line_for_reading(f"{item['extension']}/{item['action']}")
+    return output.format_line_for_reading(item["operation"])
+
+
+def _to_enter(field):
+    """A field of the answer that a person enters, and what happens without it"""
+    if field["required"]:
+        why = "required"
+    elif field.get("some_paths"):
+        why = "only some paths read it; without it a run that takes such a path fails there"
+    else:
+        why = "optional: the flow has a default for it"
+    return f"{field['pointer'] or 'the whole answer'} ({why})"
+
+
 def _question(ask):
     """A question to an AI: who answered it, and the tokens that it used"""
     most = "at most " if ask.get("estimated") else ""
@@ -155,10 +173,7 @@ def _output_steps(ctx, page):
         if "approval_expires_at_ms" in item:
             voted = {True: ", you voted", False: ", you have not voted"}.get(item.get("voted"), "")
             approvals.append((step, f"{_utc(item['approval_expires_at_ms'])}{voted}"))
-        answers += [
-            (step, f"{f['pointer'] or 'the whole answer'} ({'required' if f['required'] else 'optional'})")
-            for f in item.get("answer_fields", ())
-        ]
+        answers += [(step, _to_enter(field)) for field in item.get("answer_fields", ())]
         if again := item.get("resend"):
             # A try is no request that went out: the service can be too slow to send it at all.
             waits.append((step, f"{_utc(again['again_ms'])} ({again['reason']}, tries so far: {again['sends']})"))
@@ -399,7 +414,7 @@ def _change_row(change):
     undo = change.get("undo", {})
     due = f" at {_utc(undo['due_ms'])}" if undo.get("state") == "owed" and "due_ms" in undo else ""
     return {
-        "operation": change["operation"],
+        "operation": _operation_shown(change),
         "state": change["state"]
         + (f" ({change['reason']})" if change.get("reason") else "")
         + (", says a person" if change.get("by_person") else "")
@@ -474,6 +489,23 @@ _WENT_WRONG = ("failed", "timed_out", "blocked", "needs_resolution")
 _CAUSES = 3
 
 
+def _refused_step(service, run, job):
+    """The ID of the step that a service or an extension refused. A job whose handler raised the failure again stands at the `raise`"""
+    at = job["at"]
+    if "parent_id" not in job and not at["path"]:
+        return run.get("failed_step") or at["step_id"]
+    # The run names only the map of an item. The build calls a `raise` after the step whose failure it is.
+    step = at["step_id"].removesuffix("_raise")
+    if step != at["step_id"]:
+        try:
+            events = service.list_events(run_id=run["run_id"], job_id=job["job_id"], limit=100)["items"]
+        except WorkflowsError:
+            events = []
+        if any(event["at"]["step_id"] == step and event.get("failure") == job["reason"] for event in events):
+            return step
+    return at["step_id"]
+
+
 def _cause_lines(service, run):
     """Why a run went wrong or stands still, step by step, and the command to go on with"""
     state, run_id = run["state"], run["run_id"]
@@ -497,6 +529,12 @@ def _cause_lines(service, run):
         ))
         if hint := failure.get("hint"):
             lines.append(f"  {output.format_line_for_reading(hint)}")
+        if job.get("reason") in ("http_refused", "extension_refused"):
+            step = _refused_step(service, run, job)
+            lines.append(
+                f"  To see what the {'service' if job['reason'] == 'http_refused' else 'extension'} said (response): limacharlie "
+                f"workflow run io --run-id {run_id} --job-id {job['job_id']} --step-id {step}"
+            )
     if len(lines) == told:
         return [*lines, f"The cause is in another state or in a child run. To see all steps: {look} --all"]
     if jobs.get("cursor"):
@@ -598,7 +636,7 @@ def _approval_lines(result):
         listed = [a for run in runs for a in run.get("pending_approvals") or []]
     lines = []
     for approval in listed:
-        said = [output.format_line_for_reading(approval["operation"])]
+        said = [_operation_shown(approval)]
         if sensor := approval.get("target_sensor"):
             said[0] += f" on sensor {_sensor(sensor)}"
         # get_approval is asked with the run's own ID already.
@@ -2079,8 +2117,8 @@ _ANSWER_HELP = {
     "value": _SIGNAL_HELP["value"],
 }
 _RECONCILE_HELP = {
-    "answer": "What the action answered, as far as the flow reads it: the fields in the job's answer_fields. "
-    "With --outcome applied only.",
+    "answer": "What the action answered, as far as the flow reads it: the fields in the job's answer_fields. Only those with "
+    "required have to be there. With --outcome applied only.",
     "at": "The step of the job. Read from the run by default.",
     "effect_id": "The action. Read from the run by default.",
     "evidence_ref": "Required. Where you found out: a ticket or a record. No credentials or contents.",
@@ -2281,7 +2319,7 @@ def _values_lines(run):
         return []
     return [
         f"To see what a step took and returned: limacharlie workflow run io --run-id {run['run_id']} --job-id JOB (run jobs has "
-        "the IDs). It needs the permission workflow.evidence.get, and a policy that had inspect_step_values and "
+        "the IDs), or what the service or extension said when it refused the step (response). It needs the permission workflow.evidence.get, and a policy that had inspect_step_values and "
         "inspect_seconds when the run began."
     ]
 
@@ -2685,6 +2723,13 @@ def _remote(op, path):
             if op == "get_step_io" and not result["available"] and result.get("reason") in _NO_VALUES:
                 result = _Page(result)
                 result.more = _NO_VALUES[result["reason"]]
+            if op == "reconcile_run" and (missing := result.get("answer_missing")):
+                lacks = ", ".join(pointer or "a value" for pointer in missing)
+                result = _Page(result)
+                result.more = (
+                    f"The answer lacks {output.format_line_for_reading(lacks)}. Only some paths of the flow read "
+                    "that: a run that takes such a path can fail there (invalid_input)."
+                )
             if op == "cancel_run":
                 result = _Page(result)
                 result.more = f"To see what it leaves behind: workflow run changes --run-id {data['run_id']}"

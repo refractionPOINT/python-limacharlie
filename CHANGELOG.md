@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.40.0 - December 31, 2026
+
+- **Workflows: `workflow run io` shows why a service or an extension refused a step.** `response` has what it said, for a step that
+  ended `http_refused` or `extension_refused`, also when the flow handled the failure. The policy has to let people see values
+  (`inspect_step_values`), as for what a step takes and returns. `workflow run get` prints the command for a run that failed this way.
+- Workflows: the approvals that wait, `workflow run changes`, `workflow held list` and what a stop leaves behind name the extension and its
+  action, such as `ext-name/action`, in place of `extension.request@1`. The JSON has them in `extension` and `action`.
+- **Workflows: when you say what an action answered, you no longer have to make up a value that you don't know.** Only the fields that
+  every later path of the flow reads are `required`. `workflow run jobs` says which ones only some paths read (`some_paths`) and which
+  have a default. `workflow run reconcile` says what the answer lacks (`answer_missing`). `Applied(...)` in tests follows the same rule.
+
 ## 5.39.0 - December 31, 2026
 
 - **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with

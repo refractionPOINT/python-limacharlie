@@ -76,7 +76,7 @@ def _row(row):
     hold = row["restore_hold"]
     return {
         "organization": fleet._shown(row),
-        "operation": row["operation"],
+        "operation": cli._operation_shown(row),
         "target": cli._target_shown(row),
         "workflow": row["workflow"],
         "step": cli._step(row["at"]),
@@ -90,7 +90,7 @@ def _row(row):
 def _line(row):
     where = f"{fleet._shown(row)} ({row['oid']})" if row.get("name") else row["oid"]
     asks = ", asks for its approval again" if row["restore_hold"].get("asks_approval") else ""
-    return f"  {row['operation']}: {cli._target_shown(row)}, in {where}, run {row['run_id']}{asks}"
+    return f"  {cli._operation_shown(row)}: {cli._target_shown(row)}, in {where}, run {row['run_id']}{asks}"
 
 
 def _split(rows):
@@ -259,7 +259,7 @@ def _one(ctx, decision, run_id, step, job_id, effect_id, reason, dry_run, yes):
         request, row = service._held_one(run_id, step_id=step, job_id=job_id, effect_id=effect_id)
     except ValueError as exc:
         raise ValueError(f"{exc}. If you decided before, it may have worked: see run events") from None
-    said = f"{row['operation']} on {cli._target_shown(row)}, in the step {cli._step(row['at'])}"
+    said = f"{cli._operation_shown(row)} on {cli._target_shown(row)}, in the step {cli._step(row['at'])}"
     lines = []
     if decision == "send":
         lines.append(f"This sends {said}. It {_TWICE}: nobody knows whether it was done before the restore.")

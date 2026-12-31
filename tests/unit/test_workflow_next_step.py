@@ -157,9 +157,10 @@ def test_a_list_names_the_operation_of_every_approval(cli_sdk, send):  # noqa: F
         {**waits, "approval_id": OLD, "operation": "extension.request@1", "reason": "Suspend the user"},
         {**waits, "approval_id": "c" * 64, "operation": "http.send@1"},
     ]
+    waiting[0].update(extension="ext-okta", action="suspend_user")
     send.side_effect = pages({"items": [{**RUN, "pending_approvals": waiting}]})
     said = invoke("run", "list", "--waits-for", "approval").stderr
-    assert f"Approval {OLD}: extension.request@1, reason: Suspend the user\n" in said
+    assert f"Approval {OLD}: ext-okta/suspend_user, reason: Suspend the user\n" in said and "extension.request" not in said
     assert f"Approval {'c' * 64}: http.send@1\n" in said
 
 
@@ -253,6 +254,31 @@ def test_a_failed_run_says_why(cli_sdk, send):  # noqa: F811
     send.side_effect = [*pages(run), refused, refused]
     result = invoke("run", "get", "--run-id", ID)
     assert json.loads(result.stdout) == run and f"To see why: limacharlie workflow run jobs --run-id {ID}" in result.stderr
+
+
+@pytest.mark.parametrize("reason, who", [("http_refused", "service"), ("extension_refused", "extension"), ("invalid_output", None)])
+def test_a_refused_step_names_the_command_that_shows_the_answer(cli_sdk, send, reason, who):  # noqa: F811
+    job = {"job_id": "a" * 64, "state": "failed", "revision": "4", "reason": reason}
+    # A handler raised the failure of `send` again, so the main line ended at its `raise`. An item has a job of its own.
+    raised = {**job, "at": {**AT, "step_id": "send_raise"}}
+    path = [{"scope": "each", "key": "k"}]
+    item = {**job, "job_id": "b" * 64, "parent_id": "a" * 64, "at": {**AT, "step_id": "close", "path": path}}
+    again = {**item, "job_id": "c" * 64, "at": {**item["at"], "step_id": "post_raise"}}
+    handled = {"seq": "1", "job_id": "c" * 64, "at": {**item["at"], "step_id": "post"}, "state": "completed", "failure": reason,
+               "committed_at": "2026-12-30T15:00:00.5Z"}
+    refused = 403, canonical({"error_code": "denied", "retryable": False})
+    replies = [{**RUN, "state": "failed", "failed_step": "send"}, {"items": [raised, item, again]}, *([{"items": [handled]}] if who else [])]
+    send.side_effect = [*pages(*replies), refused]
+    shown = invoke("run", "get", "--run-id", ID).stderr
+    for job_id, step in (("a" * 64, "send"), ("b" * 64, "close"), ("c" * 64, "post")):
+        command = f"limacharlie workflow run io --run-id {ID} --job-id {job_id} --step-id {step}\n"
+        assert (f"To see what the {who} said (response): {command}" in shown) is bool(who), shown
+        assert (command in shown) is bool(who)
+    if who:
+        # A step that the author named so, or a history that nobody can read: the job's own step.
+        for history in (pages({"items": []})[0], refused):
+            send.side_effect = [*pages(replies[0], {"items": [again]}), history, refused]
+            assert f"--job-id {'c' * 64} --step-id post_raise\n" in invoke("run", "get", "--run-id", ID).stderr
 
 
 def test_a_run_that_a_person_denied_is_no_failure(cli_sdk, send):  # noqa: F811
@@ -485,6 +511,17 @@ def test_values_that_are_not_there(cli_sdk, send, reason, said):  # noqa: F811
     shown = invoke("run", "io", "--run-id", ID, "--job-id", "a" * 64)
     assert shown.exit_code == 0
     assert said in shown.stderr if said else shown.stderr == ""
+
+
+def test_a_refused_step_shows_what_the_service_said(cli_sdk, send):  # noqa: F811
+    said = {"status": 409, "json": {"error": "The ticket is closed"}}
+    reply = {"run_id": ID, "job_id": "a" * 64, "available": True, "input": {"a": 1}, "response": said, "input_truncated": False,
+             "output_truncated": False}
+    send.return_value = 200, canonical(reply)
+    assert json.loads(invoke("run", "io", "--run-id", ID, "--job-id", "a" * 64).stdout) == reply
+    table = CliRunner(mix_stderr=False).invoke(
+        cli, ["-W", "--output", "table", "workflow", "run", "io", "--run-id", ID, "--job-id", "a" * 64])
+    assert table.exit_code == 0 and "response" in table.stdout and "The ticket is closed" in table.stdout
 
 
 def test_a_draft_of_a_policy_names_the_setting_for_values(local_project):  # noqa: F811
