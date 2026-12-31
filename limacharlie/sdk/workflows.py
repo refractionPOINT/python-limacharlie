@@ -1177,12 +1177,17 @@ class Workflows(Fleet, Packages):
     def waiting_approval(self, run_id: str, approval_id: str) -> dict[str, Any]:
         """Find the step of a run that waits for one approval now, with workflow.run.get.
 
-        The result completes a call of decide, after you looked at the approval
-        with get_approval::
+        The result completes a call of decide. Look at the approval first: its
+        ``operation`` and ``fields`` say what is sent, such as the action of an
+        extension or the host of a request. Then decide about that action, and
+        not about whatever waits now::
 
+            shown = service.get_approval(run_id=run_id, approval_id=approval_id)
+            ...  # A person reads shown["operation"] and shown["fields"].
+            found = service.waiting_approval(run_id, approval_id)
             service.decide(
                 run_id=run_id, decision="approve", idempotency_key=key,
-                **service.waiting_approval(run_id, approval_id),
+                **{**found, "intent_sha256": shown["intent_sha256"]},
             )
 
         Keep the result, and send the same request again after an uncertain

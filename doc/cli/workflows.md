@@ -1048,9 +1048,14 @@ approve, and `run decide` decides it:
 
 ```bash
 limacharlie workflow run approval --run-id "$RUN_ID" --approval-id "$APPROVAL_ID"
-limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --decision approve
+limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --intent-sha256 "$INTENT" --decision approve
 limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --decision deny --note "Not during the freeze"
 ```
+
+`run approval` shows the operation and its values, such as the extension, the action and the data of an
+`extension.request@1` or the host of an `http.send@1`, and prints the whole command that decides it. `--decision approve` needs
+the `--intent-sha256` of that command, also in a `--file`. It says which action you looked at, and the lists of runs do not
+show it. A denial sends nothing out and does not need it.
 
 A denial can say why with `--note`, one line of at most 512 characters. `run events` shows it as
 `decision_note` beside `decided_by`, and so does `run jobs` until the workflow goes on after the denial. No workflow can read
@@ -1070,8 +1075,8 @@ Without `may_decide` the service does not know, which does not mean no. stderr s
 lists `approvers`, `run approval` has no `deciders`: everybody with the permission `workflow.approve` may decide then.
 
 `run decide` reads the job, its revision and what the action would do from the run, which needs `workflow.run.get`. In
-the SDK, `waiting_approval` returns these for `decide`. With `--intent-sha256`, as `run approval` prints the command, a
-decision about another action than the one that you looked at is refused. When the approval no longer waits, the refusal (`denied`) has the
+the SDK, `waiting_approval` returns these for `decide`: take the `intent_sha256` of the `get_approval` that you showed. A
+decision about another action than the one of `--intent-sha256` is refused. When the approval no longer waits, the refusal (`denied`) has the
 `reason_code` `APPROVAL_DECIDED`, `APPROVAL_EXPIRED`, `RUN_CANCELLED` or `RUN_ENDED`. Without a `reason_code`
 the service does not say which it is: the approval no longer waits, or you may not see it. In a terminal,
 the values of the action (`fields`) are below the table, and nothing of them is cut. `reason` is why the workflow asks:

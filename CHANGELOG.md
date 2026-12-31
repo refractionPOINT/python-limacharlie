@@ -15,6 +15,9 @@
   `workflow template list` has no `project_sha256` for these any more. `workflow init` returns it for every template, for
   `--template-sha256`. New is `workflow authoring starter`. In the SDK, `WorkflowProject.init(starter=...)` takes the answer of
   `Workflows.get_starter()`.
+- **Workflows: `workflow run decide --decision approve` needs `--intent-sha256`.** `workflow run approval` shows what would be sent, such
+  as the extension, the action and the data, and prints the whole command. Without the value nothing is sent, also with `--file`.
+  Denying works as before. The lists of runs name the operation of every approval that waits.
 - Workflows: `entity.get@1` says with `account` whether a user is a `person` or a `service`, when a source says so.
 - Workflows: `workflow validate` finds a wrong fixed value and a wrong call to a cloud service in such a `w.effect` too. Editors and type
   checkers know the arguments and the result of each operation.

@@ -384,7 +384,7 @@ def test_the_reason_of_a_waiting_approval_in_a_list(cli_sdk, send):  # noqa: F81
     waiting = {"approval_id": OLD, "operation": "sensor.tag@1", "expires_at_ms": 5, "reason": "Tag‮ it"}
     send.return_value = pages({"items": [{**RUN, "pending_approvals": [waiting]}]})[0]
     result = invoke("run", "list")
-    assert result.exit_code == 0 and f"Approval {OLD}: reason: Tag\\U0000202E it\n" in result.stderr
+    assert result.exit_code == 0 and f"Approval {OLD}: sensor.tag@1, reason: Tag\\U0000202E it\n" in result.stderr
 
 
 # ---- the policy and the profile ----

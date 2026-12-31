@@ -1396,7 +1396,9 @@ workflow run answer --workflow W --kind K --reference R --name N --value-file F
 workflow run list --state needs_person --all               # runs that wait for an approval, a signal or an answer
 workflow run list --waits-for approval|signal|outcome [--waits-for ...] [--wait-counts]   # only these, and how many of each
 workflow run list --waits-on caller|others                # without the approvals that you may not decide, or only the runs that wait for others
-workflow run decide --run-id ID --approval-id A --decision approve|deny [--note WHY]   # a note only with deny. Look first with run approval
+workflow run approval --run-id ID --approval-id A   # what would be sent, and the whole command that decides it
+workflow run decide --run-id ID --approval-id A --intent-sha256 H --decision approve   # H from run approval: approving needs it
+workflow run decide --run-id ID --approval-id A --decision deny [--note WHY]
 workflow run list --find TEXT [--find-in case]            # by subject or a word of it, host, sensor, key, detection, case, rule, person
 workflow run changes --run-id ID [--hosts-isolated] [--all]   # what the run and its child runs changed, or only the hosts it left isolated
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next

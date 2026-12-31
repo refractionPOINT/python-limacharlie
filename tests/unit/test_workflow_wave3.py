@@ -508,7 +508,7 @@ def test_cli_names_the_sensor_of_an_approval(cli_sdk, send):  # noqa: F811
         **WAITING, "intent_sha256": ID, "binding": "lc", "target_ref": ID, "arguments_sha256": ID, "fields": {}, "quorum": 1, "votes": 0,
     }
     ask = ("approval", "--run-id", ID, "--approval-id", ID)
-    assert say(detail, *ask) == ""
+    assert say(detail, *ask) == f"Approval {ID}: sensor.isolate@1\n"
     detail["target_sensor"] = {"sid": SENSOR}
     line = f"Approval {ID}: sensor.isolate@1 on sensor {SENSOR} "
     assert say(detail, *ask) == line + "(host name unknown)\n"

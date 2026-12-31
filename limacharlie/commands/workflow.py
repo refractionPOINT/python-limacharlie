@@ -590,7 +590,7 @@ def _output_shown(ctx, result):
 
 
 def _approval_lines(result):
-    """One line per approval on a sensor or of a child run: whose sensor it is, and which run to decide it with"""
+    """One line per approval: its operation, on whose sensor, and which run to decide it with"""
     if "approval_id" in result:
         listed = [result]
     else:
@@ -598,9 +598,9 @@ def _approval_lines(result):
         listed = [a for run in runs for a in run.get("pending_approvals") or []]
     lines = []
     for approval in listed:
-        said = []
+        said = [approval["operation"]]
         if sensor := approval.get("target_sensor"):
-            said.append(f"{approval['operation']} on sensor {_sensor(sensor)}")
+            said[0] += f" on sensor {_sensor(sensor)}"
         # get_approval is asked with the run's own ID already.
         if approval is not result and "run_id" in approval:
             said.append(f"of a child run, decide it with --run-id {approval['run_id']}")
@@ -609,8 +609,7 @@ def _approval_lines(result):
         if isinstance(reason := approval.get("reason"), str):
             # In a list. An approval itself shows its reason below the table. The text comes last: it is the workflow's.
             said.append(f"reason: {output.format_line_for_reading(reason)}")
-        if said:
-            lines.append(f"Approval {approval['approval_id']}: {', '.join(said)}")
+        lines.append(f"Approval {approval['approval_id']}: {', '.join(said)}")
     if any(run.get("more_approvals") for run in ([] if "approval_id" in result else runs)):
         lines.append("More approvals may wait than are listed (more_approvals).")
     return lines
@@ -2098,7 +2097,7 @@ _DECIDE_HELP = {
             ("expected_revision", "Decimal revision of the job."),
         )
     },
-    "intent_sha256": "What the action would do, as run approval shows it. A decision about another action is refused.",
+    "intent_sha256": "What the action would do, as run approval shows it. Needed to approve. A decision about another action is refused.",
     "note": "Why, in one line. Only with --decision deny. Whoever can read the run sees it, and no workflow does.",
 }
 _REVIEW_HELP = {
@@ -2167,9 +2166,17 @@ def _complete(ctx, op, data, step):
             )
         if "decision" not in data:
             raise ValueError("--decision is required: approve or deny")
+        if data["decision"] == "approve" and "intent_sha256" not in data:
+            # An approval sends something out, and only run approval shows what. A denial sends nothing.
+            ids = " ".join(f"--{k.replace('_', '-')} {shlex.quote(str(data[k]))}" for k in ("run_id", "approval_id"))
+            raise ValueError(
+                "--intent-sha256 is required to approve: it says which action you looked at. This shows the action, and the "
+                f"command that approves it: limacharlie workflow run approval {output.format_line_for_reading(ids)}"
+            )
     if signal and step is None and not derived & data.keys():
         _new_key(data)
         return
+    given = [f"--{k.replace('_', '-')}" for k in ("intent_sha256", "idempotency_key") if k in data]
     if missing := derived - data.keys():
         # A decision names its approval, so there is no job to choose. It may say which action it is about.
         if (derived - {"intent_sha256" if decides else "job_id"}) & data.keys():
@@ -2197,10 +2204,10 @@ def _complete(ctx, op, data, step):
         # Shown before anything is sent. Only this exact request gets the first receipt again:
         # a new look at the run could find another wait.
         again = {k: data[k] for k in (*derived, "idempotency_key")}
-        instead = "--idempotency-key" if decides else "--step, --job-id and --idempotency-key"
+        instead = " and ".join(given) if decides else "--step, --job-id and --idempotency-key"
         click.echo(
-            f"Sending to the step {data['at']['step_id']}. To send it again, give this with --file "
-            f"in place of {instead}:", err=True,
+            f"Sending to the step {data['at']['step_id']}. To send it again, give this with --file"
+            f"{f' in place of {instead}' if instead else ''}:", err=True,
         )
         # ASCII only: the key of an item can hold anything, and this must stay JSON.
         click.echo(json.dumps(again, separators=(",", ":"), sort_keys=True).replace("\x7f", "\\u007f"), err=True)
