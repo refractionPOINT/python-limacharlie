@@ -420,8 +420,33 @@ def _tests(detect: Any, negated: bool = False) -> Iterator[tuple[tuple[str, ...]
             yield from _tests(item, negated)
 
 
-def _may_be_missing(action: dict[str, Any], detect: dict[str, Any] | None) -> Iterator[dict[str, str]]:
-    """What an action reads that an alert can lack, when neither the action nor the detection of its rule handles that"""
+def _can_be_left_out(schema: Any, at: str) -> bool:
+    """Whether the input schema takes the inputs without this one: ``inputs/source/sid``
+
+    A list with an item that the event has no value for is left out as a whole.
+    """
+    optional = False
+    for name in at.split("/")[1:]:
+        if not isinstance(schema, dict) or schema.get("type") != "object":
+            break
+        optional = name not in schema.get("required", [])
+        schema = schema.get("properties", {}).get(name)
+    return optional
+
+
+def _without(schema: Any, at: str) -> str:
+    """What happens when an alert or event has no value for a part of an action"""
+    if at.partition("/")[0] in ("delay", "flush"):
+        return "the rule starts nothing"
+    if at == "key":
+        return "no run begins, because a start never runs without its key"
+    if _can_be_left_out(schema, at):
+        return "the run begins without that input"
+    return "no run begins, because the workflow requires that input"
+
+
+def _may_be_missing(action: dict[str, Any], detect: dict[str, Any] | None, schema: Any) -> Iterator[dict[str, str]]:
+    """What an action needs that an alert can lack, when neither the action nor the detection of its rule handles that"""
     if detect is None or detect.get("target") != "detection":
         return
     tests = list(_tests(detect))
@@ -431,21 +456,25 @@ def _may_be_missing(action: dict[str, Any], detect: dict[str, Any] | None) -> It
         for at, path, copied in _bare_reads(action.get(part), part):
             if path[0] not in _SOME_ALERTS or any(tested[: len(path)] == path for tested, _ in tests):
                 continue
+            if part == "inputs" and _can_be_left_out(schema, at):
+                continue
             name = "/".join(path)
             hint = f"Let the rule match only alerts that have it: op: exists, path: {name}."
             if all(_NAME.fullmatch(p) for p in path):
                 way = f"'{{{{ default {instead} .{'.'.join(path)} }}}}'"
                 first = f"A $path has no default, and a template has: {way}, which gives a text." if copied else f"Write {way}."
                 hint = f"{first} Or let{hint[3:]}"
+            if part == "inputs":
+                hint += " Or take the input out of required in the input schema: the run then begins without it."
             yield _finding(
                 "field_may_be_missing",
-                f"{at} reads {name}, and not every alert has it: for an alert without it the rule starts nothing",
+                f"{at} reads {name}, and not every alert has it: for an alert without it {_without(schema, at)}",
                 "warning",
                 hint,
             )
 
 
-def _not_live(action: dict[str, Any], detect: dict[str, Any] | None) -> Iterator[dict[str, str]]:
+def _not_live(action: dict[str, Any], detect: dict[str, Any] | None, schema: Any) -> Iterator[dict[str, str]]:
     """What an action reads that nothing has when the rule sees it, whatever the stored copy shows"""
     target = str(detect.get("target") or "edr") if detect is not None else ""
     fields = _LIVE_FIELDS.get(target)
@@ -457,7 +486,7 @@ def _not_live(action: dict[str, Any], detect: dict[str, Any] | None) -> Iterator
             if field in fields:
                 continue
             why = f", which is added when the {kind} is stored" if field in _STORED_FIELDS[target] else ""
-            then = "the rule starts nothing" if copied else "the start is refused, or gets the default of the template"
+            then = _without(schema, at) + ("" if copied else ", unless the template has a default")
             hint = _INSTEAD.get((target, field)) or f"At the top a live {kind} has {', '.join(fields)}."
             yield _finding(
                 "field_not_live",
@@ -568,7 +597,7 @@ def check_rules(
             wrong = None  # Not a value of JSON, or a schema that the compiler refuses.
         if wrong:
             out.append(_finding("rule_inputs", f"{where}: inputs does not fit {doc['inputs']}: {wrong}", "warning"))
-        for read in (*_not_live(action, detect), *_may_be_missing(action, detect)):
+        for read in (*_not_live(action, detect, schema), *_may_be_missing(action, detect, schema)):
             out.append({**read, "message": f"{where}: {read['message']}"})
         if rule and policy is not None and rule not in policy.get("dr_rules", []):
             out.append(_finding("rule_not_granted", f"{where}: dr_rules of the policy does not have {rule}", "warning"))

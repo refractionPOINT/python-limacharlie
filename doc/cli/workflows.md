@@ -561,7 +561,7 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
   when an event comes, so it is not compared.
 - `validate --rules` and `render` also warn when `inputs`, `key`, `delay` or `flush` of such a rule read a field at the top
   that no live alert (`target: detection`) or live event has (`field_not_live`). `ts` and `namespace` are the usual ones:
-  they are added when the alert is stored, so a rule that you test on stored alerts passes, and live it starts nothing.
+  they are added when the alert is stored, so a rule that you test on stored alerts passes, and live the value is missing.
   Use `gen_time`, or `routing/event_time`. It is a warning, and an error with `--strict`. Rules with another target are
   not checked for this.
 - They also warn when the service would refuse such a rule because it does not name its events (`rule_refused`). A rule
@@ -1477,37 +1477,39 @@ Then `state` stays `ok`, and becomes `alerting` once one of them expires.
 The event `workflow_limit_reached` has `starts_wait: true` when alerts wait and are not refused, and `workflow_starts_late` has
 the `reason` `start_limit` for them. `fleet attention --kind start_limit` lists such workflows of all organizations.
 
-### Alerts that a rule could not hand over
+### Starts that do not fit the workflow
 
-A D&R rule can match and still start nothing, for example because the event has no value for the `key`. Then no run begins, and
-trying again does not help: the rule has to change, or what it hands over. `rule_faults` in `health get` and `health list` has one
-entry for each reason: `reason`, `last_hour` (this clock hour and the one before), `last_ms` (when the last of these alerts
-matched) and `rule`, the rule of that last one, with its hive in front: `general.failed-login` is the rule `failed-login` in
-`dr-general`. `rule` is not there when it is a rule of another organization. stderr says it in words. With an entry, `state` is `alerting`. These alerts are in no other number, such as `lost_starts_last_hour`.
+A D&R rule can match an event that has no value for something that the rule hands over. What happens then is up to the
+workflow's input schema:
 
-| `reason` | Why the rule made no start |
-|---|---|
-| `inputs_render` | A template in `inputs` failed |
-| `inputs_missing` | A field that `inputs` names is not in the event |
-| `inputs_too_large`, `inputs_too_complex` | The `inputs` are over the limit for their size, or for their depth and number of values |
-| `inputs_ambiguous` | A path in `inputs` finds more than one value |
-| `inputs_unsupported` | A value in `inputs` has a type that JSON does not have |
-| `acl_restricted` | The event is restricted content that must not go to this workflow |
-| `field_render`, `field_missing` | The template of `key`, `delay` or `flush` failed, or names a field that is not in the event |
-| `key_empty`, `key_invalid` | `key` came out empty, or as more than 256 bytes or with control characters |
-| `delay_invalid`, `flush_invalid` | `delay` came out as no duration of whole seconds up to 7 days, or `flush` as neither `true`, `false` nor nothing |
-| `other` | A reason that the service does not know yet |
+- The schema does not require that input: the run begins without it. `inputs_missing` of the run names what was missing, by its
+  place in the rule (`host`, `source.sid`, `hosts[1].name`), and `run get` says it on stderr. A list with a missing item is left out
+  as a whole.
+- The schema requires it, or the event has no value for the `key` of the rule: no run begins. A start never runs without its key.
 
-What to do is in the rule, except for two reasons:
+A start whose inputs the schema does not take begins no run either. The rule's organization gets the event
+`workflow_trigger_refused` for each of these. In the workflow's organization, `rule_faults` in `health get` and `health list` has one
+entry for each reason: `reason`, `last_hour` (this clock hour and the one before), `last_ms` (when the last of these starts came),
+`rule`, the rule of that last one, with its hive in front: `general.failed-login` is the rule `failed-login` in `dr-general`, and
+`inputs`, the inputs that the last one was about. `rule` is not there when it is a rule of another organization. stderr says it in
+words. With an entry, `state` is `alerting`. These starts are in no other number, such as `lost_starts_last_hour`, and there is no
+failed run for them. A number can be up to a minute behind.
 
-- `acl_restricted`: the event comes from a sensor with an `acl:` tag. Somebody who may change the scopes of the rule adds each
-  scope of the sensor to its `acl_scopes`. When the workflow should not see the events of this sensor, leave the sensor out in
-  the rule's `detect`, and the entry goes away within two hours.
-- `other`: `event/reason` of the event `workflow_trigger_refused` in the rule's organization has the code, and the rule's error
-  list has the text.
+| `reason` | Why no run began | `inputs` |
+|---|---|---|
+| `input_missing` | There is no value for an input that the workflow requires | Those inputs |
+| `input_invalid` | An input has another type or form than the workflow takes, is not in its schema, or the inputs are too large | That input. Not there when they are too large |
+| `key_missing` | The event has no value for the `key` of the rule | Not there |
+
+Trying again does not help. Give the value a default in the rule, let the rule match only events that have it, or take the input
+out of `required` in the input schema.
+
+A rule can also match and make no start at all, for example because a template of it fails, or because the event is restricted
+content that must not go to this workflow. Only the rule's own organization sees these: in `workflow_trigger_refused`, and in the
+errors of the rule.
 
 `fleet attention --kind rule_fault` lists such workflows of all organizations. `workflow validate --rules` finds many of these
-rules before they run: it warns when a rule needs a field that an alert may not have. It does not check all that the service does.
+rules before they run: it warns when the `key` or an input that the workflow requires needs a field that an alert may not have. It does not check all that the service does.
 
 ### Connections that cannot sign in
 
@@ -1700,8 +1702,8 @@ steps than a region reads is in `incomplete`, and the exit status is 4.
 expired while they waited, in this clock hour or the one before. See "Alerts above an hourly limit". Such a row has `limits`,
 and no `run_id`, `release_sha256` or `state`. It too is in the list only when you ask for it.
 
-`--kind rule_fault` lists workflows as well: a D&R rule matched and could not start them, in this clock hour or the one before.
-See "Alerts that a rule could not hand over". Such a row has `rule_faults` instead of `limits`, and is in the list only when you
+`--kind rule_fault` lists workflows as well: a D&R rule matched, and what it handed over does not fit them, in this clock hour
+or the one before. See "Starts that do not fit the workflow". Such a row has `rule_faults` instead of `limits`, and is in the list only when you
 ask for it.
 
 Two options put the most urgent rows first:

@@ -395,12 +395,43 @@ def test_a_rule_that_reads_what_an_alert_may_not_have(tmp_path, detect, action, 
     (tmp_path / "rule.yaml").write_text(
         f"detect: {{target: detection, {detect}}}\nrespond:\n  - action: start workflow\n    workflow: respond\n    {action}\n"
     )
-    found = check_rules(DOC, FILES, "respond", [tmp_path])
+    # Here the workflow requires both inputs.
+    needs_both = {**FILES, "in.json": canonical({**json.loads(FILES["in.json"]), "required": ["host", "n"]})}
+    found = [f for f in check_rules(DOC, needs_both, "respond", [tmp_path]) if f["code"] != "rule_inputs"]
     assert [(f["code"], f["severity"]) for f in found] == ([("field_may_be_missing", "warning")] if read else []), found
     if read:
         where, field, *more = read
         said = f"{found[0]['message']} {found[0]['hint']}"
         assert f"{where} reads {field}, and not every alert has it" in said and all(text in said for text in more), said
+        then = {"key": "never runs without its key", "delay": "the rule starts nothing", "flush": "the rule starts nothing"}
+        assert then.get(where, "no run begins, because the workflow requires that input") in said
+        assert ("Or take the input out of required" in said) == where.startswith("inputs/")
+
+
+@pytest.mark.parametrize("inputs, needed", [
+    # A run begins without an input that the schema does not require, at every depth.
+    (f"{{n: 4, host: {LEVEL}}}", None),
+    ("{n: {$path: priority}}", "inputs/n"),
+    (f"{{n: 4, by: {{name: {LEVEL}, id: x, all: []}}}}", None),
+    (f"{{n: 4, by: {{name: x, id: {LEVEL}, all: []}}}}", "inputs/by/id"),
+    # A list with such an item is left out as a whole.
+    (f"{{n: 4, tags: [a, {LEVEL}]}}", None),
+    (f"{{n: 4, by: {{name: x, id: y, all: [{{id: {LEVEL}}}]}}}}", "inputs/by/all/0/id"),
+])
+def test_an_input_that_a_run_can_do_without(tmp_path, inputs, needed):
+    text = {"type": "string", "maxLength": 64}
+    item = {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {"id": text}}
+    by = {"type": "object", "required": ["all", "id"], "additionalProperties": False, "properties": {
+        "name": text, "id": text, "all": {"type": "array", "maxItems": 4, "items": item}}}
+    schema = {"type": "object", "required": ["n"], "additionalProperties": False, "properties": {
+        "n": {"type": "integer"}, "host": text, "by": by, "tags": {"type": "array", "maxItems": 4, "items": text}}}
+    (tmp_path / "rule.yaml").write_text(
+        "detect: {target: detection, op: exists, path: cat}\n"
+        f"respond:\n  - action: start workflow\n    workflow: respond\n    inputs: {inputs}\n"
+    )
+    found = check_rules(DOC, {**FILES, "in.json": canonical(schema)}, "respond", [tmp_path])
+    said = [f["message"] for f in found if f["code"] == "field_may_be_missing"]
+    assert [f"{needed} reads" in m for m in said] == ([True] if needed else []), found
 
 
 @pytest.mark.parametrize("detect, accepted", [

@@ -187,10 +187,11 @@ class Fleet:
         place in an hourly limit of its policy, or expired while they waited,
         in this clock hour or the one before. It has ``limits``, and no
         ``run_id``, ``release_sha256`` or ``state``. A row of ``rule_fault`` is
-        about a workflow too, with ``rule_faults`` instead: a D&R rule matched
-        and could not start it, in the same time. No run began, and the rule
-        has to change. ``at_ms`` is when the first of these alerts matched, and
-        ``last_ms`` in ``rule_faults`` when the last one of a reason did. Organizations without
+        about a workflow too, with ``rule_faults`` instead: a D&R rule matched,
+        and what it handed over does not fit the workflow, in the same time. No
+        run began. The rule or the input schema has to change. ``at_ms`` is
+        when the first of these starts came, and ``last_ms`` in ``rule_faults``
+        when the last one of a reason did. Organizations without
         the permission are left out, and the first page says how many: with
         ``asked`` 0 an empty list says nothing about any organization.
 

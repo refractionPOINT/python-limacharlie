@@ -11,6 +11,15 @@
   every later path of the flow reads are `required`. `workflow run jobs` says which ones only some paths read (`some_paths`) and which
   have a default. `workflow run reconcile` says what the answer lacks (`answer_missing`). `Applied(...)` in tests follows the same rule.
 
+## NEXT
+
+- **Workflows: a run can begin when the event has no value for an input that a D&R rule names.** The input schema of the workflow
+  decides. When it does not require the input, the run begins without it, and `workflow run get` names it (`inputs_missing`).
+- **Workflows: `rule_faults` says which inputs did not fit.** It counts the starts of rules that began no run, with one of three reasons:
+  `input_missing`, `input_invalid` and `key_missing`. They take the place of all reasons of before. `inputs` names the inputs.
+  `workflow health get` and `workflow fleet attention --kind rule_fault` say it in words.
+- Workflows: `workflow validate --rules` no longer warns about an input that some alerts lack when the workflow does not require it.
+
 ## 5.39.0 - December 31, 2026
 
 - **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with

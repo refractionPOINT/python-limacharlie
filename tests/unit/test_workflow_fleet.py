@@ -1507,8 +1507,8 @@ def test_workflows_whose_alerts_wait_for_a_limit_have_no_run(gateway, sdk):  # n
 
 
 FAULTS = [
-    {"reason": "key_empty", "last_hour": "12", "last_ms": 9000, "rule": "general.to-contain"},
-    {"reason": "a_later_reason", "last_hour": "1", "last_ms": 8000},
+    {"reason": "input_invalid", "last_hour": "12", "last_ms": 9000, "rule": "general.to-contain", "inputs": ["host"]},
+    {"reason": "a_later_reason", "last_hour": "1", "last_ms": 8000, "inputs": ["user"]},
 ]
 
 
@@ -1537,8 +1537,11 @@ def test_workflows_that_a_rule_could_not_start_have_no_run(gateway, sdk):  # noq
         "may be missing"
     ) in result.stderr
     table = " ".join(run("attention", *named, output="table").stdout.split())
-    assert "12 because key came out empty (key_empty), the last at 1970-01-01 00:00:09 UTC by rule general.to-contain" in table
-    assert "1 because a_later_reason, the last at 1970-01-01 00:00:08 UTC by a rule of another organization" in table
+    assert (
+        "12 because the workflow does not take the value of these inputs: host (input_invalid), the last at 1970-01-01 00:00:09 "
+        "UTC by rule general.to-contain"
+    ) in table
+    assert "1 because a_later_reason: user, the last at 1970-01-01 00:00:08 UTC by a rule of another organization" in table
     without = {k: v for k, v in fault(9000, 1).items() if k != "rule_faults"}
     for row in ({**fault(9000, 1), "run_id": ID}, without, {**without, "limits": LIMITS}, {**without, "rule_faults": []}):
         gateway.attention = [look(row)]

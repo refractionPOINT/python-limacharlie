@@ -221,8 +221,9 @@ newest one.
    policy for the project, and `workflow validate --profile-file F --policy-file F --rules DIR`
    says what a policy, a profile or a rule's `inputs` lacks. It also warns when a rule reads a field that no live
    alert has, such as `$path: ts`: that one is added when the alert is stored, so use `gen_time`. And it warns when the rule
-   needs what only some alerts have, such as `{{ .detect_mtd.level }}` or `$path: priority`: for an alert without it
-   nothing starts. Write `'{{ default "" .detect_mtd.level }}'`. For a rule file in
+   needs what only some alerts have, such as `{{ .detect_mtd.level }}` or `$path: priority`, for its `key` or for an input that
+   the workflow requires: for an alert without it no run begins. Write `'{{ default "" .detect_mtd.level }}'`, or make the input
+   optional. For a rule file in
    the form of `dr set`, which has no name, give `policy draft` `--rule-name NAME`. **Writing an enabled policy activates the release.**
 4. Check: `limacharlie workflow status get NAME`. States: `ready`,
    `awaiting_review`, `paused`, `disabled`, `denied`, `revoked`, `blocked`
@@ -254,8 +255,9 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   `limacharlie workflow run answer --workflow NAME --kind ticket --reference SEC-42 --name ticket_update --value-file F`.
   `kept: true` in the receipt says that no step waits for it yet: the run keeps the value for its next wait.
 - Backlog: `limacharlie workflow queue list NAME`, `limacharlie workflow health get NAME`.
-- A rule matched and no run began: `rule_faults` of `limacharlie workflow health get NAME` has the reason, the number and the
-  rule, for example `inputs_missing` or `key_empty`. Correct the rule: a field that some alerts lack needs a default. For all
+- A rule matched and no run began: `rule_faults` of `limacharlie workflow health get NAME` has the reason (`input_missing`,
+  `input_invalid` or `key_missing`), the number, the rule and the inputs. Give the field a default in the rule, or take the input
+  out of `required`: the run then begins without it, and `inputs_missing` of the run names it. For all
   orgs: `limacharlie workflow fleet attention --kind rule_fault --all`.
 - Flags (not a release): `limacharlie workflow records merge --table runtime_config --key flags --set shadow=true`.
   It prints its idempotency key on stderr first: pass it back with `--idempotency-key` if the outcome was uncertain.

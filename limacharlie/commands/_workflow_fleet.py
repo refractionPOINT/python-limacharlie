@@ -391,9 +391,9 @@ def attention(
     with a Python step that has waited for a sandbox for more than 5 minutes.
     start_limit are workflows, not runs: their alerts wait for a place in an
     hourly limit of the policy, or expired while they waited. rule_fault are
-    workflows too: a D&R rule matched and could not start them, for example
-    because the event has no value for the key. The rule has to change. These
-    three are listed and counted only when --kind names them.
+    workflows too: a D&R rule matched, and what it handed over does not fit
+    them, for example because the event has no value for an input that they
+    require. No run began. These three are listed and counted only when --kind names them.
     Needs workflow.run.get in each organization. stderr says how many are left out because you lack it.
     The exit status is then 4 if you named organizations or a group, or if
     nothing is left to ask. Members of a group that you cannot access at all
