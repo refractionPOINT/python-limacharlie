@@ -235,7 +235,8 @@ def check_requests(doc: Mapping[str, Any], files: Mapping[str, bytes]) -> list[d
     out, path = [], _flow_file(doc)
     for step in _steps(files, path):
         operation, args = step.argument("operation", 1), step.argument("args")
-        if step.use != "intent" or not isinstance(operation, ast.Constant) or not isinstance(args, ast.Dict):
+        # A w.effect with a plan has neither: what it sends is in the plan's own step.
+        if step.use not in ("intent", "effect") or not isinstance(operation, ast.Constant) or not isinstance(args, ast.Dict):
             continue
         schema = DEFS.get(CATALOG["operations"].get(operation.value, {}).get("inputs"), {})
         if "properties" not in schema:

@@ -16818,6 +16818,7 @@
     "ip_name": {
       "maxLength": 120,
       "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
       "type": "string",
       "x-maxBytes": 120
     },

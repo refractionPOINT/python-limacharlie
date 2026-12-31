@@ -400,8 +400,8 @@ def operations() -> str:
     out = [
         "# Operations",
         "",
-        "Generated from the catalog of this SDK version. A read is `w.read` or `ctx.read`, an effect is `w.intent` and",
-        "`w.effect` (see `reference.md`). A `?` marks a field that may be absent: never null, so read it with a default",
+        "Generated from the catalog of this SDK version. A read is `w.read` or `ctx.read`, an effect is `w.effect`",
+        "(see `reference.md`). A `?` marks a field that may be absent: never null, so read it with a default",
         "or check for it.",
     ]
     for kind, title in (("read", "Reads"), ("effect", "Effects")):

@@ -116,11 +116,12 @@ def test_what_only_a_run_knows_is_not_judged():
 # ---- what an operation refuses ----
 
 
-def _creating(operation, args):
-    intent = f'    made = w.intent("open", "{operation}", connection="lc", args={args})\n'
-    return {**FILES, "flow.py": FILES["flow.py"].replace(b"    ok = ", intent.encode() + b"    ok = ")}
+def _creating(operation, args, form):
+    call = f'    made = {form}("open", "{operation}", connection="lc", args={args})\n'
+    return {**FILES, "flow.py": FILES["flow.py"].replace(b"    ok = ", call.encode() + b"    ok = ")}
 
 
+@pytest.mark.parametrize("form", ["w.intent", "await w.effect"])
 @pytest.mark.parametrize("operation, args, said", [
     ("cases.create@2", '{"summary": "é", "severity": "urgent"}', "severity must be one of the strings critical, high, medium, low or info"),
     ("cases.create@2", '{"detection": {"cat": "x"}}', "detection.detection_id is required"),
@@ -138,8 +139,8 @@ def _creating(operation, args):
     ("http.send@1", '{"method": "POST", "path": "/x", "headers": {"X-Host": event["host"]}, "json": {"a": {"host": event["host"]}}}', None),
     ("http.send@1", '{"method": "POST", "path": "/x", "headers": {"X-Host": 4}}', "headers.X-Host must be a string"),
 ])
-def test_a_fixed_value_that_an_operation_refuses_is_found_at_its_place(operation, args, said):
-    files = _creating(operation, args)
+def test_a_fixed_value_that_an_operation_refuses_is_found_at_its_place(operation, args, said, form):
+    files = _creating(operation, args, form)
     found = check_requests(DOC, files)
     if said is None:
         assert found == []

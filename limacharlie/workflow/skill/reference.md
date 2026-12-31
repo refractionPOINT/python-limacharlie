@@ -24,7 +24,7 @@ suite = "tests/workflow.json"             # not matched by include
 runtime = "cpython-3.13-linux-amd64"
 target = "linux-amd64"
 triggers = ["dr", "manual"]               # dr, manual, schedule, subflow, webhook
-effects = ["adapter.disable@3"]           # every operation a w.intent names
+effects = ["adapter.disable@3"]           # every operation of a w.effect or w.intent
 approvals = ["ask"]                       # every w.approval step ID
 
 [about]                                   # see "What a run is about"
@@ -111,7 +111,7 @@ if w.branch("is_vip", user["vip"]):
     team = "tier2"
 else:
     team = "tier1"
-i = w.intent("open_case", "cases.create@2", connection="cases", target=team, ...)
+opened = await w.effect("open_case", "cases.create@2", connection="cases", target=team, ...)
 ```
 
 A side may also assign a name again that was assigned before the `if`:
@@ -120,7 +120,7 @@ A side may also assign a name again that was assigned before the `if`:
 severity = "medium"
 if w.branch("on_server", host["kind"] in ["server", "domain_controller"] and user is not None):
     severity = "high"
-i = w.intent("open_case", "cases.create@2", connection="cases", target="soc", args={"severity": severity, ...}, ...)
+opened = await w.effect("open_case", "cases.create@2", connection="cases", target="soc", args={"severity": severity, ...}, ...)
 ```
 
 An `except` handler cannot do that (`branch_rebinding_unsupported`).
@@ -327,13 +327,43 @@ Test the flow with an answer that is wrong, and with a function that raises
 ## Effects and approvals
 
 ```python
-i = w.intent("open_case", "cases.create@2", connection="cases", target=host,
-             args={...}, operation_key=event["detect_id"])
-ok = await w.approval("approve", i, timeout_s=3600,          # for reviewed operations
-                      reason="Open a case for {host}: {count} files were renamed in a minute.",
-                      facts={"host": event["hostname"], "count": judged["count"]})
-receipt = await w.effect("do_open", i, approval=ok, timeout_s=10)
+opened = await w.effect("open_case", "cases.create@2", connection="cases", target=event["hostname"],
+                        args={"severity": "high", "summary": summary["text"]},
+                        operation_key=event["detect_id"], timeout_s=30)
 ```
+
+One call names the step, the operation and all that it needs, and returns the result. The operation is a literal.
+`operation_key`, `callback`, `projection` and `timeout_s` (10 seconds without it) can be left out.
+
+`operation_key` makes the effect idempotent: the same request under the same key is sent once and gives the same answer,
+also in another run of the workflow. Another request under that key ends with `operation_conflict`. **Without a key the
+action is done once per run**, for the key is then `w.run_id`. A workflow that starts twice for one detection acts twice
+then: for once per detection, give the detection's ID. A key has to name one action, so the build refuses a missing one
+with `shared_key` when the run could use its ID twice for one operation:
+
+- The step runs for each item of a `w.map`, or its function is started from more than one place.
+- Another step of the same operation has no key either, or has `operation_key=w.run_id`. This also counts on two sides of
+  a branch.
+
+Give such a step an ID of the item, or a word for the action and the ID (`page/<ID>`). A flow cannot join texts: let an
+activity make that key. All `http.send@1` of a workflow are one operation, also to different services, so
+the same key for two services ends with `operation_conflict`: put a word for the service into each.
+
+An action that a person approves is a plan first, because they read it before it is sent:
+
+```python
+plan = w.intent("plan", "sensor.isolate@1", connection="lc", target=event["sid"],
+                args={"sid": event["sid"]}, operation_key=event["detect_id"])
+ok = await w.approval("approve", plan, timeout_s=3600,
+                      reason="Isolate {host}: {count} files were renamed in a minute.",
+                      facts={"host": event["hostname"], "count": judged["count"]})
+receipt = await w.effect("isolate", plan, approval=ok, timeout_s=60)
+```
+
+Any operation can be asked for like that. `w.intent` is only for a plan that something besides its one effect uses, such as an
+approval, or a second send. Without one the build refuses it with `separate_intent`: write the action in `w.effect` itself.
+The plan of a one-call step `open_case` is the step `open_case_intent`, which `workflow graph` and a run's history show.
+No other step can have that ID.
 
 `reason` tells the person why the run asks. It is a literal of at most 300 bytes, and data comes in only
 through `facts`: at most 8, each a text, a number or a boolean. A value is cut at 100 bytes and shown in quotes, so it
@@ -356,7 +386,7 @@ fits the `priority`, else `low`. When a case holds the detection already, the an
 48 KiB is left out, and `detect_omitted` says `too_large`. So read it with `.get("detect")` in an activity. A
 `projection` with `/detect` needs `/detect_omitted` too, or `workflow validate` refuses it.
 
-`operation_key` makes the effect idempotent. Approval-gated operations
+Approval-gated operations
 (`quota.sensor_raise@1`, `mail.quarantine@2`, `mail.quarantine_copies@2`, `cases.merge@2`, `okta.suspend@1`,
 `jira.sync@1`, `sensor.isolate@1`) need `approval=`. So do `cases.note@2` with a `public`
 note and `sensor.tag@1` with a tag that starts with `acl:` or `lc:`, or when these are
@@ -390,14 +420,14 @@ version of a case too. A switch answers without the new version, so a flow that 
 
 `mail.quarantine_copies@2` also takes `decided_on`: the `msg_uuid` and `updated_at` of the message whose verdict you
 read. `mail.copies@1` lists no verdicts and is read later. If the list does not have that message at exactly that
-version, the run ends at the intent with `decision_outdated`. Nobody is asked and nothing is sent, in a deployed run
+version, the run ends at the `w.intent` with `decision_outdated`. Nobody is asked and nothing is sent, in a deployed run
 and in a test, where `run.detail` says why. No `try` goes around `w.intent`. A changed message is a normal case: let
 the activity that prepares the arguments compare the two versions, and branch on it. Read the message again when they
 differ, or ask a person. In a `map` with `mode="settled"` only that item fails, with the reason `decision_outdated`.
 
 A cancel, a stop, a revocation and the deadline of the run take nothing back. A step that would reconnect a host
-later does not run any more, so the host stays isolated until someone reconnects it. `w.on_cancel("undo", intent)`
-and `await w.restore("restore", intent, timeout_s=...)` are for an intent with `restore`, which no operation of
+later does not run any more, so the host stays isolated until someone reconnects it. `w.on_cancel("undo", plan)`
+and `await w.restore("restore", plan, timeout_s=...)` are for a plan with `restore`, which no operation of
 today's catalog takes.
 
 ## When nobody answers, or a person denies
@@ -441,11 +471,12 @@ return {"result": "done", "by": ok["approved_by"][0]}
 from limacharlie.workflow import Failed, Flow, workflow
 
 try:
-    await w.effect("open_ticket", ticket, timeout_s=60)
+    await w.effect("open_ticket", "http.send@1", connection="tickets", target=event["host"],
+                   args={"method": "POST", "path": "/tickets", "json": {"title": event["title"]}},
+                   operation_key=event["detect_id"], timeout_s=60)
 except Failed as failure:
-    tell = w.intent("describe", "notify.person@2", connection="feedback", target="soc",
-                    args={"channel": "soc", "text": failure.detail}, operation_key=w.run_id)
-    await w.effect("tell_soc", tell, timeout_s=30)
+    await w.effect("tell_soc", "notify.person@2", connection="feedback", target="soc",
+                   args={"channel": "soc", "text": failure.detail}, timeout_s=30)
     raise
 ```
 
@@ -465,7 +496,7 @@ except Failed as failure:
 - Never caught: a denial, a cancel, the deadline of the run, a permission that was taken away, a
   limit of the policy, and a mistake in the flow such as a missing field.
 - A read without `except NoAnswer` also comes here when it got no answer.
-- After a refusal with a reason the same intent may go out again under its `operation_key`: nothing
+- After a refusal with a reason the same action may go out again under its `operation_key`: nothing
   was done. Another action needs its own key (`reused_key`).
 - After the `try`, the name has a value only when every handler returns. To go on with a default
   value, put the `try` in a function that returns on both paths and call it with `w.group`.
@@ -540,10 +571,9 @@ scope: https://www.googleapis.com/auth/cloud-platform
 - An answer in XML, as EC2 and IAM give it, arrives as `text`. Read it in an activity with `xml.etree.ElementTree`.
 
 ```python
-i = w.intent("close", "http.send@1", connection="tickets", target=ticket["id"],
-             args={"method": "POST", "path": "/tickets/{id}/close", "params": {"id": ticket["id"]},
-                   "json": {"note": "done"}}, operation_key=ticket["id"])
-sent = await w.effect("send_close", i)
+sent = await w.effect("close", "http.send@1", connection="tickets", target=ticket["id"],
+                      args={"method": "POST", "path": "/tickets/{id}/close", "params": {"id": ticket["id"]},
+                            "json": {"note": "done"}}, operation_key=ticket["id"])
 ```
 
 - `method`, `path`, and the names in `params`, `query` and `headers` are literals. Data fills only
@@ -580,7 +610,7 @@ sent = await w.effect("send_close", i)
   `except NoAnswer` takes that as it takes a silence. Without it the step is `failed`, and
   `failure.status` is the status. After a silence at the end it is `timed_out`, with the status 0.
   In a test: `Fault("failed", "unknown", response={"status": 500})`.
-- `await w.effect("send_close", i, projection=["/json/id", "/status"])` gives the flow only these
+- `await w.effect("close", "http.send@1", ..., projection=["/json/id", "/status"])` gives the flow only these
   members, 1 to 32 of `/status`, `/content_type`, `/text`, `/omitted`, `/json` and what is below
   `/json`. `omitted` is always there when the body is not. Read one that may be missing with `.get`. `capture_fields` can then name them
   (`send_close.json.id`), which makes the replay complete. Of a refusal, `response` has the status and
@@ -1048,7 +1078,7 @@ every start that is neither a D&R start nor a scheduled one, and in a child run.
 
 ```python
 if w.branch("fresh", trigger["late_ms"] < 600000):
-    await w.effect("page", message, timeout_s=30)
+    await w.effect("page", "notify.person@2", connection="feedback", target="soc", args={"channel": "soc", "text": told["text"]})
 ```
 
 Read it by that name: a flow that passes on the whole `trigger` does not find it there.
@@ -1176,8 +1206,8 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 `branch` too.
 
 `observations` are in the order of `offset_ms`. This flow has the read step
-`host` of an `adapter.get@1` alias, then `disable`, the `w.effect` of a
-`w.intent("change", "adapter.disable@3", ...)`:
+`host` of an `adapter.get@1` alias, then `disable`, a
+`w.effect("disable", "adapter.disable@3", ...)`:
 
 ```json
 {"observations": [
@@ -1196,7 +1226,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 - `op` is the operation, not the alias. `request` is the exact `args` of the
   read, or the whole intent. `value` is the full result, not the projection.
 - Every effect needs that `intent` assertion: `at` is the `w.effect` step, not
-  the `w.intent`, and `equals` is the whole request.
+  the plan before it, and `equals` is the whole request.
 - `ctx.read`: a `read` at the activity's step, with its `"key"`.
 - `w.ask`: `kind` `read`, `op` `ai.ask@1`, `request` `{"data": {...}}`, and the answer is the `value` in `result`.
 - Approval: `kind` `approval` at its step, `op` and `request` as the effect, and
@@ -1247,12 +1277,14 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_timeout`, `timeout_required` | `timeout_s=60`, a positive integer literal. |
 | `invalid_every` | `every_s=30` of a `w.poll`: an integer literal from 5 to 86400. |
 | `invalid_retry` | `retry={"max_attempts": N, "backoff_s": B}` on a read or activity; only an activity takes `"on"`. |
-| `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config`, `trigger` and `run` are taken. |
+| `duplicate_step`, `reserved_name` | Pick another step ID. `input`, `config`, `trigger` and `run` are taken. A `w.effect("x", "<operation>", ...)` also takes `x_intent`. |
+| `shared_key` | A `w.effect` without `operation_key` is done once per run, and the run could use that key twice: in a `w.map`, in a function started from more than one place, or beside another step of the same operation with no key or with `w.run_id`. Give it a key that names this one action. |
+| `separate_intent` | A `w.effect` sends a plan of `w.intent` that no person approves and nothing else uses. Write the action in `w.effect` itself. |
 | `flow_rebinding` | Bind a new name. |
 | `branch_rebinding_unsupported` | An `except` handler assigns a name from before its `try`. Use a new name there. |
 | `unreachable`, `missing_return` | Nothing follows a `return`, or an `if` whose sides both return. Every path of the flow returns. |
 | `invalid_try` | One awaited step in `try:`, then `except Denied:` (an approval), `except NoAnswer:` or `except Failed:`. |
-| `reused_key` | An effect in an `except Failed` handler has the operation and the `operation_key` of the step that failed, and is another action. Give it its own key, or send the same intent again. |
+| `reused_key` | An effect in an `except Failed` handler has the operation and the `operation_key` of the step that failed, and is another action. Give it its own key, or send the same action again. |
 | `unanswered_name`, `handler_name` | The step has no value in its handler. Return in every handler to use the name after the `try`. |
 | `invalid_sleep` | `await w.sleep("pause", seconds=30)`, 1 to 2592000. |
 | `invalid_reference`, `invalid_claim` | A literal kind, and a text of 1 to 256 bytes. |

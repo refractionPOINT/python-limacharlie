@@ -2071,9 +2071,8 @@ async def seeds(w, event):
     CHANGE = """@workflow
 async def change(w, event):
     host = await w.read("host", "adapter", args={"name": event["name"]}, timeout_s=10)
-    i = w.intent("change", "adapter.disable@3", connection="lc", target="a1",
-                 args={"name": "a1", "expected_version": host.get("version", "")}, operation_key="d1")
-    await w.effect("disable", i, timeout_s=10)
+    await w.effect("disable", "adapter.disable@3", connection="lc", target="a1", operation_key="d1", timeout_s=10,
+                   args={"name": "a1", "expected_version": host.get("version", "")})
     return {"found": host["found"]}
 """
 
@@ -2164,15 +2163,18 @@ async def triage(w, event):
         # A quarantine reads the message first, so its connection lists that too.
         toml = LC.format('"mail.message@2", "mail.quarantine@2"' if operation == "mail.quarantine@2" else f'"{operation}"')
         toml = toml.replace("lc@1", CATALOG["operations"][operation]["adapter"] + "@1")
-        ask, vote = ('    vote = await w.approval("ask", i, timeout_s=60)\n', ", approval=vote") if gated else ("", "")
+        action = f'{operation!r}, connection="lc", target={target!r}, args={args!r}, operation_key="e1"'
+        plan, sent = "", action
+        if gated:  # a person reads the plan before it is sent
+            plan = f'    i = w.intent("plan", {action})\n    vote = await w.approval("ask", i, timeout_s=60)\n'
+            sent = "i, approval=vote"
         flow = f"""from limacharlie.workflow import Failed
 
 
 @workflow
 async def act(w, event):
-    i = w.intent("plan", {operation!r}, connection="lc", target={target!r}, args={args!r}, operation_key="e1")
-{ask}    try:
-        await w.effect("send", i{vote}, timeout_s=10)
+{plan}    try:
+        await w.effect("send", {sent}, timeout_s=10)
     except Failed as failure:
         return {{"why": failure["reason"], "left": failure.get("merged_into", 0)}}
     return {{"why": "", "left": 0}}

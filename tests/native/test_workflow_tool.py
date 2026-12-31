@@ -297,9 +297,8 @@ from workflow_types import Inputs, Outputs
 @workflow
 async def report(w: Flow, event: Inputs) -> Outputs:
     found = await w.activity("search", "count", event)
-    sms = w.intent("sms", "http.send@1", connection="sms", target=event["to"], operation_key=event["to"],
+    await w.effect("send_sms", "http.send@1", connection="sms", target=event["to"], operation_key=event["to"],
                    args={"method": "POST", "path": "/messages", "form": {"to": event["to"], "tag": ["a", "b"]}})
-    await w.effect("send_sms", sms)
     return found
 """
 FORM_ACTIVITY = """def activity(ctx, inputs):

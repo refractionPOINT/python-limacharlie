@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.38.0 - unreleased
+
+- **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with
+  `workflow lock --upgrade`, then build them. The environment before it is gone from the service.
+- **Workflows: one call for an action.** `await w.effect("open_case", "cases.create@2", connection="cases", target=..., args={...})`
+  names the step and all that it sends. `operation_key` can be left out: the action is then done once per run. The build says
+  when a run could use that key twice (`shared_key`). `w.intent` stays for a plan that a person approves before it is sent.
+  **Change your flows:** a plan that nobody approves and nothing else uses is refused (`separate_intent`).
+- Workflows: `workflow validate` finds a wrong fixed value and a wrong call to a cloud service in such a `w.effect` too. Editors and type
+  checkers know the arguments and the result of each operation.
+
 ## 5.37.0 - December 30, 2026
 
 - **Feedback: the playbook that an answer starts can act on the organization.** `feedback request-approval`, `request-ack` and

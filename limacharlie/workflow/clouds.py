@@ -147,7 +147,7 @@ def _calls(doc: Mapping[str, Any], steps: Iterable[_Step]) -> Iterator[tuple[_St
             found = _table(_table(doc, "reads"), alias.value) if isinstance(alias, ast.Constant) and isinstance(alias.value, str) else {}
             if found.get("operation") in HTTP_READS and isinstance(found.get("binding"), str):
                 yield step, found["binding"], found["operation"]
-        elif step.use == "intent":
+        elif step.use in ("intent", "effect"):  # an effect with a plan has no operation of its own
             operation, connection = step.argument("operation", 1), step.argument("connection")
             if isinstance(operation, ast.Constant) and operation.value == "http.send@1" and isinstance(connection, ast.Constant):
                 yield step, str(connection.value), operation.value
