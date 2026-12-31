@@ -313,7 +313,7 @@ for a policy that no file is the source of with `limacharlie workflow policy upd
   (the step waits for a child run that needs resolution) and `cancelled`. When
   the step has a `child_run_id`, repeat with that run ID (`run list
   --parent-run-id ID --all` lists all the runs that a run started). Then `run graph`
-  (per-step counts), `run io` (what a step took and returned: needs
+  (per-step counts), `run io` (what a step took and returned, or in `response` what a service or extension said when it refused: needs
   `workflow.evidence.get`, and `inspect_step_values: true` with `inspect_seconds` in the
   policy when the run began), `run events`.
 - A run in `needs_resolution` has not failed: a person has to say whether an action happened. `run list --state

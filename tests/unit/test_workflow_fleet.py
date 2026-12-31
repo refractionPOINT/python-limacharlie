@@ -597,19 +597,23 @@ HOST_1 = f"  isolated: sensor {org(91)} (ws-1), in Tenant 1 ({org(1)}), run {ID}
 
 def test_a_dry_run_lists_what_stays_behind_the_hosts_first(gateway):
     gateway.left = [
-        left(changed(1), changed(3, state="unclear"), changed(2, "http.send@1", False, target_label="ticket 7‮")),
+        left(
+            changed(1), changed(3, state="unclear"), changed(2, "http.send@1", False, target_label="ticket 7‮"),
+            changed(4, "extension.request@1", False, extension="ext-okta", action="suspend_user", target_label="ana"),
+        ),
     ]
     result = run(*STOP_IT, "--group", GROUP, "--dry-run")
     assert result.exit_code == 0, result.stderr
     assert gateway.sent("stop-changes") == [{"workflow": "contain", "group_id": GROUP, "limit": 500}]
     shown = json.loads(result.stdout)["left_behind"]
-    assert [row["oid"] for row in shown["items"]] == [org(1), org(3), org(2)] and shown["totals"]["hosts_isolated"] == 2
+    assert [row["oid"] for row in shown["items"]] == [org(1), org(3), org(2), org(4)] and shown["totals"]["hosts_isolated"] == 2
     said = result.stderr.splitlines()
     at = said.index(STAYS)
-    assert said[at + 1:at + 5] == [
-        "What stays behind: 3 changes by 3 runs. Hosts that stay isolated: 2.", HOST_1,
+    assert said[at + 1:at + 6] == [
+        "What stays behind: 4 changes by 4 runs. Hosts that stay isolated: 2.", HOST_1,
         f"  isolated: sensor {org(93)} (ws-3) (nobody knows whether it was), in Tenant 3 ({org(3)}), run {ID}",
         f"  http.send@1 applied: ticket 7\\U0000202E, in Tenant 2 ({org(2)}), run {ID}",
+        f"  ext-okta/suspend_user applied: ana, in Tenant 4 ({org(4)}), run {ID}",
     ]
 
 
@@ -746,7 +750,7 @@ def test_what_stays_behind_as_csv(gateway):
         left(
             changed(5, target_sensor={"sid": org(95), "hostname": "=ws,\u202e5"}),
             changed(1, "http.send@1", False, "unclear", connection="@vendor", reason="timeout"),
-            changed(1, "cases.note@2", False, targets_withheld=True), later=True,
+            changed(1, "extension.request@1", False, extension="ext-okta", action="wipe", targets_withheld=True), later=True,
         ),
     ]
     gateway.left = list(pages)
@@ -763,7 +767,8 @@ def test_what_stays_behind_as_csv(gateway):
     assert (first["workflow"], first["step"], first["sent"], first["top_run_id"]) == ("contain", "act", "1970-01-01 00:00:01 UTC", ID)
     # No spreadsheet runs what an event chose, and no terminal does.
     assert rows[1]["hostname"] == "'=ws,\\U0000202E5" and rows[2]["target"] == "'@vendor"
-    assert rows[3]["target"] == "needs workflow.approve"
+    # The author fixed the extension and its action, so they are no target.
+    assert (rows[3]["operation"], rows[3]["target"]) == ("ext-okta/wipe", "needs workflow.approve")
 
     # Nothing left behind is a header without lines.
     result = run("stop-changes", "--stop-id", STOP, "--group", GROUP, output="csv")

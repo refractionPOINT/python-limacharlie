@@ -114,6 +114,16 @@ ALL = ("--everything", "--reason", "checked with the customer")
 # ---- list ----
 
 
+def test_a_call_of_an_extension_has_the_name_of_its_action(gateway):
+    call = held(1, "extension.request@1", extension="ext-okta", action="suspend_user")
+    gateway.waiting = [waiting(call)]
+    shown = run("list", "--group", GROUP, output="table")
+    assert shown.exit_code == 0 and "ext-okta/suspend_user" in shown.stdout and "extension.request" not in shown.stdout
+    gateway.waiting = [waiting(call)]
+    asked = run("send", *ALL, "--group", GROUP, "--dry-run")
+    assert f"  ext-okta/suspend_user: ticket-1, in Tenant 1 ({org(1)}), run {ID}" in asked.stderr
+
+
 def test_the_list_shows_isolated_hosts_first_and_in_a_table_of_their_own(gateway):
     asks = {"since_ms": 8_000_000, "ends_ms": 612_800_000, "asks_approval": True}
     gateway.waiting = [waiting(held(1), held(2), held(1, TICKET, restore_hold=asks))]

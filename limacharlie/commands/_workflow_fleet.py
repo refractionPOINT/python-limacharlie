@@ -1005,7 +1005,7 @@ def _left_line(row):
     if change.get("host_isolated"):
         text = f"isolated: {what}" + (" (nobody knows whether it was)" if change["state"] == "unclear" else "")
     else:
-        text = f"{change['operation']} {change['state']}: {what}"
+        text = f"{cli._operation_shown(change)} {change['state']}: {what}"
     return f"  {text}, in {where}, run {row['top_run_id']}"
 
 
@@ -1583,7 +1583,7 @@ def _left_csv(left):
         sensor = change.get("target_sensor", {})
         add(
             row, host_isolated="yes" if change.get("host_isolated") else "no", state=change["state"],
-            reason=change.get("reason"), operation=change["operation"], target=cli._target_shown(change).removeprefix("-"),
+            reason=change.get("reason"), operation=cli._operation_shown(change), target=cli._target_shown(change).removeprefix("-"),
             sensor_id=sensor.get("sid"), hostname=sensor.get("hostname"), workflow=change["workflow"],
             step=change["at"]["step_id"], sent=cli._utc(change["sent_ms"]), undo=change.get("undo", {}).get("state"),
             change_id=change["change_id"], run_id=change["run_id"], top_run_id=row["top_run_id"],

@@ -488,7 +488,8 @@ except Failed as failure:
   `handled_failures`.
 - `failure` has `step`, `reason` (a code), `status` (of HTTP, else 0), `detail` (one sentence
   without foreign text, good for a message) and `attempts`. `failure.get("response", {})` is
-  what a service answered with `http_refused`, and `failure.get("merged_into", 0)` the case of
+  what a service answered with `http_refused`, or an extension with `extension_refused` (`run io` shows it too), and
+  `failure.get("merged_into", 0)` the case of
   `case_merged`. To treat one reason in another way:
   `if w.branch("gone", failure.reason == "sensor_not_found"):`.
 - **It catches what is over, and not what is uncertain.** An `http.send@1` that is refused (4xx) or
@@ -1157,7 +1158,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `later.tables = fakes.tables` | Give a later run the records of this one |
 | `run.run_id` | What the flow reads as `w.run_id`. Each further run with the same fakes or the same tables has another one |
 | `Fault(status, code)` | Raise from a fake to fail that step. `Fault("failed", "case_merged", merged_into=9)` in an effect also names the surviving case, and `Fault("failed", "http_refused", response={...})` what a service answered. `Fault("failed", "unknown", response={"status": 500})` is an error of the service that `http.get@1` asked |
-| `fakes.effects[op] = Applied({"json": {"id": "7"}})` | Nobody knew the outcome until a person said that it was applied. The step's answer has only the fields that they entered, and the run refuses the fake when the flow reads another one |
+| `fakes.effects[op] = Applied({"json": {"id": "7"}})` | Nobody knew the outcome until a person said that it was applied. The step's answer has only the fields that they entered. The run refuses the fake when one is missing that every later path of the flow reads without a default. One that only some paths read may be missing: a step that reads it then fails |
 | `fakes.table_faults[step_id] = Fault(...)` | Fail a table step |
 | `run.detail` | Which value was missing, did not fit its schema or was over a limit, when that ended the run |
 | `run.run_id` | What the flow read as `w.run_id`. `w.org` is all zeros |
@@ -1371,6 +1372,7 @@ was a retry. A misspelled `step_id` also gives 0, so copy the ID and check the
 | `invalid_request` | The operation refuses this fixed value of `args`: the message names the field and what it takes. |
 | `other_package`, `not_rendered` | From `workflow render --check`: render again and commit the files. A policy that was copied for an organization becomes a file in the folder of `--org-values`. |
 | `grant_exceeded`, `config_invalid`, `reference_invalid`, `never_starts` | From `workflow validate --policy-file F --profile-file F` and `render`: the message names the grant or the field. |
+| `rule_refused` | A D&R rule that starts the workflow does not name its events, and the service refuses it: write `event:` or `events:` in its `detect`. `--strict` makes it an error. |
 | `rule_inputs`, `rule_not_granted` | A D&R rule that starts the workflow: correct its `inputs`, or add it to `dr_rules`. |
 | `field_not_live`, `field_may_be_missing` | A D&R rule reads a field that no live alert or event has, or that some alerts lack. A missing field starts nothing, also in `key`, `delay` and `flush`. In a template: `'{{ default "" .detect_mtd.level }}'`, and in `key` a default that is not empty. A `$path` has no default. |
 | `invalid_pylock`, `invalid_wheel` | Run `limacharlie workflow deps add` without a name: it locks the packages of `pyproject.toml` again. After a merge conflict in `pylock.toml`, restore one side of it first. When the message names two files for one module, rename yours. |
@@ -1402,7 +1404,7 @@ workflow run decide --run-id ID --approval-id A --decision deny [--note WHY]
 workflow run list --find TEXT [--find-in case]            # by subject or a word of it, host, sensor, key, detection, case, rule, person
 workflow run changes --run-id ID [--hosts-isolated] [--all]   # what the run and its child runs changed, or only the hosts it left isolated
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
-workflow run reconcile --run-id ID --outcome applied|not_applied --evidence-ref REF [--answer JSON] [--note TEXT]
+workflow run reconcile --run-id ID --outcome applied|not_applied --evidence-ref REF [--answer JSON] [--note TEXT]   # run jobs says in answer_fields what the answer needs
 workflow held list [--workflow W] [--group G | --oid O ... | --all-orgs] [--all]   # actions that wait since the service was restored from a backup
 workflow held send|drop --run-id ID [--step S] [--job-id J] [--effect-id E] | --workflow W | --everything --reason R [--group G | --all-orgs] [--dry-run] [--yes]   # send: each may happen a second time
 workflow policy update NAME [--max-start-delay 30m] [--monitor-approvals] [--unset CONTROL]

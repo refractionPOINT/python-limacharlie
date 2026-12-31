@@ -959,7 +959,8 @@ goes on then. When the run waits for a person, stderr names the command for it, 
 
 Follow the receipt with `run get`,
 `run jobs`, `run events`, `run graph` (per-step counts) and `run io`, which
-shows what a step took and returned. `run io` needs the permission
+shows what a step took and returned. For a step that ended `http_refused` or `extension_refused` it shows in `response`
+what the service or the extension said, in the form that a handler of the flow gets. `run io` needs the permission
 `workflow.evidence.get`, and a policy that had `inspect_step_values: true` and
 `inspect_seconds` when the run began: it works for that many seconds from the begin. When a run failed
 because a value is missing or does not fit its schema, the `detail` of the step
@@ -1140,6 +1141,8 @@ that the run began before the service kept this list, so there may be more. `at_
 service stopped counting early: there may be more of each than it says, also where it says 0. Read every page then, also
 after a page that is empty but has a `cursor`. Without `workflow.approve` a change has
 `targets_withheld` in place of its target.
+For a call of an extension, `extension` and `action` say what was called, and the table shows them as
+`ext-name/action` in place of `extension.request@1`. The approvals that wait and `held list` do the same.
 
 A cancel, a stop, a revocation and the deadline of a run take nothing back: what the workflow already did stays done,
 and hosts that it isolated stay isolated until someone reconnects them. `host_isolated` marks the isolation of each host
@@ -1201,7 +1204,7 @@ the table lists these IDs in full. Use the ID as the next `--run-id`, and
 repeat until you reach the step that failed. For its values, `run io` needs the
 full `job_id`: a table cuts it, so add `-W` or `--output json`. With `--step-id`
 it reads another step of the same job. The reason `not_evaluated` means that the
-step has no value there: it did not run, or did not end with one. `run graph` gives at most 5
+step has no value there: it did not run, or ended without a value and without a `response`. `run graph` gives at most 5
 `child_run_ids` per step: first the children behind a failed step, then those
 still going. `child_runs` says how many runs the step started. To list all the runs that a run started
 itself, in the order of its history:
@@ -1267,8 +1270,13 @@ the action, because the run or the step was over: look at the destination yourse
 - `--outcome applied`: it happened, and the run goes on. When the flow reads the answer later, enter
   it with `--answer` or `--answer-file`: a JSON object in the shape of the action's result, such as
   `{"json": {"id": "7"}}`, or the callback's value for an action with a callback. The job's
-  `answer_fields` lists what the flow reads: the `pointer` of each field, whether it is `required`, and
-  its `schema`. The pointer `""` means the whole answer. Without `answer_fields`, `applied` needs none.
+  `answer_fields` lists what the flow reads, with the `pointer` of each field and its `schema`. The pointer `""`
+  means the whole answer. Without `answer_fields`, `applied` needs none. You never have to make up a value that you
+  don't know:
+  - `required`: every path that the run can still take reads it. An answer without it is refused.
+  - `some_paths`: only some paths read it. The answer can lack it. `answer_missing` of the receipt then names it, and
+    a run that takes such a path fails there with `invalid_input`.
+  - Neither: the flow has a default for it.
 - `--note` is for either one, and the run's history shows it.
 
 `run reconcile` reads the job, its revision and the action from the run. When several actions are open,
@@ -1281,7 +1289,7 @@ destination answered later and said otherwise, and `findings` of the run counts 
 
 `REQUEST_INVALID` on `answer` names a field that is missing or does not fit, and nothing changed.
 `STATE_CHANGED` on `effect_id` names the run that sent the action: settle it there. A run that waits for that
-action, and reads a field that nobody entered, then has the reason `answer_needed`: send `applied` with the
+action, and requires a field that nobody entered, then has the reason `answer_needed`: send `applied` with the
 answer for its own job. `STATE_CHANGED` on `outcome` means that the destination's own answer says it was
 applied: send `applied`.
 

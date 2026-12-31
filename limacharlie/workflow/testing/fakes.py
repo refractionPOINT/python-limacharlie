@@ -216,7 +216,9 @@ class Applied(Fault):
 
     ``fakes.effects["http.send@1"] = Applied({"json": {"id": "7"}})``: the run
     goes on, and the step's answer has only the fields that the person
-    entered. The run refuses the fake when one is missing that the flow reads.
+    entered. The run refuses the fake when one is missing that every later
+    path of the flow reads without a default. One that only some paths read
+    may be missing: a step that reads it then fails.
     ``Applied()`` is one where nothing was entered. For an action with a
     callback the value is the callback's.
     """
