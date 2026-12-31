@@ -573,6 +573,10 @@ def draft_policy(
         policy["identity"] = IDENTITY_PLACEHOLDER
         needed = sorted({p for op in used for p in CATALOG["operations"].get(op, {}).get("permissions", [])})
         todo.append(f"identity: a secret with an API key that has {', '.join(needed)}")
+        for op in used:
+            for permission, without in CATALOG["operations"].get(op, {}).get("optional_permissions", {}).items():
+                if permission not in needed:
+                    todo[-1] += f"\n  {op} can do without {permission}. {without}"
     if used:
         policy["operations"] = used
     if extensions := sorted({e for op in used if (e := extension_grant(op))}):

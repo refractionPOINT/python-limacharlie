@@ -271,8 +271,20 @@
             "effect"
           ]
         },
+        "limits": {
+          "additionalProperties": {
+            "$ref": "#/$defs/u"
+          },
+          "type": "object"
+        },
         "lookup": {
           "$ref": "#/$defs/s"
+        },
+        "optional_permissions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "object"
         },
         "outputs": {
           "$ref": "#/$defs/s"
@@ -3736,74 +3748,738 @@
       "required": [],
       "type": "object"
     },
-    "EntityInput": {
+    "EntityActivity": {
       "additionalProperties": false,
       "properties": {
-        "type": {
-          "enum": [
-            "hostname",
-            "sensor_id"
-          ]
-        },
-        "value": {
-          "$ref": "#/$defs/entity_identifier"
-        }
-      },
-      "required": [
-        "type",
-        "value"
-      ],
-      "type": "object"
-    },
-    "EntityResult": {
-      "additionalProperties": false,
-      "properties": {
-        "ambiguous": {
+        "complete": {
           "$ref": "#/$defs/b"
         },
-        "approximate": {
-          "$ref": "#/$defs/b"
+        "detections": {
+          "$ref": "#/$defs/EntityDetections"
         },
-        "confidence": {
-          "$ref": "#/$defs/entity_confidence"
+        "email": {
+          "$ref": "#/$defs/EntityMails"
         },
         "entity_id": {
-          "$ref": "#/$defs/host_entity_id"
+          "$ref": "#/$defs/entity_id"
         },
-        "index_ready": {
+        "findings": {
+          "$ref": "#/$defs/EntityFindings"
+        },
+        "hidden_by_scope": {
           "$ref": "#/$defs/b"
         },
-        "input": {
-          "$ref": "#/$defs/EntityInput"
+        "logons_status": {
+          "enum": [
+            "ok",
+            "no_permission"
+          ]
         },
-        "match_count": {
-          "$ref": "#/$defs/entity_count"
+        "merged": {
+          "$ref": "#/$defs/b"
         },
         "observed_at_ms": {
           "$ref": "#/$defs/epoch"
         },
-        "possible_count": {
-          "$ref": "#/$defs/entity_count"
+        "outcome": {
+          "enum": [
+            "found",
+            "none",
+            "not_ready"
+          ]
         },
-        "source_count": {
-          "$ref": "#/$defs/source_count"
+        "sensors": {
+          "$ref": "#/$defs/EntitySensors"
         },
-        "stale_source_count": {
-          "$ref": "#/$defs/source_count"
+        "since_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "until_ms": {
+          "$ref": "#/$defs/u"
         }
       },
       "required": [
-        "input",
-        "index_ready",
-        "match_count",
-        "possible_count",
-        "ambiguous",
-        "entity_id",
-        "confidence",
-        "approximate",
-        "source_count",
-        "stale_source_count",
+        "outcome",
+        "complete",
+        "logons_status",
         "observed_at_ms"
+      ],
+      "type": "object"
+    },
+    "EntityActivityInput": {
+      "additionalProperties": false,
+      "properties": {
+        "entity_id": {
+          "$ref": "#/$defs/entity_id"
+        },
+        "since_ms": {
+          "$ref": "#/$defs/entity_time"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/entity_source"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "until_ms": {
+          "$ref": "#/$defs/entity_time"
+        }
+      },
+      "required": [
+        "entity_id"
+      ],
+      "type": "object"
+    },
+    "EntityCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "approximate": {
+          "$ref": "#/$defs/b"
+        },
+        "confidence": {
+          "$ref": "#/$defs/entity_confidence_level"
+        },
+        "entity_id": {
+          "$ref": "#/$defs/entity_id"
+        },
+        "kind": {
+          "$ref": "#/$defs/entity_kind"
+        },
+        "name": {
+          "$ref": "#/$defs/outside_name"
+        },
+        "via_type": {
+          "$ref": "#/$defs/entity_word"
+        }
+      },
+      "required": [
+        "entity_id",
+        "kind",
+        "confidence",
+        "via_type",
+        "approximate"
+      ],
+      "type": "object"
+    },
+    "EntityCard": {
+      "additionalProperties": false,
+      "properties": {
+        "cloud": {
+          "items": {
+            "$ref": "#/$defs/EntityCloud"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "directory": {
+          "items": {
+            "$ref": "#/$defs/EntityDirectory"
+          },
+          "maxItems": 3,
+          "type": "array"
+        },
+        "emails": {
+          "items": {
+            "$ref": "#/$defs/entity_email"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "entity_id": {
+          "$ref": "#/$defs/entity_id"
+        },
+        "external": {
+          "$ref": "#/$defs/b"
+        },
+        "freshness": {
+          "items": {
+            "$ref": "#/$defs/EntityFreshness"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "hidden_by_scope": {
+          "$ref": "#/$defs/b"
+        },
+        "identifiers": {
+          "items": {
+            "$ref": "#/$defs/EntityIdentifier"
+          },
+          "maxItems": 30,
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/entity_kind"
+        },
+        "left_out": {
+          "$ref": "#/$defs/EntityLeftOut"
+        },
+        "logons": {
+          "items": {
+            "$ref": "#/$defs/EntityLogon"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "logons_status": {
+          "$ref": "#/$defs/entity_logons_status"
+        },
+        "merged": {
+          "$ref": "#/$defs/b"
+        },
+        "name": {
+          "$ref": "#/$defs/outside_name"
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "outcome": {
+          "enum": [
+            "found",
+            "none",
+            "not_ready"
+          ]
+        },
+        "platform": {
+          "$ref": "#/$defs/entity_word"
+        },
+        "related": {
+          "items": {
+            "$ref": "#/$defs/EntityRelated"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "sensor_ids": {
+          "items": {
+            "$ref": "#/$defs/sensor_id"
+          },
+          "maxItems": 20,
+          "type": "array"
+        }
+      },
+      "required": [
+        "outcome",
+        "logons_status",
+        "observed_at_ms",
+        "freshness"
+      ],
+      "type": "object"
+    },
+    "EntityCloud": {
+      "additionalProperties": false,
+      "properties": {
+        "exposed": {
+          "$ref": "#/$defs/b"
+        },
+        "open_findings": {
+          "$ref": "#/$defs/u"
+        },
+        "type": {
+          "$ref": "#/$defs/entity_text"
+        },
+        "urn": {
+          "$ref": "#/$defs/entity_urn"
+        }
+      },
+      "required": [
+        "urn",
+        "type"
+      ],
+      "type": "object"
+    },
+    "EntityDetection": {
+      "additionalProperties": false,
+      "properties": {
+        "cat": {
+          "$ref": "#/$defs/entity_title"
+        },
+        "detection_id": {
+          "$ref": "#/$defs/detection_id"
+        },
+        "hostname": {
+          "$ref": "#/$defs/outside_hostname"
+        },
+        "priority": {
+          "$ref": "#/$defs/u"
+        },
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        },
+        "ts_ms": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "detection_id",
+        "cat",
+        "sid",
+        "priority",
+        "ts_ms"
+      ],
+      "type": "object"
+    },
+    "EntityDetections": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/EntityDetection"
+          },
+          "maxItems": 25,
+          "type": "array"
+        },
+        "more": {
+          "$ref": "#/$defs/b"
+        },
+        "status": {
+          "$ref": "#/$defs/entity_source_status"
+        }
+      },
+      "required": [
+        "status",
+        "more"
+      ],
+      "type": "object"
+    },
+    "EntityDirectory": {
+      "additionalProperties": false,
+      "properties": {
+        "admin_roles": {
+          "items": {
+            "$ref": "#/$defs/entity_role"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "department": {
+          "$ref": "#/$defs/entity_title"
+        },
+        "job_title": {
+          "$ref": "#/$defs/entity_title"
+        },
+        "manager_email": {
+          "$ref": "#/$defs/entity_email"
+        },
+        "mfa": {
+          "enum": [
+            "on",
+            "off",
+            "unknown"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/entity_text"
+        },
+        "status": {
+          "$ref": "#/$defs/entity_title"
+        }
+      },
+      "required": [
+        "source",
+        "mfa",
+        "admin_roles"
+      ],
+      "type": "object"
+    },
+    "EntityFinding": {
+      "additionalProperties": false,
+      "properties": {
+        "finding_id": {
+          "$ref": "#/$defs/entity_text"
+        },
+        "known_exploited": {
+          "$ref": "#/$defs/b"
+        },
+        "resource_urn": {
+          "$ref": "#/$defs/entity_urn"
+        },
+        "severity": {
+          "$ref": "#/$defs/entity_severity"
+        },
+        "title": {
+          "$ref": "#/$defs/entity_title"
+        }
+      },
+      "required": [
+        "finding_id",
+        "severity",
+        "title",
+        "resource_urn"
+      ],
+      "type": "object"
+    },
+    "EntityFindings": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/EntityFinding"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "more": {
+          "$ref": "#/$defs/b"
+        },
+        "status": {
+          "$ref": "#/$defs/entity_source_status"
+        }
+      },
+      "required": [
+        "status",
+        "more"
+      ],
+      "type": "object"
+    },
+    "EntityFreshness": {
+      "additionalProperties": false,
+      "properties": {
+        "last_success_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "source": {
+          "$ref": "#/$defs/entity_text"
+        },
+        "stale": {
+          "$ref": "#/$defs/b"
+        }
+      },
+      "required": [
+        "source",
+        "stale"
+      ],
+      "type": "object"
+    },
+    "EntityGetInput": {
+      "additionalProperties": false,
+      "properties": {
+        "entity_id": {
+          "$ref": "#/$defs/entity_id"
+        },
+        "logon_days": {
+          "$ref": "#/$defs/entity_days"
+        }
+      },
+      "required": [
+        "entity_id"
+      ],
+      "type": "object"
+    },
+    "EntityIdentifier": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/entity_confidence_level"
+        },
+        "last_seen_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "type": {
+          "$ref": "#/$defs/entity_word"
+        },
+        "value": {
+          "$ref": "#/$defs/outside_identifier"
+        }
+      },
+      "required": [
+        "type",
+        "value",
+        "confidence"
+      ],
+      "type": "object"
+    },
+    "EntityLeftOut": {
+      "additionalProperties": false,
+      "properties": {
+        "admin_roles": {
+          "$ref": "#/$defs/u"
+        },
+        "cloud": {
+          "$ref": "#/$defs/u"
+        },
+        "directory": {
+          "$ref": "#/$defs/u"
+        },
+        "emails": {
+          "$ref": "#/$defs/u"
+        },
+        "identifiers": {
+          "$ref": "#/$defs/u"
+        },
+        "logons": {
+          "$ref": "#/$defs/u"
+        },
+        "related": {
+          "$ref": "#/$defs/u"
+        },
+        "sensor_ids": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "EntityLogon": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/outside_account"
+        },
+        "confidence": {
+          "$ref": "#/$defs/entity_confidence_level"
+        },
+        "entity_id": {
+          "$ref": "#/$defs/entity_id"
+        },
+        "first_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "hostname": {
+          "$ref": "#/$defs/outside_hostname"
+        },
+        "last_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "rel": {
+          "$ref": "#/$defs/entity_logon"
+        },
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        }
+      },
+      "required": [
+        "rel",
+        "sid",
+        "account",
+        "first_ms",
+        "last_ms",
+        "confidence"
+      ],
+      "type": "object"
+    },
+    "EntityMail": {
+      "additionalProperties": false,
+      "properties": {
+        "direction": {
+          "enum": [
+            "inbound",
+            "internal",
+            "outbound"
+          ]
+        },
+        "disposition": {
+          "$ref": "#/$defs/entity_mail_disposition"
+        },
+        "msg_uuid": {
+          "$ref": "#/$defs/mail_id"
+        },
+        "ts_ms": {
+          "$ref": "#/$defs/u"
+        },
+        "verdict": {
+          "$ref": "#/$defs/mail_verdict"
+        }
+      },
+      "required": [
+        "msg_uuid",
+        "verdict",
+        "ts_ms"
+      ],
+      "type": "object"
+    },
+    "EntityMails": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/EntityMail"
+          },
+          "maxItems": 25,
+          "type": "array"
+        },
+        "more": {
+          "$ref": "#/$defs/b"
+        },
+        "status": {
+          "$ref": "#/$defs/entity_source_status"
+        }
+      },
+      "required": [
+        "status",
+        "more"
+      ],
+      "type": "object"
+    },
+    "EntityRelated": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/entity_confidence_level"
+        },
+        "direction": {
+          "enum": [
+            "in",
+            "out"
+          ]
+        },
+        "entity_id": {
+          "$ref": "#/$defs/entity_id"
+        },
+        "kind": {
+          "$ref": "#/$defs/entity_kind"
+        },
+        "name": {
+          "$ref": "#/$defs/outside_name"
+        },
+        "rel": {
+          "enum": [
+            "owns",
+            "logged_on",
+            "active_on"
+          ]
+        }
+      },
+      "required": [
+        "rel",
+        "direction",
+        "entity_id",
+        "kind",
+        "confidence"
+      ],
+      "type": "object"
+    },
+    "EntityResolveInput": {
+      "additionalProperties": false,
+      "properties": {
+        "at_ms": {
+          "$ref": "#/$defs/entity_time"
+        },
+        "type": {
+          "$ref": "#/$defs/entity_id_type"
+        },
+        "value": {
+          "$ref": "#/$defs/entity_value"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "EntityResolved": {
+      "additionalProperties": false,
+      "properties": {
+        "approximate": {
+          "$ref": "#/$defs/b"
+        },
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/EntityCandidate"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "confidence": {
+          "$ref": "#/$defs/entity_confirmed"
+        },
+        "confirmed_count": {
+          "$ref": "#/$defs/u"
+        },
+        "entity_id": {
+          "$ref": "#/$defs/entity_id"
+        },
+        "freshness": {
+          "items": {
+            "$ref": "#/$defs/EntityFreshness"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "hidden_by_scope": {
+          "$ref": "#/$defs/b"
+        },
+        "kind": {
+          "$ref": "#/$defs/entity_kind"
+        },
+        "logons_status": {
+          "enum": [
+            "ok",
+            "no_permission"
+          ]
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/epoch"
+        },
+        "outcome": {
+          "enum": [
+            "matched",
+            "ambiguous",
+            "possible",
+            "none",
+            "not_ready"
+          ]
+        },
+        "possible_count": {
+          "$ref": "#/$defs/u"
+        }
+      },
+      "required": [
+        "outcome",
+        "candidates",
+        "confirmed_count",
+        "possible_count",
+        "logons_status",
+        "observed_at_ms",
+        "freshness"
+      ],
+      "type": "object"
+    },
+    "EntitySensor": {
+      "additionalProperties": false,
+      "properties": {
+        "hostname": {
+          "$ref": "#/$defs/outside_hostname"
+        },
+        "online": {
+          "$ref": "#/$defs/b"
+        },
+        "platform": {
+          "$ref": "#/$defs/entity_word"
+        },
+        "sid": {
+          "$ref": "#/$defs/sensor_id"
+        }
+      },
+      "required": [
+        "sid",
+        "platform"
+      ],
+      "type": "object"
+    },
+    "EntitySensors": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/EntitySensor"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "more": {
+          "$ref": "#/$defs/b"
+        },
+        "status": {
+          "$ref": "#/$defs/entity_source_status"
+        }
+      },
+      "required": [
+        "status",
+        "more"
       ],
       "type": "object"
     },
@@ -6550,6 +7226,131 @@
         "hosts_7_30d",
         "hosts_30_365d"
       ],
+      "type": "object"
+    },
+    "IpCredit": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/ip_name"
+        },
+        "url": {
+          "$ref": "#/$defs/ip_name"
+        }
+      },
+      "required": [
+        "text",
+        "url"
+      ],
+      "type": "object"
+    },
+    "IpLocateInput": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "items": {
+            "enum": [
+              "ip",
+              "scope",
+              "country_code",
+              "country",
+              "continent_code",
+              "is_eu",
+              "region",
+              "city",
+              "latitude",
+              "longitude",
+              "asn",
+              "as_org"
+            ]
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "ips": {
+          "items": {
+            "$ref": "#/$defs/s"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ips"
+      ],
+      "type": "object"
+    },
+    "IpLocateResult": {
+      "additionalProperties": false,
+      "properties": {
+        "attribution": {
+          "$ref": "#/$defs/IpCredit"
+        },
+        "data_version": {
+          "$ref": "#/$defs/ip_month"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/IpLocation"
+          },
+          "maxItems": 1000,
+          "type": "array"
+        }
+      },
+      "required": [
+        "results",
+        "data_version",
+        "attribution"
+      ],
+      "type": "object"
+    },
+    "IpLocation": {
+      "additionalProperties": false,
+      "properties": {
+        "as_org": {
+          "$ref": "#/$defs/ip_name"
+        },
+        "asn": {
+          "$ref": "#/$defs/u"
+        },
+        "city": {
+          "$ref": "#/$defs/ip_name"
+        },
+        "continent_code": {
+          "$ref": "#/$defs/ip_name"
+        },
+        "country": {
+          "$ref": "#/$defs/ip_name"
+        },
+        "country_code": {
+          "$ref": "#/$defs/ip_name"
+        },
+        "ip": {
+          "$ref": "#/$defs/ip_name"
+        },
+        "is_eu": {
+          "$ref": "#/$defs/b"
+        },
+        "latitude": {
+          "$ref": "#/$defs/number"
+        },
+        "longitude": {
+          "$ref": "#/$defs/number"
+        },
+        "region": {
+          "$ref": "#/$defs/ip_name"
+        },
+        "scope": {
+          "enum": [
+            "public",
+            "private",
+            "reserved",
+            "invalid"
+          ]
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "Issue": {
@@ -15675,25 +16476,168 @@
       "minimum": 0,
       "type": "integer"
     },
-    "entity_confidence": {
+    "entity_confidence_level": {
       "enum": [
-        "none",
-        "direct",
+        "authoritative",
+        "corroborated",
+        "possible"
+      ],
+      "type": "string"
+    },
+    "entity_confirmed": {
+      "enum": [
+        "authoritative",
         "corroborated"
       ],
       "type": "string"
     },
-    "entity_count": {
-      "maximum": 16,
-      "minimum": 0,
+    "entity_days": {
+      "maximum": 365,
+      "minimum": 1,
       "type": "integer"
     },
-    "entity_identifier": {
+    "entity_email": {
+      "maxLength": 320,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 320
+    },
+    "entity_id": {
+      "pattern": "^e[uh]_[a-z2-7]{1,37}$",
+      "type": "string"
+    },
+    "entity_id_type": {
+      "enum": [
+        "email",
+        "github_user_id",
+        "github_login",
+        "entra_object_id",
+        "okta_user_id",
+        "gws_user_id",
+        "aws_arn",
+        "windows_sid",
+        "ad_account",
+        "ad_account_short",
+        "username",
+        "sensor_id",
+        "device_id",
+        "cloud_instance_id",
+        "graph_urn",
+        "serial",
+        "mac",
+        "hostname",
+        "fqdn",
+        "ip"
+      ],
+      "type": "string"
+    },
+    "entity_kind": {
+      "enum": [
+        "user",
+        "host"
+      ],
+      "type": "string"
+    },
+    "entity_logon": {
+      "enum": [
+        "logged_on",
+        "active_on"
+      ],
+      "type": "string"
+    },
+    "entity_logons_status": {
+      "enum": [
+        "ok",
+        "no_permission",
+        "incomplete"
+      ],
+      "type": "string"
+    },
+    "entity_mail_disposition": {
+      "enum": [
+        "malicious",
+        "spam",
+        "graymail",
+        "benign",
+        "simulation"
+      ],
+      "type": "string"
+    },
+    "entity_role": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 64
+    },
+    "entity_severity": {
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ],
+      "type": "string"
+    },
+    "entity_source": {
+      "enum": [
+        "email",
+        "detections",
+        "sensors",
+        "findings"
+      ],
+      "type": "string"
+    },
+    "entity_source_status": {
+      "enum": [
+        "ok",
+        "partial",
+        "nothing_to_search",
+        "no_permission",
+        "not_enabled",
+        "timed_out",
+        "unavailable"
+      ],
+      "type": "string"
+    },
+    "entity_text": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 128
+    },
+    "entity_time": {
+      "maximum": 253402300799000,
+      "minimum": 1000,
+      "type": "integer"
+    },
+    "entity_title": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 256
+    },
+    "entity_urn": {
+      "maxLength": 512,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 512
+    },
+    "entity_value": {
       "maxLength": 1024,
       "minLength": 1,
       "pattern": "^[^\\x00-\\x1f\\x7f]+$",
       "type": "string",
       "x-maxBytes": 1024
+    },
+    "entity_word": {
+      "pattern": "^[a-z0-9_]{1,40}$",
+      "type": "string"
     },
     "epoch": {
       "maximum": 9007199254740991,
@@ -15803,10 +16747,6 @@
       "minimum": 0,
       "type": "integer"
     },
-    "host_entity_id": {
-      "pattern": "^(eh_[a-z2-7]{1,37})?$",
-      "type": "string"
-    },
     "http_header_name": {
       "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$",
       "type": "string"
@@ -15870,6 +16810,16 @@
         "package_name"
       ],
       "type": "string"
+    },
+    "ip_month": {
+      "pattern": "^[0-9]{4}-[0-9]{2}$",
+      "type": "string"
+    },
+    "ip_name": {
+      "maxLength": 120,
+      "minLength": 1,
+      "type": "string",
+      "x-maxBytes": 120
     },
     "json": {},
     "keep_releases_n": {
@@ -16142,6 +17092,34 @@
         "withheld"
       ],
       "type": "string"
+    },
+    "outside_account": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 200
+    },
+    "outside_hostname": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 128
+    },
+    "outside_identifier": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 256
+    },
+    "outside_name": {
+      "maxLength": 200,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+      "type": "string",
+      "x-maxBytes": 200
     },
     "page": {
       "maximum": 100,
@@ -16442,11 +17420,6 @@
       "pattern": "^[^\\x00-\\x1f\\x7f,]+$",
       "type": "string",
       "x-maxBytes": 512
-    },
-    "source_count": {
-      "maximum": 32,
-      "minimum": 0,
-      "type": "integer"
     },
     "source_events_per_hour": {
       "maximum": 1000000,

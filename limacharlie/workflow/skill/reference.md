@@ -687,6 +687,62 @@ page = {"rows": [{"user": "a"}], "count": 1, "cursor": "", "stopped": "end", "mi
 fakes.reads["logons"] = lambda args: page if "cursor" in args else page | {"cursor": "c", "stopped": "limit"}
 ```
 
+## People and machines
+
+Cloud Security knows which addresses, accounts, sensors and cloud records belong to the same person or machine, an
+entity. Find the entity first, then ask what belongs to it or what happened around it:
+
+```toml
+[reads.person]
+operation = "entity.resolve@2"
+binding = "lc"
+projection = ["/approximate", "/entity_id", "/kind", "/logons_status", "/outcome"]    # it has to be sorted
+max_calls = 1
+```
+
+```python
+who = await w.read("who", "person", args={"type": "email", "value": event["recipient"]}, timeout_s=60)
+if w.branch("is_known", who["outcome"] == "matched"):
+    seen = await w.read("seen", "activity", args={"entity_id": who.get("entity_id", "")}, timeout_s=60)
+```
+
+- Only `outcome: matched` has an `entity_id`: exactly one confirmed person or machine. The others are `ambiguous`,
+  `possible`, `none` and `not_ready`. The build refuses `who["entity_id"]`, also inside a branch on `outcome`. Read
+  `who.get("entity_id", "")`.
+- A value that is no identifier of its `type` ends the step with `invalid_request`, as `Ann <ann@example.com>` does for an
+  `email`. So does one that many machines share, such as the host name `localhost` or the MAC address of a virtual machine. An
+  indicator of an alert can be either, so take the read in a `try` with `except Failed`.
+- `at_ms` asks who had an IP address at that time. With anything else the step ends with `invalid_request`, and without
+  `insight.evt.get` with `time_needs_permission`. It looks at the 2 hours before that time, but in data with one span per
+  sensor, address and day. So a match may have had the address at another time of that day, and somebody else at yours.
+- With `logons_status: no_permission`, an IP address matches only what the inventory says of it now, and other machines may have it
+  too. `approximate: true` says that the entity had it at some time in the last 30 days, or around `at_ms`. Look at
+  both before you act on a machine: they have to be in the projection. Read `who.get("approximate", False)`, as it is there
+  only with `matched`.
+- `entity.get@1` is the card: `emails`, `sensor_ids`, `logons`, `cloud`, `directory`. `left_out` counts what did not fit.
+- `entity.activity@1` has flagged `email`, `detections`, `sensors` and `findings`, each with its own `status`. Only `ok`
+  with an empty list says that nothing was found. `complete` says that everything known was looked at, not that all is well.
+- The window is 30 days at most. `since_ms` alone means until now, so a start longer ago needs `until_ms` too, or the step ends
+  with `invalid_request`. The time of an old alert is such a start.
+- `hidden_by_scope: true` says that an access tag may have hidden something from the workflow's key.
+- Names and accounts can be written by strangers: use `ctx.printable` before you show them, and never let them decide alone.
+- In a test, a `ctx.read` in an activity checks the times and not whether a value fits its `type`. A `w.read` checks both.
+
+## Where an IP address is
+
+```python
+def activity(ctx, inputs):
+    found = ctx.read("where", {"ips": inputs["ips"], "fields": ["as_org", "asn", "country_code"]}, key="where")
+    return {"countries": sorted({one.get("country_code", "") for one in found["results"]})}
+```
+
+- `ip.locate@1` is free. `results` has one entry for each address, in the same order. What is not known is left out, so read each
+  field with a default. A text that is no address has `scope: invalid` and nothing else.
+- How many addresses one read takes depends on `fields` alone: 1,000 with `asn` and `country_code`, 380 with `as_org` too, 100
+  with all. One more ends the step with `too_many_addresses`. An activity makes up to 8 reads, so 6,000 addresses with their
+  country code and network number fit in one step.
+- Show `attribution`, with its link, where a person sees a location. It says where a network is used, not where somebody is.
+
 ## Waiting
 
 ```python

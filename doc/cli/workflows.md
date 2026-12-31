@@ -564,7 +564,8 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
   Use `gen_time`, or `routing/event_time`. It is a warning, and an error with `--strict`. Rules with another target are
   not checked for this.
 - `limacharlie workflow schema cases.create@1` has the permissions and the extension
-  that one operation needs, its limits, and why it can fail. Without a version it is the
+  that one operation needs, what is missing without a permission that it can do without, its
+  limits, and why it can fail. Without a version it is the
   newest. `limacharlie workflow catalog --offline` lists every operation. Neither needs an account.
 
 ### Render offline

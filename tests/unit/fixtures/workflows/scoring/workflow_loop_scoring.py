@@ -15,4 +15,4 @@ def score(ctx, inputs):
         except Exception:
             return {"mode": "swallowed", "owner": "", "score": 0}
     ctx.log("info", "scored", {"mode": mode})
-    return {"mode": mode, "owner": owner["entity_id"], "score": 1 + len(inputs["batch"])}
+    return {"mode": mode, "owner": owner.get("entity_id", ""), "score": 1 + len(inputs["batch"])}

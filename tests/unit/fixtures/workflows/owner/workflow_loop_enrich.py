@@ -3,4 +3,4 @@
 
 def label(ctx, inputs):
     seen = ctx.read("entity", {"type": "hostname", "value": inputs["name"]}, key="entity")
-    return {"owner": inputs["team"], "site": seen["entity_id"]}
+    return {"owner": inputs["team"], "site": seen.get("entity_id", "")}

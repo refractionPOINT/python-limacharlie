@@ -26,7 +26,7 @@
               },
               "offset_ms": 0,
               "kind": "read",
-              "op": "entity.resolve@1",
+              "op": "entity.resolve@2",
               "request": {
                 "type": "hostname",
                 "value": "ws1"
@@ -34,20 +34,13 @@
               "result": {
                 "status": "ok",
                 "value": {
-                  "input": {
-                    "type": "hostname",
-                    "value": "ws1"
-                  },
-                  "index_ready": true,
-                  "match_count": 0,
-                  "possible_count": 0,
-                  "ambiguous": false,
-                  "approximate": false,
-                  "source_count": 0,
-                  "stale_source_count": 0,
-                  "confidence": "none",
-                  "entity_id": "",
-                  "observed_at_ms": 1
+                  "candidates": [],
+                  "confirmed_count": 0,
+                  "freshness": [],
+                  "logons_status": "ok",
+                  "observed_at_ms": 1,
+                  "outcome": "none",
+                  "possible_count": 0
                 }
               }
             },
@@ -209,7 +202,7 @@
               },
               "offset_ms": 2592000000,
               "kind": "read",
-              "op": "entity.resolve@1",
+              "op": "entity.resolve@2",
               "request": {
                 "type": "hostname",
                 "value": "ws1"
@@ -325,7 +318,7 @@
               },
               "offset_ms": 0,
               "kind": "read",
-              "op": "entity.resolve@1",
+              "op": "entity.resolve@2",
               "request": {
                 "type": "hostname",
                 "value": "ws1"
@@ -333,20 +326,13 @@
               "result": {
                 "status": "ok",
                 "value": {
-                  "input": {
-                    "type": "hostname",
-                    "value": "ws1"
-                  },
-                  "index_ready": true,
-                  "match_count": 0,
-                  "possible_count": 0,
-                  "ambiguous": false,
-                  "approximate": false,
-                  "source_count": 0,
-                  "stale_source_count": 0,
-                  "confidence": "none",
-                  "entity_id": "",
-                  "observed_at_ms": 1
+                  "candidates": [],
+                  "confirmed_count": 0,
+                  "freshness": [],
+                  "logons_status": "ok",
+                  "observed_at_ms": 1,
+                  "outcome": "none",
+                  "possible_count": 0
                 }
               }
             },
@@ -502,7 +488,7 @@
               },
               "offset_ms": 0,
               "kind": "read",
-              "op": "entity.resolve@1",
+              "op": "entity.resolve@2",
               "request": {
                 "type": "hostname",
                 "value": "ws1"
@@ -510,20 +496,13 @@
               "result": {
                 "status": "ok",
                 "value": {
-                  "input": {
-                    "type": "hostname",
-                    "value": "ws1"
-                  },
-                  "index_ready": true,
-                  "match_count": 0,
-                  "possible_count": 0,
-                  "ambiguous": false,
-                  "approximate": false,
-                  "source_count": 0,
-                  "stale_source_count": 0,
-                  "confidence": "none",
-                  "entity_id": "",
-                  "observed_at_ms": 1
+                  "candidates": [],
+                  "confirmed_count": 0,
+                  "freshness": [],
+                  "logons_status": "ok",
+                  "observed_at_ms": 1,
+                  "outcome": "none",
+                  "possible_count": 0
                 }
               }
             },
@@ -625,7 +604,7 @@
               },
               "offset_ms": 0,
               "kind": "read",
-              "op": "entity.resolve@1",
+              "op": "entity.resolve@2",
               "request": {
                 "type": "hostname",
                 "value": "ws1"
@@ -633,20 +612,13 @@
               "result": {
                 "status": "ok",
                 "value": {
-                  "input": {
-                    "type": "hostname",
-                    "value": "ws1"
-                  },
-                  "index_ready": true,
-                  "match_count": 0,
-                  "possible_count": 0,
-                  "ambiguous": false,
-                  "approximate": false,
-                  "source_count": 0,
-                  "stale_source_count": 0,
-                  "confidence": "none",
-                  "entity_id": "",
-                  "observed_at_ms": 1
+                  "candidates": [],
+                  "confirmed_count": 0,
+                  "freshness": [],
+                  "logons_status": "ok",
+                  "observed_at_ms": 1,
+                  "outcome": "none",
+                  "possible_count": 0
                 }
               }
             },

@@ -95,13 +95,38 @@ Read a detection by its ID, with the event that the rule matched (detect). detec
 - result: `cat`, `detect`?, `detect_mtd`, `detect_omitted`?, `detection_id`, `found`, `priority`, `routing`, `sid`, `source`, `ts_ms`
 - permissions of the key: `insight.det.get`
 
-### `entity.resolve@1`
+### `entity.activity@1`
 
-Resolve a hostname or sensor ID to one host entity, with how sure the match is.
+Read recent flagged email, detections, sensors and open findings of a user or host. complete: all that is known of it was looked at, not that it is clean. hidden_by_scope: some may be hidden.
 
-- args: `type`, `value`
-- result: `ambiguous`, `approximate`, `confidence`, `entity_id`, `index_ready`, `input`, `match_count`, `observed_at_ms`, `possible_count`, `source_count`, `stale_source_count`
+- args: `entity_id`, `since_ms`?, `sources`?, `until_ms`?
+- result: `complete`, `detections`?, `email`?, `entity_id`?, `findings`?, `hidden_by_scope`?, `logons_status`, `merged`?, `observed_at_ms`, `outcome`, `sensors`?, `since_ms`?, `until_ms`?
 - permissions of the key: `cloudsec.get`
+- can do without the permission `insight.det.get`. Without it, detections has the status no_permission.
+- can do without the permission `insight.evt.get`. Without it, sensors and detections leave out the sensors known only from logons.
+- can do without the permission `mailsec.get`. Without it, email has the status no_permission.
+- can do without the permission `sensor.get`. Without it, sensors has the status no_permission.
+- can refuse with: `access_denied`, `cloud_security_not_enabled`, `destination_busy`, `entity_too_large`, `invalid_request`
+
+### `entity.get@1`
+
+Read what belongs to a user or host: addresses, sensors, logons, cloud and directory records. left_out counts what did not fit. With hidden_by_scope, something may be hidden.
+
+- args: `entity_id`, `logon_days`?
+- result: `cloud`?, `directory`?, `emails`?, `entity_id`?, `external`?, `freshness`, `hidden_by_scope`?, `identifiers`?, `kind`?, `left_out`?, `logons`?, `logons_status`, `merged`?, `name`?, `observed_at_ms`, `outcome`, `platform`?, `related`?, `sensor_ids`?
+- permissions of the key: `cloudsec.get`
+- can do without the permission `insight.evt.get`. Without it there are no logons, and logons_status is no_permission.
+- can refuse with: `access_denied`, `cloud_security_not_enabled`, `destination_busy`, `entity_too_large`, `invalid_request`
+
+### `entity.resolve@2`
+
+Find the user or host behind an email, hostname, IP, sensor, account or cloud ID. outcome says if it is sure; of several it picks none. With hidden_by_scope, something may be hidden.
+
+- args: `at_ms`?, `type`?, `value`
+- result: `approximate`?, `candidates`, `confidence`?, `confirmed_count`, `entity_id`?, `freshness`, `hidden_by_scope`?, `kind`?, `logons_status`, `observed_at_ms`, `outcome`, `possible_count`
+- permissions of the key: `cloudsec.get`
+- can do without the permission `insight.evt.get`. Without it, logons_status is no_permission: an IP address matches only what the inventory says of it now, short account names match less, and at_ms is refused.
+- can refuse with: `access_denied`, `cloud_security_not_enabled`, `destination_busy`, `invalid_request`, `time_needs_permission`, `too_many_candidates`
 
 ### `event.around@2`
 
@@ -135,6 +160,16 @@ Count hosts that saw an indicator in 4 separate windows (0-1, 1-7, 7-30, 30-365 
 - args: `name`, `type`
 - result: `hosts_0_1d`, `hosts_1_7d`, `hosts_30_365d`, `hosts_7_30d`, `seen`
 - permissions of the key: `insight.evt.get`
+
+### `ip.locate@1`
+
+Tell where IP addresses are and their network, one result per address in order; what is not known is left out. Up to 1,000 per read with few fields, 100 with all.
+
+- args: `fields`?, `ips`
+- result: `attribution`, `data_version`, `results`
+- permissions of the key: `org.get`
+- limits: `addresses` 1,000, `as_org_bytes` 120, `asn_bytes` 20, `city_bytes` 100, `continent_code_bytes` 25, `country_bytes` 80, `country_code_bytes` 20, `ip_bytes` 50, `is_eu_bytes` 15, `latitude_bytes` 40, `longitude_bytes` 40, `region_bytes` 90, `request_bytes` 65,536, `results_bytes` 62,000, `scope_bytes` 20
+- can refuse with: `ip_data_not_loaded`, `too_many_addresses`
 
 ### `jira.inspect@1`
 
