@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.39.0 - unreleased
+## 5.39.0 - December 31, 2026
 
 - **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with
   `workflow lock --upgrade`, then build them. The environment before it is gone from the service.
