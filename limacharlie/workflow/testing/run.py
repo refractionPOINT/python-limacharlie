@@ -665,7 +665,7 @@ class Run:
                 }
                 for r in new
             ]
-        if kind in ("read", "effect") and (refused := self._refused.get(_key(call["at"]))):
+        if fault is None and kind in ("read", "effect") and (refused := self._refused.get(_key(call["at"]))):
             # The step's own refusal, not what the fake said.
             result = {"status": "failed", "code": refused}
         if kind in ("table_read", "table_write"):
@@ -923,8 +923,13 @@ class _Session:
             value = self._fake("read", alias, message["request"], message, message["op"])
         except Fault as fault:
             return self._failed(fault, "poll" if _polls(_node(self.project, message["at"])) else "read", message)
-        if not wrong_time(message["op"], message["request"], message["now_ms"]):  # else the step fails, whatever a fake says
-            self._answers(f"fakes.reads[{alias!r}]", message["op"], value, message["request"], message["at"])
+        op, request, at = message["op"], message["request"], message["at"]
+        operation = _owner(self.project, at["path"])[0].generation.catalog["operations"][op]
+        refused = wrong_time(op, request, message["now_ms"]) or (
+            op == "ip.locate@1" and too_many_addresses(operation["limits"], request)
+        )
+        if not refused:  # else the step fails, whatever a fake says
+            self._answers(f"fakes.reads[{alias!r}]", op, value, request, at)
         return {"result": value}
 
     def _ask(self, message):

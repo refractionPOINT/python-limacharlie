@@ -430,35 +430,72 @@ def test_a_form_and_the_pages_of_a_search(tmp_path):
         assert (failed.state, failed.step("search").reason) == ("failed", code)
 
 
-def test_host_read(tmp_path):
+def test_reads_of_people_and_machines(tmp_path):
     project = WorkflowProject(tmp_path / "identity")
     project.init()
     with (project.root / "workflow.toml").open("a") as manifest:
         manifest.write("""
 [connections.native]
 adapter = "lc@1"
-operations = ["entity.resolve@2"]
+operations = ["entity.activity@1", "entity.resolve@2"]
 
 [reads.host]
 operation = "entity.resolve@2"
 binding = "native"
-projection = ["/entity_id", "/observed_at_ms"]
+projection = ["/entity_id", "/outcome"]
+max_calls = 1
+
+[reads.seen]
+operation = "entity.activity@1"
+binding = "native"
+projection = ["/complete"]
 max_calls = 1
 """)
-    (project.root / "flow.py").write_text("""from limacharlie.workflow import Flow, workflow
+    flow = """from limacharlie.workflow import Flow, workflow
 
 
 @workflow
 async def decide(w: Flow, event: dict) -> dict:
-    match = await w.read("lookup", "host", type="hostname", value="desk")
-    w.value("identity", match.entity_id)
-    w.value("observed", match.observed_at_ms)
+    found = await w.read("lookup", "host", args=HOST)
+    if w.branch("known", found["outcome"] == "matched"):
+        await w.read("around", "seen", args={"entity_id": ID, SINCE})
     return event
-""")
-    project.lock()
-    result = project.build()
-    assert result["ok"], result["diagnostics"]
-    assert result["plan"]["nodes"][0]["use"] == "read"
+"""
+    now = testing.Fakes().clock_ms
+    day = 24 * 3600 * 1000
+    one = {"entity_id": "eh_abc", "kind": "host", "confidence": "authoritative", "approximate": False}
+    found = {
+        **one, "outcome": "matched", "candidates": [{**one, "via_type": "hostname"}], "confirmed_count": 1,
+        "possible_count": 0, "logons_status": "ok", "observed_at_ms": now, "freshness": [],
+    }
+    nobody = {"outcome": "none", "complete": False, "logons_status": "ok", "observed_at_ms": now}
+
+    def run(host='{"type": "hostname", "value": "desk"}', since=f'"since_ms": {now - 30 * day}', name='found.get("entity_id", "")'):
+        text = flow.replace("HOST", host).replace("SINCE", since).replace("ID", name)
+        (project.root / "flow.py").write_text(text)
+        project.lock()
+        result = project.build()
+        if not result["ok"]:
+            return result["diagnostics"]
+        fakes = testing.Fakes()
+        fakes.reads["host"], fakes.reads["seen"] = found, nobody
+        return testing.project(project.root).run("decide", inputs={"flag": True}, fakes=fakes)
+
+    # As the guide says: also inside the branch, the ID needs a default.
+    assert "entity_id" in str(run(name='found["entity_id"]'))
+    assert run().state == "completed"
+    # The service refuses these itself, whatever a fake says, and so does a case that is made from the run.
+    for wrong, step in (
+        ({"host": '{"type": "hostname", "value": "localhost"}'}, "lookup"),
+        ({"host": f'{{"type": "hostname", "value": "desk", "at_ms": {now}}}'}, "lookup"),
+        ({"since": f'"since_ms": {now - 40 * day}'}, "around"),
+        ({"since": f'"since_ms": {now - 40 * day}, "until_ms": {now - 9 * day}'}, "around"),
+        ({"since": f'"since_ms": {now}, "until_ms": {now - 1}'}, "around"),
+    ):
+        done = run(**wrong)
+        assert (done.state, done.step(step).reason) == ("failed", "invalid_request"), wrong
+        case = done.to_case("loop/refused")["case"]
+        assert case["observations"][-1]["result"] == {"status": "failed", "code": "invalid_request"}
 
 
 @pytest.mark.parametrize("version", ["0.1", "999.0"], ids=["older", "newer"])

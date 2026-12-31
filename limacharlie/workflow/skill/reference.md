@@ -696,7 +696,7 @@ entity. Find the entity first, then ask what belongs to it or what happened arou
 [reads.person]
 operation = "entity.resolve@2"
 binding = "lc"
-projection = ["/entity_id", "/kind", "/outcome"]    # in this order: a projection has to be sorted
+projection = ["/approximate", "/entity_id", "/kind", "/logons_status", "/outcome"]    # it has to be sorted
 max_calls = 1
 ```
 
@@ -710,15 +710,20 @@ if w.branch("is_known", who["outcome"] == "matched"):
   `possible`, `none` and `not_ready`. The build refuses `who["entity_id"]`, also inside a branch on `outcome`. Read
   `who.get("entity_id", "")`.
 - A value that is no identifier of its `type` ends the step with `invalid_request`, as `Ann <ann@example.com>` does for an
-  `email`. So does `at_ms`, who had it at that time, with anything but an IP address.
-- An IP address needs `insight.evt.get` too. With `logons_status: no_permission`, other machines may have the address as well.
-  `approximate: true` says that the entity had it at some time in the last 30 days, or in the 2 hours before `at_ms`. Look
-  at both before you act on a machine.
+  `email`. So does one that many machines share, such as the host name `localhost` or the MAC address of a virtual machine. An
+  indicator of an alert can be either, so take the read in a `try` with `except Failed`.
+- `at_ms` asks who had an IP address at that time. With anything else the step ends with `invalid_request`, and without
+  `insight.evt.get` with `time_needs_permission`. It looks at the 2 hours before that time, but in data with one span per
+  sensor, address and day. So a match may have had the address at another time of that day, and somebody else at yours.
+- With `logons_status: no_permission`, an IP address matches only what the inventory says of it now, and other machines may have it
+  too. `approximate: true` says that the entity had it at some time in the last 30 days, or around `at_ms`. Look at
+  both before you act on a machine: they have to be in the projection. Read `who.get("approximate", False)`, as it is there
+  only with `matched`.
 - `entity.get@1` is the card: `emails`, `sensor_ids`, `logons`, `cloud`, `directory`. `left_out` counts what did not fit.
 - `entity.activity@1` has flagged `email`, `detections`, `sensors` and `findings`, each with its own `status`. Only `ok`
   with an empty list says that nothing was found. `complete` says that everything known was looked at, not that all is well.
 - The window is 30 days at most. `since_ms` alone means until now, so a start longer ago needs `until_ms` too, or the step ends
-  with `invalid_request`.
+  with `invalid_request`. The time of an old alert is such a start.
 - `hidden_by_scope: true` says that an access tag may have hidden something from the workflow's key.
 - Names and accounts can be written by strangers: use `ctx.printable` before you show them, and never let them decide alone.
 - In a test, a `ctx.read` in an activity checks the times and not whether a value fits its `type`. A `w.read` checks both.

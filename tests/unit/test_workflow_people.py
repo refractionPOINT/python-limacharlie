@@ -1,6 +1,7 @@
 """People and machines (entity.*): what a ctx.read refuses itself, whatever a fake answers, and what the CLI says of them."""
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,9 +10,9 @@ import pytest
 from limacharlie.workflow.check import draft_policy
 from limacharlie.workflow.describe import describe_operation
 from limacharlie.workflow.generation import newest
-from limacharlie.workflow.testing import Fakes
+from limacharlie.workflow.testing import Fakes, WorkflowTestError
 from limacharlie.workflow.testing.answers import wrong_answer
-from limacharlie.workflow.testing.run import _Session, _Stop
+from limacharlie.workflow.testing.run import Run, _key, _Session, _Stop
 
 DAY = 24 * 3600 * 1000
 ANSWERS = json.loads((Path(__file__).parent / "fixtures/workflows/answers.json").read_text())
@@ -62,6 +63,41 @@ def test_a_time_that_nobody_can_answer_for_ends_the_step(reads, alias, args, wro
     assert wrong in session.failures[-1][1]
 
 
+@pytest.mark.parametrize("op, request_, wrong", [
+    ("entity.activity@1", {"entity_id": "eu_abc", "since_ms": NOW - 40 * DAY}, {"complete": True}),
+    ("ip.locate@1", {"ips": ["192.0.2.1"] * 101}, {"results": []}),
+])
+def test_a_step_that_refuses_its_arguments_does_not_look_at_the_fake(reads, op, request_, wrong):
+    session, _ = reads
+    at = {"step_id": "look", "path": [], "attempt": 1}
+    session.fakes.reads["seen"] = {
+        "entity.activity@1": session.fakes.reads["seen"],
+        "ip.locate@1": {"data_version": "2026-12", "attribution": {"text": "t", "url": "u"}, "results": []},
+    }[op] | wrong
+    call = {"call": "read", "alias": "seen", "op": op, "at": at, "now_ms": NOW, "request": request_}
+    assert "result" in session._read(call)
+    few = {"entity_id": "eu_abc"} if op == "entity.activity@1" else {"ips": ["192.0.2.1"]}
+    with pytest.raises(WorkflowTestError, match="does not fit"):
+        session._read({**call, "request": few})
+
+
+@pytest.mark.parametrize("kind", ["read", "effect", "activity"])
+def test_a_case_has_the_refusal_of_the_step_and_not_the_answer_of_the_fake(kind):
+    at, other = ({"step_id": s, "path": [], "attempt": 1} for s in ("look", "other"))
+    run = SimpleNamespace(_start_ms=NOW, _refused={_key(at): "invalid_request"})
+
+    def observed(at, **said):
+        call = {"call": kind, "at": at, "now_ms": NOW, "op": "o", "request": {}, "reads": [], "own": True, **said}
+        return [o["result"] for o in Run._observed(run, call, set())]
+
+    ok, refusal = {"status": "ok", "value": 1}, {"status": "failed", "code": "invalid_request"}
+    assert observed(at, result=1) == ([] if kind == "activity" else [refusal])
+    assert observed(other, result=1) == ([] if kind == "activity" else [ok])
+    if kind != "activity":
+        fault = {"status": "failed", "code": "invalid_request", "value": {"status": 400}}
+        assert observed(at, fault=fault) == [fault]
+
+
 @pytest.mark.parametrize("operation", ["entity.resolve@2", "entity.get@1", "entity.activity@1"])
 def test_a_wrong_answer_names_its_field(operation):
     """The verdicts come from the service's own check: test_workflow_offline.py compares them"""
@@ -69,7 +105,8 @@ def test_a_wrong_answer_names_its_field(operation):
     fields = newest().defs[newest().catalog["operations"][operation]["outputs"]]["properties"]
     assert len(wrong) > 10
     for said in wrong:
-        assert any(field in said for field in fields), said
+        named = re.match(r"(\w+(?: and \w+)*)(?:\[\d+\])?(?:\.\w+)? must ", said)
+        assert named and set(named[1].split(" and ")) <= set(fields), said
 
 
 def test_a_permission_that_a_step_can_do_without_is_not_missing():

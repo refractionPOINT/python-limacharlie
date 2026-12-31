@@ -391,7 +391,7 @@ def _same_entity(value, args):
 def _card(value, request, args):
     if value["outcome"] != "found":
         may = {"outcome", "logons_status", "hidden_by_scope", "observed_at_ms", "freshness"}
-        given = [k for k in sorted(value) if k not in may and value[k] is not False]
+        given = [k for k in sorted(value) if k not in may and (k != "merged" or value[k])]
         return f"{' and '.join(given)} must be left out when outcome is {value['outcome']}" if given else None
     needed = ("entity_id", "kind", "emails", "sensor_ids", "identifiers", "related", "cloud")
     if missing := [k for k in needed if k not in value]:
@@ -439,8 +439,10 @@ def _activity(value, request, args):
     if value["since_ms"] > value["until_ms"]:
         return "since_ms must not be after until_ms"
     asked = [name for name in _SOURCES if name in args.get("sources", _SOURCES)]
-    if there != asked:
-        return f"it must have {', '.join(asked)}, which the request asks for, and no other source"
+    if missing := [name for name in asked if name not in there]:
+        return f"{' and '.join(missing)} must be there: the request asks for it"
+    if other := [name for name in there if name not in asked]:
+        return f"{' and '.join(other)} must be left out: the request does not ask for it"
     if wrong := _first(
         _same_entity(value, args), *(_activity_source(name, value[name], value["logons_status"]) for name in there)
     ):
