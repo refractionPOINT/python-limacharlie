@@ -598,7 +598,7 @@ def _approval_lines(result):
         listed = [a for run in runs for a in run.get("pending_approvals") or []]
     lines = []
     for approval in listed:
-        said = [approval["operation"]]
+        said = [output.format_line_for_reading(approval["operation"])]
         if sensor := approval.get("target_sensor"):
             said[0] += f" on sensor {_sensor(sensor)}"
         # get_approval is asked with the run's own ID already.
@@ -1082,10 +1082,14 @@ def init(ctx, directory, template, template_sha256):
                 f"{template!r} is not a built-in template ({', '.join(TEMPLATES)}): to get it from the service, "
                 "log in and set an organization"
             )
+        service = _get_workflows(ctx)
         try:
-            starter = _authored(functools.partial(_get_workflows(ctx).get_starter, name=template), newest().id)
+            starter = _authored(functools.partial(service.get_starter, name=template), newest().id)
         except WorkflowsError as exc:
-            if exc.status_code != 404:
+            # A 404 can also mean that the region doesn't have this call yet: then the list has the template.
+            if exc.status_code != 404 or any(
+                row["name"] == template for row in _authored(service.get_authoring_catalog, newest().id)["starters"]
+            ):
                 raise
             raise ValueError(f"the service has no template {template!r}: see limacharlie workflow template list") from None
     made = WorkflowProject(directory).init(template=template, template_sha256=template_sha256, starter=starter)

@@ -86,10 +86,12 @@ def test_the_actions_of_extensions_that_it_calls(target):
         {**call, "parameters": ["api_key", "summary"], "secrets": ["desk"], "credential_fields": ["/data/token"]},
         {**call, "action": "wipe", "approval": True, "run_chooses": True},
         {**call, "action": "find", "read": True, "activity": "look", "code_chooses": True},
+        {**call, "action": "list", "code_chooses": True},
     ]) == (
         f"ext-desk/create_ticket: {own}. It gets api_key, summary. With the secret desk\n"
         f"ext-desk/wipe: {own}. A person approves each call. What it gets comes from the run, also the names of the parameters\n"
         f"ext-desk/find: {own}. It says that this only reads. The code of activity look decides what it gets\n"
+        f"ext-desk/list: {own}. The code of the workflow decides what it gets\n"
         "The workflow reads /data/token, a field that looks like a credential\n"
     )
 

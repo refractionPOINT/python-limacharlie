@@ -517,6 +517,9 @@ def test_cli_names_the_sensor_of_an_approval(cli_sdk, send):  # noqa: F811
     said = say(detail, *ask)
     assert said.startswith(line + "(ws1") and "\x1b" not in said and said.count("\n") == 1
     assert say(detail, *ask, flags=("--quiet",)) == ""
+    # An operation of a later version is any text.
+    said = say({**detail, "operation": "later\x1b[2K\nApproval"}, *ask)
+    assert "\x1b" not in said and said.count("\n") == 1
 
     child = {**WAITING, "run_id": OTHER_RUN, "target_sensor": {"sid": SENSOR, "hostname": "ws1"}}
     run = {**RUN, "pending_approvals": [WAITING, child], "more_approvals": True}

@@ -185,7 +185,8 @@ def _call_lines(target):
         elif call.get("approval"):
             said.append("A person approves each call")
         if call.get("code_chooses"):
-            said.append(f"The code of activity {_line(call['activity'])} decides what it gets")
+            activity = f"activity {_line(call['activity'])}" if "activity" in call else "the workflow"
+            said.append(f"The code of {activity} decides what it gets")
         elif call.get("run_chooses"):
             said.append("What it gets comes from the run, also the names of the parameters")
         elif names := call.get("parameters"):

@@ -21,7 +21,7 @@ from limacharlie.workflow.files import check_path, collect, lock_bytes
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "fa297a0ce82d374a4c05c6b65b6fbfc7784542ce7bb7ffc1e58d0cdbe51b610d"
+ARTIFACT = "b2ffecd798baafc8cb283af17a79f6fc3a795e5e71af260bb74eee2f45695317"
 BUNDLE = loads(GOLDEN.read_bytes())
 SHIPPED = release.table()
 # The catalog and types of the newest generation, for which every package here is built. Tests with a table of their
@@ -452,7 +452,7 @@ def service(monkeypatch):
 
         def get_starter(self, name, generation=None):
             self.calls += 1
-            if name not in self.starters:
+            if self.starters.get(name) is None:
                 raise WorkflowsError("not_found", 404)
             return self.starters[name]
 
@@ -498,10 +498,18 @@ def test_cli_init_asks_the_service_only_for_its_templates(project, service, tmp_
     service.starters = {"nightly-export": _starter(project)}
     result = _cli("init", str(tmp_path / "b"), "--template", "nightly-exprot")
     assert result.exit_code != 0 and "no template 'nightly-exprot': see limacharlie workflow template list" in result.stderr
+    assert service.calls == 2
     made = _cli("init", str(tmp_path / "b"), "--template", "nightly-export")
-    assert made.exit_code == 0 and (tmp_path / "b/workflow_types.pyi").exists() and service.calls == 2
+    assert made.exit_code == 0 and (tmp_path / "b/workflow_types.pyi").exists() and service.calls == 3
     pinned = ("--template", "nightly-export", "--template-sha256", json.loads(made.stdout)["project_sha256"])
     assert _cli("init", str(tmp_path / "c"), *pinned).exit_code == 0
+
+
+def test_cli_init_keeps_the_404_of_a_template_that_is_listed(service, tmp_path):
+    """A region without the call for the files of a template"""
+    service.starters = {"nightly-export": None}
+    result = _cli("init", str(tmp_path / "a"), "--template", "nightly-export")
+    assert result.exit_code == 3 and "not_found" in result.stderr and "has no template" not in result.stderr
 
 
 def test_cli_child_needs_the_project_of_the_parent(project, tmp_path, monkeypatch):
