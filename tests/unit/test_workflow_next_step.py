@@ -280,13 +280,13 @@ def test_a_refused_step_names_the_command_that_shows_the_answer(cli_sdk, send, r
             send.side_effect = [*pages(replies[0], {"items": [again]}), history, refused]
             assert f"--job-id {'c' * 64} --step-id post_raise\n" in invoke("run", "get", "--run-id", ID).stderr
         # A long history has pages. Reading stops where the step is found, and after a few pages.
-        other = {"items": [{**handled, "at": item["at"]}], "cursor": "c1"}
-        for history, step in (([other, {"items": [handled], "cursor": "c2"}], "post"), ([other] * 5, "post_raise")):
+        others = [{"items": [{**handled, "at": item["at"]}], "cursor": f"c{n}"} for n in range(1, 6)]
+        for history, step in (([others[0], {"items": [handled], "cursor": "c2"}], "post"), (others, "post_raise")):
             send.reset_mock()
             send.side_effect = [*pages(replies[0], {"items": [again]}, *history), refused]
             assert f"--job-id {'c' * 64} --step-id {step}\n" in invoke("run", "get", "--run-id", ID).stderr
             read = [json.loads(c.args[2]).get("cursor") for c in send.call_args_list if c.args[0].endswith("/events")]
-            assert read == [None, *["c1"] * (len(history) - 1)]
+            assert read == [None, *(page["cursor"] for page in history[:-1])]
 
 
 def test_a_run_that_a_person_denied_is_no_failure(cli_sdk, send):  # noqa: F811
