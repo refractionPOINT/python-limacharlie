@@ -490,6 +490,10 @@ _WENT_WRONG = ("failed", "timed_out", "blocked", "needs_resolution")
 _CAUSES = 3
 
 
+# How far back the history of an item is read for the step that was refused.
+_HISTORY_PAGES = 5
+
+
 def _refused_step(service, run, job):
     """The ID of the step that a service or an extension refused. A job whose handler raised the failure again stands at the `raise`"""
     at = job["at"]
@@ -498,12 +502,17 @@ def _refused_step(service, run, job):
     # The run names only the map of an item. The build calls a `raise` after the step whose failure it is.
     step = at["step_id"].removesuffix("_raise")
     if step != at["step_id"]:
+        more = {}
         try:
-            events = service.list_events(run_id=run["run_id"], job_id=job["job_id"], limit=100)["items"]
+            for _ in range(_HISTORY_PAGES):
+                page = service.list_events(run_id=run["run_id"], job_id=job["job_id"], limit=100, **more)
+                if any(event["at"]["step_id"] == step and event.get("failure") == job["reason"] for event in page["items"]):
+                    return step
+                if "cursor" not in page:
+                    break
+                more = {"cursor": page["cursor"]}
         except WorkflowsError:
-            events = []
-        if any(event["at"]["step_id"] == step and event.get("failure") == job["reason"] for event in events):
-            return step
+            pass  # The run itself was read.
     return at["step_id"]
 
 
