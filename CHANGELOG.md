@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.40.0 - December 31, 2026
 
 - **Workflows: `workflow run io` shows why a service or an extension refused a step.** `response` has what it said, for a step that
   ended `http_refused` or `extension_refused`, also when the flow handled the failure. The policy has to let people see values
