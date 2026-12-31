@@ -1164,7 +1164,7 @@ Read it by that name: a flow that passes on the whole `trigger` does not find it
 | `run.run_id` | What the flow read as `w.run_id`. `w.org` is all zeros |
 | `run.state`, `run.output`, `run.intents`, `run.effects`, `run.logs` | Assertions |
 | `run.subject`, `run.about` | What people read of the run, and its links to a sensor, detection, case and event |
-| `run.changes` | What it changed outside, with the `state` of each change and of its `undo`. `host_isolated` is on the isolation of each host that the run did not reconnect. `workflow test` names those steps at its end |
+| `run.changes` | What it changed outside, with the `state` of each change and of its `undo`. A call of an extension has its `extension` and `action`. `host_isolated` is on the isolation of each host that the run did not reconnect. `workflow test` names those steps at its end |
 | `run.step(id)` | A step that ran: `.state`, `.output`, `.reason`, `.branch` (`"then"`, `"else"`, or `"denied"`, `"timed_out"` and `"error"` when an `except` took over), `.failure` (why it failed, when `except Failed` took over), `.attempts`. `KeyError` when it did not run, or had not ended when the run did |
 | `run.ran(id)` | Whether a step ran, also when it failed or had not ended when the run did (but not an unfinished sleep, `collect` or `join`, or a map whose items all wait in one): `assert not run.ran("save_score")`. `KeyError` when the flow has no such step |
 | `run.step("check", path=[{"scope": "each", "key": "ws1"}])` | The step of one `w.map` item, also with `run.ran`. In a `w.spawn` the key is `""`, in a `w.group` the scope is `"<step ID>_child"` and the key `""`. A misspelled item key gives `False`. Without `path`, the last one that ran |

@@ -497,6 +497,77 @@ async def decide(w: Flow, event: dict) -> dict:
         assert case["observations"][-1]["result"] == {"status": "failed", "code": "invalid_request"}
 
 
+DESK = """format = 1
+name = "desk"
+entry = "flow:open_ticket"
+include = ["flow.py", "schemas/*.json"]
+inputs = "schemas/event.json"
+outputs = "schemas/result.json"
+config = "schemas/config.json"
+suite = "tests/workflow.json"
+runtime = "cpython-3.13-linux-amd64"
+target = "linux-amd64"
+triggers = ["manual"]
+effects = ["extension.request@1", "http.send@1"]
+
+[connections.lc]
+adapter = "lc@1"
+operations = ["extension.request@1"]
+
+[connections.desk]
+adapter = "http@1"
+operations = ["http.send@1"]
+"""
+DESK_FLOW = """from limacharlie.workflow import Flow, workflow
+from workflow_types import Inputs, Outputs
+
+
+@workflow
+async def open_ticket(w: Flow, event: Inputs) -> Outputs:
+    sent = await w.effect("send_ticket", "http.send@1", connection="desk", target=event["who"],
+                          args={"method": "POST", "path": "/tickets", "json": {"who": event["who"]}})
+    if w.branch("tell", event["tell"]):
+        await w.effect("tell_them", "extension.request@1", connection="lc", target=event["who"],
+                       args={"extension": "ext-desk", "action": "tell", "data": {"id": sent["json"]["id"]}})
+    return {"status": sent["status"], "kind": sent.get("content_type", "")}
+"""
+
+
+def test_a_person_enters_only_what_every_path_reads(tmp_path):
+    """The three kinds of answer fields, and the name of an extension's action in the list of changes"""
+    project = WorkflowProject(tmp_path / "desk")
+    project.init()
+    root = project.root
+    (root / "workflow.toml").write_text(DESK)
+    (root / "flow.py").write_text(DESK_FLOW)
+    for name, fields in {
+        "event": {"who": "string", "tell": "boolean"}, "result": {"status": "integer", "kind": "string"},
+    }.items():
+        (root / "schemas" / f"{name}.json").write_bytes(canonical({
+            "type": "object", "additionalProperties": False, "required": sorted(fields),
+            "properties": {k: {"type": v} for k, v in fields.items()},
+        }))
+    project.lock()
+
+    def run(entered, tell):
+        fakes = testing.Fakes()
+        fakes.effects["http.send@1"] = testing.Applied(entered)
+        fakes.effects["extension.request@1"] = {"data": {}}
+        return testing.project(root).run("desk", inputs={"who": "ana", "tell": tell}, fakes=fakes)
+
+    # Every path reads the status, only one reads the ID, and the content type has a default.
+    done = run({"status": 201, "json": {"id": "7"}}, True)
+    assert done.state == "completed" and done.output == {"status": 201, "kind": ""}
+    assert [(c["operation"], c.get("extension"), c.get("action")) for c in done.changes] == [
+        ("http.send@1", None, None), ("extension.request@1", "ext-desk", "tell"),
+    ]
+    assert run({"status": 201}, False).output == {"status": 201, "kind": ""}
+    lacks = run({"status": 201}, True)
+    assert lacks.state == "failed" and [c["operation"] for c in lacks.changes] == ["http.send@1"]
+    with pytest.raises(testing.WorkflowTestError, match="/status"):
+        run({"json": {"id": "7"}}, True)
+
+
 @pytest.mark.parametrize("version", ["0.1", "999.0"], ids=["older", "newer"])
 def test_a_whole_test_with_other_versions_than_limacharlie_has(tmp_path, monkeypatch, version):
     """The tool and the plugin run on the packages of limacharlie, and the step on those of the lock"""
