@@ -51,9 +51,9 @@ def _projection(operation, pointers, defs):
     for pointer in pointers:
         if not isinstance(pointer, str) or not pointer.startswith("/"):
             raise ValueError("invalid projection pointer")
-        if any(pointer.startswith(f"{above}/") for above in pointers):
-            continue  # The member that it is in has it.
         source, dest = {"$ref": operation["outputs"]}, result
+        if any(pointer.startswith(f"{above}/") for above in pointers):
+            dest = obj()  # The member that it is in has it, so this one is only checked.
         parts = [part.replace("~1", "/").replace("~0", "~") for part in pointer[1:].split("/")]
         for i, field in enumerate(parts):
             shape = _resolved(source, defs)

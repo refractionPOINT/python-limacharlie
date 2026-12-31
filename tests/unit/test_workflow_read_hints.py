@@ -100,6 +100,12 @@ def test_a_member_beside_one_inside_it_is_whole(operation, pointers):
     assert selected(operation, *pointers) == selected(operation, whole)
 
 
+def test_a_wrong_member_inside_a_selected_one_is_refused():
+    for operation, pointers in (("cases.receipt@2", ["/receipt", "/receipt/invented"]), ("http.get@1", ["/status", "/status/x"])):
+        with pytest.raises(ValueError, match="unknown read projection"):
+            _projection(READS[operation], pointers, DEFS)
+
+
 def test_a_member_whose_name_starts_like_another():
     assert selected("http.get@1", "/json/a", "/json/ab") == {"json?": {"a?": "Any", "ab?": "Any"}}
 
