@@ -721,7 +721,7 @@ return {"number": made.get("data", {}).get("number", ""), "why": ""}
 | `reason` | What happened. Nothing was done |
 |---|---|
 | `extension_refused` | The extension says that it did nothing. `failure.get("response", {})` has its `message` |
-| `extension_not_found` | The organization is not subscribed to it |
+| `extension_not_found` | The organization is not subscribed to it, or it was deleted |
 | `extension_action_unknown`, `extension_parameter_unknown` | It has no such action or parameter, or a needed parameter is missing |
 | `extension_not_read_only` | `extension.read@1` of an action that does more than read |
 | `extension_impersonated`, `extension_fleet_action` | The action is for a person, or for many organizations |
