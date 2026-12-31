@@ -678,11 +678,14 @@ def _verify(op, oid, req, out):
         # Values travel only when the service says they are available.
         if not out["available"]:
             _require(
-                "input" not in out
-                and "output" not in out
+                not {"input", "output", "response"} & out.keys()
                 and not out["input_truncated"]
                 and not out["output_truncated"]
+                and not out.get("response_truncated")
             )
+        # A step returned something, or it was refused. A value that is too large
+        # to show leaves only its flag.
+        _require(not all(side in out or out.get(f"{side}_truncated") for side in ("output", "response")))
     elif model == "Release":
         policy = out["policy"]
         _policy(policy)
