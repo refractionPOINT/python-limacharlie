@@ -809,8 +809,11 @@ def _uses_lines(result):
         found = "no problem found" if check["ok"] else f"it did not work ({check.get('code', 'no reason given')})"
         words = f" {_CHECKED[check['checked']]}" if check["ok"] and check.get("checked") in _CHECKED else ""
         lines.append(f"Last checked at {_utc(check['at_ms'])}: {found}.{words}")
-    elif result["selector"] == "connection":
-        lines.append("Nobody checked the connection in the last 30 days: limacharlie workflow connection check")
+    elif result["selector"] == "connection" and result["affected_releases"]:
+        # The service has none for a connection that no release uses.
+        lines.append(
+            "No check of the connection is known, since it last changed or from the last 30 days: limacharlie workflow connection check"
+        )
     return [output.format_line_for_reading(line) for line in lines]
 
 

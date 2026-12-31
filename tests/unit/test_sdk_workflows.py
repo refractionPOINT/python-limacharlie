@@ -1467,7 +1467,11 @@ def test_what_uses_a_record(sdk, send, monkeypatch):
 
     send.return_value = 200, canonical(_uses(last_check=None, items=[]))
     result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
-    assert "Nobody checked the connection in the last 30 days" in result.stderr and "earlier_version" not in result.stderr
+    assert "No check of the connection is known" in result.stderr and "earlier_version" not in result.stderr
+
+    send.return_value = 200, canonical(_uses(last_check=None, items=[], affected_workflows=0, affected_releases=0, active_runs=0))
+    result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
+    assert result.stderr == "Workflows that use it: 0. Their releases: 0. Unfinished runs of these: 0.\n"
 
 
 @pytest.mark.parametrize("selector, answer", [

@@ -1996,8 +1996,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   runs that have started. `earlier_version` marks a release that was made from an
   earlier version of the record, such as another secret or host: it cannot use the
   connection any more, and each of its unfinished runs ends at its next call.
-  `last_check` is what the last `connection check` found, whoever ran it, and is there
-  for 30 days. `checked` says what it stands on: `signed_in` or `form_only`. It needs `workflow_policy.get`.
+  `last_check` is what the last `connection check` found, whoever ran it. It is there
+  for 30 days, until the record changes. The totals also count workflows that an access tag hides from you. `checked` says what it stands on: `signed_in` or `form_only`. It needs `workflow_policy.get`.
 - `records uses --selector table --value GUID` shows in the same way what uses a
   `workflow_table` record.
 - `policy revocations` lists the revocations in force, the latest change first,
