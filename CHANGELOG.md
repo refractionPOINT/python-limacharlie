@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.38.0 - unreleased
+## 5.39.0 - unreleased
 
 - **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with
   `workflow lock --upgrade`, then build them. The environment before it is gone from the service.
@@ -18,13 +18,8 @@
 - Workflows: `workflow validate` finds a wrong fixed value and a wrong call to a cloud service in such a `w.effect` too. Editors and type
   checkers know the arguments and the result of each operation.
 
-## 5.37.0 - December 30, 2026
+## 5.38.0 - December 30, 2026
 
-- **Feedback: the playbook that an answer starts can act on the organization.** `feedback request-approval`, `request-ack` and
-  `request-question` take `--playbook-credentials hive://secret/<name>`, the API key that the playbook runs with, and the three methods of
-  the SDK take `playbook_credentials`. Without it the playbook gets no SDK, as before. You need access to the secret yourself.
-- `feedback channel add` and `feedback channel update` take `--slack-signing-secret hive://secret/<name>`, with which every click in
-  Slack is verified. A Slack channel needs it for requests with `--playbook-credentials`.
 - **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with
   `workflow lock --upgrade`, then build them. The environment before it is gone from the service.
 - **Workflows: a flow can ask who and what is behind an indicator.** `entity.resolve@2` finds the one person or machine that has an
@@ -35,8 +30,19 @@
   1,000 addresses in one read.
 - Workflows: `workflow schema <operation>` and `workflow policy draft` say which permissions a step can do without, and what is
   missing then (`optional_permissions`). `workflow schema` has the operation's own `limits` too.
-- Workflows: when a step of a local test refuses its own arguments (`invalid_request`), the case that `run.to_case` makes has that
-  refusal, and no longer the answer of the fake, which no run would get.
+- **Workflows: local tests act more like the service, so a test that passed before can fail.** A `ctx.read` with times that cannot be
+  answered ends with `invalid_request`, and an `ip.locate@1` with too many addresses with `too_many_addresses`, whatever the fake says.
+  A fake answer that no read gives is refused, and the message names the field.
+- Workflows: when a step of a local test refuses its own arguments like that, the case that `run.to_case` makes has that refusal, and
+  no longer the answer of the fake, which no run would get.
+
+## 5.37.0 - December 30, 2026
+
+- **Feedback: the playbook that an answer starts can act on the organization.** `feedback request-approval`, `request-ack` and
+  `request-question` take `--playbook-credentials hive://secret/<name>`, the API key that the playbook runs with, and the three methods of
+  the SDK take `playbook_credentials`. Without it the playbook gets no SDK, as before. You need access to the secret yourself.
+- `feedback channel add` and `feedback channel update` take `--slack-signing-secret hive://secret/<name>`, with which every click in
+  Slack is verified. A Slack channel needs it for requests with `--playbook-credentials`.
 
 ## 5.36.0 - December 30, 2026
 
