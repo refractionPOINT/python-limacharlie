@@ -17,6 +17,7 @@ from typing import Any
 import yaml
 
 from .contract import CATALOG
+from .flowcheck import extension_actions
 from .project import IDENTITY_PLACEHOLDER
 from .shape import mismatch
 
@@ -187,7 +188,7 @@ def check_profile(doc: Mapping[str, Any], files: Mapping[str, bytes], profile: M
     return out
 
 
-def _operation_gaps(doc: Mapping[str, Any], policy: Mapping[str, Any]) -> list[str]:
+def _operation_gaps(doc: Mapping[str, Any], policy: Mapping[str, Any], files: Mapping[str, bytes]) -> list[str]:
     gaps = []
     granted, extensions = policy.get("operations", []), policy.get("extensions", [])
     for op in granted:
@@ -200,11 +201,17 @@ def _operation_gaps(doc: Mapping[str, Any], policy: Mapping[str, Any]) -> list[s
         needed = extension_grant(op)
         if needed and needed not in extensions:
             gaps.append(f"extensions must include {needed}, which {op} needs")
+    for action in extension_actions(doc, files):
+        if action not in extensions:
+            gaps.append(f"extensions must include {action}, which the package calls")
     return gaps
 
 
 def check_policy(
-    doc: Mapping[str, Any], policy: Mapping[str, Any] | None, profile: Mapping[str, Any] | None = None
+    doc: Mapping[str, Any],
+    policy: Mapping[str, Any] | None,
+    profile: Mapping[str, Any] | None = None,
+    files: Mapping[str, bytes] | None = None,
 ) -> list[dict[str, str]]:
     """Say what a policy does not grant and this project needs.
 
@@ -212,10 +219,11 @@ def check_policy(
         doc: The parsed workflow.toml.
         policy: The grants. None when there are none yet, which is one finding.
         profile: The profile that the policy selects.
+        files: The files of the project, for the actions of extensions that its flow calls.
     """
     if policy is None:
         return [_finding("grant_exceeded", "policy: it grants nothing, so nothing can start this workflow", hint=_DRAFT)]
-    gaps = _operation_gaps(doc, policy)
+    gaps = _operation_gaps(doc, policy, files or {})
     for name in _classes(doc):
         if name not in policy.get("activity_classes", []):
             gaps.append(f"activity_classes must include {name}, which the package uses")
@@ -459,6 +467,39 @@ def _not_live(action: dict[str, Any], detect: dict[str, Any] | None) -> Iterator
             )
 
 
+def _picks_events(detect: dict[str, Any]) -> bool:
+    """Whether a rule on events says at the top of its detection which ones it is for, as the service requires"""
+
+    def early(node: Any) -> bool:
+        return isinstance(node, dict) and (node.get("op") == "is tagged" or node.get("path") == "routing/investigation_id")
+
+    target, events, rules = detect.get("target"), detect.get("events"), detect.get("rules")
+    if isinstance(target, str) and target != "edr":
+        return True
+    if isinstance(detect.get("event"), str) or isinstance(events, list) and all(isinstance(e, str) for e in events):
+        return True
+    if early(detect):
+        return True
+    if detect.get("op") not in ("and", "or") or not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
+        return False
+    return bool(rules) and early(rules[0])
+
+
+def _refused_when_saved(rule: str | None, detect: dict[str, Any] | None) -> Iterator[dict[str, str]]:
+    """What the service refuses in a rule when somebody saves it. It checks more than this"""
+    name = (rule or "").partition(".")[2]
+    if detect is None or _picks_events(detect) or name.startswith("svc-") and name.endswith("-ex"):
+        return
+    yield _finding(
+        "rule_refused",
+        "the service refuses this rule when you save it, because its detection does not say at the top which events it "
+        "is for: add event, for example event: json for the events of a webhook adapter, or events with a list",
+        "warning",
+        "It also takes a detection that starts with op: is tagged or path: routing/investigation_id, itself or as the "
+        "first of the rules of an and or an or.",
+    )
+
+
 def start_rules(
     name: str, paths: Iterable[Path]
 ) -> tuple[list[tuple[str, str | None, dict[str, Any], dict[str, Any] | None]], list[str]]:
@@ -498,6 +539,9 @@ def check_rules(
 ) -> list[dict[str, str]]:
     """Compare the rules that start this workflow with its input schema, and with what a rule can read.
 
+    Of what the service checks when a rule is saved, this has only whether a
+    rule on events names them. So a rule without a finding can still be refused.
+
     Args:
         doc: The parsed workflow.toml.
         files: The files of the project, for the schema.
@@ -511,7 +555,12 @@ def check_rules(
         where = found[0][0]
         out.append(_finding("rule_inputs", f'{where} starts this workflow, and triggers does not have "dr"', "warning"))
     schema = _json_file(files, doc.get("inputs"))
+    seen: list[dict[str, Any]] = []
     for where, rule, action, detect in found:
+        if detect is not None and not any(detect is other for other in seen):
+            seen.append(detect)  # A rule can start it more than once.
+            for refused in _refused_when_saved(rule, detect):
+                out.append({**refused, "message": f"{where}: {refused['message']}"})
         inputs = action.get("inputs", {})
         try:
             wrong = _wrong_input(schema, {} if inputs is None else inputs) if schema is not None else None
@@ -554,7 +603,8 @@ def draft_policy(
         doc: The parsed workflow.toml.
         profile: The profile that the policy selects, for the names of its records.
         rules: The rules that may start it, as ``general.my-rule``.
-        files: The files of the project, for how many tokens its questions to an AI can use.
+        files: The files of the project, for the actions of extensions that it calls, and for how many tokens its
+            questions to an AI can use.
     """
     policy: dict[str, Any] = {}
     todo = []
@@ -579,7 +629,7 @@ def draft_policy(
                     todo[-1] += f"\n  {op} can do without {permission}. {without}"
     if used:
         policy["operations"] = used
-    if extensions := sorted({e for op in used if (e := extension_grant(op))}):
+    if extensions := sorted({*extension_actions(doc, files or {}), *(e for op in used if (e := extension_grant(op)))}):
         policy["extensions"] = extensions
     if classes := _classes(doc):
         policy["activity_classes"] = classes

@@ -178,6 +178,23 @@ def _call_lines(target):
                    if call.get("path_unclear") else "")
             )
         fields += call.get("credential_fields", ())
+    for call in target.get("extension_calls", ()):
+        said = [f"{call['extension']}/{call['action']}: the extension does this with its own key, not with that of the workflow"]
+        if call.get("read"):
+            said.append("It says that this only reads")
+        elif call.get("approval"):
+            said.append("A person approves each call")
+        if call.get("code_chooses"):
+            activity = f"activity {_line(call['activity'])}" if "activity" in call else "the workflow"
+            said.append(f"The code of {activity} decides what it gets")
+        elif call.get("run_chooses"):
+            said.append("What it gets comes from the run, also the names of the parameters")
+        elif names := call.get("parameters"):
+            said.append(f"It gets {', '.join(map(_line, names))}")
+        if names := call.get("secrets"):
+            said.append(f"With the secret{'s' if len(names) > 1 else ''} {', '.join(map(_line, names))}")
+        lines.append(". ".join(said))
+        fields += call.get("credential_fields", ())
     return lines + [f"The workflow reads {_line(field)}, a field that looks like a credential" for field in dict.fromkeys(fields)]
 
 

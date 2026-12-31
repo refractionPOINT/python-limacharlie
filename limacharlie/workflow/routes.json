@@ -578,6 +578,17 @@
     "response": "ScheduleStatus",
     "success_status": 200
   },
+  "get_starter": {
+    "method": "GET",
+    "mutation": false,
+    "path": "/packages/authoring/starters/{name}",
+    "permission": [
+      "workflow.get"
+    ],
+    "request": "GetStarterRequest",
+    "response": "StarterProject",
+    "success_status": 200
+  },
   "get_step_io": {
     "method": "POST",
     "mutation": false,

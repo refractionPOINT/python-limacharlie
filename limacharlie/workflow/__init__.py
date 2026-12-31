@@ -9,15 +9,24 @@ from typing_extensions import NotRequired, TypedDict
 
 from .models import (
     AdapterInput,
+    AdapterRestartResult,
+    AdapterResult,
     AdapterSwitchInput,
+    CaseCreateResult,
     CaseEntityInput,
+    CaseEntityResult,
     CaseInput,
     CaseLinkInput,
+    CaseLinkResult,
     CaseMergeInput2,
     CaseMergeResult,
     CaseNoteInput,
+    CaseNoteResult,
     CaseUpdateInput2,
+    CaseUpdateResult,
     ClaimResult,
+    ExtensionInput,
+    ExtensionResponse,
     HttpResponse,
     HttpSendInput,
     MailCopiesDispatch,
@@ -27,6 +36,7 @@ from .models import (
     NotifyFleetInput,
     NotifyInput,
     NotifyMessageInput,
+    NotifyResult,
     OktaDispatch,
     OktaSuspendInput,
     QuotaRaiseInput,
@@ -37,6 +47,7 @@ from .models import (
     SensorIsolation,
     SensorRef,
     SensorTagInput,
+    SensorTags,
     TicketReceipt,
     TicketSync,
     TriggerEnv,
@@ -46,7 +57,7 @@ __all__ = [
     "workflow", "Flow", "FlowControl", "ActivityContext", "WorkflowProject", "Toolchain",
     "package_sha256", "profile_sha256", "ReadRetry", "Retry", "TableKey", "TableRecord",
     "RecordOp", "RecordChanges", "TriggerEnv", "Denied", "NoAnswer", "Failed", "ClaimResult", "HttpResponse",
-    "Answer",
+    "ExtensionResponse", "Answer",
 ]
 
 # ``trigger`` is a reserved name in a flow, next to the input parameter and
@@ -150,9 +161,9 @@ class Failed(Exception):
     ``w.flags`` or table step::
 
         try:
-            await w.effect("open_ticket", ticket, timeout_s=60)
+            await w.effect("open_ticket", "http.send@1", connection="tickets", target=event["host"], args=ticket)
         except Failed as failure:
-            await w.effect("tell_soc", message, timeout_s=30)
+            await w.effect("tell_soc", "notify.person@2", connection="feedback", target="soc", args=message)
             raise
 
     The handler is a path of the compiled plan: nothing is raised. A bare
@@ -184,7 +195,8 @@ class Failed(Exception):
     def get(self, field: str, default: Any, /) -> Any:
         """Read a field that not every failure has.
 
-        ``response`` is what the service answered (``http_refused`` only), and
+        ``response`` is what the service answered (``http_refused``) or
+        ``{"message": ...}``, the extension's own words (``extension_refused``), and
         ``merged_into`` the surviving case (``case_merged`` only).
         """
         raise NotImplementedError("a flow is compiled, not run")
@@ -327,6 +339,24 @@ class FlowControl(Protocol):
         operation_key: str,
     ) -> Intent:
         """Target is args.name. A few events may arrive twice. It never enables or disables the adapter"""
+        ...
+    @overload
+    def intent(
+        self,
+        step: str,
+        /,
+        operation: Literal["extension.request@1"],
+        *,
+        connection: str,
+        target: str,
+        args: ExtensionInput,
+        operation_key: str,
+    ) -> Intent:
+        """Call an action of an extension, once. The policy lists it in extensions.
+
+        ``extension`` and ``action`` are literals, and ``data`` has the parameters
+        of the action. The extension acts with its own key.
+        """
         ...
     @overload
     def intent(
@@ -606,7 +636,25 @@ class FlowControl(Protocol):
     @overload
     async def effect(
         self, step: str, /, intent: Reviewed[T], *, approval: Approval, timeout_s: int = 10
-    ) -> T: ...
+    ) -> T:
+        """Send a plan of ``w.intent`` that a person approved.
+
+        An action that nobody approves needs no plan. One call says it all::
+
+            opened = await w.effect(
+                "open_case",
+                "cases.create@2",
+                connection="cases",
+                target=event["host"],
+                args={"severity": "high", "summary": event["title"]},
+                operation_key=event["alert_id"],
+                timeout_s=30,
+            )
+
+        Without ``operation_key`` the action is done once per run: a workflow that
+        starts twice for the same alert acts twice.
+        """
+        ...
     @overload
     async def effect(
         self,
@@ -618,11 +666,285 @@ class FlowControl(Protocol):
         projection: list[str] = ...,
         timeout_s: int = 10,
     ) -> Any:
-        """Send the action.
+        """Send a plan of ``w.intent`` that a person approved, or that something else uses too.
 
         ``projection=["/json/id", "/status"]`` is for ``http.send@1``: the flow gets
         only these members of the answer. Read one that may be missing with ``.get``.
         """
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.create@2"],
+        *,
+        connection: str,
+        target: Any,
+        args: CaseInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> CaseCreateResult:
+        """Open a case"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.create@2"],
+        *,
+        connection: str,
+        target: Any,
+        args: CaseInput,
+        operation_key: str = ...,
+        callback: Any,
+        timeout_s: int = 10,
+    ) -> Any:
+        """Open a case and wait for what the callback brings, which is the step's value"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["adapter.disable@3", "adapter.enable@3"],
+        *,
+        connection: str,
+        target: str,
+        args: AdapterSwitchInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> AdapterResult:
+        """Target is args.name. ``expected_version`` is the ``version`` that ``adapter.get@1`` read"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["adapter.restart@1"],
+        *,
+        connection: str,
+        target: str,
+        args: AdapterInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> AdapterRestartResult:
+        """Target is args.name. A few events may arrive twice. It never enables or disables the adapter"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["extension.request@1"],
+        *,
+        connection: str,
+        target: str,
+        args: ExtensionInput,
+        operation_key: str = ...,
+        timeout_s: int = 160,
+    ) -> ExtensionResponse:
+        """Call an action of an extension, once. The policy lists it in extensions.
+
+        ``extension`` and ``action`` are literals, and ``data`` has the parameters
+        of the action. The extension acts with its own key. Read ``data`` with
+        ``.get``: its form is the extension's own.
+        """
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["extension.request@1"],
+        *,
+        connection: str,
+        target: str,
+        args: ExtensionInput,
+        operation_key: str = ...,
+        projection: list[str],
+        timeout_s: int = 160,
+    ) -> Any:
+        """Get only these members of the answer, such as ``["/data/number"]``.
+
+        Read one that may be missing with ``.get``.
+        """
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["http.send@1"],
+        *,
+        connection: str,
+        target: str,
+        args: HttpSendInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> HttpResponse:
+        """Call a host that the policy lists in http_hosts.
+
+        ``method``, ``path`` and the names of ``headers`` and ``query`` are
+        literals. ``params`` fills the ``{name}`` parts of ``path``. The body is
+        ``json`` or ``text``. The step's value is an :class:`HttpResponse`.
+        """
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["http.send@1"],
+        *,
+        connection: str,
+        target: str,
+        args: HttpSendInput,
+        operation_key: str = ...,
+        projection: list[str],
+        timeout_s: int = 10,
+    ) -> Any:
+        """Get only these members of the answer, such as ``["/json/id", "/status"]``.
+
+        Read one that may be missing with ``.get``.
+        """
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.update@2"],
+        *,
+        connection: str,
+        target: int,
+        args: CaseUpdateInput2,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> CaseUpdateResult:
+        """Target is args.case_number. Tags and assignees are counted in characters, not in bytes"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.note@2"],
+        *,
+        connection: str,
+        target: int,
+        args: CaseNoteInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> CaseNoteResult:
+        """Target is args.case_number. A public note needs an approval. A merged case is refused"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.link@1"],
+        *,
+        connection: str,
+        target: int,
+        args: CaseLinkInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> CaseLinkResult:
+        """Target is args.case_number"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["notify.person@1"],
+        *,
+        connection: str,
+        target: str,
+        args: NotifyInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> NotifyResult:
+        """Target is args.channel"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["notify.person@2"],
+        *,
+        connection: str,
+        target: str,
+        args: NotifyMessageInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> NotifyResult:
+        """Send args.text, your own words, to a channel that sets allow_workflow_text. Target is args.channel"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["notify.fleet@1"],
+        *,
+        connection: str,
+        target: str,
+        args: NotifyFleetInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> NotifyResult:
+        """Say that a workflow needs attention in one or more organizations, in fixed words. Target is args.channel"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["cases.add_entity@1"],
+        *,
+        connection: str,
+        target: int,
+        args: CaseEntityInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> CaseEntityResult:
+        """Target is args.case_number. An entity that the case has stays as it is: ``changed`` is False"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["sensor.rejoin@1"],
+        *,
+        connection: str,
+        target: str,
+        args: SensorRef,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> SensorIsolation:
+        """Target is args.sid"""
+        ...
+    @overload
+    async def effect(
+        self,
+        step: str,
+        /,
+        operation: Literal["sensor.tag@1"],
+        *,
+        connection: str,
+        target: str,
+        args: SensorTagInput,
+        operation_key: str = ...,
+        timeout_s: int = 10,
+    ) -> SensorTags:
+        """Target is args.sid. A tag that starts with acl: or lc: needs an approval"""
         ...
     async def signal(self, step: str, /, name: str, *, timeout_s: int) -> Answer:
         """Wait for a value sent to this run under ``name``.

@@ -146,7 +146,7 @@ def _without(value: Any, at: str, named: Iterable[str], found: set[str], held: l
 
 
 def withhold(answer: dict[str, Any], projection: list[str], held: list[str]) -> tuple[dict[str, Any], list[str]]:
-    """What a step with this projection gets of the answer of an outside service
+    """What a step with this projection gets of the answer of an outside service or an extension
 
     A member that the answer lacks is left out, and ``omitted`` is always there
     when the body is not. Of the credentials the step gets those that the
@@ -154,7 +154,7 @@ def withhold(answer: dict[str, Any], projection: list[str], held: list[str]) -> 
     (``withheld_fields``).
 
     Args:
-        answer: An ``HttpResponse``, whole.
+        answer: An ``HttpResponse`` or an ``ExtensionResponse``, whole.
         projection: The JSON pointers that the step selects.
         held: The credentials that the run has already.
 
@@ -162,7 +162,8 @@ def withhold(answer: dict[str, Any], projection: list[str], held: list[str]) -> 
         The answer, and the credentials that the run has with it.
     """
     held, found = list(held), set(answer.get("withheld_fields", ()))
-    whole = {**answer, "json": _without(answer["json"], "/json", projection, found, held)} if "json" in answer else answer
+    # The one has its body in json, the other in data.
+    whole = {k: _without(v, f"/{k}", projection, found, held) if k in ("json", "data") else v for k, v in answer.items()}
     out: dict[str, Any] = {}
     for pointer in projection:
         if any(above != pointer and _under(pointer, above) for above in projection):

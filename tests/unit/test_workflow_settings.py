@@ -116,11 +116,12 @@ def test_what_only_a_run_knows_is_not_judged():
 # ---- what an operation refuses ----
 
 
-def _creating(operation, args):
-    intent = f'    made = w.intent("open", "{operation}", connection="lc", args={args})\n'
-    return {**FILES, "flow.py": FILES["flow.py"].replace(b"    ok = ", intent.encode() + b"    ok = ")}
+def _creating(operation, args, form):
+    call = f'    made = {form}("open", "{operation}", connection="lc", args={args})\n'
+    return {**FILES, "flow.py": FILES["flow.py"].replace(b"    ok = ", call.encode() + b"    ok = ")}
 
 
+@pytest.mark.parametrize("form", ["w.intent", "await w.effect"])
 @pytest.mark.parametrize("operation, args, said", [
     ("cases.create@2", '{"summary": "é", "severity": "urgent"}', "severity must be one of the strings critical, high, medium, low or info"),
     ("cases.create@2", '{"detection": {"cat": "x"}}', "detection.detection_id is required"),
@@ -138,8 +139,8 @@ def _creating(operation, args):
     ("http.send@1", '{"method": "POST", "path": "/x", "headers": {"X-Host": event["host"]}, "json": {"a": {"host": event["host"]}}}', None),
     ("http.send@1", '{"method": "POST", "path": "/x", "headers": {"X-Host": 4}}', "headers.X-Host must be a string"),
 ])
-def test_a_fixed_value_that_an_operation_refuses_is_found_at_its_place(operation, args, said):
-    files = _creating(operation, args)
+def test_a_fixed_value_that_an_operation_refuses_is_found_at_its_place(operation, args, said, form):
+    files = _creating(operation, args, form)
     found = check_requests(DOC, files)
     if said is None:
         assert found == []
@@ -282,6 +283,25 @@ def test_validate_is_strict_on_request(local_project, tmp_path, monkeypatch):  #
     warned, refused = invoke(*args), invoke(*args, "--strict")
     assert warned.exit_code == 0 and "there is no channel for them" in warned.stdout
     assert refused.exit_code == 4 and loads(refused.stdout)["ok"] is False
+
+
+def test_a_rule_that_the_service_refuses_when_it_is_saved(local_project, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(type(local_project), "validate", lambda self: {"ok": True, "diagnostics": []})
+    manifest = local_project.root / "workflow.toml"
+    manifest.write_text(manifest.read_text().replace('triggers = ["manual"]', 'triggers = ["dr", "manual"]'))
+    rule = {"detect": {"op": "exists", "path": "event/flag"}, "respond": [
+        {"action": "start workflow", "workflow": local_project.root.name, "inputs": {"flag": True}}]}
+    rules = tmp_path / "rules.yaml"
+    args = ("validate", "--project", local_project.root, "--rules", rules)
+    rules.write_text(json.dumps({"hives": {"dr-general": {"ticket-changed": {"data": rule}}}}))
+    warned, refused = invoke(*args), invoke(*args, "--strict")
+    said = [(d["code"], d["severity"], "general.ticket-changed: the service refuses this rule" in d["message"])
+            for result in (warned, refused) for d in loads(result.stdout)["diagnostics"]]
+    assert said == [("rule_refused", "warning", True), ("rule_refused", "error", True)]
+    assert (warned.exit_code, refused.exit_code) == (0, 4)
+    rule["detect"]["event"] = "json"
+    rules.write_text(json.dumps({"hives": {"dr-general": {"ticket-changed": {"data": rule}}}}))
+    assert invoke(*args, "--strict").exit_code == 0
 
 
 @pytest.mark.parametrize("suites", [[], [{"id": "main", "name": "main", "cases": []}]])

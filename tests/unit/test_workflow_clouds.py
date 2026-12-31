@@ -52,12 +52,12 @@ def test_where_a_role_gets_its_keys(more, host):
     assert second_host(GOOGLE) == "oauth2.googleapis.com"
 
 
-def check(tmp_path, args, record=AWS, read=False, profile=PROFILE, policy=None, name="aws-prod"):
+def check(tmp_path, args, record=AWS, read=False, profile=PROFILE, policy=None, name="aws-prod", form="effect"):
     """What is said about a flow with one call, beside a folder with one record"""
     call = f'w.read("ask", "hosts", args={args})' if read else (
-        f'w.intent("ask", "http.send@1", connection="cloud", target="t", args={args}, operation_key="k")'
+        f'w.{form}("ask", "http.send@1", connection="cloud", target="t", args={args}, operation_key="k")'
     )
-    flow = f'async def main(w, event):\n    x = {"await " if read else ""}{call}\n    return x\n'.encode()
+    flow = f'async def main(w, event):\n    x = {"await " if read or form == "effect" else ""}{call}\n    return x\n'.encode()
     (tmp_path / "records.yaml").write_text(yaml.safe_dump({"version": 3, "hives": {"workflow_connection": {name: {"data": record}}}}))
     return check_clouds(DOC, {"flow.py": flow}, [tmp_path], profile, policy)
 
@@ -85,6 +85,8 @@ def test_the_action_of_a_call_to_aws(tmp_path, args, read, why):
     assert [(f["code"], f["severity"]) for f in found] == ([("connection_refused", "error")] if why else [])
     if why:
         assert found[0]["message"] == f"step ask: {_REFUSED[why]}" and found[0]["span"]["path"] == "flow.py"
+        # The plan of a call that a person approves is judged like the call itself.
+        assert read or [f["message"] for f in check(tmp_path, args, form="intent")] == [found[0]["message"]]
         # Nothing of this holds at a service whose method and path say what a call does, or at any other kind.
         assert check(tmp_path, args, {**AWS, "service": "s3"}, read) == []
         assert check(tmp_path, args, GOOGLE, read) == []

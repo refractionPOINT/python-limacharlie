@@ -93,9 +93,11 @@ The compiler accepts only this, and refuses anything else with a located error:
 | Read platform data | `await w.read("step", "alias", args={...})` |
 | Ask until something is ready | `await w.poll("step", "alias", args={...}, until=lambda answer: answer["json"]["state"] == "done", every_s=30, timeout_s=1800)` |
 | Ask an AI agent of the organization | `await w.ask("step", "alias", data={...})`, answered in the form of your schema. An answer is an opinion: approve what matters |
-| Change something outside | `w.intent(...)` then `await w.effect(...)`; `await w.approval(..., reason="Isolate {host}", facts={"host": ...})` when reviewed |
+| Change something outside | `await w.effect("step", "cases.create@2", connection="cases", target=..., args={...}, operation_key=...)`. Without `operation_key` it is done once per run |
+| Change something that a person approves first | `plan = w.intent(...)`, `ok = await w.approval(..., plan, reason="Isolate {host}", facts={"host": ...})`, then `await w.effect("step", plan, approval=ok)` |
 | Say in one line what a run is about | `subject` of `[about]` in `workflow.toml` |
 | Call another service | the operations `http.get@1` (a read), `http.query@1` (a search that is sent as a `POST`) and `http.send@1` (an effect), through a connection of the adapter `http@1` |
+| Call an action of an extension | the operations `extension.request@1` (an effect) and `extension.read@1` (a read), through a connection of the adapter `lc@1` |
 | Wait | `await w.signal(...)`: the answer is `["value"]`, and who sent it `["answered_by"]`. `await w.sleep("step", seconds=30)`, `await w.sleep_until(...)` |
 | Go on when a person denies, or nobody answers | `try:` / `except Denied:` / `except NoAnswer:` |
 | Know who decided | `ok["approved_by"]` of `w.approval`, and `denial["denied_by"]` in `except Denied as denial:` |
@@ -185,7 +187,7 @@ def test_low_priority_waits_then_scores():
   your real activity code, so a run that used `fakes.activities` is refused
   unless the fake only raised a `Fault`. It also runs the code of an attempt that
   failed by itself, so repair the code first or the case expects that failure. The
-  case checks the output, the intents and the records that the run wrote. When the
+  case checks the output, what each effect sent and the records that the run wrote. When the
   tests change the suite, `workflow test` runs everything once more with it.
 
 It needs CPython 3.13 on the machine. The first command that needs the

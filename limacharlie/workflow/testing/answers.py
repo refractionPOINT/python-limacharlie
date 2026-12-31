@@ -200,6 +200,32 @@ def _http(operation):
     return check
 
 
+def _extension(value, request, args):
+    if "data" in value and "omitted" in value:
+        return "data and omitted must not be there together: omitted says why there is no data"
+    levels = CATALOG["operations"]["extension.request@1"]["limits"]["levels"]
+    if deeper(value.get("data"), levels):
+        return f'data has more than {levels} levels, so the platform answers {{"omitted": "too_deep"}}'
+    return None
+
+
+def deeper(value: Any, levels: int) -> bool:
+    """Whether objects and lists are in each other more than ``levels`` times"""
+    row = [value]
+    for _ in range(levels):
+        row = [y for x in row if isinstance(x, (dict, list)) for y in (x.values() if isinstance(x, dict) else x)]
+    return any(isinstance(x, (dict, list)) for x in row)
+
+
+def asks_secret(value: Any) -> bool:
+    """Whether a text in the value is a reference to a secret, or could pass for one"""
+    if isinstance(value, dict):
+        return any(map(asks_secret, value.values()))
+    if isinstance(value, list):
+        return any(map(asks_secret, value))
+    return isinstance(value, str) and value.strip().lower().startswith("hive://secret/")
+
+
 def _search_page(value, request, args):
     rows, limit, missing = value["rows"], args.get("limit", 10), value["missing"]
     if value["count"] != len(rows):
@@ -400,6 +426,8 @@ def _card(value, request, args):
         return "entity_id must begin with eu_ for a user and with eh_ for a host"
     if ("logons" in value) == (value["logons_status"] == "no_permission"):
         return "logons must be left out when logons_status is no_permission, and be there otherwise"
+    if "account" in value and value["kind"] != "user":
+        return "account must be left out when kind is host"
     if "left_out" in value and not any(value["left_out"].values()):
         return "left_out must be left out when it counts nothing"
     return _same_entity(value, args)
@@ -697,6 +725,8 @@ _CHECKS: dict[str, Callable[..., str | None]] = {
     "entity.get@1": _card,
     "entity.resolve@2": _resolved,
     "event.around@2": _event_around,
+    "extension.read@1": _extension,
+    "extension.request@1": _extension,
     "http.get@1": _http("http.get@1"),
     "http.query@1": _http("http.query@1"),
     "http.send@1": _http("http.send@1"),
@@ -849,6 +879,10 @@ def _ok_http_send(intent, now_ms, state, *, status=200, json=_NOTHING, text=_NOT
     return {"status": status, **({} if json is _NOTHING else {"json": json}), **({} if text is _NOTHING else {"text": text})}
 
 
+def _ok_extension(intent, now_ms, state, *, data=_NOTHING):
+    return {"data": {} if data is _NOTHING else data}
+
+
 def _ok_isolation(requested):
     def ready(intent, now_ms, state, *, isolated=requested, changed=True):
         return {"sid": intent["args"]["sid"], "requested": requested, "isolated": isolated, "changed": changed}
@@ -936,6 +970,7 @@ READY: dict[str, Callable[..., dict[str, Any]]] = {
     "cases.merge@2": _ok_case_merge,
     "cases.note@2": _ok_case_note,
     "cases.update@2": _ok_case_update,
+    "extension.request@1": _ok_extension,
     "http.send@1": _ok_http_send,
     "jira.sync@1": _ok_jira_sync,
     "mail.quarantine@2": _ok_mail_quarantine,

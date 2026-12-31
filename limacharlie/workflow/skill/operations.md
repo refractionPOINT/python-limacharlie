@@ -1,7 +1,7 @@
 # Operations
 
-Generated from the catalog of this SDK version. A read is `w.read` or `ctx.read`, an effect is `w.intent` and
-`w.effect` (see `reference.md`). A `?` marks a field that may be absent: never null, so read it with a default
+Generated from the catalog of this SDK version. A read is `w.read` or `ctx.read`, an effect is `w.effect`
+(see `reference.md`). A `?` marks a field that may be absent: never null, so read it with a default
 or check for it.
 
 ## Reads
@@ -113,7 +113,7 @@ Read recent flagged email, detections, sensors and open findings of a user or ho
 Read what belongs to a user or host: addresses, sensors, logons, cloud and directory records. left_out counts what did not fit. With hidden_by_scope, something may be hidden.
 
 - args: `entity_id`, `logon_days`?
-- result: `cloud`?, `directory`?, `emails`?, `entity_id`?, `external`?, `freshness`, `hidden_by_scope`?, `identifiers`?, `kind`?, `left_out`?, `logons`?, `logons_status`, `merged`?, `name`?, `observed_at_ms`, `outcome`, `platform`?, `related`?, `sensor_ids`?
+- result: `account`?, `cloud`?, `directory`?, `emails`?, `entity_id`?, `external`?, `freshness`, `hidden_by_scope`?, `identifiers`?, `kind`?, `left_out`?, `logons`?, `logons_status`, `merged`?, `name`?, `observed_at_ms`, `outcome`, `platform`?, `related`?, `sensor_ids`?
 - permissions of the key: `cloudsec.get`
 - can do without the permission `insight.evt.get`. Without it there are no logons, and logons_status is no_permission.
 - can refuse with: `access_denied`, `cloud_security_not_enabled`, `destination_busy`, `entity_too_large`, `invalid_request`
@@ -136,6 +136,16 @@ Read the sensor's events closest to a detection, up to 10 minutes on each side. 
 - result: `complete_from_ms`, `complete_until_ms`, `detected_ms`?, `end_ms`, `found`, `partial`, `reason`?, `rows`, `sid`?, `start_ms`
 - permissions of the key: `insight.det.get`, `insight.evt.get`
 - can refuse with: `access_denied`
+
+### `extension.read@1`
+
+Call an action of an extension that says it only reads. extension and action are fixed text, listed in the policy's extensions. Sent again when no answer comes. data has the extension's own form.
+
+- args: `action`, `data`, `extension`
+- result: `data`?, `omitted`?, `withheld_fields`?, `withheld_more`?
+- permissions of the key: `ext.request`
+- limits: `levels` 32, `request_bytes` 65,536, `response_bytes` 262,144, `result_bytes` 65,536, `timeout_seconds` 30
+- can refuse with: `access_denied`, `capacity_busy`, `destination_busy`, `extension_action_unknown`, `extension_fleet_action`, `extension_impersonated`, `extension_misconfigured`, `extension_not_found`, `extension_not_reached`, `extension_not_read_only`, `extension_parameter_unknown`, `extension_refused`, `extension_secret_refused`, `extension_use_operation`, `invalid_request`
 
 ### `http.get@1`
 
@@ -365,6 +375,17 @@ Change a case status, severity, assignees, classification, summary, conclusion o
 - result: `case_number`, `changed`, `last_updated_at`
 - permissions of the key: `investigation.get`, `investigation.set`
 - can refuse with: `access_denied`, `case_changed`, `case_merged`, `case_not_found`, `destination_busy`, `invalid_request`, `invalid_transition`
+
+### `extension.request@1`
+
+Call an action of an extension, once. extension and action are fixed text, listed in the policy's extensions. The extension acts with its own key. Some actions need an approval by default.
+
+- args: `action`, `data`, `extension`
+- result: `data`?, `omitted`?, `withheld_fields`?, `withheld_more`?
+- may need an approval, by `action`, `data`, `extension`
+- permissions of the key: `ext.request`
+- limits: `levels` 32, `request_bytes` 65,536, `response_bytes` 262,144, `result_bytes` 65,536, `timeout_seconds` 150
+- can refuse with: `access_denied`, `capacity_busy`, `destination_busy`, `extension_action_unknown`, `extension_fleet_action`, `extension_impersonated`, `extension_misconfigured`, `extension_not_found`, `extension_not_reached`, `extension_parameter_unknown`, `extension_refused`, `extension_secret_refused`, `extension_use_operation`, `invalid_request`
 
 ### `http.send@1`
 

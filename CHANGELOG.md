@@ -1,5 +1,31 @@
 # Changelog
 
+## 5.39.0 - December 31, 2026
+
+- **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with
+  `workflow lock --upgrade`, then build them. The environment before it is gone from the service.
+- **Workflows: one call for an action.** `await w.effect("open_case", "cases.create@2", connection="cases", target=..., args={...})`
+  names the step and all that it sends. `operation_key` can be left out: the action is then done once per run. The build says
+  when a run could use that key twice (`shared_key`). `w.intent` stays for a plan that a person approves before it is sent.
+  **Change your flows:** a plan that nobody approves and nothing else uses is refused (`separate_intent`).
+- **Workflows: a flow can call the actions of extensions**, also of your own ones: `extension.request@1`, and `extension.read@1` for an
+  action that only reads. The policy lists each action in `extensions`. `workflow policy draft` and `workflow validate` know which ones a
+  project needs, and `workflow review target` shows them to who approves the release.
+- Workflows: the files of a template of the service come only when you ask for that template, so there can be many more of them.
+  `workflow template list` has no `project_sha256` for these any more. `workflow init` returns it for every template, for
+  `--template-sha256`. New is `workflow authoring starter`. In the SDK, `WorkflowProject.init(starter=...)` takes the answer of
+  `Workflows.get_starter()`.
+- **Workflows: `workflow run decide --decision approve` needs `--intent-sha256`.** `workflow run approval` shows what would be sent, such
+  as the extension, the action and the data, and prints the whole command. Without the value nothing is sent, also with `--file`.
+  Denying works as before. The lists of runs name the operation of every approval that waits.
+- Workflows: `entity.get@1` says with `account` whether a user is a `person` or a `service`, when a source says so.
+- Workflows: `workflow init` and `workflow stubs` no longer stop at a read that selects a part of an answer in a form of its own, such as
+  `/json/id` of `http.get@1` or `/data/id` of `extension.read@1`. Its type is `Any`, and it can be missing.
+- Workflows: `workflow validate` and `workflow render` warn when a D&R rule that starts the workflow does not name its events, because the
+  service refuses such a rule when you save it (`rule_refused`). With `--strict` it is an error. The service checks more than that.
+- Workflows: `workflow validate` finds a wrong fixed value and a wrong call to a cloud service in such a `w.effect` too. Editors and type
+  checkers know the arguments and the result of each operation.
+
 ## 5.38.0 - December 30, 2026
 
 - **Workflows has a new Python environment, and this version is made for it.** Lock your projects again with
@@ -12,8 +38,11 @@
   1,000 addresses in one read.
 - Workflows: `workflow schema <operation>` and `workflow policy draft` say which permissions a step can do without, and what is
   missing then (`optional_permissions`). `workflow schema` has the operation's own `limits` too.
-- Workflows: when a step of a local test refuses its own arguments (`invalid_request`), the case that `run.to_case` makes has that
-  refusal, and no longer the answer of the fake, which no run would get.
+- **Workflows: local tests act more like the service, so a test that passed before can fail.** A `ctx.read` with times that cannot be
+  answered ends with `invalid_request`, and an `ip.locate@1` with too many addresses with `too_many_addresses`, whatever the fake says.
+  A fake answer that no read gives is refused, and the message names the field.
+- Workflows: when a step of a local test refuses its own arguments like that, the case that `run.to_case` makes has that refusal, and
+  no longer the answer of the fake, which no run would get.
 
 ## 5.37.0 - December 30, 2026
 

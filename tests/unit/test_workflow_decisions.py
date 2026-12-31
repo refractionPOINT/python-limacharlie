@@ -115,7 +115,7 @@ def test_a_list_says_who_may_decide_and_hides_nothing(cli_sdk, send, known, said
     send.return_value = pages({"items": [run]})[0]
     result = invoke("run", "list", "--waits-for", "approval")
     assert result.exit_code == 0 and json.loads(result.stdout)["items"] == [run]
-    assert result.stderr == f"Approval {OTHER}: {said}\n"
+    assert result.stderr == f"Approval {OTHER}: sensor.isolate@1, {said}\n"
 
     from_ms = known.get("may_decide_from_ms")
     deciders = {

@@ -590,7 +590,7 @@ def _output_shown(ctx, result):
 
 
 def _approval_lines(result):
-    """One line per approval on a sensor or of a child run: whose sensor it is, and which run to decide it with"""
+    """One line per approval: its operation, on whose sensor, and which run to decide it with"""
     if "approval_id" in result:
         listed = [result]
     else:
@@ -598,9 +598,9 @@ def _approval_lines(result):
         listed = [a for run in runs for a in run.get("pending_approvals") or []]
     lines = []
     for approval in listed:
-        said = []
+        said = [output.format_line_for_reading(approval["operation"])]
         if sensor := approval.get("target_sensor"):
-            said.append(f"{approval['operation']} on sensor {_sensor(sensor)}")
+            said[0] += f" on sensor {_sensor(sensor)}"
         # get_approval is asked with the run's own ID already.
         if approval is not result and "run_id" in approval:
             said.append(f"of a child run, decide it with --run-id {approval['run_id']}")
@@ -609,8 +609,7 @@ def _approval_lines(result):
         if isinstance(reason := approval.get("reason"), str):
             # In a list. An approval itself shows its reason below the table. The text comes last: it is the workflow's.
             said.append(f"reason: {output.format_line_for_reading(reason)}")
-        if said:
-            lines.append(f"Approval {approval['approval_id']}: {', '.join(said)}")
+        lines.append(f"Approval {approval['approval_id']}: {', '.join(said)}")
     if any(run.get("more_approvals") for run in ([] if "approval_id" in result else runs)):
         lines.append("More approvals may wait than are listed (more_approvals).")
     return lines
@@ -1052,7 +1051,7 @@ def templates(ctx, offline):
         note(ctx, "These are the built-in templates. To see those of the service too, log in and set an organization.")
         return project.templates()
     try:
-        starters = _authoring_catalog(_get_workflows(ctx), newest().id)["starters"]
+        starters = _authored(_get_workflows(ctx).get_authoring_catalog, newest().id)["starters"]
     except LimaCharlieError:
         note(ctx, "The templates of the service cannot be read. --offline lists the built-in ones.")
         raise
@@ -1061,7 +1060,7 @@ def templates(ctx, offline):
 
 @group.command("init")
 @click.option("--template", default="decision@1", show_default=True, help="An id of template list.")
-@click.option("--template-sha256", help="Expected project hash from template list.")
+@click.option("--template-sha256", help="Expected hash: the project_sha256 of template list, or of an earlier init.")
 @click.argument("directory", type=Path)
 @_command
 def init(ctx, directory, template, template_sha256):
@@ -1076,16 +1075,25 @@ def init(ctx, directory, template, template_sha256):
     The built-in templates need no account. Any other comes from the service,
     which takes an organization, its credentials and workflow.get.
     """
-    starters = ()
+    starter = None
     if not built_in(template):
         if not _has_account(ctx):
             raise ValueError(
                 f"{template!r} is not a built-in template ({', '.join(TEMPLATES)}): to get it from the service, "
                 "log in and set an organization"
             )
-        starters = _authoring_catalog(_get_workflows(ctx), newest().id)["starters"]
-    WorkflowProject(directory).init(template=template, template_sha256=template_sha256, starters=starters)
-    page = _Page({"project": str(directory)})
+        service = _get_workflows(ctx)
+        try:
+            starter = _authored(functools.partial(service.get_starter, name=template), newest().id)
+        except WorkflowsError as exc:
+            # A 404 can also mean that the region doesn't have this call yet: then the list has the template.
+            if exc.status_code != 404 or any(
+                row["name"] == template for row in _authored(service.get_authoring_catalog, newest().id)["starters"]
+            ):
+                raise
+            raise ValueError(f"the service has no template {template!r}: see limacharlie workflow template list") from None
+    made = WorkflowProject(directory).init(template=template, template_sha256=template_sha256, starter=starter)
+    page = _Page({"project": str(directory), "project_sha256": made})
     page.more = f"Next: cd {shlex.quote(str(directory))}, then limacharlie workflow lock and limacharlie workflow test"
     return page
 
@@ -1099,9 +1107,11 @@ _WRITES = (
     "Tests of this project write cases with write_case, so `limacharlie workflow test` may already bring the suite up to date."
 )
 _RULES_HELP = (
-    "File or folder with D&R rules as YAML, whose start workflow inputs are compared with the input schema. With "
-    "--profile-file or --policy-file also workflow_connection records, for what the service refuses in the "
-    "connections and in the calls that use them. Repeatable. The project folder is always read."
+    "File or folder with D&R rules as YAML. Of those that start this workflow it checks the inputs against the input "
+    "schema, the fields that they read, and that a rule on events names them (event or events). The service checks more "
+    "when you save a rule, and has the last word. With --profile-file or --policy-file it also reads "
+    "workflow_connection records, for what the service refuses in the connections and in the calls that use them. "
+    "Repeatable. The project folder is always read."
 )
 
 
@@ -1110,7 +1120,7 @@ def _findings(root, profile, policy, rules):
     doc, files = collect(Path(root), locked=False, check_suite=False)
     found = [] if profile is None else check_profile(doc, files, profile)
     if policy is not None:
-        found += check_policy(doc, policy, profile) + check_settings(doc, files, policy)
+        found += check_policy(doc, policy, profile, files) + check_settings(doc, files, policy)
     found += check_sandbox(doc, files) + check_requests(doc, files) + check_clouds(doc, files, [Path(root), *rules], profile, policy)
     return found + check_rules(doc, files, doc.get("name", ""), [Path(root), *rules], policy)
 
@@ -1776,15 +1786,15 @@ def _say_busy():
     click.echo("The service cannot take this build yet. The command goes on by itself when it can.", err=True)
 
 
-def _authoring_catalog(service, generation):
-    """What the service has for this generation, or else for the one that it has always listed"""
+def _authored(call, generation):
+    """What the service has for this generation, or else for its own one"""
     try:
-        return service.get_authoring_catalog(generation=generation)
+        return call(generation=generation)
     except WorkflowsError as exc:
         # A region that does not build with it.
         if exc.reason_code not in ("NOT_SUPPORTED", "UNSUPPORTED_VERSION"):
             raise
-    return service.get_authoring_catalog()
+    return call()
 
 
 def _other_toolchain(service, project, wheels_dir):
@@ -1797,7 +1807,7 @@ def _other_toolchain(service, project, wheels_dir):
     update = f"{UPDATE[0].upper()}{UPDATE[1:]}, run {lock} --upgrade, then publish again."
     try:
         mine = WorkflowProject(project, wheels_dir=wheels_dir).generation()
-        answer = _authoring_catalog(service, "newest")
+        answer = _authored(service.get_authoring_catalog, "newest")
         # Newest first. An older service has one, and no list.
         theirs = [known for row in answer.get("generations", [answer]) if (known := find(row))]
     except (LimaCharlieError, ValueError, OSError):
@@ -1899,6 +1909,7 @@ for _hive in ("policy", "connection", "library", "table"):
 
 _COMMANDS = {
     "get_authoring_catalog": "authoring catalog",
+    "get_starter": "authoring starter",
     "compile_project": "builds compile",
     "get_build_report": "builds report",
     "get_release_details": "release details",
@@ -1990,6 +2001,10 @@ _FIELD_HELP = {
 _AUTHORING_HELP = {
     "generation": "newest, or the id of a generation in the answer to newest. Then the answer also lists the generations "
     "that the region builds with. Without it: the one that the region has always listed.",
+}
+_STARTER_HELP = {
+    "name": "Required. A name in the answer of authoring catalog.",
+    "generation": "As for authoring catalog: newest, or the id of a generation. Without it: the one of the region.",
 }
 _JOB_HELP = {
     "state": "Only jobs in this state, looked for in the whole run. What went wrong is in failed, blocked, "
@@ -2088,7 +2103,7 @@ _DECIDE_HELP = {
             ("expected_revision", "Decimal revision of the job."),
         )
     },
-    "intent_sha256": "What the action would do, as run approval shows it. A decision about another action is refused.",
+    "intent_sha256": "What the action would do, as run approval shows it. Needed to approve. A decision about another action is refused.",
     "note": "Why, in one line. Only with --decision deny. Whoever can read the run sees it, and no workflow does.",
 }
 _REVIEW_HELP = {
@@ -2157,9 +2172,17 @@ def _complete(ctx, op, data, step):
             )
         if "decision" not in data:
             raise ValueError("--decision is required: approve or deny")
+        if data["decision"] == "approve" and "intent_sha256" not in data:
+            # An approval sends something out, and only run approval shows what. A denial sends nothing.
+            ids = " ".join(f"--{k.replace('_', '-')} {shlex.quote(str(data[k]))}" for k in ("run_id", "approval_id"))
+            raise ValueError(
+                "--intent-sha256 is required to approve: it says which action you looked at. This shows the action, and the "
+                f"command that approves it: limacharlie workflow run approval {output.format_line_for_reading(ids)}"
+            )
     if signal and step is None and not derived & data.keys():
         _new_key(data)
         return
+    given = [f"--{k.replace('_', '-')}" for k in ("intent_sha256", "idempotency_key") if k in data]
     if missing := derived - data.keys():
         # A decision names its approval, so there is no job to choose. It may say which action it is about.
         if (derived - {"intent_sha256" if decides else "job_id"}) & data.keys():
@@ -2187,10 +2210,10 @@ def _complete(ctx, op, data, step):
         # Shown before anything is sent. Only this exact request gets the first receipt again:
         # a new look at the run could find another wait.
         again = {k: data[k] for k in (*derived, "idempotency_key")}
-        instead = "--idempotency-key" if decides else "--step, --job-id and --idempotency-key"
+        instead = " and ".join(given) if decides else "--step, --job-id and --idempotency-key"
         click.echo(
-            f"Sending to the step {data['at']['step_id']}. To send it again, give this with --file "
-            f"in place of {instead}:", err=True,
+            f"Sending to the step {data['at']['step_id']}. To send it again, give this with --file"
+            f"{f' in place of {instead}' if instead else ''}:", err=True,
         )
         # ASCII only: the key of an item can hold anything, and this must stay JSON.
         click.echo(json.dumps(again, separators=(",", ":"), sort_keys=True).replace("\x7f", "\\u007f"), err=True)
@@ -2501,6 +2524,8 @@ def _remote(op, path):
             hint = _JOB_HELP.get(key, hint)
         elif op == "get_authoring_catalog":
             hint = _AUTHORING_HELP.get(key, hint)
+        elif op == "get_starter":
+            hint = _STARTER_HELP.get(key, hint)
         elif op == "signal_run":
             hint = _SIGNAL_HELP.get(key, hint)
         elif op == "answer":
@@ -2755,7 +2780,7 @@ for _operation, _path in [
     if _operation == "add_review":
         _explain = (
             "Use review target first. Check can_review (approve) or can_deny (deny, revoke), author, package and "
-            "http_calls, the outside services that the release can call. stderr says who changed what since the last "
+            "http_calls and extension_calls, the outside services and the extensions that the release can call. stderr says who changed what since the last "
             "approval. Then supply the exact release_sha256, proof_sha256 and expected_revision. The command sets the "
             "decision. Use a stable idempotency key."
             + ("" if _path == "review approve" else " --note says why, and is shown beside who decided.")

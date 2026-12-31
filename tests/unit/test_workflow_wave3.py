@@ -339,14 +339,14 @@ def test_init_leaves_no_parent_folder_behind(local_project, tmp_path, monkeypatc
     starter = _starter(local_project, **{"workflow.toml": None})
     root = tmp_path / "a/b/new"
     with pytest.raises(ValueError, match="nightly-export of the service has no workflow.toml"):
-        WorkflowProject(root).init(template="nightly-export", starters=[starter])
+        WorkflowProject(root).init(template="nightly-export", starter=starter)
     # This one is refused once its files are written: a schema that it names is missing.
     broken = _starter(local_project, **{"schemas/config.json": None})
     made = []
     monkeypatch.setattr("limacharlie.workflow.project.write_file", lambda path, raw: made.append(path) or write_file(path, raw))
     (tmp_path / "a").mkdir()
     with pytest.raises(ValueError, match="there is no file schemas/config.json"):
-        WorkflowProject(root).init(template="nightly-export", starters=[broken])
+        WorkflowProject(root).init(template="nightly-export", starter=broken)
     assert root / "workflow.toml" in made
     # What was there before stays.
     assert (tmp_path / "a").is_dir() and not (tmp_path / "a/b").exists()
@@ -508,7 +508,7 @@ def test_cli_names_the_sensor_of_an_approval(cli_sdk, send):  # noqa: F811
         **WAITING, "intent_sha256": ID, "binding": "lc", "target_ref": ID, "arguments_sha256": ID, "fields": {}, "quorum": 1, "votes": 0,
     }
     ask = ("approval", "--run-id", ID, "--approval-id", ID)
-    assert say(detail, *ask) == ""
+    assert say(detail, *ask) == f"Approval {ID}: sensor.isolate@1\n"
     detail["target_sensor"] = {"sid": SENSOR}
     line = f"Approval {ID}: sensor.isolate@1 on sensor {SENSOR} "
     assert say(detail, *ask) == line + "(host name unknown)\n"
@@ -517,11 +517,15 @@ def test_cli_names_the_sensor_of_an_approval(cli_sdk, send):  # noqa: F811
     said = say(detail, *ask)
     assert said.startswith(line + "(ws1") and "\x1b" not in said and said.count("\n") == 1
     assert say(detail, *ask, flags=("--quiet",)) == ""
+    # An operation of a later version is any text.
+    said = say({**detail, "operation": "later\x1b[2K\nApproval"}, *ask)
+    assert "\x1b" not in said and said.count("\n") == 1
 
     child = {**WAITING, "run_id": OTHER_RUN, "target_sensor": {"sid": SENSOR, "hostname": "ws1"}}
     run = {**RUN, "pending_approvals": [WAITING, child], "more_approvals": True}
     said = say(run, "get", "--run-id", ID)
     assert said == (
+        f"Approval {ID}: sensor.isolate@1\n"
         f"{line}(ws1), of a child run, decide it with --run-id {OTHER_RUN}\n"
         "More approvals may wait than are listed (more_approvals).\n"
     )

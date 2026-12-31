@@ -57,16 +57,15 @@ async def reasons(w: Flow, event: dict) -> dict:
         )
     except Failed as failure:
         return {"handler": "failed", "reason": failure.reason, "attempts": failure.attempts}
-    call = w.intent(
-        "describe",
-        "http.send@1",
-        connection="tickets",
-        target=event["host"],
-        args={"method": "POST", "path": "/tickets", "json": {"host": event["host"]}},
-        operation_key=w.run_id,
-    )
     try:
-        await w.effect("act", call, timeout_s=60)
+        await w.effect(
+            "act",
+            "http.send@1",
+            connection="tickets",
+            target=event["host"],
+            args={"method": "POST", "path": "/tickets", "json": {"host": event["host"]}},
+            timeout_s=60,
+        )
     except Failed as failure:
         return {"handler": "failed", "reason": failure.reason, "attempts": failure.attempts}
     return {"handler": "none", "reason": "", "attempts": 0}

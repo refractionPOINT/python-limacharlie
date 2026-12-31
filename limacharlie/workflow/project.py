@@ -9,7 +9,7 @@ import re
 import shlex
 import shutil
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -419,12 +419,13 @@ class WorkflowProject:
         return found
 
     def templates(self, starters: Iterable[Any] = ()) -> list[dict]:
-        """List the templates that ``init`` takes, with exact project hashes.
+        """List the templates that ``init`` takes.
 
         Args:
             starters: The ``starters`` of ``Workflows.get_authoring_catalog()``.
-                Without them the list has only the templates of this package.
-                A starter with the name of one of those is that one.
+                Without them the list has only the templates of this package,
+                with the hash of the project that each makes. A starter with the
+                name of one of those is that one.
         """
         pins = self._tool(newest()).pins
         out: list[dict] = [
@@ -439,13 +440,12 @@ class WorkflowProject:
         for starter in starters:
             if not built_in(starter["name"]):
                 facts = {k: starter[k] for k in _STARTER_FACTS if starter.get(k)}
-                digest = _template_hash(_service_files(starter))
-                out.append({"id": starter["name"], "source": "service", **facts, "project_sha256": digest})
+                out.append({"id": starter["name"], "source": "service", **facts})
         return out
 
     def init(
-        self, *, template: str = "decision@1", template_sha256: str | None = None, starters: Iterable[Any] = ()
-    ) -> None:
+        self, *, template: str = "decision@1", template_sha256: str | None = None, starter: Mapping[str, Any] | None = None
+    ) -> str:
         """Create a new synthetic project after checking the optional template pin.
 
         Its ``deployment/grants.json`` is a start for the policy. A message goes to
@@ -454,16 +454,19 @@ class WorkflowProject:
 
         Args:
             template: An ID of :meth:`templates`.
-            template_sha256: The ``project_sha256`` that the template must have.
-            starters: As in :meth:`templates`. Needed only for a template of the service.
+            template_sha256: The hash that the template must have.
+            starter: The answer of ``Workflows.get_starter()``, for a template of the service.
+
+        Returns:
+            str: The hash of the template, for ``template_sha256``.
         """
         pins = self._tool(newest()).pins
         if name := built_in(template):
             files = _template(pins, name)
         else:
-            files = next((_service_files(s) for s in starters if s["name"] == template), None)
-            if files is None:
+            if starter is None or starter["name"] != template:
                 raise ValueError("unknown template: see limacharlie workflow template list")
+            files = _service_files(starter)
             if "workflow.toml" not in files:
                 raise ValueError(f"the template {template} of the service has no workflow.toml: it is not a project")
             runtime = pins["runtime"]["id"]
@@ -471,7 +474,8 @@ class WorkflowProject:
                 raise ValueError(
                     f"this template is for another runtime than the {runtime} of this limacharlie: upgrade limacharlie"
                 )
-        if template_sha256 is not None and template_sha256 != _template_hash(files):
+        digest = _template_hash(files)
+        if template_sha256 not in (None, digest):
             raise ValueError("template digest mismatch")
         made = []
         for parent in self.root.absolute().parents:
@@ -494,6 +498,7 @@ class WorkflowProject:
                 for parent in made:
                     parent.rmdir()  # only an empty folder: another may have come meanwhile
             raise
+        return digest
 
     def _files(self, generation: Generation | None = None, check_suite=True):
         """The checked files of the project, with a lock for ``generation``. Without one, its own must be right"""

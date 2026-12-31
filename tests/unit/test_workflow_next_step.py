@@ -25,6 +25,9 @@ OTHER = {**JOB, "job_id": "c" * 64, "approval_id": "d" * 64, "intent_sha256": "e
 EMPTY = {"format": "limacharlie.workflow-tests", "version": 3, "suites": []}
 
 
+LOOKED = ("--approval-id", OLD, "--intent-sha256", JOB["intent_sha256"])
+
+
 def decide(*more):
     return invoke("run", "decide", "--run-id", ID, "--decision", "approve", *more)
 
@@ -35,8 +38,9 @@ def decide(*more):
 def test_a_decision_reads_the_job_of_the_approval(cli_sdk, send):  # noqa: F811
     receipt = [(202, canonical({"state": "accepted", "revision": "4"}))]
     send.side_effect = pages({"items": [OTHER, JOB]}) + receipt
-    sent = decide("--approval-id", OLD)
+    sent = decide(*LOOKED)
     assert sent.exit_code == 0, sent.output
+    assert "give this with --file in place of --intent-sha256:" in sent.stderr
     looked, request = asked(send)
     assert looked["state"] == "approval"
     assert {k: request[k] for k in ("job_id", "at", "expected_revision", "approval_id", "intent_sha256", "decision")} == {
@@ -60,7 +64,7 @@ def test_what_is_printed_for_a_repeat_is_plain_text(cli_sdk, send):  # noqa: F81
     """The key of an item can come from an event, and a terminal would act on it"""
     at = {**AT, "path": [{"scope": "each", "key": "\x9b2J\x7f‮é"}]}
     send.side_effect = pages({"items": [{**JOB, "at": at}]}) + [(202, canonical({"state": "accepted", "revision": "4"}))]
-    sent = decide("--approval-id", OLD)
+    sent = decide(*LOOKED)
     assert sent.exit_code == 0
     line = next(line for line in sent.stderr.splitlines() if line.startswith("{"))
     assert line.isascii() and line.isprintable() and json.loads(line)["at"] == at == asked(send)[-1]["at"]
@@ -69,8 +73,8 @@ def test_what_is_printed_for_a_repeat_is_plain_text(cli_sdk, send):  # noqa: F81
 @pytest.mark.parametrize("more, why", [
     # Never whatever happens to wait: a person decides what they looked at.
     ((), "--approval-id is required"),
-    (("--approval-id", OLD, "--expected-revision", "3"), "give --job-id, --at-file, --intent-sha256 and --expected-revision"),
-    (("--approval-id", OLD, "--job-id", JOB["job_id"]), "together, or let them be read from the run"),
+    ((*LOOKED, "--expected-revision", "3"), "give --job-id, --at-file, --intent-sha256 and --expected-revision"),
+    ((*LOOKED, "--job-id", JOB["job_id"]), "together, or let them be read from the run"),
 ])
 def test_a_decision_needs_its_approval(cli_sdk, send, more, why):  # noqa: F811
     refused = decide(*more)
@@ -79,10 +83,10 @@ def test_a_decision_needs_its_approval(cli_sdk, send, more, why):  # noqa: F811
 
 def test_a_decision_on_an_approval_that_does_not_wait(cli_sdk, send):  # noqa: F811
     send.side_effect = pages({"items": [OTHER]}, {"items": []})
-    refused = decide("--approval-id", OLD)
+    refused = decide(*LOOKED)
     assert refused.exit_code == 4 and "no step of this run waits for that approval now" in refused.stderr
     assert "may have arrived" not in refused.stderr
-    assert "may have arrived" in decide("--approval-id", OLD, "--idempotency-key", "k1").stderr
+    assert "may have arrived" in decide(*LOOKED, "--idempotency-key", "k1").stderr
     assert send.call_count == 2  # Nothing but the two lists.
 
 
@@ -103,6 +107,60 @@ def test_a_decision_says_which_action_it_is_about(cli_sdk, send):  # noqa: F811
     refused = decide("--approval-id", OLD, "--intent-sha256", "e" * 64)
     assert refused.exit_code == 4 and "about another action than --intent-sha256" in refused.stderr
     assert send.call_count == 1  # Nothing but the list.
+
+
+@pytest.mark.parametrize("known", [{}, {"job_id": JOB["job_id"], "at": AT, "expected_revision": "3", "idempotency_key": "k1"}])
+def test_nobody_approves_what_they_did_not_look_at(cli_sdk, send, tmp_path, known):  # noqa: F811
+    """A list shows the ID of an approval, and not which action of an extension or which host it is about"""
+    look = f"limacharlie workflow run approval --run-id {ID} --approval-id {OLD}"
+    refused = decide("--approval-id", OLD)
+    assert refused.exit_code == 4 and "--intent-sha256 is required to approve" in refused.stderr and look in refused.stderr
+    path = tmp_path / "decision.json"
+    path.write_text(json.dumps({"run_id": ID, "approval_id": OLD, "decision": "approve", **known}))
+    refused = invoke("run", "decide", "--file", str(path))
+    assert refused.exit_code == 4 and "--intent-sha256 is required to approve" in refused.stderr and look in refused.stderr
+    assert not send.called
+    path.write_text(json.dumps({"run_id": ID, "approval_id": OLD, "decision": "approve", "intent_sha256": JOB["intent_sha256"]}))
+    send.side_effect = pages({"items": [JOB]}) + [(202, canonical({"state": "accepted", "revision": "4"}))]
+    assert invoke("run", "decide", "--file", str(path)).exit_code == 0
+    assert asked(send)[-1]["intent_sha256"] == JOB["intent_sha256"]
+
+
+def test_a_denial_sends_nothing_out_and_needs_only_the_approval(cli_sdk, send):  # noqa: F811
+    send.side_effect = pages({"items": [JOB]}) + [(202, canonical({"state": "accepted", "revision": "4"}))]
+    denied = invoke("run", "decide", "--run-id", ID, "--approval-id", OLD, "--decision", "deny")
+    assert denied.exit_code == 0, denied.output
+    assert asked(send)[-1]["decision"] == "deny" and asked(send)[-1]["intent_sha256"] == JOB["intent_sha256"]
+
+
+@pytest.mark.parametrize("shown_as", ["json", "yaml", "table"])
+def test_an_approval_shows_the_action_of_an_extension(cli_sdk, send, shown_as):  # noqa: F811
+    detail = {
+        **WAITING, "operation": "extension.request@1", "approval_id": OLD, "intent_sha256": JOB["intent_sha256"], "binding": "lc",
+        "target_ref": ID, "arguments_sha256": ID, "quorum": 1, "votes": 0,
+        "fields": {"extension": "ext-okta", "action": "suspend_user", "data": {"user": "ana@example.com"}},
+    }
+    detail.pop("target_sensor", None)
+    send.side_effect = pages(detail)
+    looked = invoke("run", "approval", "--run-id", ID, "--approval-id", OLD, output=shown_as)
+    assert looked.exit_code == 0, looked.output
+    for said in ("extension.request@1", "extension", "ext-okta", "action", "suspend_user", "ana@example.com"):
+        assert said in looked.stdout
+    assert f"Approval {OLD}: extension.request@1" in looked.stderr
+    command = f"--run-id {ID} --approval-id {OLD} --intent-sha256 {JOB['intent_sha256']} --decision approve"
+    assert f"limacharlie workflow run decide {command}" in looked.stderr
+
+
+def test_a_list_names_the_operation_of_every_approval(cli_sdk, send):  # noqa: F811
+    waits = {k: v for k, v in WAITING.items() if k != "target_sensor"}
+    waiting = [
+        {**waits, "approval_id": OLD, "operation": "extension.request@1", "reason": "Suspend the user"},
+        {**waits, "approval_id": "c" * 64, "operation": "http.send@1"},
+    ]
+    send.side_effect = pages({"items": [{**RUN, "pending_approvals": waiting}]})
+    said = invoke("run", "list", "--waits-for", "approval").stderr
+    assert f"Approval {OLD}: extension.request@1, reason: Suspend the user\n" in said
+    assert f"Approval {'c' * 64}: http.send@1\n" in said
 
 
 def test_a_waiting_run_names_the_next_command(cli_sdk, send):  # noqa: F811
@@ -315,7 +373,8 @@ def test_a_folder_that_is_no_project(command, tmp_path, local_project):  # noqa:
 def test_init_says_what_comes_next(tmp_path, local_project):  # noqa: F811
     made = invoke("init", str(tmp_path / "my flow"))
     assert made.exit_code == 0, made.stderr
-    assert json.loads(made.stdout) == {"project": str(tmp_path / "my flow")}
+    said = json.loads(made.stdout)
+    assert set(said) == {"project", "project_sha256"} and said["project"] == str(tmp_path / "my flow")
     assert f"Next: cd '{tmp_path}/my flow', then limacharlie workflow lock" in made.stderr
 
 

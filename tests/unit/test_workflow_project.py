@@ -21,7 +21,7 @@ from limacharlie.workflow.files import check_path, collect, lock_bytes
 from limacharlie.workflow.project import junit, unpack
 
 GOLDEN = Path(__file__).parent / "fixtures/workflows/decision.json"
-ARTIFACT = "fa297a0ce82d374a4c05c6b65b6fbfc7784542ce7bb7ffc1e58d0cdbe51b610d"
+ARTIFACT = "7c45e7fbaff3310dc46c179c27ae6fc5f108dfdb47725fe59c750e28a1337f0b"
 BUNDLE = loads(GOLDEN.read_bytes())
 SHIPPED = release.table()
 # The catalog and types of the newest generation, for which every package here is built. Tests with a table of their
@@ -383,13 +383,11 @@ def test_init_names_the_workflow_after_its_folder(project, tmp_path, folder, nam
 
 
 def _starter(project, name="nightly-export", **changes):
-    """A starter as the service lists it: the files of a project, with the service's own lock"""
+    """A starter as the service gives it: the files of a project, with the service's own lock"""
     _, files = collect(project.root, locked=True)
     files = {**files, "flow.py": files["flow.py"] + b"# " + name.encode() + b"\n", "workflow.lock": b"{}", **changes}
     return {
         "name": name,
-        "title": "Nightly export",
-        "purpose": "Export records",
         "files": {k: base64.b64encode(v).decode() for k, v in files.items() if v is not None},
     }
 
@@ -397,26 +395,30 @@ def _starter(project, name="nightly-export", **changes):
 def test_templates_of_the_service(project, tmp_path):
     starter = _starter(project)
     # Those that this package has itself are not listed twice.
-    starters = [_starter(project, "decision"), starter, _starter(project, "activity")]
+    starters = [{"name": "decision"}, {"name": "nightly-export", "title": "Nightly export"}, {"name": "activity"}]
     listed = project.templates(starters)
     assert [(t["id"], t["source"]) for t in listed] == [
         ("decision@1", "built-in"), ("activity@1", "built-in"), ("nightly-export", "service")]
-    assert listed[2]["title"] == "Nightly export" and "category" not in listed[2]
+    # Only the files of a template have a hash, and the list has them of its own templates.
+    assert listed[2] == {"id": "nightly-export", "source": "service", "title": "Nightly export"}
     assert project.templates() == listed[:2]
 
     new = WorkflowProject(tmp_path / "new")
     with pytest.raises(ValueError, match="template digest mismatch"):
-        new.init(template="nightly-export", template_sha256="a" * 64, starters=starters)
-    with pytest.raises(ValueError, match="unknown template"):
-        new.init(template="nightly-export")
+        new.init(template="nightly-export", template_sha256="a" * 64, starter=starter)
+    for given in ({}, {"starter": _starter(project, "another")}):
+        with pytest.raises(ValueError, match="unknown template"):
+            new.init(template="nightly-export", **given)
     assert not new.root.exists()
-    new.init(template="nightly-export", template_sha256=listed[2]["project_sha256"], starters=starters)
+    digest = new.init(template="nightly-export", starter=starter)
+    WorkflowProject(tmp_path / "again").init(template="nightly-export", template_sha256=digest, starter=starter)
     assert (new.root / "flow.py").read_bytes() == binary(starter["files"]["flow.py"])
     # Locked here, with the pins of the installed toolchain.
     assert not (new.root / "workflow.lock").exists()
     assert new.lock()["runtime"] == LOCK["runtime"]
     # A built-in name is always the built-in template, with or without its version.
-    WorkflowProject(tmp_path / "own").init(template="decision", starters=starters)
+    own = WorkflowProject(tmp_path / "own").init(template="decision", starter=_starter(project, "decision"))
+    assert own == listed[0]["project_sha256"]
     assert (tmp_path / "own/flow.py").read_bytes() == (project.root / "flow.py").read_bytes()
 
 
@@ -427,7 +429,7 @@ def test_unusable_template_of_the_service_writes_nothing(project, tmp_path):
     for changes, why in [({"workflow.toml": other}, "upgrade limacharlie"), ({"../x": b""}, "path"), ({"tests/workflow.json": b"{}"}, "format is required")]:
         new = WorkflowProject(tmp_path / "new")
         with pytest.raises(ValueError, match=why):
-            new.init(template="nightly-export", starters=[_starter(project, **changes)])
+            new.init(template="nightly-export", starter=_starter(project, **changes))
         assert not new.root.exists()
 
 
@@ -440,13 +442,19 @@ def service(monkeypatch):
     """The account of the CLI, and what the service answers. Each call is counted"""
 
     class Service:
-        starters, calls = [], 0
+        starters, refusal, calls = {}, None, 0
 
         def get_authoring_catalog(self, generation=None):
             self.calls += 1
-            if isinstance(self.starters, Exception):
-                raise self.starters
-            return {"starters": self.starters}
+            if self.refusal:
+                raise self.refusal
+            return {"starters": [{"name": name} for name in self.starters]}
+
+        def get_starter(self, name, generation=None):
+            self.calls += 1
+            if self.starters.get(name) is None:
+                raise WorkflowsError("not_found", 404)
+            return self.starters[name]
 
         def account(self, oid="o", api_key="k", oauth=None):
             creds = {"oid": oid, "uid": None, "api_key": api_key, "oauth": oauth}
@@ -459,7 +467,7 @@ def service(monkeypatch):
 
 
 def test_cli_lists_the_templates_of_the_service(project, service):
-    service.starters = [_starter(project)]
+    service.starters = {"nightly-export": _starter(project)}
     ids = lambda result: [t["id"] for t in json.loads(result.stdout)]  # noqa: E731
     assert ids(_cli("template", "list")) == ["decision@1", "activity@1", "nightly-export"]
     service.account(api_key=None, oauth={"token": "t"})
@@ -475,7 +483,7 @@ def test_cli_lists_the_templates_of_the_service(project, service):
 
 
 def test_cli_does_not_hide_that_the_service_refused(project, service):
-    service.starters = WorkflowsError("denied", 403)
+    service.refusal = WorkflowsError("denied", 403)
     result = _cli("template", "list")
     assert result.exit_code == 2 and "--offline" in result.stderr
 
@@ -487,9 +495,21 @@ def test_cli_init_asks_the_service_only_for_its_templates(project, service, tmp_
     assert result.exit_code != 0 and "not a built-in template (decision@1, activity@1)" in result.stderr
     assert service.calls == 0 and not (tmp_path / "b").exists()
     service.account()
-    service.starters = [_starter(project)]
-    assert _cli("init", str(tmp_path / "b"), "--template", "nightly-export").exit_code == 0
-    assert (tmp_path / "b/workflow_types.pyi").exists() and service.calls == 1
+    service.starters = {"nightly-export": _starter(project)}
+    result = _cli("init", str(tmp_path / "b"), "--template", "nightly-exprot")
+    assert result.exit_code != 0 and "no template 'nightly-exprot': see limacharlie workflow template list" in result.stderr
+    assert service.calls == 2
+    made = _cli("init", str(tmp_path / "b"), "--template", "nightly-export")
+    assert made.exit_code == 0 and (tmp_path / "b/workflow_types.pyi").exists() and service.calls == 3
+    pinned = ("--template", "nightly-export", "--template-sha256", json.loads(made.stdout)["project_sha256"])
+    assert _cli("init", str(tmp_path / "c"), *pinned).exit_code == 0
+
+
+def test_cli_init_keeps_the_404_of_a_template_that_is_listed(service, tmp_path):
+    """A region without the call for the files of a template"""
+    service.starters = {"nightly-export": None}
+    result = _cli("init", str(tmp_path / "a"), "--template", "nightly-export")
+    assert result.exit_code == 3 and "not_found" in result.stderr and "has no template" not in result.stderr
 
 
 def test_cli_child_needs_the_project_of_the_parent(project, tmp_path, monkeypatch):

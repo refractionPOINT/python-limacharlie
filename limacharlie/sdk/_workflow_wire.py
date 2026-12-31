@@ -464,7 +464,7 @@ def _prepare(op, oid, request):
 
 
 def _response_limit(model):
-    if model in ("AuthoringCatalog", "BuildReport", "ReleaseDetails"):
+    if model in ("AuthoringCatalog", "BuildReport", "ReleaseDetails", "StarterProject"):
         return 512 << 10
     if model == "Upload":
         return 8 << 20
@@ -507,44 +507,36 @@ def _served(asked, out):
     _require(row is not None and all(row[key] == out[key] for key in ("runtime", "compiler", "catalog")))
 
 
-def _authoring(out):
+def _starter(req, out):
+    """Check that a starter is the one that was asked for, and a whole project with a lock for that generation"""
     from ..workflow.files import check_path, toml
 
-    names = set()
-    total = 0
-    for starter in out["starters"]:
-        _require(starter["name"] not in names)
-        names.add(starter["name"])
-        files = {}
-        folded = set()
-        for name, data in starter["files"].items():
-            check_path(name)
-            _require(name.casefold() not in folded)
-            folded.add(name.casefold())
-            files[name] = binary(data)
-            total += len(files[name])
-            _require(total <= 256 << 10)
-        _require(
-            all(
-                name in files
-                for name in ("workflow.toml", "workflow.lock", "pyproject.toml", "pylock.toml")
-            )
-        )
-        lock = loads(files["workflow.lock"])
-        validate("Lock", lock)
-        _require(all(lock[key] == out[key] for key in ("runtime", "compiler", "catalog")))
-        _require(all(out["adapters"].get(alias) == pin for alias, pin in lock["adapters"].items()))
-        _require(
-            lock["pylock"]["sha256"] == sha256(files["pylock.toml"])
-            and lock["pylock"]["size"] == len(files["pylock.toml"])
-        )
-        _require(lock["dependency_spec_sha256"] == sha256(files["pyproject.toml"]))
-        project = toml(files["workflow.toml"])
-        _require(
-            project.get("runtime") == lock["runtime"]["id"]
-            and isinstance(project.get("suite"), str)
-            and project["suite"] in files
-        )
+    _require(out["name"] == req["name"])
+    files = {}
+    folded = set()
+    for name, data in out["files"].items():
+        check_path(name)
+        folded.add(name.casefold())
+        files[name] = binary(data)
+    _require(len(folded) == len(files) and sum(map(len, files.values())) <= 256 << 10)
+    _require(all(name in files for name in ("workflow.toml", "workflow.lock", "pyproject.toml", "pylock.toml")))
+    lock = loads(files["workflow.lock"])
+    validate("Lock", lock)
+    if req.get("generation", "newest") != "newest":
+        # The ID of a generation is the hash of its three pins.
+        pins = {key: lock[key] for key in ("runtime", "compiler", "catalog")}
+        _require(sha256(canonical(pins)) == req["generation"])
+    _require(
+        lock["pylock"]["sha256"] == sha256(files["pylock.toml"])
+        and lock["pylock"]["size"] == len(files["pylock.toml"])
+    )
+    _require(lock["dependency_spec_sha256"] == sha256(files["pyproject.toml"]))
+    project = toml(files["workflow.toml"])
+    _require(
+        project.get("runtime") == lock["runtime"]["id"]
+        and isinstance(project.get("suite"), str)
+        and project["suite"] in files
+    )
 
 
 # What is said about a policy or a run holds after that expires, also when it does on the way here.
@@ -650,7 +642,9 @@ def _verify(op, oid, req, out):
         _require(all(a < b for a, b in zip(sources, sources[1:])))
     elif model == "AuthoringCatalog":
         _served(req.get("generation"), out)
-        _authoring(out)
+        _require(len({starter["name"] for starter in out["starters"]}) == len(out["starters"]))
+    elif model == "StarterProject":
+        _starter(req, out)
     elif model == "BuildReport":
         _require(all(not row["passed"] or not row["issues"] for row in rows))
     elif model == "ReleaseDetails":

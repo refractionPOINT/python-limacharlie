@@ -11,29 +11,30 @@ async def open_ticket(w: Flow, event: dict) -> dict:
         await w.read("owner", "owner", args={"type": "hostname", "value": event["host"]}, timeout_s=30)
     except Failed:
         w.value("no_owner", value=True)
-    ticket = w.intent(
-        "describe_ticket",
-        "http.send@1",
-        connection="tickets",
-        target=event["host"],
-        args={"method": "POST", "path": "/tickets", "json": {"title": event["title"]}},
-        operation_key=event["id"],
-    )
     try:
-        sent = await w.effect("send_ticket", ticket, projection=["/json/error", "/status"], timeout_s=60)
+        sent = await w.effect(
+            "send_ticket",
+            "http.send@1",
+            connection="tickets",
+            target=event["host"],
+            args={"method": "POST", "path": "/tickets", "json": {"title": event["title"]}},
+            operation_key=event["id"],
+            projection=["/json/error", "/status"],
+            timeout_s=60,
+        )
     except Failed as failure:
         if w.branch("stale", trigger["late_ms"] > 3600000):
             return {"tracked_in": "nobody", "why": failure.reason, "status": failure.status}
-        page = w.intent(
-            "describe_page",
-            "http.send@1",
-            connection="pager",
-            target="on-call",
-            args={"method": "POST", "path": "/pages", "json": {"why": failure.detail}},
-            operation_key=w.run_id,
-        )
         try:
-            await w.effect("page", page, timeout_s=30)
+            # Without an operation_key: once per run.
+            await w.effect(
+                "page",
+                "http.send@1",
+                connection="pager",
+                target="on-call",
+                args={"method": "POST", "path": "/pages", "json": {"why": failure.detail}},
+                timeout_s=30,
+            )
         except Failed:
             raise
         return {"tracked_in": "pager", "why": failure.reason, "status": failure.status}

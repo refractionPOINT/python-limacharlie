@@ -37,7 +37,7 @@ from ..files import CHILD_CONFIGS, has_no_case
 from ..shape import mismatch as _mismatch
 from ..tables import TableInvalid
 from ..withheld import Held, withhold
-from .answers import too_many_addresses, wrong_answer, wrong_time
+from .answers import asks_secret, deeper, too_many_addresses, wrong_answer, wrong_time
 from .fakes import ASK, Answered, Fakes, Fault
 from .http import as_answered, wrong_template, wrong_values
 
@@ -403,7 +403,8 @@ class Run:
         self.steps = self.report["steps"]
         # The steps that refused their own arguments, whatever a fake answered.
         self._refused = {
-            _key(s["at"]): s["reason"] for s in self.steps if s.get("reason") in ("invalid_request", "too_many_addresses")
+            _key(s["at"]): s["reason"] for s in self.steps
+            if s.get("reason") in ("extension_secret_refused", "invalid_request", "too_many_addresses")
         }
         # Its one line for people and the links to a sensor, detection, case and event, as [about] says them.
         self.about = self.report.get("about") or {}
@@ -1150,6 +1151,9 @@ class _Session:
                 raise refuse(f"list {args['entry']!r} in the entries of this read in workflow.toml")
         elif read["operation"].startswith("http.") and args["path"] not in read.get("paths", []):
             raise refuse(f"list {args['path']!r} in the paths of this read in workflow.toml")
+        elif read["operation"] == "extension.read@1":
+            if (name := f"{args['extension']}/{args['action']}") not in read.get("extensions", []):
+                raise refuse(f"list {name!r} in the extensions of this read in workflow.toml")
         # A key is one request over all attempts of the step, and counts once.
         asked = self._asked.setdefault(slot, {})
         new = key not in asked
@@ -1162,7 +1166,8 @@ class _Session:
         elif asked[key] != (alias, _key(args)):
             raise refuse(f"key {key!r} was already used for another read of this step")
 
-        outside = read["operation"].startswith("http.")
+        http = read["operation"].startswith("http.")
+        outside = http or read["operation"] == "extension.read@1"
 
         def project_answer(value):
             if outside:
@@ -1173,7 +1178,7 @@ class _Session:
             except LookupError as exc:
                 raise refuse(f"the projection names a field the value lacks: {exc}") from None
 
-        if outside and (wrong := wrong_values(args)):
+        if http and (wrong := wrong_values(args)):
             self.failures.append((step_id, f"ctx.read({alias!r}): {wrong}"))
             raise _Stop(fault={"status": "failed", "code": "invalid_request"})
         if wrong := wrong_time(read["operation"], args, message["now_ms"]):
@@ -1182,8 +1187,17 @@ class _Session:
         if read["operation"] == "ip.locate@1" and (wrong := too_many_addresses(operation["limits"], args)):
             self.failures.append((step_id, f"ctx.read({alias!r}): {wrong}"))
             raise _Stop(fault={"status": "failed", "code": "too_many_addresses"})
+        if read["operation"] == "extension.read@1":
+            wrong, code = None, "invalid_request"
+            if deeper(args["data"], operation["limits"]["levels"]):
+                wrong = f"data has more than {operation['limits']['levels']} levels"
+            elif asks_secret(args["data"]):
+                wrong, code = "the code of an activity cannot pass a secret: call the action in a step of the flow", "extension_secret_refused"
+            if wrong:
+                self.failures.append((step_id, f"ctx.read({alias!r}): {wrong}"))
+                raise _Stop(fault={"status": "failed", "code": code})
         # Only an outside service may get a credential that a step named in its projection.
-        held = Held(() if outside else message.get("credentials", ()))
+        held = Held(() if http else message.get("credentials", ()))
         if name := next((name for name in sorted(args) if held.in_(args[name])), None):
             why = f"{name!r} holds a value that looks like a credential, which a step named in its projection"
             self.failures.append((step_id, f"ctx.read({alias!r}): {why}. Leave it out, or take another field."))

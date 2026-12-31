@@ -242,7 +242,7 @@ def test_init_of_a_project_that_nobody_starts_by_hand(local_project, tmp_path): 
 
     text = (local_project.root / "workflow.toml").read_bytes().replace(b'triggers = ["manual"]', b'triggers = ["dr"]')
     starter = _starter(local_project, **{"workflow.toml": text})
-    WorkflowProject(tmp_path / "new").init(template="nightly-export", starters=[starter])
+    WorkflowProject(tmp_path / "new").init(template="nightly-export", starter=starter)
     assert "allow_manual" not in json.loads((tmp_path / "new" / GRANTS).read_bytes())
 
 

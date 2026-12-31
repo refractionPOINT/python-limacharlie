@@ -102,6 +102,8 @@ class Fault(Exception):
     - ``http.get@1``, ``http.query@1`` and ``http.send@1``: ``Fault("failed", "http_refused",
       response={"status": 409, "json": {...}})`` is what the service answered.
       The failed item of a map has it
+    - ``extension.request@1`` and ``extension.read@1``: ``Fault("failed", "extension_refused",
+      response={"message": "There is no such ticket"})`` is the extension that says it did nothing
     - ``http.get@1`` and ``http.query@1``: ``Fault("failed", "unknown",
       response={"status": 500})`` is an error of the service, which is no answer to the question. Without the
       response the service said nothing. When the last try ends so, the step is
@@ -182,8 +184,15 @@ class Fault(Exception):
                     f"else of its answer, not {self.response!r}"
                 )
             return dict(self.response)
+        if (self.status, code) == ("failed", "extension_refused"):
+            try:
+                validate("ExtensionRefusal", self.response)
+            except ValueError as exc:
+                raise ValueError(f'{self}: response is what the extension says, {{"message": "..."}}: {exc}') from None
+            return dict(self.response)
         if kind not in ("read", "poll", "effect") or (self.status, code) != ("failed", "http_refused"):
-            raise ValueError(f"{self}: only an HTTP step that fails with http_refused, or an HTTP read with unknown, has a response")
+            raise ValueError(f"{self}: only an HTTP step that fails with http_refused, an HTTP read with unknown, or a call "
+                "of an extension with extension_refused has a response")
         try:
             response = as_answered(self.response)
             validate("HttpResponse", response)
@@ -495,6 +504,7 @@ class Fakes:
           reply was lost, and the result is there, but nobody knows whether this request
           made it. A flow reads it with ``result.get("changed", default)``
         - ``http.send@1``: ``status`` (default 200), ``json``, ``text``
+        - ``extension.request@1``: ``data`` (default ``{}``)
         - ``sensor.isolate@1``, ``sensor.rejoin@1``: ``isolated``, ``changed``
         - ``sensor.tag@1``: ``tags``, those the sensor had before
         - ``adapter.enable@3``, ``adapter.disable@3``: ``changed``

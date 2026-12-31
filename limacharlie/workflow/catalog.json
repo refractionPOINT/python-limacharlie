@@ -779,6 +779,84 @@
       ],
       "version": "1"
     },
+    "extension.read@1": {
+      "adapter": "lc",
+      "approval": false,
+      "description": "Call an action of an extension that says it only reads. extension and action are fixed text, listed in the policy's extensions. Sent again when no answer comes. data has the extension's own form.",
+      "inputs": "ExtensionInput",
+      "kind": "read",
+      "limits": {
+        "levels": 32,
+        "request_bytes": 65536,
+        "response_bytes": 262144,
+        "result_bytes": 65536,
+        "timeout_seconds": 30
+      },
+      "outputs": "ExtensionResponse",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "capacity_busy",
+        "destination_busy",
+        "extension_action_unknown",
+        "extension_fleet_action",
+        "extension_impersonated",
+        "extension_misconfigured",
+        "extension_not_found",
+        "extension_not_reached",
+        "extension_not_read_only",
+        "extension_parameter_unknown",
+        "extension_refused",
+        "extension_secret_refused",
+        "extension_use_operation",
+        "invalid_request"
+      ],
+      "version": "1"
+    },
+    "extension.request@1": {
+      "adapter": "lc",
+      "approval": false,
+      "approval_args": [
+        "action",
+        "data",
+        "extension"
+      ],
+      "description": "Call an action of an extension, once. extension and action are fixed text, listed in the policy's extensions. The extension acts with its own key. Some actions need an approval by default.",
+      "inputs": "ExtensionInput",
+      "kind": "effect",
+      "limits": {
+        "levels": 32,
+        "request_bytes": 65536,
+        "response_bytes": 262144,
+        "result_bytes": 65536,
+        "timeout_seconds": 150
+      },
+      "outputs": "ExtensionResponse",
+      "permissions": [
+        "ext.request"
+      ],
+      "receipt": "none",
+      "refusals": [
+        "access_denied",
+        "capacity_busy",
+        "destination_busy",
+        "extension_action_unknown",
+        "extension_fleet_action",
+        "extension_impersonated",
+        "extension_misconfigured",
+        "extension_not_found",
+        "extension_not_reached",
+        "extension_parameter_unknown",
+        "extension_refused",
+        "extension_secret_refused",
+        "extension_use_operation",
+        "invalid_request"
+      ],
+      "version": "1"
+    },
     "http.get@1": {
       "adapter": "http",
       "approval": false,

@@ -208,7 +208,7 @@ def render(
 
     def checked(own_profile, own_policy):
         """What validate finds. What only the service refuses is a warning here"""
-        found = [*check_profile(doc, sources, own_profile), *check_policy(doc, own_policy, own_profile)]
+        found = [*check_profile(doc, sources, own_profile), *check_policy(doc, own_policy, own_profile, sources)]
         settings = check_settings(doc, sources, own_policy) if own_policy is not None else []
         return [*({**f, "severity": "warning"} for f in found), *settings]
 

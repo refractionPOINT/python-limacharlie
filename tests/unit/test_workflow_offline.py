@@ -231,6 +231,9 @@ def messages(findings, severity=None):
 
 def test_every_extension_request_has_its_grant():
     for name, op in CATALOG["operations"].items():
+        if op["inputs"] == "ExtensionInput":
+            assert extension_grant(name) is None  # the action that each call names, see extension_actions
+            continue
         assert (extension_grant(name) is not None) == ("ext.request" in op.get("permissions", []) or name == "jira.sync@1")
 
 
@@ -307,7 +310,7 @@ hives:
   dr-general:
     risky:
       data:
-        detect: {{op: exists, path: event}}
+        detect: {{event: json, op: exists, path: event}}
         respond:
         - action: start workflow
           workflow: respond
@@ -398,6 +401,57 @@ def test_a_rule_that_reads_what_an_alert_may_not_have(tmp_path, detect, action, 
         where, field, *more = read
         said = f"{found[0]['message']} {found[0]['hint']}"
         assert f"{where} reads {field}, and not every alert has it" in said and all(text in said for text in more), said
+
+
+@pytest.mark.parametrize("detect, accepted", [
+    ("{op: exists, path: event/N}", False),
+    ("{target: edr, op: exists, path: event/N}", False),
+    ("{target: 5, op: exists, path: event/N}", False),  # Not a text, so it counts as missing.
+    ("{event: json, op: exists, path: event/N}", True),
+    ("{target: edr, event: json, op: exists, path: event/N}", True),
+    ("{event: [json], op: exists, path: event/N}", False),
+    ("{events: [json, NEW_PROCESS], op: exists, path: event/N}", True),
+    ("{events: json, op: exists, path: event/N}", False),
+    ("{events: [json, 4], op: exists, path: event/N}", False),
+    ("{op: is tagged, tag: vip}", True),
+    ("{op: is, path: routing/investigation_id, value: a}", True),
+    ("{op: is, path: routing/hostname, value: a}", False),
+    *((f"{{op: {op}, rules: [{first}, {{op: exists, path: event/N}}]}}", accepted) for op in ("and", "or") for first, accepted in (
+        ("{op: is tagged, tag: vip}", True), ("{op: is, path: routing/investigation_id, value: a}", True),
+        ("{event: json, op: exists, path: event/N}", False),
+    )),
+    ("{op: and, rules: [{op: exists, path: event/N}, {op: is tagged, tag: vip}]}", False),
+    ("{op: and, rules: [{op: is tagged, tag: vip}, text]}", False),
+    ("{op: and, rules: []}", False),
+    ("{op: and, rules: {op: is tagged, tag: vip}}", False),
+    ("{op: exists, path: event/N, rules: [{op: is tagged, tag: vip}]}", False),
+    ("{target: detection, op: exists, path: cat}", True),
+    ("{target: schedule, op: exists, path: event/N}", True),
+])
+def test_a_rule_that_does_not_name_its_events(tmp_path, detect, accepted):
+    action = "{action: start workflow, workflow: respond, inputs: {n: 4}}"
+    (tmp_path / "rule.yaml").write_text(f"detect: {detect}\nrespond: [{action}, {action}]\n")
+    found = check_rules(DOC, FILES, "respond", [tmp_path])
+    # Once for a rule, however often it starts the workflow.
+    assert [(f["code"], f["severity"]) for f in found] == ([] if accepted else [("rule_refused", "warning")]), found
+    if not accepted:
+        assert found[0]["message"].startswith(f"{tmp_path / 'rule.yaml'}: ") and "event: json" in found[0]["message"]
+
+
+@pytest.mark.parametrize("name, accepted", [
+    ("ticket-changed", False), ("svc-desk-ex", True), ("svc-desk", False), ("desk-ex", False),
+])
+def test_the_name_of_a_rule_that_does_not_name_its_events(tmp_path, name, accepted):
+    rules = {name: {"data": {
+        "detect": {"op": "exists", "path": "event/N"},
+        "respond": [{"action": "start workflow", "workflow": "respond", "inputs": {"n": 4}}],
+    }}, "another": {"data": {
+        "detect": {"op": "exists", "path": "event/N"}, "respond": [{"action": "start workflow", "workflow": "another"}],
+    }}}
+    (tmp_path / "rules.yaml").write_text(json.dumps({"hives": {"dr-general": rules}}))
+    found = check_rules(DOC, FILES, "respond", [tmp_path])
+    assert [f["code"] for f in found] == ([] if accepted else ["rule_refused"])
+    assert all(f"general.{name}: " in f["message"] for f in found)
 
 
 def test_an_action_outside_a_rule_has_no_rule_name(tmp_path):

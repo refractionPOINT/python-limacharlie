@@ -170,8 +170,9 @@ limacharlie workflow template list
 limacharlie workflow init sample --template NAME
 ```
 
-Use `--template-sha256` with a digest from `template list` to check the
-template's files before creation. The default project includes an async
+Use `--template-sha256` to check the template's files before creation. The hash
+is the `project_sha256` that an earlier `init` of the template returned, and
+`template list` has it for the built-in ones. The default project includes an async
 `@workflow` function, closed JSON schemas and a version 3 suite with both
 branch outcomes. The compiler parses source without importing it. Use
 literal step IDs and aliases and the named operations on `Flow`. Generate
@@ -563,6 +564,12 @@ limacharlie workflow validate --project demo --profile-file profile.json --polic
   they are added when the alert is stored, so a rule that you test on stored alerts passes, and live it starts nothing.
   Use `gen_time`, or `routing/event_time`. It is a warning, and an error with `--strict`. Rules with another target are
   not checked for this.
+- They also warn when the service would refuse such a rule because it does not name its events (`rule_refused`). A rule
+  without a `target`, or with `target: edr`, needs `event` or `events` at the top of `detect`, for example `event: json`
+  for the events of a webhook adapter. It can also start with `op: is tagged` or `path: routing/investigation_id`, itself
+  or as the first of the `rules` of an `and` or an `or`.
+- No finding does not mean that a rule is accepted. The service checks the whole rule, and what you may do, when you save
+  it, and it has the last word.
 - `limacharlie workflow schema cases.create@1` has the permissions and the extension
   that one operation needs, what is missing without a permission that it can do without, its
   limits, and why it can fail. Without a version it is the
@@ -932,9 +939,10 @@ workflow or of its policy. The `artifact_sha256` of the answer is what `package 
 
 ### Diagnostics and runs
 
-`authoring catalog` returns starter files and pins. With `--generation newest`
+`authoring catalog` returns the pins and the list of starters. With `--generation newest`
 or `--generation ID` they are those of that [generation](#generations), and
-`generations` lists all that the region builds with. For low-level publication,
+`generations` lists all that the region builds with. `authoring starter --name NAME`, with
+the same `--generation`, returns the files of one starter in base64. For low-level publication,
 use `package upload` for source, project, source tree, both locks, suite and
 wheels, then `builds compile` with the upload ID and source digests. The
 service generates the plan and source map. For optional tenant diagnostics,
@@ -1046,9 +1054,14 @@ approve, and `run decide` decides it:
 
 ```bash
 limacharlie workflow run approval --run-id "$RUN_ID" --approval-id "$APPROVAL_ID"
-limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --decision approve
+limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --intent-sha256 "$INTENT" --decision approve
 limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" --decision deny --note "Not during the freeze"
 ```
+
+`run approval` shows the operation and its values, such as the extension, the action and the data of an
+`extension.request@1` or the host of an `http.send@1`, and prints the whole command that decides it. `--decision approve` needs
+the `--intent-sha256` of that command, also in a `--file`. It says which action you looked at, and the lists of runs do not
+show it. A denial sends nothing out and does not need it.
 
 A denial can say why with `--note`, one line of at most 512 characters. `run events` shows it as
 `decision_note` beside `decided_by`, and so does `run jobs` until the workflow goes on after the denial. No workflow can read
@@ -1068,8 +1081,8 @@ Without `may_decide` the service does not know, which does not mean no. stderr s
 lists `approvers`, `run approval` has no `deciders`: everybody with the permission `workflow.approve` may decide then.
 
 `run decide` reads the job, its revision and what the action would do from the run, which needs `workflow.run.get`. In
-the SDK, `waiting_approval` returns these for `decide`. With `--intent-sha256`, as `run approval` prints the command, a
-decision about another action than the one that you looked at is refused. When the approval no longer waits, the refusal (`denied`) has the
+the SDK, `waiting_approval` returns these for `decide`: take the `intent_sha256` of the `get_approval` that you showed. A
+decision about another action than the one of `--intent-sha256` is refused. When the approval no longer waits, the refusal (`denied`) has the
 `reason_code` `APPROVAL_DECIDED`, `APPROVAL_EXPIRED`, `RUN_CANCELLED` or `RUN_ENDED`. Without a `reason_code`
 the service does not say which it is: the approval no longer waits, or you may not see it. In a terminal,
 the values of the action (`fields`) are below the table, and nothing of them is cut. `reason` is why the workflow asks:
@@ -1483,7 +1496,7 @@ What to do is in the rule, except for two reasons:
   list has the text.
 
 `fleet attention --kind rule_fault` lists such workflows of all organizations. `workflow validate --rules` finds many of these
-rules before they run: it warns when a rule needs a field that an alert may not have.
+rules before they run: it warns when a rule needs a field that an alert may not have. It does not check all that the service does.
 
 ### Connections that cannot sign in
 
@@ -2012,6 +2025,7 @@ deadline of the build.
 | After `workflow` | SDK method | Request | HTTP response | Required access |
 |---|---|---|---|---|
 | `authoring catalog` | `get_authoring_catalog` | `GetAuthoringCatalogRequest` | 200 `AuthoringCatalog` | `workflow.get` |
+| `authoring starter` | `get_starter` | `GetStarterRequest` | 200 `StarterProject` | `workflow.get` |
 | `budget get` | `get_run_budget` | `GetRunBudgetRequest` | 200 `Budget` | `workflow_policy.get` |
 | `budget set` | `set_run_budget` | `SetRunBudgetRequest` | 200 `Budget` | `workflow_policy.set` |
 | `builds cancel` | `cancel_build` | `CancelBuildRequest` | 200 `Build` | `workflow.set` |
