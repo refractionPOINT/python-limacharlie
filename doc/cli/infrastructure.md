@@ -49,7 +49,7 @@ nothing to back up.` on stderr (also with `--quiet`) and the command exits 0.
 This needs a recent Infrastructure extension.
 
 Available hive flags: `--hive-cloudsec-policy`, `--hive-cloudsec-provider`,
-`--hive-cloudsec-query`, `--hive-cloudsec-code-rule`, `--hive-mailsec-provider`, `--hive-dr-mail`, `--hive-mailsec-policy`, `--hive-app-control-policy`, `--hive-app-control-rule`, `--hive-host-posture-rule`, `--hive-acl`, `--hive-dr-general`, `--hive-dr-managed`, `--hive-dr-service`,
+`--hive-cloudsec-query`, `--hive-cloudsec-code-rule`, `--hive-mailsec-provider`, `--hive-dr-mail`, `--hive-mailsec-policy`, `--hive-endpoint-control-policy`, `--hive-endpoint-control-rule`, `--hive-app-control-policy`, `--hive-app-control-rule`, `--hive-host-posture-rule`, `--hive-acl`, `--hive-dr-general`, `--hive-dr-managed`, `--hive-dr-service`,
 `--hive-fp`, `--hive-cloud-sensor`, `--hive-extension-config`, `--hive-yara`,
 `--hive-lookup`, `--hive-secret`, `--hive-query`, `--hive-playbook`,
 `--hive-ai-agent`, `--hive-ai-skill`, `--hive-ai-memory`,
@@ -86,6 +86,8 @@ the set permission also covers deletes.
 | `dr-mail` | `--hive-dr-mail` | `mailsec.get` | `mailsec.set` |
 | `dr-managed` | `--hive-dr-managed` | `dr.list.managed` | `dr.set.managed`, `dr.del.managed` |
 | `dr-service` | `--hive-dr-service` | metadata: `dr.list`, `dr.list.managed`, `dr.list.replicant`, `dr.list.service`; data: `dr.list.replicant`, `dr.list.service` | `dr.set.replicant`, `dr.set.service`, `dr.del.replicant`, `dr.del.service` |
+| `endpoint_control_policy` | `--hive-endpoint-control-policy` | `app_control.get` | `app_control.set` |
+| `endpoint_control_rule` | `--hive-endpoint-control-rule` | `app_control.get` | `app_control.set`, and read access to each Lookup that a rule names |
 | `external_adapter` | `--hive-external-adapter` | `externaladapter.get.mtd`, `externaladapter.get` | `externaladapter.set` (+ `externaladapter.set.mtd`), `externaladapter.del` |
 | `extension_config` | `--hive-extension-config` | `ext.conf.get.mtd`, `ext.conf.get` | `ext.conf.set` (+ `ext.conf.set.mtd`), `ext.conf.del` |
 | `fp` | `--hive-fp` | `fp.ctrl` | `fp.ctrl` |
@@ -200,17 +202,21 @@ Disable unwanted rules with `usr_mtd.enabled: false` instead of editing them;
 the extension preserves that choice. Customer-authored rules remain editable.
 Rule keys have no reserved prefix; each `dr-mail` record contains one rule, with its on/off state in `usr_mtd.enabled`.
 
-### Application Control as code
+### Endpoint Control as code
 
-Application Control policies and rules are ordinary Hive records, each in its own hive (`app_control_policy` and `app_control_rule`):
+[Endpoint Control](endpoint-control.md) policies and rules are ordinary Hive records, each in its own hive (`endpoint_control_policy` and `endpoint_control_rule`):
 
 ```bash
-limacharlie sync pull --config-file app-control.yaml --hive-app-control-policy --hive-app-control-rule
-limacharlie sync push --config-file app-control.yaml --hive-app-control-policy --hive-app-control-rule --dry-run
-limacharlie sync push --config-file app-control.yaml --hive-app-control-policy --hive-app-control-rule
+limacharlie sync pull --config-file endpoint-control.yaml --hive-endpoint-control-policy --hive-endpoint-control-rule
+limacharlie sync push --config-file endpoint-control.yaml --hive-endpoint-control-policy --hive-endpoint-control-rule --dry-run
+limacharlie sync push --config-file endpoint-control.yaml --hive-endpoint-control-policy --hive-endpoint-control-rule
 ```
 
-Both hives are also included by `--all`. Records are stored under `hives.app_control_policy` and `hives.app_control_rule`; a rule's key is its rule ID and its `policies` field names the policy records it applies to. Push the policies together with the rules that reference them. The syncing identity needs `app_control.get` to pull and `app_control.set` to push.
+Both hives are also included by `--all`. Records are stored under `hives.endpoint_control_policy` and `hives.endpoint_control_rule`; a rule's key is its rule ID and its `policies` field names the policy records it applies to. Push the policies together with the rules that reference them. The syncing identity needs `app_control.get` to pull and `app_control.set` to push, and it must be able to read each Lookup that a rule names.
+
+A push that disables a policy, changes its tags or platforms, or removes it with `--force`, stops it on the machines that no other policy covers. `sync` doesn't count them, so look at `--dry-run` first. `limacharlie endpoint-control policy delete --key <name>` without `--confirm` shows the number for one policy and deletes nothing.
+
+The App Control hives that Endpoint Control replaces (`app_control_policy`, `app_control_rule`) still sync, with their own flags and with `--all`, for as long as the API has them.
 
 ### Cloud Security and Code Security configuration
 

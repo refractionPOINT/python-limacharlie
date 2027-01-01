@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
-from typing import Any
+from typing import Any, Callable
 
 import click
 import yaml
@@ -210,7 +210,13 @@ def merge_current_metadata_or_warn(hive: Hive, hive_name: str, record: HiveRecor
     record.enabled = False
 
 
-def make_hive_group(group_name: str, hive_name: str, noun_singular: str, noun_plural: str | None = None, value_key: str | None = None, index_keys: tuple[str, ...] | None = None, explain_prefix: str | None = None) -> click.Group:
+# Runs before a record is deleted, disabled or written: (ctx, hive, change,
+# record, confirmed), with change one of "delete", "disable" and "set". It
+# raises to stop the change.
+BeforeChange = Callable[[click.Context, Hive, str, HiveRecord, bool], None]
+
+
+def make_hive_group(group_name: str, hive_name: str, noun_singular: str, noun_plural: str | None = None, value_key: str | None = None, index_keys: tuple[str, ...] | None = None, explain_prefix: str | None = None, before_change: BeforeChange | None = None) -> click.Group:
     """Create a Click group for a specific hive type.
 
     Args:
@@ -242,11 +248,15 @@ def make_hive_group(group_name: str, hive_name: str, noun_singular: str, noun_pl
             ``register_explain`` is last-write-wins, so a module-level
             override replaces whatever the factory registered.
         explain_prefix: Dotted ``--ai-help`` path the group is mounted at, for
-            groups nested under another command (e.g. ``"app-control.policy"``
-            for a ``policy`` group inside ``app-control``). Explain texts are
+            groups nested under another command (e.g. ``"endpoint-control.policy"``
+            for a ``policy`` group inside ``endpoint-control``). Explain texts are
             looked up by the full command path, so a nested group registered
             under its bare ``group_name`` would never be found. Defaults to
             ``group_name`` for top-level groups.
+        before_change: Called before a record is deleted, disabled or set, and
+            stops the change by raising. ``set`` and ``disable`` then take
+            ``--confirm`` too, and the function decides when they need it.
+            ``set`` calls it with the record as it is about to be written.
 
     Returns:
         click.Group: The configured group with list, get, set, delete commands.
@@ -276,7 +286,7 @@ def make_hive_group(group_name: str, hive_name: str, noun_singular: str, noun_pl
         f"metadata is kept and only the flagged fields change (--tag replaces the tag list). A record that "
         f"does not exist yet is created disabled, with a warning, unless --enabled is passed. "
         f"With no metadata at all, a new record gets the hive's own default (most hives: disabled; "
-        f"cloudsec_policy, acl and the app-control hives: enabled). "
+        f"cloudsec_policy, acl and the endpoint-control hives: enabled). "
         f"Pass --enabled/--disabled, or set usr_mtd.enabled in the input file, to be explicit."
     )
     explain_delete = f"Delete {article} {noun_singular} from the '{hive_name}' hive. Requires --confirm for safety."
@@ -349,6 +359,12 @@ def make_hive_group(group_name: str, hive_name: str, noun_singular: str, noun_pl
                  "stdin or --input-file remains the recommended path for humans.",
         )(fn)
 
+    def _confirm_option(fn):
+        if before_change is None:
+            return fn
+        return click.option("--confirm", is_flag=True, default=False,
+                            help="Confirm a change that the command asks you to confirm.")(fn)
+
     @grp.command("set", help=f"Create or update {article} {noun_singular}.")
     @click.option("--key", required=True, help="Record key name.")
     @click.option("--input-file", type=click.Path(exists=True), default=None, help="JSON or YAML file with record data.")
@@ -359,8 +375,9 @@ def make_hive_group(group_name: str, hive_name: str, noun_singular: str, noun_pl
         "--enabled/--disabled", "enabled", default=None,
         help=f"Set usr_mtd.enabled on the {noun_singular}. Overrides any value in the input file. Without metadata, a new record gets the hive's own default (most hives: disabled). With metadata flags and no usr_mtd in the input, an existing record keeps the metadata the flags do not change; a new record without --enabled is created disabled (with a warning).",
     )
+    @_confirm_option
     @pass_context
-    def set_cmd(ctx, key, input_file, tags, comment, enabled, value=None) -> None:
+    def set_cmd(ctx, key, input_file, tags, comment, enabled, value=None, confirm=False) -> None:
         input_has_mtd = False
         if value is not None:
             if input_file:
@@ -418,6 +435,8 @@ def make_hive_group(group_name: str, hive_name: str, noun_singular: str, noun_pl
             record.comment = comment
         if enabled is not None:
             record.enabled = enabled
+        if before_change is not None:
+            before_change(ctx, hive, "set", record, confirm)
         result = hive.set(record)
         _output(ctx, result)
         if value_key and enabled is None and not input_has_mtd:
@@ -441,10 +460,14 @@ def make_hive_group(group_name: str, hive_name: str, noun_singular: str, noun_pl
     @click.option("--confirm", is_flag=True, default=False, help="Confirm deletion.")
     @pass_context
     def delete_cmd(ctx, key, confirm) -> None:
-        if not confirm:
+        if not confirm and before_change is None:
             raise click.UsageError("Destructive operation requires --confirm flag.")
         org = _get_org(ctx)
         hive = Hive(org, hive_name)
+        if before_change is not None:
+            before_change(ctx, hive, "delete", HiveRecord(key), confirm)
+            if not confirm:
+                raise click.UsageError("Nothing was deleted: this needs the --confirm flag.")
         result = hive.delete(key)
         _output(ctx, result)
 
@@ -461,11 +484,14 @@ def make_hive_group(group_name: str, hive_name: str, noun_singular: str, noun_pl
 
     @grp.command("disable", help=f"Disable {article} {noun_singular}.")
     @click.option("--key", required=True, help="Record key name.")
+    @_confirm_option
     @pass_context
-    def disable_cmd(ctx, key) -> None:
+    def disable_cmd(ctx, key, confirm=False) -> None:
         org = _get_org(ctx)
         hive = Hive(org, hive_name)
         record = hive.get_metadata(key)
+        if before_change is not None:
+            before_change(ctx, hive, "disable", record, confirm)
         record.enabled = False
         result = hive.set(record)
         _output(ctx, result)

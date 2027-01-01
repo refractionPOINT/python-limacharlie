@@ -2,6 +2,31 @@
 
 ## NEXT
 
+### Endpoint Control replaces App Control and Network Control
+
+- **New `limacharlie endpoint-control`**, for the new record types `endpoint_control_policy` and `endpoint_control_rule`. One policy
+  covers programs and the network, and one rule says everything about an app. It has `policy` and `rule` (`list`, `get`, `set`,
+  `delete`, `enable`, `disable`, `tag`), and the commands that `app-control` had: `status`, `readiness`, `signers` and `observations`.
+- **`endpoint-control check` is new.** It says what happens to a program or a connection on a machine, and which policy and rule
+  settle it.
+- **Before a policy stops, the CLI says on how many machines.** `endpoint-control policy delete`, `policy disable`, and a
+  `policy set` that changes which machines or areas the policy is for, show how many machines lose protection. `delete` always needs
+  `--confirm`, the other two when machines would lose protection. If the machines can't be counted, nothing changes.
+- **Removed: `limacharlie app-control` and `limacharlie network-control`.** Records of the old types stay available with
+  `limacharlie hive`, and `app_control_policy` and `app_control_rule` still sync.
+- **Changed in the SDK:** `limacharlie.sdk.app_control.AppControl` is now `limacharlie.sdk.endpoint_control.EndpointControl`. It has
+  two new methods, `check` and `impact`. `allow_observations` writes `endpoint_control_rule` records.
+
+### New permissions: `endpoint_control_policy` and `endpoint_control_rule` hives
+
+- `sync pull --all`, `--hive-endpoint-control-policy` and `--hive-endpoint-control-rule` now read these two hives, which needs
+  `app_control.get`, as for the App Control hives. A key without it fails `sync pull --all`; `sync pull --all-available` skips
+  the hives with a warning. Pushing needs `app_control.set`, and read access to each Lookup that a rule names.
+- `endpoint-control policy set`, `delete` and `disable` also need `app_control.get` and `ext.request`, to count the machines.
+  `endpoint-control check` needs the same two.
+
+### Workflows
+
 - **Workflows: a run can begin when the event has no value for an input that a D&R rule names.** The input schema of the workflow
   decides. When it does not require the input, the run begins without it, and `workflow run get` names it (`inputs_missing`).
 - **Workflows: `rule_faults` says which inputs did not fit.** It counts the starts of rules that began no run, with one of three reasons:

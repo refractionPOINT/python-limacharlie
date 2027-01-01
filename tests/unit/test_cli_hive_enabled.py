@@ -239,10 +239,10 @@ def _shortcut_set(group_args, current, args, payload):
 def test_shortcut_tag_and_comment_keep_an_existing_record_enabled():
     current = _existing({"enabled": True, "comment": "old", "expiry": 5000})
     gets, posts, result = _shortcut_set(
-        ["app-control", "policy"], current,
-        ["--tag", "t", "--comment", "c"], {"data": {"mode": "off"}})
+        ["endpoint-control", "rule"], current,
+        ["--tag", "t", "--comment", "c"], {"data": {"apps": [{"path": "/usr/bin/nc"}], "run": "block"}})
     assert result.exit_code == 0, result.output
-    assert [g[1] for g in gets] == ["hive/app_control_policy/test-oid/k/mtd"]
+    assert [g[1] for g in gets] == ["hive/endpoint_control_rule/test-oid/k/mtd"]
     assert json.loads(posts[0][2]["usr_mtd"]) == {"enabled": True, "tags": ["t"], "comment": "c", "expiry": 5000}
 
 

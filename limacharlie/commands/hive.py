@@ -127,6 +127,8 @@ _KNOWN_HIVE_TYPES = [
     "mailsec_provider",
     "mailsec_policy",
     "dr-mail",
+    "endpoint_control_policy",
+    "endpoint_control_rule",
     "app_control_policy",
     "app_control_rule",
     "host_posture_rule",
@@ -192,8 +194,9 @@ hold configuration data.  Common hive names include:
   ai_memory        - AI agent memories (partial-merge updates)
   ai_cost_model    - Per-org AI cost/savings economic model
   app              - AI-generated iframe web apps
-  app_control_policy - Application Control policies
-  app_control_rule - Application Control rules (record key is the rule id)
+  endpoint_control_policy - Endpoint Control policies
+  endpoint_control_rule - Endpoint Control rules (record key is the rule id)
+  app_control_policy, app_control_rule - App Control (replaced by Endpoint Control)
   host_posture_rule - Host Posture rules (record key is the rule id)
 
 Each record returned contains:
@@ -285,7 +288,7 @@ be a JSON or YAML document.
 
 When neither usr_mtd nor metadata flags are supplied, new records use the
 hive's own enabled default (most hives default to disabled; cloudsec_policy,
-acl and the app-control hives default to enabled) and data-only updates
+acl and the endpoint-control hives default to enabled) and data-only updates
 preserve the existing metadata.  Pass --enabled/--disabled or set
 usr_mtd.enabled to choose explicitly.
 A supplied usr_mtd block replaces the record's metadata wholesale: with no
@@ -816,8 +819,10 @@ Hives are key-value stores that hold different types of configuration
 data for a LimaCharlie organization.  Each hive type stores a specific
 kind of data. Cloud Security uses cloudsec_provider, cloudsec_policy,
 cloudsec_query, and cloudsec_code_rule. Email Security uses mailsec_provider,
-mailsec_policy, and dr-mail. Application Control uses app_control_policy and
-app_control_rule. Host Posture uses host_posture_rule. Other known types: dr-general, dr-managed, dr-service, fp,
+mailsec_policy, and dr-mail. Endpoint Control uses endpoint_control_policy and
+endpoint_control_rule, which replace app_control_policy, app_control_rule,
+network_control_policy and network_control_rule. Host Posture uses
+host_posture_rule. Other known types: dr-general, dr-managed, dr-service, fp,
 cloud_sensor, extension_config, yara, lookup, secret, query, playbook,
 ai_agent, ai_skill, ai_memory, external_adapter, sop, org_notes.
 

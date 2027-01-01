@@ -346,6 +346,9 @@ class Configs:
         "dr-general",
         "dr-mail",
         "mailsec_policy",
+        "endpoint_control_policy",
+        "endpoint_control_rule",
+        # Replaced by Endpoint Control, and synced as long as the API has them.
         "app_control_policy",
         "app_control_rule",
         "host_posture_rule",
