@@ -137,6 +137,7 @@ PROFILES = {
             "workflow history", "workflow package plan", "workflow queue list", "workflow records delete",
             "workflow records get", "workflow records incr", "workflow records list", "workflow records merge",
             "workflow records put", "workflow rollback", "workflow run graph", "workflow run io",
+            "workflow run item-labels",
             "workflow skill install",
         ],
     },

@@ -934,6 +934,9 @@ release that waits because records changed. Without `standing` nothing starts un
 and when the update was saved while the workflow was paused or turned off. A policy that takes something away that the running release needs is written with the warning
 `running_version_loses`, which says what stops.
 
+`live_since_ms` says since when new starts use the release that is live: the last approval, resume, lift or save that made them use it.
+`status get` says it in words, and so does `history` for the live one of its releases.
+
 To look at a version before anybody approved it, `package find --package-sha256 HASH` takes the `package_sha256` of the
 workflow or of its policy. The `artifact_sha256` of the answer is what `package plan`, `package blob` and `package download` take.
 
@@ -964,7 +967,9 @@ what the service or the extension said, in the form that a handler of the flow g
 job went on after it: to a handler, or to the `raise` that ends one. `run get` prints the whole command for a run that failed
 this way. `run io` needs the permission
 `workflow.evidence.get`, and a policy that had `inspect_step_values: true` and
-`inspect_seconds` when the run began: it works for that many seconds from the begin. When a run failed
+`inspect_seconds` when the run began: it works for that many seconds from the begin. Without values, `reason` says why:
+`inspection_disabled` (the policy did not let anybody see them), `inspection_no_time` (it kept them for 0 seconds) or
+`inspection_expired` (the time is over). When a run failed
 because a value is missing or does not fit its schema, the `detail` of the step
 that failed names that value, in `run events` and `run jobs` (add `--output
 json` or `-W`: a table cuts it). For some refusals the `detail` is a fixed
@@ -1025,7 +1030,9 @@ can be short or empty and still have a `cursor`: `--all` follows them.
 
 `waits_for` of each run says what it waits for: `approval`, `signal` or `outcome`, or several of them.
 `unknown` is an approval or a signal that began to wait before the service kept the kind. `run get` has
-the field too. To list only some of them, and to count them all:
+the field too, and so has each run that has not ended in any other list. It is empty when the run
+waits for no person, but for a time, a sandbox or a service, and it is missing when the service could not tell, such as for a run with more than 10,000 waits. stderr says both in words.
+A run whose content you may not see (`content_withheld`) has none. To list only some of them, and to count them all:
 
 ```bash
 limacharlie workflow run list --waits-for approval --waits-for outcome --all
@@ -1034,7 +1041,9 @@ limacharlie workflow run list --wait-counts --limit 1
 
 `--waits-on caller` leaves out the approvals that you may not decide now, and `--waits-on others` lists the runs that wait
 for an approval and for none that you may decide. An approval of which the service cannot tell is in the first list. A signal
-and an outcome are listed as `--waits-for` says, so with `--waits-for approval` no run is in both lists.
+and an outcome are listed as `--waits-for` says, so with `--waits-for approval` no run is in both lists. With
+`--waits-on others --waits-for approval --waits-for outcome` the list also has the runs with an action to settle, as long as no
+approval in them is for you.
 
 An action whose outcome nobody knows is in `pending_outcomes` of its run in the list, at most 5 of them, for a caller who may
 say what happened. Each has the `operation`, its target, and the `job_id` (with `run_id` for one of a child run). stderr has
@@ -1043,7 +1052,7 @@ the `run reconcile` command for it. `more_outcomes` says that there may be other
 These options set `--state needs_person` by themselves. A run with a wait of `unknown` kind is in the list
 for `approval` and in the one for `signal`. `wait_counts` has the number of `runs` for each kind, and
 `approval_or_outcome` counts a run with both once. `on_caller` and `on_others` split the number for `approval` as
-`--waits-on` does, and `on_caller_or_outcome` is for `--waits-on caller` with both kinds. `incomplete` there means that there are at least that
+`--waits-on` does, and `on_caller_or_outcome` and `on_others_or_outcome` are for `--waits-on` with both kinds. `incomplete` there means that there are at least that
 many, so 0 with `incomplete` does not say that there are none. Without `wait_counts` in the answer, the service
 could not count this time, and the list is good all the same. The counts follow `--workflow`, `--release-sha256`, `--source-oid`, `--from-ms` and `--until-ms`, but not
 `--waits-for` or `--limit`. In a region whose service is older, the command fails with
@@ -1069,6 +1078,10 @@ limacharlie workflow run decide --run-id "$RUN_ID" --approval-id "$APPROVAL_ID" 
 `extension.request@1` or the host of an `http.send@1`, and prints the whole command that decides it. `--decision approve` needs
 the `--intent-sha256` of that command, also in a `--file`. It says which action you looked at, and the lists of runs do not
 show it. A denial sends nothing out and does not need it.
+
+`cannot_send` says that an approval would send nothing, because the service does not take a value of the request. `why` is
+`empty`, `slash` (a slash or a backslash in the value), `dots` (a part of the path that is `.` or `..`) or `other`, and `param` names
+the value when the service can tell. Once approved, the step ends with `invalid_request`.
 
 A denial can say why with `--note`, one line of at most 512 characters. `run events` shows it as
 `decision_note` beside `decided_by`, and so does `run jobs` until the workflow goes on after the denial. No workflow can read
@@ -1147,7 +1160,8 @@ questions that the change may depend on. `counts` are those of the whole run on 
 that the run began before the service kept this list, so there may be more. `at_least: true` in `counts` means that the
 service stopped counting early: there may be more of each than it says, also where it says 0. Read every page then, also
 after a page that is empty but has a `cursor`. Without `workflow.approve` a change has
-`targets_withheld` in place of its target.
+`targets_withheld: permission` in place of its target. With `restricted_run` an access tag (`acl:`) restricts the run, and the target is hidden
+from everybody whom the tag does not let in.
 For a call of an extension, `extension` and `action` say what was called, and the table shows them as
 `ext-name/action` in place of `extension.request@1`. The approvals that wait and `held list` do the same.
 
@@ -1228,10 +1242,15 @@ In Python use `service.pages("list_runs", parent_run_id=run_id)`: a page can be 
 
 Reading a child run needs the same `workflow.run.get`.
 
+The items of a map are shown with a hash of their key, such as `each[3f2a]/close`. `run jobs --run-id ID --labels` shows the
+keys that the author of the workflow gave them, such as a host name, and has them in `item_labels`, the outermost map first. A key is a value
+of the run, so this needs `workflow.evidence.get` and a policy that lets people see values, as `run io` does, and the audit log has
+each request. `run item-labels --run-id ID --job-id JOB` returns only the keys, for up to 100 jobs.
+
 A job that waits for a child run, or ended with it, says in `blocking_child`
 which state that run is in, why, and which of its steps failed. `run list` and
-`run get` have the `failed_step` of a run with its `attempts`, and when it
-started and ended. `run list --from-ms A --until-ms B` lists the runs created
+`run get` have in `failed_at` the step that failed (`step_id`) and what it calls (`use`), with the `attempts`
+of the run, and when it started and ended. `run list --from-ms A --until-ms B` lists the runs created
 from A until just before B. In `run list`, a caller with `workflow.approve` also sees
 the `pending_approvals` of each run. One with a `run_id` belongs to a child run: read and
 decide it with that ID. `more_approvals` says that the list may not hold all of them. For an action
@@ -1613,14 +1632,19 @@ it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_refer
 | `save_policy` | Save the policy again to accept the change, or change what it allows. With `blocking_child`, that child workflow was changed |
 | `publish_version` | The policy names another package than the published one. Publish that version again, or save the policy with the published one |
 | `fix_child` | Look at the status of the workflow in `blocking_child` first, and at `allow_subflow` of its policy |
-| `remove_access_tag` | Remove the `acl:` or `segment:` tag from the `workflow` record itself: with such a tag it cannot run |
+| `remove_access_tag` | Remove the `acl:` or `segment:` tag from the `workflow` record itself, or from its policy when the reason is `NOT_ALLOWED`, or `NOT_FOUND` with the policy in `record`: with such a tag it cannot run |
 
 Without `remedy` the service cannot tell, or something else blocks the workflow: see `lift` and `reason`. A refused start has
 `remedy` in its error too. With the state `disabled`,
 `disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status list --expired` lists the
 workflows whose policy expired, the last one first: `status list` alone does not have them. A workflow can take up
 to a minute to appear there after its policy expired; `status get` says it at once. `status get` and `status list` have
-these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says.
+these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says. `starts_last_day` and
+`failures_last_day` count from `day_counted_since_ms` on: this clock hour (UTC) and the 23 before it. Without them nobody counted, which is not 0.
+
+With the reason `CANDIDATE_NOT_FOUND`, `version_because` says why the saved version of the workflow cannot be used: `turned_off` (its
+`workflow` record is disabled: enable it), or `expired` with the time in `version_expired_at_ms` (save it again with a later expiry, or with
+none). Without it the version is not there, or you may not see it. The refusal of a policy, when you save or check it, says it too.
 
 `expires_at_ms` is when the policy expires, and nothing starts from then on. stderr says it in the last 30 days.
 The event `workflow_policy_expiring` comes 7 days before, with the same `expires_at_ms`. At the end comes
@@ -1695,7 +1719,9 @@ are listed however old they are. The table says since when a run waits, and `-` 
 `waiting_since_ms`, and `at_ms` can be hours earlier. Without an option below, the rows are in the order of `at_ms`. `waiting_for` in `orgs` counts
 what the runs wait for: an `approval` (split into `approval_on_caller`, those that you may decide or of which nobody can tell,
 and `approval_on_others`), an `answer` of a person, another `signal`, or `unknown`, which may need a person
-too. A run with two kinds of wait is in both. `subject` says what the run is about: its subject, or else its host. `totals` has the
+too. A run with two kinds of wait is in both. Each run in `waiting` and `unclear` has its own kinds in `waits_for`, the same words and
+`outcome`. Where you have `workflow.approve`, `deciders` names up to 5 who can decide its approval that ends first, and `deciders_more`
+says how many others can. `subject` says what the run is about: its subject, or else its host. `totals` has the
 number of each kind. `at_least` says that counting stopped, so there may be more, also when a number is 0. When the
 region of an organization does not answer, the command asks again for some seconds. Then it names the organization, lists
 it in `unknown` and exits 3, because its rows and numbers are missing. The `reason` there says why:
@@ -1809,7 +1835,9 @@ could not be read are in `unknown` with `NOT_READ`. Hosts may
 also be isolated in the organizations in `unknown`, whose region did not answer or cannot tell yet (exit 3; `NOT_OPEN`
 is no failure, as above), and in `not_allowed`, where
 you lack `workflow.run.get` (exit 4). `not_allowed` ends at 1,000 organizations: `not_allowed_count` has the number
-of all of them, and with `asked: 0` nothing was asked. Without `workflow.approve` a change has `targets_withheld`.
+of all of them, and with `asked: 0` nothing was asked. Without `workflow.approve` a change has `targets_withheld`,
+which says why its target is not there, as in `run changes`. Here and in `held list` the target of a
+run that an access tag restricts is hidden from everybody, also from those whom the tag lets in.
 
 For a list to work through, write it as CSV:
 
@@ -1994,9 +2022,11 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   `workflow_connection` record, also through a pinned child (`via_child`), with their
   unfinished runs. `GUID` is `sys_mtd.guid` of the record. No revocation names a
   connection: to stop it, disable the record. Every later use is then refused, also in
-  runs that have started. `earlier_version` marks a release that was made from an
-  earlier version of the record, such as another secret or host: it cannot use the
-  connection any more, and each of its unfinished runs ends at its next call.
+  runs that have started. `unusable_because` marks a release that cannot use the
+  connection any more: each of its unfinished runs ends at its next call. It is `changed` (the
+  record changed after the release was made, such as its secret or host), `recreated` (the
+  record was deleted and made again) or `secret_gone` (the Secret that the record names is
+  missing, turned off or expired, has an access tag, or was deleted and made again).
   `last_check` is what the last `connection check` found, whoever ran it. It is there
   for 30 days, until the record changes. The totals also count workflows that an access tag hides from you. `checked` says what it stands on: `signed_in` or `form_only`. It needs `workflow_policy.get`.
 - `records uses --selector table --value GUID` shows in the same way what uses a
@@ -2118,6 +2148,7 @@ deadline of the build.
 | `run graph` | `get_run_graph` | `GetRunGraphRequest` | 200 `RunGraph` | `workflow.run.get` |
 | `run inspect` | `inspect_run` | `InspectRunRequest` | 200 `Inspection` | `workflow.run.get`, `workflow_policy.get`, `workflow.evidence.get` |
 | `run io` | `get_step_io` | `GetStepIoRequest` | 200 `StepIO` | `workflow.run.get`, `workflow.evidence.get` |
+| `run item-labels` | `get_item_labels` | `GetItemLabelsRequest` | 200 `ItemLabels` | `workflow.run.get`, `workflow.evidence.get` |
 | `run jobs` | `list_jobs` | `ListJobsRequest` | 200 `JobPage` | `workflow.run.get` |
 | `run list` | `list_runs` | `ListRunsRequest` | 200 `RunPage` | `workflow.run.get` |
 | `run obligations` | `list_obligations` | `ListObligationsRequest` | 200 `ObligationPage` | `workflow.run.get` |

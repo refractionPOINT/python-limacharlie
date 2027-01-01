@@ -643,7 +643,7 @@ def test_hosts_that_came_after_the_list_are_not_forgotten(gateway, tmp_path):
         {"oid": org(1), "actions": 2, "hosts_isolated": 2, "asks_approval": 0},
     ])]),
     # The list has both, and does not say which hosts they are.
-    (2, [waiting(*(held(1, effect_id=effect, target_sensor=None, targets_withheld=True) for effect in (ID, OLD)))]),
+    (2, [waiting(*(held(1, effect_id=effect, target_sensor=None, targets_withheld="permission") for effect in (ID, OLD)))]),
 ])
 def test_a_drop_does_not_begin_without_the_name_of_every_host(gateway, tmp_path, counted, pages):
     for _, page in pages:

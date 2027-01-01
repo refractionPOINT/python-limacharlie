@@ -19,8 +19,9 @@ ActivationStatus = TypedDict("ActivationStatus", {
     'expires_at_ms': NotRequired['int'],
     'intent_sha256': NotRequired['str'],
     'lift': NotRequired["Literal['approve', 'save', 'release']"],
+    'live_since_ms': NotRequired['int'],
     'package_sha256': NotRequired['str'],
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_no_time', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'rebuild_by_ms': NotRequired['int'],
     'rebuild_required': NotRequired['bool'],
     'release_sha256': NotRequired['str'],
@@ -32,6 +33,8 @@ ActivationStatus = TypedDict("ActivationStatus", {
     'standing': NotRequired['StandingRelease'],
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
     'stop': NotRequired['Stop'],
+    'version_because': NotRequired["Literal['turned_off', 'expired']"],
+    'version_expired_at_ms': NotRequired['int'],
     'waiting_since_ms': NotRequired['int'],
     'warnings': NotRequired['list[PolicyWarning]'],
     'workflow': 'str',
@@ -223,6 +226,7 @@ ApprovalDetail = TypedDict("ApprovalDetail", {
     'arguments_sha256': 'str',
     'binding': 'str',
     'cannot_decide': NotRequired["Literal['not_listed', 'not_yet', 'already_voted', 'unnamed']"],
+    'cannot_send': NotRequired['CannotSend'],
     'deciders': NotRequired['Deciders'],
     'expires_at_ms': 'int',
     'failed_inputs': NotRequired['list[FailedInput]'],
@@ -305,6 +309,8 @@ AttentionCounts = TypedDict("AttentionCounts", {
 AttentionItem = TypedDict("AttentionItem", {
     'about': NotRequired['RunAbout'],
     'at_ms': 'int',
+    'deciders': NotRequired['list[str]'],
+    'deciders_more': NotRequired['int'],
     'detail_code': NotRequired['str'],
     'expires_at_ms': NotRequired['int'],
     'kind': "Literal['failed', 'waiting', 'unclear', 'waiting_for_sandbox', 'start_limit', 'rule_fault']",
@@ -318,6 +324,7 @@ AttentionItem = TypedDict("AttentionItem", {
     'runs_at_least': NotRequired['bool'],
     'state': NotRequired['str'],
     'waiting_since_ms': NotRequired['int'],
+    'waits_for': NotRequired["list[Literal['approval_on_caller', 'approval_on_others', 'answer', 'signal', 'outcome', 'unknown']]"],
     'workflow': 'str',
 })
 
@@ -381,7 +388,7 @@ Blob = TypedDict("Blob", {
 })
 
 BlockingChild = TypedDict("BlockingChild", {
-    'failed_step': NotRequired['str'],
+    'failed_at': NotRequired['FailedAt'],
     'reason': NotRequired['str'],
     'run_id': 'str',
     'state': 'str',
@@ -441,6 +448,11 @@ CancelRunRequest = TypedDict("CancelRunRequest", {
     'expected_revision': NotRequired['str'],
     'idempotency_key': 'str',
     'run_id': 'str',
+})
+
+CannotSend = TypedDict("CannotSend", {
+    'param': NotRequired['str'],
+    'why': "Literal['empty', 'slash', 'dots', 'other']",
 })
 
 Capabilities = TypedDict("Capabilities", {
@@ -1221,11 +1233,13 @@ Error = TypedDict("Error", {
     'error_code': "Literal['invalid', 'denied', 'not_found', 'conflict', 'budget_exceeded', 'unavailable', 'incomplete', 'outcome_unknown', 'unprocessable']",
     'field': NotRequired['str'],
     'message': NotRequired['str'],
-    'reason_code': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'reason_code': NotRequired["Literal['inspection_disabled', 'inspection_no_time', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'record': NotRequired['MissingRecord'],
     'remedy': NotRequired["Literal['restore_record', 'correct_record', 'save_policy', 'publish_version', 'fix_child', 'remove_access_tag']"],
     'retry_after_ms': NotRequired['int'],
     'retryable': 'bool',
+    'version_because': NotRequired["Literal['turned_off', 'expired']"],
+    'version_expired_at_ms': NotRequired['int'],
 })
 
 Escalation = TypedDict("Escalation", {
@@ -1348,6 +1362,11 @@ ExtensionResponse = TypedDict("ExtensionResponse", {
     'withheld_more': NotRequired['bool'],
 })
 
+FailedAt = TypedDict("FailedAt", {
+    'step_id': 'str',
+    'use': 'str',
+})
+
 FailedInput = TypedDict("FailedInput", {
     'count': 'int',
     'feeds_action': 'bool',
@@ -1400,22 +1419,25 @@ FleetActivation = TypedDict("FleetActivation", {
     'author_label': NotRequired['str'],
     'blocking_child': NotRequired['str'],
     'connection_problems': NotRequired['ConnectionProblems'],
+    'day_counted_since_ms': NotRequired['int'],
     'description': NotRequired['str'],
     'disabled_because': NotRequired["Literal['turned_off', 'expired']"],
     'expired_at_ms': NotRequired['int'],
     'expires_at_ms': NotRequired['int'],
+    'failures_last_day': NotRequired['int'],
     'health_withheld': NotRequired['bool'],
     'last_reason': NotRequired['str'],
     'last_run_ms': NotRequired['int'],
     'last_state': NotRequired['str'],
     'lift': NotRequired["Literal['approve', 'save', 'release']"],
+    'live_since_ms': NotRequired['int'],
     'oid': 'str',
     'open_alerts': NotRequired['int'],
     'package_sha256': NotRequired['str'],
     'policy_sha256': NotRequired['str'],
     'profile': NotRequired['str'],
     'profile_sha256': NotRequired['str'],
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_no_time', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'rebuild_by_ms': NotRequired['int'],
     'rebuild_required': NotRequired['bool'],
     'release_sha256': NotRequired['str'],
@@ -1425,10 +1447,13 @@ FleetActivation = TypedDict("FleetActivation", {
     'selected_ms': NotRequired['int'],
     'stale_reference': NotRequired['StaleReference'],
     'standing': NotRequired['StandingRelease'],
+    'starts_last_day': NotRequired['int'],
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked', 'unknown']",
     'stop': NotRequired['Stop'],
     'tags': NotRequired['list[str]'],
     'tags_more': NotRequired['bool'],
+    'version_because': NotRequired["Literal['turned_off', 'expired']"],
+    'version_expired_at_ms': NotRequired['int'],
     'waiting_since_ms': NotRequired['int'],
     'workflow': 'str',
 })
@@ -1504,7 +1529,7 @@ FleetStopRequest = TypedDict("FleetStopRequest", {
 
 FleetStopResult = TypedDict("FleetStopResult", {
     'oid': 'str',
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_no_time', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'result': "Literal['stopped', 'already_stopped', 'lifted', 'not_stopped', 'other_stop', 'not_allowed', 'unknown']",
     'runs': NotRequired['int'],
     'runs_at_least': NotRequired['bool'],
@@ -1563,6 +1588,11 @@ GetExportRequest = TypedDict("GetExportRequest", {
 
 GetHealthRequest = TypedDict("GetHealthRequest", {
     'workflow': 'str',
+})
+
+GetItemLabelsRequest = TypedDict("GetItemLabelsRequest", {
+    'job_ids': 'list[str]',
+    'run_id': 'str',
 })
 
 GetPackageRequest = TypedDict("GetPackageRequest", {
@@ -1665,6 +1695,7 @@ HandledFailures = TypedDict("HandledFailures", {
     'reason': 'str',
     'status': NotRequired['int'],
     'step_id': 'str',
+    'use': 'str',
 })
 
 Health = TypedDict("Health", {
@@ -1810,7 +1841,7 @@ HeldAction = TypedDict("HeldAction", {
     'run_id': 'str',
     'target_label': NotRequired['str'],
     'target_sensor': NotRequired['TargetSensor'],
-    'targets_withheld': NotRequired['bool'],
+    'targets_withheld': NotRequired["Literal['permission', 'restricted_run']"],
     'top_run_id': 'str',
     'workflow': 'str',
 })
@@ -1856,7 +1887,7 @@ HeldDecisionResult = TypedDict("HeldDecisionResult", {
     'at_least': NotRequired['bool'],
     'hosts_isolated': NotRequired['int'],
     'oid': 'str',
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_no_time', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'result': "Literal['decided', 'already_decided', 'not_restored', 'not_allowed', 'unknown']",
 })
 
@@ -1998,6 +2029,13 @@ Issue = TypedDict("Issue", {
     'span': NotRequired['Span'],
 })
 
+ItemLabels = TypedDict("ItemLabels", {
+    'available': 'bool',
+    'items': 'list[JobLabels]',
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_no_time', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'run_id': 'str',
+})
+
 Job = TypedDict("Job", {
     'address': NotRequired['list[AddressPart]'],
     'address_omitted': NotRequired['bool'],
@@ -2062,6 +2100,11 @@ JobFailure = TypedDict("JobFailure", {
     'observed_items': NotRequired['int'],
     'step': NotRequired['SourceLine'],
     'summary': 'str',
+})
+
+JobLabels = TypedDict("JobLabels", {
+    'job_id': 'str',
+    'labels': 'list[str]',
 })
 
 JobPage = TypedDict("JobPage", {
@@ -3016,7 +3059,7 @@ PolicyCheck = TypedDict("PolicyCheck", {
     'dry_run': 'bool',
     'intent_sha256': 'str',
     'package_sha256': 'str',
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_no_time', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'release_sha256': NotRequired['str'],
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
     'warnings': NotRequired['list[PolicyWarning]'],
@@ -3277,10 +3320,10 @@ RecordResult = TypedDict("RecordResult", {
 
 RecordUse = TypedDict("RecordUse", {
     'active_runs': 'int',
-    'earlier_version': NotRequired['bool'],
     'release_sha256': 'str',
     'released_ms': NotRequired['int'],
     'revision': NotRequired['str'],
+    'unusable_because': NotRequired["Literal['changed', 'recreated', 'secret_gone']"],
     'via_child': NotRequired['str'],
     'workflow': 'str',
 })
@@ -3329,7 +3372,7 @@ Release = TypedDict("Release", {
     'policy_etag': 'str',
     'profile': 'str',
     'proof_sha256': 'str',
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_no_time', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'release_sha256': 'str',
     'remedy': NotRequired["Literal['restore_record', 'correct_record', 'save_policy', 'publish_version', 'fix_child', 'remove_access_tag']"],
     'reviews': NotRequired['list[ReviewDecision]'],
@@ -3375,6 +3418,7 @@ ReleaseHistoryEntry = TypedDict("ReleaseHistoryEntry", {
     'author_label': NotRequired['str'],
     'deselected_ms': NotRequired['int'],
     'live': 'bool',
+    'live_since_ms': NotRequired['int'],
     'package_sha256': 'str',
     'policy': 'dict[str, Any]',
     'profile': 'str',
@@ -3634,7 +3678,7 @@ Run = TypedDict("Run", {
     'ended_ms': NotRequired['int'],
     'ends_as': NotRequired["Literal['completed', 'failed', 'blocked', 'partial', 'timed_out', 'cancelled']"],
     'ends_with_parent': NotRequired['bool'],
-    'failed_step': NotRequired['str'],
+    'failed_at': NotRequired['FailedAt'],
     'findings': NotRequired['Findings'],
     'handled_failures': NotRequired['HandledFailures'],
     'inputs_missing': NotRequired['list[str]'],
@@ -3707,7 +3751,7 @@ RunChange = TypedDict("RunChange", {
     'state': "Literal['applied', 'not_applied', 'unclear', 'in_progress', 'already_done']",
     'target_label': NotRequired['str'],
     'target_sensor': NotRequired['TargetSensor'],
-    'targets_withheld': NotRequired['bool'],
+    'targets_withheld': NotRequired["Literal['permission', 'restricted_run']"],
     'undo': NotRequired['ChangeUndo'],
     'workflow': 'str',
 })
@@ -4028,7 +4072,7 @@ StaleReference = TypedDict("StaleReference", {
 StandingRelease = TypedDict("StandingRelease", {
     'lost_triggers': NotRequired["list[Literal['allow_manual', 'allow_schedule', 'allow_subflow', 'webhook_secret', 'dr_rules']]"],
     'package_sha256': 'str',
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_no_time', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'release_sha256': 'str',
     'since_ms': 'int',
     'state': "Literal['ready', 'awaiting_review', 'paused', 'disabled', 'denied', 'revoked', 'blocked']",
@@ -4117,7 +4161,7 @@ StepIO = TypedDict("StepIO", {
     'output': NotRequired['Any'],
     'output_truncated': 'bool',
     'path': NotRequired['list[PathItem]'],
-    'reason': NotRequired["Literal['inspection_disabled', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
+    'reason': NotRequired["Literal['inspection_disabled', 'inspection_no_time', 'inspection_expired', 'authorization_revoked', 'not_evaluated', 'PACKAGE_NOT_SUBMITTED', 'PACKAGE_PENDING', 'TEST_FAILED', 'PACKAGE_MISMATCH', 'PROFILE_MISMATCH', 'CANDIDATE_NOT_FOUND', 'CONFIG_INVALID', 'REFERENCE_INVALID', 'GRANT_EXCEEDED', 'CHILD_NOT_READY', 'UNSUPPORTED_VERSION', 'STALE_REFERENCES', 'REVIEW_REQUIRED', 'RELEASE_DENIED', 'RELEASE_REVOKED', 'POLICY_PAUSED', 'POLICY_DISABLED', 'ENGINE_UNAVAILABLE', 'QUEUE_FULL', 'SOURCE_NOT_ALLOWED', 'RULE_NOT_ALLOWED', 'ORG_NOT_IN_REGION', 'CANDIDATE_RECREATED', 'SITE_UNAVAILABLE', 'REQUEST_INVALID', 'INPUT_INVALID', 'KEY_REUSED', 'REVISION_CHANGED', 'STATE_CHANGED', 'NOT_FOUND', 'NOT_ALLOWED', 'NOT_ACTIVE', 'POLICY_CHANGED', 'TRIGGER_NOT_ALLOWED', 'DECIDER_NOT_ALLOWED', 'LIMIT_REACHED', 'CAPACITY_BUSY', 'REGION_PAUSED', 'CHILD_PACKAGE_MISSING', 'ENGINE_OLDER_THAN_PACKAGE', 'NO_SUCH_WAIT', 'TOO_MANY_WAITING', 'NEWER_ENGINE', 'APPROVAL_DECIDED', 'APPROVAL_EXPIRED', 'RUN_CANCELLED', 'RUN_ENDED', 'HISTORY_GONE', 'WORKFLOW_STOPPED', 'NOT_SUPPORTED', 'ACL_CONTENT_RESTRICTED']"],
     'response': NotRequired['Any'],
     'response_truncated': NotRequired['bool'],
     'run_id': 'str',
@@ -4418,6 +4462,7 @@ WaitCounts = TypedDict("WaitCounts", {
     'on_caller': 'WaitCount',
     'on_caller_or_outcome': 'WaitCount',
     'on_others': 'WaitCount',
+    'on_others_or_outcome': 'WaitCount',
     'outcome': 'WaitCount',
     'signal': 'WaitCount',
     'unknown': 'WaitCount',

@@ -238,7 +238,7 @@ def test_a_failed_run_says_why(cli_sdk, send):  # noqa: F811
     }
     none = {"complete": True, "items": [], "counts": dict.fromkeys(
         ("applied", "not_applied", "unclear", "in_progress", "already_done", "hosts_isolated"), 0)}
-    run = {**RUN, "state": "failed", "failed_step": "each"}
+    run = {**RUN, "state": "failed", "failed_at": {"step_id": "each", "use": "python"}}
     send.side_effect = pages(run, {"items": [job], "cursor": "c1"}, none)
     result = invoke("run", "get", "--run-id", ID)
     assert result.exit_code == 4 and json.loads(result.stdout) == run
@@ -267,7 +267,7 @@ def test_a_refused_step_names_the_command_that_shows_the_answer(cli_sdk, send, r
     handled = {"seq": "1", "job_id": "c" * 64, "at": {**item["at"], "step_id": "post"}, "state": "completed", "failure": reason,
                "committed_at": "2026-12-30T15:00:00.5Z"}
     refused = 403, canonical({"error_code": "denied", "retryable": False})
-    replies = [{**RUN, "state": "failed", "failed_step": "send"}, {"items": [raised, item, again]}, *([{"items": [handled]}] if who else [])]
+    replies = [{**RUN, "state": "failed", "failed_at": {"step_id": "send", "use": "http.send@1"}}, {"items": [raised, item, again]}, *([{"items": [handled]}] if who else [])]
     send.side_effect = [*pages(*replies), refused]
     shown = invoke("run", "get", "--run-id", ID).stderr
     for job_id, step in (("a" * 64, "send"), ("b" * 64, "close"), ("c" * 64, "post")):
@@ -276,6 +276,9 @@ def test_a_refused_step_names_the_command_that_shows_the_answer(cli_sdk, send, r
         assert (command in shown) is bool(who)
     if who:
         # A step that the author named so, or a history that nobody can read: the job's own step.
+        nameless = {k: v for k, v in replies[0].items() if k != "failed_at"}
+        send.side_effect = [*pages(nameless, {"items": [raised]}), refused]
+        assert f"--job-id {'a' * 64} --step-id send_raise\n" in invoke("run", "get", "--run-id", ID).stderr
         for history in (pages({"items": []})[0], refused):
             send.side_effect = [*pages(replies[0], {"items": [again]}), history, refused]
             assert f"--job-id {'c' * 64} --step-id post_raise\n" in invoke("run", "get", "--run-id", ID).stderr
@@ -483,7 +486,7 @@ def test_a_wait_goes_on_while_a_person_decides(cli_sdk, send, pauses, tmp_path):
     send.side_effect = [(202, canonical(STARTED)), *pages(asks, asks, ENDED)]
     done, answer = start(tmp_path, "--wait", "60")
     assert done.exit_code == 0 and answer["ok"] is True
-    assert done.stderr.count("The run waits for a person: approval") == 1
+    assert done.stderr.count("The run waits for an approval") == 1
     assert f"--approval-id {WAITING['approval_id']}" in done.stderr
 
 
@@ -513,7 +516,7 @@ def test_a_start_that_has_no_run_yet(cli_sdk, send, pauses, tmp_path):  # noqa: 
 
 @pytest.mark.parametrize("reason, said", [
     ("inspection_disabled", "Set inspect_step_values: true and inspect_seconds"),
-    ("inspection_expired", "that is over"), ("not_evaluated", None),
+    ("inspection_no_time", "its inspect_seconds was 0"), ("inspection_expired", "that is over"), ("not_evaluated", None),
 ])
 def test_values_that_are_not_there(cli_sdk, send, reason, said):  # noqa: F811
     send.side_effect = pages({
@@ -549,7 +552,7 @@ def test_a_draft_of_a_policy_names_the_setting_for_values(local_project):  # noq
     ({"step_id": "lookup", "pointer": ""}, "It needs all of the value of step lookup"),
 ])
 def test_the_value_that_a_step_lacked(cli_sdk, send, value, said):  # noqa: F811
-    run = {**RUN, "state": "failed", "reason": "invalid_input", "failed_step": "send", "detail_code": "value_missing"}
+    run = {**RUN, "state": "failed", "reason": "invalid_input", "failed_at": {"step_id": "send", "use": "http.send@1"}, "detail_code": "value_missing"}
     job = {
         "job_id": "a" * 64, "at": {"step_id": "send", "path": [], "attempt": 1}, "state": "failed", "revision": "3",
         "reason": "invalid_input", "detail_code": "value_missing", "missing_value": value,

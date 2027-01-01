@@ -1430,7 +1430,7 @@ def _uses(**over):
         "selector": "connection", "value": GUID, "affected_workflows": 1, "affected_releases": 2, "active_runs": 3,
         "items": [
             {"workflow": "triage", "release_sha256": ID, "active_runs": 2},
-            {"workflow": "triage", "release_sha256": "b" * 64, "active_runs": 1, "earlier_version": True},
+            {"workflow": "triage", "release_sha256": "b" * 64, "active_runs": 1, "unusable_because": "changed"},
         ],
         "last_check": {"at_ms": 1798617600000, "ok": False, "code": "token_refused"},
     }
@@ -1445,7 +1445,7 @@ def test_what_uses_a_record(sdk, send, monkeypatch):
     result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
     assert result.exit_code == 0 and loads(result.stdout) == _uses(cursor="next", incomplete=True)
     assert "Workflows that use it: at least 1. Their releases: at least 2. Unfinished runs of these: at least 3." in result.stderr
-    assert "A release with earlier_version was made before the connection changed" in result.stderr
+    assert "A release with unusable_because cannot use the connection any more" in result.stderr
     assert "Last checked at 2026-12-30 08:00:00 UTC: it did not work (token_refused)." in result.stderr
     assert "--cursor=next" in result.stderr
 
@@ -1467,11 +1467,26 @@ def test_what_uses_a_record(sdk, send, monkeypatch):
 
     send.return_value = 200, canonical(_uses(last_check=None, items=[]))
     result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
-    assert "No check of the connection is known" in result.stderr and "earlier_version" not in result.stderr
+    assert "No check of the connection is known" in result.stderr and "unusable_because" not in result.stderr
 
     send.return_value = 200, canonical(_uses(last_check=None, items=[], affected_workflows=0, affected_releases=0, active_runs=0))
     result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
     assert result.stderr == "Workflows that use it: 0. Their releases: 0. Unfinished runs of these: 0.\n"
+
+
+@pytest.mark.parametrize("why, said", [
+    ("changed", "changed after the release was made"), ("recreated", "the connection was deleted and made again after the release was made"),
+    ("secret_gone", "the Secret that the connection names is missing, turned off or expired, has an access tag"),
+])
+def test_why_a_release_cannot_use_a_connection(sdk, send, monkeypatch, why, said):
+    monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)
+    items = [dict(item) for item in _uses()["items"]]
+    for item in items:
+        item["unusable_because"] = why
+    send.return_value = 200, canonical(_uses(items=items))
+    ask = ["--output", "json", "workflow", "records", "uses", "--value", GUID, "--selector", "connection"]
+    result = CliRunner(mix_stderr=False).invoke(cli, ask)
+    assert result.exit_code == 0 and result.stderr.count(said) == 1, result.stderr
 
 
 @pytest.mark.parametrize("selector, answer", [

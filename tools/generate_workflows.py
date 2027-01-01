@@ -65,7 +65,8 @@ RUN_HINTS = {
     "until_ms": "Only runs created before this time, in Unix milliseconds.",
     "waits_for": "Only runs that wait for a person with one of these. Needs state needs_person.",
     "waits_on": "caller leaves out the approvals that the caller may not decide now. others lists the runs that wait for "
-    "an approval and for none that the caller may decide. Needs state needs_person and top_level.",
+    "an approval and for none that the caller may decide, and with approval and outcome in waits_for also those with an "
+    "outcome to settle. Needs state needs_person and top_level.",
     "wait_counts": "Also count the runs that wait, for each kind of wait. Needs state needs_person. Ask with the "
     "first page alone.",
     "order": "wait_oldest or wait_newest list the runs by when their wait began, and need state needs_person. created, "
@@ -105,7 +106,13 @@ ANSWER_HINTS = {
     "id": "Unique ID of this answer. The same ID with the same answer is taken once.",
 }
 
+LABELS_HINTS = {
+    "job_ids": "The IDs of 1 to 100 jobs of the run.",
+    "run_id": "The run.",
+}
+
 SUMMARIES = {
+    "get_item_labels": "Get the author's own keys of the map items around jobs",
     "list_record_uses": "List what uses a connection or a table",
     "answer": "Answer a waiting run by an outside reference",
     "answer_webhook": "Send a signed answer to a waiting run",
@@ -230,10 +237,21 @@ def methods():
                 [
                     "",
                     "        The releases that use a connection or a table, also through a pinned child",
-                    "        (via_child), with their unfinished runs. earlier_version marks one that was",
-                    "        made from an earlier version of the connection and cannot use it any more.",
+                    "        (via_child), with their unfinished runs. unusable_because marks one that",
+                    "        cannot use the connection any more, and says why.",
                     "        last_check is what the last check_connection of the connection found. The",
                     "        totals are current on every page. With incomplete they are lower bounds.",
+                ]
+            )
+        if op == "get_item_labels":
+            out.extend(
+                [
+                    "",
+                    "        A key is a value of the run, such as a host name, so every other answer has it",
+                    "        hashed. The policy has to let people see values, as for get_step_io, and the",
+                    "        audit log has each request. labels has one for each item around the job, the",
+                    "        outermost first, and an empty text where there is no key. Without available,",
+                    "        reason says why. A job that is not one of the run is left out.",
                 ]
             )
         if op in {"list_revocations", "list_replays"}:
@@ -388,6 +406,8 @@ def methods():
                     hint = DENIAL_NOTES[op]
                 elif op == "decide_held_action" and k in HELD_HINTS:
                     hint = HELD_HINTS[k]
+                elif op == "get_item_labels" and k in LABELS_HINTS:
+                    hint = LABELS_HINTS[k]
                 elif op == "get_step_io" and k in STEP_HINTS:
                     hint = STEP_HINTS[k]
                 out.append(f"            {k}: " + hint)

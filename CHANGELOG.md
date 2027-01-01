@@ -1,5 +1,22 @@
 # Changelog
 
+## NEXT
+
+- **Workflows: a run that waits says for what, in every list.** `waits_for` is there for each run that has not ended, also in
+  `workflow run list` without a filter. It is empty when the run waits for no person. `workflow fleet attention` shows for each run what it waits
+  for, and who can decide an approval that you cannot.
+- **Workflows: `workflow run jobs --labels` names the items of a map by their own keys**, such as a host name, in place of a hash. The policy
+  has to let people see values, and the audit log has each request. `workflow run item-labels` returns only the keys
+  (`Workflows.get_item_labels`). It needs `workflow.evidence.get`.
+- **Workflows: `workflow status get` and `workflow fleet status` say when a workflow cannot start because its saved version is turned off or
+  expired** (`version_because`, `version_expired_at_ms`), and what to do. The refusal of a policy says it too. They also have
+  since when new starts use the release (`live_since_ms`), and `fleet status --health` has the starts and failures of the last day.
+- Workflows: `workflow run approval` says when an approval would send nothing because of a value in the request (`cannot_send`).
+- Workflows: these fields changed. `failed_step` of a run and of `blocking_child` is now `failed_at`, with `step_id` and `use`.
+  `targets_withheld` says why: `permission` or `restricted_run`. `earlier_version` of `workflow records uses` is now
+  `unusable_because`: `changed`, `recreated` or `secret_gone`. `workflow run io` has the reason `inspection_no_time` when the
+  policy keeps values for 0 seconds.
+
 ## 5.41.0 - December 31, 2026
 
 - **Workflows: a run can begin when the event has no value for an input that a D&R rule names.** The input schema of the workflow

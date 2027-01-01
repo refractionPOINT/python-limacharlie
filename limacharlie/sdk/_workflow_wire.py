@@ -620,7 +620,7 @@ def _verify(op, oid, req, out):
     if op == "list_record_uses":
         _require((out["selector"], out["value"]) == (req["selector"], req["value"]))
         # Nobody checks a table, and it has no version of its own in a release.
-        _require(req["selector"] == "connection" or "last_check" not in out and not any("earlier_version" in r for r in rows))
+        _require(req["selector"] == "connection" or "last_check" not in out and not any("unusable_because" in r for r in rows))
     if op == "list_revocations":
         for row in rows:
             _require(all(row[k] == req[k] for k in ("selector", "value") if k in req))
@@ -690,6 +690,10 @@ def _verify(op, oid, req, out):
         # A step returned something, or it was refused. A value that is too large
         # to show leaves only its flag.
         _require(not all(side in out or out.get(f"{side}_truncated") for side in ("output", "response")))
+    elif model == "ItemLabels":
+        # A job that is not one of the run is not in the answer.
+        _require(out["available"] or not rows)
+        _require({row["job_id"] for row in rows} <= set(req["job_ids"]) and len({row["job_id"] for row in rows}) == len(rows))
     elif model == "Release":
         policy = out["policy"]
         _policy(policy)

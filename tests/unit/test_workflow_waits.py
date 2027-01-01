@@ -16,6 +16,7 @@ COUNTS = {
     "approval": {"runs": 3}, "signal": {"runs": 2, "incomplete": True}, "outcome": {"runs": 1},
     "approval_or_outcome": {"runs": 4}, "unknown": {"runs": 1},
     "on_caller": {"runs": 2}, "on_others": {"runs": 1, "incomplete": True}, "on_caller_or_outcome": {"runs": 3},
+    "on_others_or_outcome": {"runs": 2, "incomplete": True},
 }
 
 
@@ -105,6 +106,40 @@ def test_counts_that_the_service_could_not_make(cli_sdk, send, more):  # noqa: F
 
     send.return_value = pages({"items": [], "wait_counts": {**COUNTS, "approval": nobody}})[0]
     assert "at least 0 for an approval" in invoke("run", "list", "--wait-counts", *more).stderr
+
+
+@pytest.mark.parametrize("more, said, row", [
+    ({"waits_for": ["approval", "unknown"], "waiting_since_ms": 1000},
+     "The run waits for an approval, an approval or a signal, since 1970-01-01 00:00:01 UTC.", ", for an approval, an approval or a signal"),
+    ({"waits_for": ["outcome"]}, "The run waits for somebody who says what became of an action.", ", for somebody who says"),
+    ({"waits_for": []}, "The run waits for no person.", ""),
+    # Nobody could read it: that is not the same as none.
+    ({}, "The service could not tell whether the run waits for a person.", ""),
+])
+@pytest.mark.parametrize("state", ["waiting"])
+def test_what_a_run_waits_for(cli_sdk, send, state, more, said, row):  # noqa: F811
+    run = {**RUN, "state": state, **more}
+    send.side_effect = [*pages(run), (503, b""), (503, b"")]
+    shown = invoke("run", "get", "--run-id", RUN["run_id"])
+    assert json.loads(shown.stdout) == run and said + "\n" in shown.stderr
+    send.side_effect = pages({"items": [run]})
+    listed = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", "run", "list"])
+    assert f"{state}{row}" in listed.stdout and ("could not tell" in listed.stderr) is ("waits_for" not in more)
+    if not row:
+        assert f"{state}, for" not in listed.stdout
+
+
+@pytest.mark.parametrize("more, said", [
+    ({"state": "active"}, ""), ({"state": "active", "waits_for": []}, ""), ({"state": "waiting", "content_withheld": True}, ""),
+    # One part of it can wait while another goes on.
+    ({"state": "active", "waits_for": ["approval"]}, "The run waits for an approval."),
+    ({"state": "needs_resolution", "waits_for": ["outcome"]}, "The run waits for somebody who says what became of an action."),
+    ({"state": "needs_resolution"}, "The service could not tell whether the run waits for a person."),
+])
+def test_a_run_says_only_what_is_known_of_its_waits(cli_sdk, send, more, said):  # noqa: F811
+    send.side_effect = [*pages({**RUN, **more}), (503, b""), (503, b"")]
+    shown = invoke("run", "get", "--run-id", RUN["run_id"]).stderr
+    assert said in shown if said else "person" not in shown and "The run waits" not in shown
 
 
 def older(message, field="waits_for"):

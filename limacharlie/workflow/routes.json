@@ -452,6 +452,18 @@
     "response": "Health",
     "success_status": 200
   },
+  "get_item_labels": {
+    "method": "POST",
+    "mutation": false,
+    "path": "/runs/{run_id}/item-labels",
+    "permission": [
+      "workflow.run.get",
+      "workflow.evidence.get"
+    ],
+    "request": "GetItemLabelsRequest",
+    "response": "ItemLabels",
+    "success_status": 200
+  },
   "get_package": {
     "method": "GET",
     "mutation": false,

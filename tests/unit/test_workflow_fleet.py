@@ -752,7 +752,7 @@ def test_what_stays_behind_as_csv(gateway):
         left(
             changed(5, target_sensor={"sid": org(95), "hostname": "=ws,\u202e5"}),
             changed(1, "http.send@1", False, "unclear", connection="@vendor", reason="timeout"),
-            changed(1, "extension.request@1", False, extension="ext-okta", action="wipe", targets_withheld=True), later=True,
+            changed(1, "extension.request@1", False, extension="ext-okta", action="wipe", targets_withheld="permission"), later=True,
         ),
     ]
     gateway.left = list(pages)
@@ -1194,6 +1194,40 @@ def test_since_when_and_for_what_a_run_waits(gateway):
     gateway.attention = [look(orgs=orgs, totals={**totals, "waiting": 4}), look()]
     assert f"They wait, at least: {said}" in run("attention", "--since-ms", "1000").stderr
     assert "They wait" not in run("attention", "--since-ms", "1000").stderr
+
+
+@pytest.mark.parametrize("more, said", [
+    ({"waits_for": ["approval_on_caller", "outcome"], "deciders": ["ana@provider.example"]},
+     "an approval that you can decide, somebody who says what became of an action"),
+    ({"waits_for": ["approval_on_others"], "deciders": ["ana@provider.example", "key:k1"], "deciders_more": 3},
+     "an approval of ana@provider.example or key:k1 and 3 more"),
+    ({"waits_for": ["approval_on_others", "answer", "unknown"]}, "an approval of others, an answer, an approval or a signal"),
+    # Who decides the one of others, nobody can tell apart from the caller's own.
+    ({"waits_for": ["approval_on_caller", "approval_on_others"], "deciders": ["ana@provider.example"]},
+     "an approval that you can decide, an approval of others"),
+    ({}, None),
+])
+def test_what_each_run_waits_for(gateway, more, said):
+    gateway.attention = [look(needs("waiting", 1500, 1, state="waiting", **more))]
+    result = run("attention", "--since-ms", "1000", output="table")
+    assert result.exit_code == 0, result.stderr
+    assert (f"waiting, for {said}" if said else "waiting  ") in result.stdout and ("for" in result.stdout.split("\n")[2]) is bool(said)
+
+
+def test_the_saved_versions_that_cannot_be_used_by_organization(gateway, monkeypatch):
+    row = {"workflow": "contain", "state": "blocked", "reason": "CANDIDATE_NOT_FOUND", "package_sha256": ID}
+    items = [
+        {**row, "oid": org(1), "name": "Tenant\u202e 1", "version_because": "turned_off"},
+        {**row, "oid": org(2), "version_because": "expired", "version_expired_at_ms": 1000},
+    ]
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": items}))
+    result = run("status", "--workflow", "contain")
+    assert json.loads(result.stdout)["items"] == items
+    assert "contain in Tenant\\U0000202E 1: its saved version is turned off, so nothing starts. Enable the workflow record.\n" in result.stderr
+    assert (
+        f"contain in {org(2)}: its saved version expired at 1970-01-01 00:00:01 UTC, so nothing starts. "
+        "Save it again with a later expiry, or with none.\n"
+    ) in result.stderr
 
 
 def test_a_count_that_stopped_is_never_none(gateway):
@@ -1640,16 +1674,18 @@ def test_the_last_run_and_the_stop_of_every_organization(gateway, monkeypatch, s
     stop = {"stop_id": STOP, "scope": "workflow", "by": "u1", "by_label": "ana@provider.example", "reason": "wrong‮", "at_ms": 1000}
     ready = {"workflow": "contain", "package_sha256": ID, "state": "ready"}
     items = [
-        {**ready, "oid": org(1), "name": "Tenant 1", "last_run_ms": 1000, "last_state": "failed", "open_alerts": 2, "stop": stop},
+        {**ready, "oid": org(1), "name": "Tenant 1", "last_run_ms": 1000, "last_state": "failed", "open_alerts": 2, "stop": stop,
+         "day_counted_since_ms": 1000, "starts_last_day": 41, "failures_last_day": 1},
         {**ready, "oid": org(2), "health_withheld": True, "stop": stop}, {"oid": org(3), "workflow": "contain", "state": "unknown", "reason": "SITE_UNAVAILABLE"},
-        {**ready, "oid": org(4), "open_alerts": 0},
+        {**ready, "oid": org(4), "open_alerts": 0, "day_counted_since_ms": 1000, "starts_last_day": 1, "failures_last_day": 0},
     ]
     monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": items}))
     result = run("status", "--workflow", "contain", "--health", output="table")
     assert result.exit_code == 3, result.stderr
     assert gateway.calls[0][2] == {"workflow": "contain", "health": True}
     rows = [re.split(r" {2,}", line) for line in result.stdout.splitlines()]
-    assert ["Tenant 1", "contain", "ready", "1970-01-01 00:00:01 failed", "2"] == rows[2][:5]
+    assert ["Tenant 1", "contain", "ready", "1970-01-01 00:00:01 failed", "41 starts, 1 failed", "2"] == rows[2][:6]
+    assert [row[4] for row in rows[3:6]] == ["-", "-", "1 start, 0 failed"]
     assert [row[3] for row in rows[3:6]] == ["needs workflow.run.get", "not known", "-"]
     assert result.stderr.count("is stopped") == 1
     assert "contain is stopped in 2 organizations since 1970-01-01 00:00:01 UTC by ana@provider.example: wrong\\U0000202E" in result.stderr
