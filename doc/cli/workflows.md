@@ -1245,7 +1245,8 @@ Reading a child run needs the same `workflow.run.get`.
 The items of a map are shown with a hash of their key, such as `each[3f2a]/close`. `run jobs --run-id ID --labels` shows the
 keys that the author of the workflow gave them, such as a host name, and has them in `item_labels`, the outermost map first. A key is a value
 of the run, so this needs `workflow.evidence.get` and a policy that lets people see values, as `run io` does, and the audit log has
-each request. `run item-labels --run-id ID --job-id JOB` returns only the keys, for up to 100 jobs.
+each request. When keys cannot be read, the jobs are still printed without them, stderr says why, and the exit status is 4.
+`run item-labels --run-id ID --job-id JOB` returns only the keys, for up to 100 jobs.
 
 A job that waits for a child run, or ended with it, says in `blocking_child`
 which state that run is in, why, and which of its steps failed. `run list` and
