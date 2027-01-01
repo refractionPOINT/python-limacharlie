@@ -1285,7 +1285,8 @@ the action, because the run or the step was over: look at the destination yourse
     a run that takes such a path fails there with `invalid_input`. Of a list or an object that the flow takes whole, you can
     enter a part: `answer_missing` names it too, and the step gets that part.
   - Neither: the flow has a default for it.
-  - `members`: what later steps read below that place, and have no default for. An answer without one of these is refused.
+  - `members`: what later steps read below that place, and have no default for. Like `pointer`, they count from the start of
+    the whole answer: `/json/ticket/id` for the field `/json/ticket`. An answer without one of these is refused.
 - `--outcome lookup`: the service looks again what became of the action, and settles it if it can tell. A job with
   `can_check_again` takes it, and `run jobs` names those. Others, such as an `http.send@1`, have nothing to look at.
 - `can_go_on` of the job says that the run goes on from this step once you settled it. Without it the run was stopped or
