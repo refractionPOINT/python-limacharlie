@@ -121,8 +121,8 @@ def _to_enter(field):
     else:
         why = "optional: the flow has a default for it"
     if names := field.get("members"):
-        # The place takes any value, and the flow reads these below it without a default.
-        why += f". With {output.format_line_for_reading(', '.join(names))} in it, or the service refuses the answer"
+        # The flow reads these below the place without a default. They count from the start of the answer, as the pointer does.
+        why += f". The answer also needs {output.format_line_for_reading(', '.join(names))}, or the service refuses it"
     return f"{field['pointer'] or 'the whole answer'} ({why})"
 
 

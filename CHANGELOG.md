@@ -1,6 +1,6 @@
 # Changelog
 
-## NEXT
+## 5.41.0 - December 31, 2026
 
 - **Workflows: a run can begin when the event has no value for an input that a D&R rule names.** The input schema of the workflow
   decides. When it does not require the input, the run begins without it, and `workflow run get` names it (`inputs_missing`).
@@ -15,7 +15,7 @@
   `pending_outcomes`, with the command that settles it. An approval that you cannot decide says who can (`deciders`).
 - Workflows: `workflow run approval` has `may_decide`, `cannot_decide` and `may_decide_from_ms` at the top and no longer in
   `deciders`, so it also says that you voted already when the policy names nobody.
-- Workflows: `workflow run jobs` says in `members` which parts of an open value an answer to `workflow run reconcile` must have, and
+- Workflows: `workflow run jobs` says in `members` which places below a field an answer to `workflow run reconcile` must have, and
   in `can_check_again` where the service can look again itself what became of an action (`--outcome lookup`).
   `can_go_on` says whether the run goes on once you settled the action. `workflow run get` says when it doesn't.
 - Workflows: `workflow fleet status --tag TAG` lists the workflows with a tag. `workflow fleet attention --longest-wait` has the run
