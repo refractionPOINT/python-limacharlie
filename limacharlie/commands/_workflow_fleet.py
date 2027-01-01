@@ -554,7 +554,7 @@ def _ended(row, state, reason):
 
 
 def _last_day_shown(row):
-    """The starts and failures of the last day. 1200+ says that there may be more than the service counted"""
+    """The starts and failures of the last day. A + after a number says that there may be more than the service counted"""
     if "starts_last_day" not in row or "failures_last_day" not in row:
         return "-"
     if row.get("last_day_at_least"):
