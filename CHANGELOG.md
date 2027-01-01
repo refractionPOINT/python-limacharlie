@@ -1,6 +1,6 @@
 # Changelog
 
-## NEXT
+## 5.42.0 - January 1, 2027
 
 - **Workflows: a run that waits says for what, in every list.** `waits_for` is there for each run that has not ended, also in
   `workflow run list` without a filter. It is empty when the run waits for no person. `workflow fleet attention` shows for each run what it waits
