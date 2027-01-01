@@ -241,14 +241,18 @@ def _waits_shown(kinds):
     return output.format_line_for_reading(", ".join(_WAITS_FOR.get(kind, kind) for kind in kinds))
 
 
+def _waits_untold(run):
+    """Whether the service could not tell if a run that waits needs a person, which does not mean no.
+    Of a run whose content the caller may not see it does not say it at all"""
+    return run["state"] in ("waiting", "needs_resolution") and "waits_for" not in run and not run.get("content_withheld")
+
+
 def _waits_lines(run):
-    """Whether a run that waits needs a person. Without waits_for the service could not tell, which does not mean no"""
-    if run["state"] not in ("waiting", "needs_resolution"):
-        return []
-    if (kinds := run.get("waits_for")) is None:
+    """Whether a run waits for a person, and with what. One that is active can have a part that does"""
+    if _waits_untold(run):
         return ["The service could not tell whether the run waits for a person."]
-    if not kinds:
-        return ["The run does not wait for a person."]
+    if not (kinds := run.get("waits_for")):
+        return ["The run waits for no person."] if kinds is not None and run["state"] == "waiting" else []
     since = f", since {_utc(run['waiting_since_ms'])}" if "waiting_since_ms" in run else ""
     return [f"The run waits for {_waits_shown(kinds)}{since}."]
 
@@ -857,8 +861,9 @@ _SAID_OF_ITEMS = {
 # Why a release cannot use a connection any more.
 _UNUSABLE = {
     "changed": "changed: the connection changed after the release was made.",
-    "recreated": "recreated: the release was made with another connection of this name, which was deleted.",
-    "secret_gone": "secret_gone: the Secret that the connection names is missing, turned off or expired.",
+    "recreated": "recreated: the connection was deleted and made again after the release was made.",
+    "secret_gone": "secret_gone: the Secret that the connection names is missing, turned off or expired, has an access tag "
+    "(acl: or segment:), or was deleted and made again.",
 }
 
 
@@ -2522,10 +2527,7 @@ def _run_lines(result, counted=False):
             )
     elif counted and not getattr(result, "failed", False):
         lines.append("The service could not count the runs that wait this time. That changes nothing in the list.")
-    if untold := sum(
-        run["state"] in ("waiting", "needs_resolution") and "waits_for" not in run
-        for run in (result["items"] if isinstance(result.get("items"), list) else ())
-    ):
+    if untold := sum(map(_waits_untold, result["items"] if isinstance(result.get("items"), list) else ())):
         lines.append(f"Runs of which the service could not tell whether they wait for a person: {untold}")
     if gone := result.get("not_kept"):
         lines.append(f"Child runs that are not in the list, because their record is no longer kept: {gone}")
@@ -3101,7 +3103,7 @@ for _operation, _path in [
             "table (--selector table), also through a pinned child (via_child), with their unfinished runs. --value is the GUID "
             "of its record: sys_mtd.guid of limacharlie hive get. Look at it before you change, disable or delete the record. "
             "unusable_because marks a release that cannot use the connection any more: changed (the connection changed after the "
-            "release was made), recreated (it was deleted and made again) or secret_gone (its Secret is missing, turned off or expired). last_check "
+            "release was made), recreated (it was deleted and made again) or secret_gone (its Secret cannot be used, or was made again). last_check "
             "is what the last connection check found, whoever ran it, in the last 30 days. With incomplete the totals are lower "
             "bounds."
         )

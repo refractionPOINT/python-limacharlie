@@ -1475,8 +1475,8 @@ def test_what_uses_a_record(sdk, send, monkeypatch):
 
 
 @pytest.mark.parametrize("why, said", [
-    ("changed", "changed after the release was made"), ("recreated", "another connection of this name, which was deleted"),
-    ("secret_gone", "the Secret that the connection names is missing, turned off or expired"),
+    ("changed", "changed after the release was made"), ("recreated", "the connection was deleted and made again after the release was made"),
+    ("secret_gone", "the Secret that the connection names is missing, turned off or expired, has an access tag"),
 ])
 def test_why_a_release_cannot_use_a_connection(sdk, send, monkeypatch, why, said):
     monkeypatch.setattr(workflow, "_get_workflows", lambda ctx: sdk)

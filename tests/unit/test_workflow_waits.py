@@ -112,11 +112,11 @@ def test_counts_that_the_service_could_not_make(cli_sdk, send, more):  # noqa: F
     ({"waits_for": ["approval", "unknown"], "waiting_since_ms": 1000},
      "The run waits for an approval, an approval or a signal, since 1970-01-01 00:00:01 UTC.", ", for an approval, an approval or a signal"),
     ({"waits_for": ["outcome"]}, "The run waits for somebody who says what became of an action.", ", for somebody who says"),
-    ({"waits_for": []}, "The run does not wait for a person.", ""),
+    ({"waits_for": []}, "The run waits for no person.", ""),
     # Nobody could read it: that is not the same as none.
     ({}, "The service could not tell whether the run waits for a person.", ""),
 ])
-@pytest.mark.parametrize("state", ["waiting", "needs_resolution"])
+@pytest.mark.parametrize("state", ["waiting"])
 def test_what_a_run_waits_for(cli_sdk, send, state, more, said, row):  # noqa: F811
     run = {**RUN, "state": state, **more}
     send.side_effect = [*pages(run), (503, b""), (503, b"")]
@@ -129,9 +129,17 @@ def test_what_a_run_waits_for(cli_sdk, send, state, more, said, row):  # noqa: F
         assert f"{state}, for" not in listed.stdout
 
 
-def test_a_run_that_goes_on_says_nothing_of_waits(cli_sdk, send):  # noqa: F811
-    send.side_effect = pages({**RUN, "state": "active"})
-    assert "wait" not in invoke("run", "get", "--run-id", RUN["run_id"]).stderr
+@pytest.mark.parametrize("more, said", [
+    ({"state": "active"}, ""), ({"state": "active", "waits_for": []}, ""), ({"state": "waiting", "content_withheld": True}, ""),
+    # One part of it can wait while another goes on.
+    ({"state": "active", "waits_for": ["approval"]}, "The run waits for an approval."),
+    ({"state": "needs_resolution", "waits_for": ["outcome"]}, "The run waits for somebody who says what became of an action."),
+    ({"state": "needs_resolution"}, "The service could not tell whether the run waits for a person."),
+])
+def test_a_run_says_only_what_is_known_of_its_waits(cli_sdk, send, more, said):  # noqa: F811
+    send.side_effect = [*pages({**RUN, **more}), (503, b""), (503, b"")]
+    shown = invoke("run", "get", "--run-id", RUN["run_id"]).stderr
+    assert said in shown if said else "person" not in shown and "The run waits" not in shown
 
 
 def older(message, field="waits_for"):

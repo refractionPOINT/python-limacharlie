@@ -1030,8 +1030,9 @@ can be short or empty and still have a `cursor`: `--all` follows them.
 
 `waits_for` of each run says what it waits for: `approval`, `signal` or `outcome`, or several of them.
 `unknown` is an approval or a signal that began to wait before the service kept the kind. `run get` has
-the field too, and so has each run in the state `waiting` or `needs_resolution` in any other list. It is empty when such a run
-waits for no person, such as for a timer, and it is missing when the service could not tell. stderr says both in words. To list only some of them, and to count them all:
+the field too, and so has each run that has not ended in any other list. It is empty when the run
+waits for no person, but for a time, a sandbox or a service, and it is missing when the service could not tell. stderr says both in words.
+A run whose content you may not see (`content_withheld`) has none. To list only some of them, and to count them all:
 
 ```bash
 limacharlie workflow run list --waits-for approval --waits-for outcome --all
@@ -1631,7 +1632,7 @@ it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_refer
 | `save_policy` | Save the policy again to accept the change, or change what it allows. With `blocking_child`, that child workflow was changed |
 | `publish_version` | The policy names another package than the published one. Publish that version again, or save the policy with the published one |
 | `fix_child` | Look at the status of the workflow in `blocking_child` first, and at `allow_subflow` of its policy |
-| `remove_access_tag` | Remove the `acl:` or `segment:` tag from the `workflow` record itself, or from its policy when the reason is `NOT_ALLOWED`: with such a tag it cannot run |
+| `remove_access_tag` | Remove the `acl:` or `segment:` tag from the `workflow` record itself, or from its policy when the reason is `NOT_ALLOWED`, or `NOT_FOUND` with the policy in `record`: with such a tag it cannot run |
 
 Without `remedy` the service cannot tell, or something else blocks the workflow: see `lift` and `reason`. A refused start has
 `remedy` in its error too. With the state `disabled`,
@@ -1639,7 +1640,7 @@ Without `remedy` the service cannot tell, or something else blocks the workflow:
 workflows whose policy expired, the last one first: `status list` alone does not have them. A workflow can take up
 to a minute to appear there after its policy expired; `status get` says it at once. `status get` and `status list` have
 these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says. `starts_last_day` and
-`failures_last_day` count from `day_counted_since_ms` on: this clock hour (UTC) and the 23 before it.
+`failures_last_day` count from `day_counted_since_ms` on: this clock hour (UTC) and the 23 before it. Without them nobody counted, which is not 0.
 
 With the reason `CANDIDATE_NOT_FOUND`, `version_because` says why the saved version of the workflow cannot be used: `turned_off` (its
 `workflow` record is disabled: enable it), or `expired` with the time in `version_expired_at_ms` (save it again with a later expiry, or with
@@ -2023,8 +2024,8 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   runs that have started. `unusable_because` marks a release that cannot use the
   connection any more: each of its unfinished runs ends at its next call. It is `changed` (the
   record changed after the release was made, such as its secret or host), `recreated` (the
-  release was made with another record of this name, which was deleted) or `secret_gone`
-  (the Secret that the record names is missing, turned off or expired).
+  record was deleted and made again) or `secret_gone` (the Secret that the record names is
+  missing, turned off or expired, has an access tag, or was deleted and made again).
   `last_check` is what the last `connection check` found, whoever ran it. It is there
   for 30 days, until the record changes. The totals also count workflows that an access tag hides from you. `checked` says what it stands on: `signed_in` or `form_only`. It needs `workflow_policy.get`.
 - `records uses --selector table --value GUID` shows in the same way what uses a

@@ -2,7 +2,7 @@
 
 ## NEXT
 
-- **Workflows: a run that waits says for what, in every list.** `waits_for` is there for each run that waits, also in
+- **Workflows: a run that waits says for what, in every list.** `waits_for` is there for each run that has not ended, also in
   `workflow run list` without a filter. It is empty when the run waits for no person. `workflow fleet attention` shows for each run what it waits
   for, and who can decide an approval that you cannot.
 - **Workflows: `workflow run jobs --labels` names the items of a map by their own keys**, such as a host name, in place of a hash. The policy
