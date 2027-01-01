@@ -423,15 +423,20 @@ def _rule_fault_shown(entry):
     return f"{entry['last_hour']} because {words}, the last at {_utc(entry['last_ms'])} by {whose}"
 
 
-def _health_lines(result):
-    """What stderr says about the numbers of one workflow, or of a list of them"""
+def _health_lines(result, oid, environment=None):
+    """What stderr says about the numbers of one workflow, or of a list of them, of one organization"""
     lines = []
     for health in result.get("items", [result]):
         of = f"{health['workflow']}: " if "items" in result else ""
         if unclear := health.get("needs_resolution"):
+            # Without --oid it reads every organization of the caller.
+            look = shlex.join([
+                "limacharlie", *(("--env", environment) if environment else ()), "workflow", "fleet", "attention", "--oid", oid,
+                "--kind", "unclear", "--workflow", health["workflow"],
+            ])
             lines.append(
                 f"{of}Runs with an action of which nobody knows whether it was done: {'at least ' if unclear >= 1000 else ''}{unclear}. "
-                f"To see them: limacharlie workflow fleet attention --kind unclear --workflow {health['workflow']}"
+                f"To see them: {look}"
             )
         # A number is not there when it is 0, or when the service does not know it yet.
         held, dropped = (health.get(f"starts_{what}_last_hour", "0") for what in ("held", "dropped"))
@@ -2689,7 +2694,8 @@ def _waited_run(ctx, service, receipt, wait):
         )
         return page
     run_id, look = receipt["run_id"], f"limacharlie workflow run get --run-id {receipt['run_id']}"
-    for line in _begins_lines(receipt):
+    begins = _begins_lines(receipt)
+    for line in begins:
         note(ctx, line)
     told = False
     with _progress(ctx, "run") as show:
@@ -2723,7 +2729,7 @@ def _waited_run(ctx, service, receipt, wait):
         }.get(late["reason"], "The service did not answer.")
         page.problem = f"{why} The run goes on by itself: {look}"
     if "state" in run:
-        page.more = "\n".join(_told_of_run(service, run))
+        page.more = "\n".join(line for line in _told_of_run(service, run) if line not in begins)
     return page
 
 
@@ -3030,7 +3036,7 @@ def _remote(op, path):
             if op == "check_connection" and result.get("checked") in _CHECKED:
                 result = _Page(result)
                 result.more = _CHECKED[result["checked"]]
-            if op in {"get_health", "list_health"} and (lines := _health_lines(result)):
+            if op in {"get_health", "list_health"} and (lines := _health_lines(result, service.oid, ctx.obj.environment)):
                 result = _Page(result)
                 result.more = "\n".join(lines)
             if op == "list_monitors" and (lines := _monitor_lines(result)):
