@@ -276,6 +276,9 @@ def test_a_refused_step_names_the_command_that_shows_the_answer(cli_sdk, send, r
         assert (command in shown) is bool(who)
     if who:
         # A step that the author named so, or a history that nobody can read: the job's own step.
+        nameless = {k: v for k, v in replies[0].items() if k != "failed_at"}
+        send.side_effect = [*pages(nameless, {"items": [raised]}), refused]
+        assert f"--job-id {'a' * 64} --step-id send_raise\n" in invoke("run", "get", "--run-id", ID).stderr
         for history in (pages({"items": []})[0], refused):
             send.side_effect = [*pages(replies[0], {"items": [again]}), history, refused]
             assert f"--job-id {'c' * 64} --step-id post_raise\n" in invoke("run", "get", "--run-id", ID).stderr

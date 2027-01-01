@@ -81,6 +81,17 @@ def test_the_jobs_stay_when_the_keys_are_refused(cli_sdk, send):  # noqa: F811
     assert "The keys of the items could not be read: " in shown.stderr and "needs workflow.evidence.get" in shown.stderr
 
 
+def test_the_keys_that_were_read_stay(cli_sdk, send):  # noqa: F811
+    jobs = [job(n, ("each", f"{n:04x}")) for n in range(1, 102)]
+    read = labels(*((n, f"host-{n}") for n in range(1, 101)))
+    send.side_effect = [*pages({"items": jobs[:100], "cursor": "c1"}, {"items": jobs[100:]}, read), (404, b"")]
+    shown = invoke("run", "jobs", "--run-id", ID, "--all", "--labels")
+    items = json.loads(shown.stdout)["items"]
+    assert shown.exit_code == 4 and items[99]["item_labels"] == ["host-100"] and "item_labels" not in items[100]
+    # No permission is missing.
+    assert "Some keys of the items could not be read: " in shown.stderr and "workflow.evidence.get" not in shown.stderr
+
+
 @pytest.mark.parametrize("reason, said", [
     ("inspection_disabled", "Set inspect_step_values: true"), ("inspection_no_time", "its inspect_seconds was 0"),
 ])

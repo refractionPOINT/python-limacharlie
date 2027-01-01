@@ -2707,7 +2707,10 @@ def _label_jobs(service, run_id, page):
             # The jobs were read, and are good without the keys.
             page.failed = True
             why = output.format_line_for_reading(exc.message or exc.reason_code or exc.error_code)
-            said = f"The keys of the items could not be read: {why}. Reading them needs workflow.evidence.get."
+            # What was read before stays.
+            said = f"{'Some' if start else 'The'} keys of the items could not be read: {why.rstrip('.')}."
+            if exc.status_code == 403:
+                said += " Reading them needs workflow.evidence.get."
             page.problem = "\n".join(filter(None, (page.problem, said)))
             return ""
         if not answer["available"]:
