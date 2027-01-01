@@ -1,5 +1,11 @@
 # Changelog
 
+## NEXT
+
+- Workflows: the command that `workflow health get` shows for the runs with an action of which nobody knows whether it was done
+  names the organization. Without that it listed the runs of every organization that you can read.
+- Workflows: `workflow run start --wait` says only once when a run begins later.
+
 ## 5.43.0 - January 1, 2027
 
 - **Workflows: `workflow health get` and `workflow fleet attention --kind start_limit` say what holds every alert that waits to

@@ -481,6 +481,15 @@ def test_a_start_whose_run_fails(cli_sdk, send, pauses, tmp_path):  # noqa: F811
     assert "Step ask failed: user_error" in done.stderr
 
 
+def test_a_wait_that_ends_before_the_run_begins_says_once_when_it_does(cli_sdk, send, pauses, tmp_path):  # noqa: F811
+    later = {"state": "active", "reason": "start_pace", "not_before_ms": 4102444800000}
+    accepted = {**{key: value for key, value in RUN.items() if key != "ended_ms"}, **later}
+    send.side_effect = lambda *args, **kwargs: (200, canonical(accepted)) if send.call_count > 1 else (202, canonical({**STARTED, **later}))
+    done, answer = start(tmp_path, "--wait", "60")
+    assert done.exit_code == 4 and answer["wait"] == "wait_timeout"
+    assert done.stderr.count("begins at 2100-01-01 00:00:00 UTC") == 1
+
+
 def test_a_wait_goes_on_while_a_person_decides(cli_sdk, send, pauses, tmp_path):  # noqa: F811
     asks = {**RUNS_ON, "reason": "approval", "waits_for": ["approval"], "pending_approvals": [WAITING]}
     send.side_effect = [(202, canonical(STARTED)), *pages(asks, asks, ENDED)]
