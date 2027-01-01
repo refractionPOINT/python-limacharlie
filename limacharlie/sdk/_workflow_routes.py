@@ -909,6 +909,35 @@ class WorkflowRoutes:
             "workflow": workflow,
         })
 
+    def get_item_labels(self,
+        *,
+        job_ids: list[str],
+        run_id: str,
+    ) -> m.ItemLabels:
+        """Get the author's own keys of the map items around jobs with workflow.run.get, workflow.evidence.get.
+
+        A key is a value of the run, such as a host name, so every other answer has it
+        hashed. The policy has to let people see values, as for get_step_io, and the
+        audit log has each request. labels has one for each item around the job, the
+        outermost first, and an empty text where there is no key. Without available,
+        reason says why. A job that is not one of the run is left out.
+
+        Args:
+            job_ids: The IDs of 1 to 100 jobs of the run.
+            run_id: The run.
+
+        Returns:
+            ItemLabels: Validated response.
+
+        Raises:
+            ValueError: The request violates the pinned schema.
+            WorkflowsError: Access refused, revision conflict or invalid response.
+        """
+        return self._invoke("get_item_labels", {
+            "job_ids": job_ids,
+            "run_id": run_id,
+        })
+
     def get_package(self,
         *,
         artifact_sha256: str,
@@ -1441,8 +1470,8 @@ class WorkflowRoutes:
         """List what uses a connection or a table with workflow_policy.get.
 
         The releases that use a connection or a table, also through a pinned child
-        (via_child), with their unfinished runs. earlier_version marks one that was
-        made from an earlier version of the connection and cannot use it any more.
+        (via_child), with their unfinished runs. unusable_because marks one that
+        cannot use the connection any more, and says why.
         last_check is what the last check_connection of the connection found. The
         totals are current on every page. With incomplete they are lower bounds.
 
@@ -1667,7 +1696,7 @@ class WorkflowRoutes:
             until_ms: Only runs created before this time, in Unix milliseconds.
             wait_counts: Also count the runs that wait, for each kind of wait. Needs state needs_person. Ask with the first page alone.
             waits_for: Only runs that wait for a person with one of these. Needs state needs_person.
-            waits_on: caller leaves out the approvals that the caller may not decide now. others lists the runs that wait for an approval and for none that the caller may decide. Needs state needs_person and top_level.
+            waits_on: caller leaves out the approvals that the caller may not decide now. others lists the runs that wait for an approval and for none that the caller may decide, and with approval and outcome in waits_for also those with an outcome to settle. Needs state needs_person and top_level.
             workflow: Workflow.
 
         Returns:

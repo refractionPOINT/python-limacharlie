@@ -86,6 +86,8 @@ class WorkflowsError(ApiError):
         # unnamed. What a person has to do before a refused workflow starts again, such as restore_record. None is unknown.
         self.cannot_decide: str | None = None
         self.remedy: str | None = None
+        self.version_because: str | None = None
+        self.version_expired_at_ms: int | None = None
         # Which cause of the reason_code it is, where there are several, such as connection_not_granted.
         self.detail_code: str | None = None
         # What this package adds about the operation that failed, and the CLI shows.
@@ -162,7 +164,7 @@ def _error(op, status, data, mutation):
                 return WorkflowsError("outcome_unknown", status)
     if status == 403 and op == "inspect_run" and data.get("error") == "forbidden":
         reason = data.get("reason_code")
-        if reason not in ("inspection_disabled", "inspection_expired", "authorization_revoked"):
+        if reason not in ("inspection_disabled", "inspection_no_time", "inspection_expired", "authorization_revoked"):
             reason = None
         return WorkflowsError("forbidden", status, reason=reason)
     message = None
@@ -203,6 +205,7 @@ def _error(op, status, data, mutation):
             failure.record = data.get("record")
             failure.cannot_decide, failure.remedy = data.get("cannot_decide"), data.get("remedy")
             failure.detail_code = data.get("detail_code")
+            failure.version_because, failure.version_expired_at_ms = data.get("version_because"), data.get("version_expired_at_ms")
             return failure
         if code not in DEFS["Error"]["properties"]["error_code"]["enum"]:
             # A code of a later service: the status says what it means here.

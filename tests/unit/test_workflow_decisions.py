@@ -207,6 +207,8 @@ BLOCKED = {"workflow": "contain", "state": "blocked", "reason": "STALE_REFERENCE
     ({"remedy": "fix_child", "blocking_child": "lookup"}, "contain: its child workflow lookup cannot be started."),
     ({"remedy": "remove_access_tag"},
      "contain: an access tag (acl: or segment:) on the workflow record contain keeps it from running. Remove that tag from"),
+    ({"remedy": "remove_access_tag", "reason": "NOT_ALLOWED"},
+     "contain: an access tag (acl: or segment:) on the policy contain keeps it from running. Remove that tag from the record.\n"),
     ({"remedy": "restore_record", "stale_reference": {"kind": "secret", "name": "a‮ b"}}, "the Secret a\\U0000202E b was"),
     # Unknown is not said, and the word of a later service is in the output.
     (SECRET, ""),
@@ -217,6 +219,54 @@ def test_what_a_person_has_to_do(cli_sdk, send, more, said):  # noqa: F811
     send.return_value = pages(status)[0]
     one = invoke("status", "get", "contain")
     assert json.loads(one.stdout) == status and said in one.stderr and bool(one.stderr) is bool(said), one.stderr
+
+
+@pytest.mark.parametrize("more, said", [
+    ({"version_because": "turned_off"}, "contain: its saved version is turned off, so nothing starts. Enable the workflow record.\n"),
+    ({"version_because": "expired", "version_expired_at_ms": 1000},
+     "contain: its saved version expired at 1970-01-01 00:00:01 UTC, so nothing starts. Save it again with a later expiry, or with none.\n"),
+])
+def test_a_saved_version_that_cannot_be_used(cli_sdk, sdk, send, more, said):  # noqa: F811
+    status = {"workflow": "contain", "state": "blocked", "reason": "CANDIDATE_NOT_FOUND", **more}
+    send.return_value = pages(status)[0]
+    one = invoke("status", "get", "contain")
+    assert json.loads(one.stdout) == status and one.stderr == said
+
+    # The refusal of a policy says it too.
+    send.return_value = refusal(422, "unprocessable", reason_code="CANDIDATE_NOT_FOUND", **more)
+    with pytest.raises(WorkflowsError) as refused:
+        sdk.get_activation_status(workflow="contain")
+    assert refused.value.version_because == more["version_because"]
+    assert refused.value.version_expired_at_ms == more.get("version_expired_at_ms")
+    told = json.loads(invoke("status", "get", "contain").stderr.splitlines()[-1])
+    assert {k: told[k] for k in more} == more
+
+
+def test_since_when_new_starts_use_a_release(cli_sdk, send):  # noqa: F811
+    line = f"New starts use release {ID} since 1970-01-01 00:00:01 UTC\n"
+    status = {"workflow": "contain", "state": "ready", "release_sha256": ID, "live_since_ms": 1000}
+    send.return_value = pages(status)[0]
+    one = invoke("status", "get", "contain")
+    assert json.loads(one.stdout) == status and one.stderr == line
+    # A list has it in its rows.
+    send.return_value = pages({"items": [status, {**status, "workflow": "zeta"}]})[0]
+    assert "New starts" not in invoke("status", "list").stderr
+
+
+def test_an_approval_that_would_send_nothing(cli_sdk, send):  # noqa: F811
+    for cannot, said in (
+        ({"why": "empty", "param": "host\u202e"}, "cannot be sent: the value of host\\U0000202E is empty."),
+        ({"why": "slash", "param": "id"}, "cannot be sent: the value of id holds a slash or a backslash."),
+        ({"why": "dots", "param": "id"}, "cannot be sent: the value of id makes a part of the path . or ..."),
+        ({"why": "other"}, "cannot be sent."),
+    ):
+        answer = {**APPROVAL, "cannot_send": cannot}
+        send.return_value = pages(answer)[0]
+        for shape in ("json", "table"):
+            look = invoke("run", "approval", "--run-id", ID, "--approval-id", APPROVAL["approval_id"], output=shape)
+            assert f"This request {said} Once approved, the step ends with invalid_request, and nothing goes out.\n" in look.stderr
+            assert shape == "table" or json.loads(look.stdout) == answer
+            assert shape == "json" or "cannot_send" not in look.stdout
 
 
 def test_the_warnings_of_a_policy_in_force(cli_sdk, send):  # noqa: F811
@@ -399,6 +449,8 @@ def test_a_person_sees_the_remedy_of_a_refusal(capsys):
     real, workflow._at_a_terminal = workflow._at_a_terminal, lambda: True
     try:
         workflow._say_error(Ctx, {}, "no", {"error_code": "conflict", "remedy": "fix_child"})
+        workflow._say_error(Ctx, {}, "no", {"error_code": "unprocessable", "version_because": "expired", "version_expired_at_ms": 1000})
     finally:
         workflow._at_a_terminal = real
-    assert "  Remedy: fix_child\n" in capsys.readouterr().err
+    shown = capsys.readouterr().err
+    assert "  Remedy: fix_child\n" in shown and "  The saved version of the workflow expired at 1970-01-01 00:00:01 UTC\n" in shown

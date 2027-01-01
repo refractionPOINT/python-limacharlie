@@ -72,6 +72,25 @@ def _record(record):
     return f"the {_KINDS.get(record['kind'], _line(record['kind']))} {_line(record['name'])}"
 
 
+def version_text(item):
+    """Why the saved version of a workflow cannot be used, or None when the service does not say it"""
+    why = item.get("version_because")
+    if why == "expired":
+        return f"expired{_at(item.get('version_expired_at_ms'))}"
+    return "is turned off" if why == "turned_off" else f"cannot be used ({_line(why)})" if why else None
+
+
+def version_lines(items):
+    """Workflows that nothing starts because their saved version is turned off or expired"""
+    lines = []
+    for item in items:
+        if why := version_text(item):
+            where = f" in {_line(item.get('name') or item['oid'])}" if "oid" in item else ""
+            what = "Save it again with a later expiry, or with none" if item["version_because"] == "expired" else "Enable the workflow record"
+            lines.append(f"{_line(item['workflow'])}{where}: its saved version {why}, so nothing starts. {what}.")
+    return _most(lines, "have a saved version that cannot be used: see version_because in the output as JSON")
+
+
 def _repair(item):
     """What a person has to do before a workflow runs again, or None for what this version does not know"""
     child = f"child workflow {_line(item['blocking_child'])}" if "blocking_child" in item else "child workflow"
@@ -85,8 +104,8 @@ def _repair(item):
         "again to accept the change, or change what the policy allows",
         "publish_version": "its policy names another package than the published one. Publish that version again, or save the "
         "policy with the published one",
-        "remove_access_tag": f"an access tag (acl: or segment:) on the workflow record {_line(item.get('workflow', ''))} keeps it from "
-        "running. Remove that tag from the record",
+        "remove_access_tag": f"an access tag (acl: or segment:) on the {'policy' if item.get('reason') == 'NOT_ALLOWED' else 'workflow record'} "
+        f"{_line(item.get('workflow', ''))} keeps it from running. Remove that tag from the record",
         "fix_child": f"its {child} cannot be started. Look at the status of that one first, and at allow_subflow of its policy",
     }.get(item["remedy"])
 
