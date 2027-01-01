@@ -1238,6 +1238,7 @@ Error = TypedDict("Error", {
     'remedy': NotRequired["Literal['restore_record', 'correct_record', 'save_policy', 'publish_version', 'fix_child', 'remove_access_tag']"],
     'retry_after_ms': NotRequired['int'],
     'retryable': 'bool',
+    'stale_reference': NotRequired['StaleReference'],
     'version_because': NotRequired["Literal['turned_off', 'expired']"],
     'version_expired_at_ms': NotRequired['int'],
 })

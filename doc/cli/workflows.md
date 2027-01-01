@@ -1665,8 +1665,10 @@ it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_refer
 | `fix_child` | Look at the status of the workflow in `blocking_child` first, and at `allow_subflow` of its policy |
 | `remove_access_tag` | Remove the `acl:` or `segment:` tag from the `workflow` record itself, or from its policy when the reason is `NOT_ALLOWED`, or `NOT_FOUND` with the policy in `record`: with such a tag it cannot run |
 
-Without `remedy` the service cannot tell, or something else blocks the workflow: see `lift` and `reason`. A refused start has
-`remedy` in its error too. With the state `disabled`,
+Without `remedy` the service cannot tell, or something else blocks the workflow: see `lift` and `reason`. A refused start, and every other
+refusal that is about such a record, has `remedy` and `stale_reference` in its error too. `field` can have the name that the
+workflow gives the record, such as `connections.crm`. `stale_reference` is the record itself, and of a connection whose Secret
+cannot be used it is the Secret. With the state `disabled`,
 `disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status list --expired` lists the
 workflows whose policy expired, the last one first: `status list` alone does not have them. A workflow can take up
 to a minute to appear there after its policy expired; `status get` says it at once. `status get` and `status list` have
@@ -2052,12 +2054,13 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   `active_runs` has the runs that can still go on, also those that wait for somebody
   to say what became of an action, unless they have ended already.
 - `records uses --selector connection --value GUID` shows the releases that use a
-  `workflow_connection` record, also through a pinned child (`via_child`), with their
-  unfinished runs. `GUID` is `sys_mtd.guid` of the record. No revocation names a
+  `workflow_connection` record, also through a pinned child (`via_child`), and how
+  many of their runs can still go on (`active_runs`). `GUID` is `sys_mtd.guid` of the record. No revocation names a
   connection: to stop it, disable the record. Every later use is then refused, also in
   runs that have started. `unusable_because` marks a release that cannot use the
   connection any more: each of its unfinished runs ends at its next call, and an approval that
-  waits for such a call can only be denied (`CONNECTION_CHANGED`). It is `changed` (the
+  waits for such a call can only be denied (`CONNECTION_CHANGED`): start the workflow again
+  if it is still needed. It is `changed` (the
   record changed after the release was made, such as its secret or host), `recreated` (the
   record was deleted and made again) or `secret_gone` (the Secret that the record names is
   missing, turned off or expired, has an access tag, or was deleted and made again).

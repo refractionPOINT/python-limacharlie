@@ -1,6 +1,6 @@
 # Changelog
 
-## NEXT
+## 5.43.0 - January 1, 2027
 
 - **Workflows: `workflow health get` and `workflow fleet attention --kind start_limit` say what holds every alert that waits to
   start a run, and why alerts were lost.** Besides the hourly limits, `starts_waiting_for_limit` can now name the part of the region that the
@@ -13,8 +13,11 @@
   to the start (`reason`, `not_before_ms`).
 - Workflows: `active_runs` of `workflow policy preview-revocation` and `workflow records uses` now counts the runs that wait for
   somebody to say what became of an action too, because they go on after that.
-- Workflows: an approval whose connection or Secret changed after the run began is refused with `CONNECTION_CHANGED`: only a
-  denial works. In `workflow fleet attention`, `waits_for` has `approval` when nobody can tell whether you can decide it.
+- Workflows: when a connection or its Secret was changed, replaced, turned off or deleted after the run began, a step that uses it
+  cannot go on, and the service says `CONNECTION_CHANGED`. An approval that waits for such a step can only be denied.
+- Workflows: in `workflow fleet attention`, `waits_for` has `approval` when nobody can tell whether you can decide it.
+- Workflows: a refusal that is about a record that changed names it in `stale_reference` (`kind` and `name`), beside `remedy`.
+  `WorkflowsError` has it too.
 - Workflows: starts wait only when the whole organization asks for more than its part of the region. A few starts by hand begin at once,
   also then. That a workflow with up to 60 starts a minute never waits is no longer so.
 - Workflows: a step that the service is too slow to send tries again for 10 minutes, and no longer for 60 seconds.

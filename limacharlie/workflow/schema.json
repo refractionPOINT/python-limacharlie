@@ -4679,6 +4679,9 @@
         "retryable": {
           "$ref": "#/$defs/b"
         },
+        "stale_reference": {
+          "$ref": "#/$defs/StaleReference"
+        },
         "version_because": {
           "enum": [
             "turned_off",

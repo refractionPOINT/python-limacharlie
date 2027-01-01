@@ -86,6 +86,9 @@ class WorkflowsError(ApiError):
         # unnamed. What a person has to do before a refused workflow starts again, such as restore_record. None is unknown.
         self.cannot_decide: str | None = None
         self.remedy: str | None = None
+        # The record that the remedy is about, by its own kind and name: {"kind": ..., "name": ...}. field may have the name
+        # that the package gives it. Of a connection whose Secret cannot be used it is the Secret.
+        self.stale_reference: dict[str, str] | None = None
         self.version_because: str | None = None
         self.version_expired_at_ms: int | None = None
         # Which cause of the reason_code it is, where there are several, such as connection_not_granted.
@@ -204,6 +207,7 @@ def _error(op, status, data, mutation):
             failure.unknown_fields = unknown
             failure.record = data.get("record")
             failure.cannot_decide, failure.remedy = data.get("cannot_decide"), data.get("remedy")
+            failure.stale_reference = data.get("stale_reference")
             failure.detail_code = data.get("detail_code")
             failure.version_because, failure.version_expired_at_ms = data.get("version_because"), data.get("version_expired_at_ms")
             return failure

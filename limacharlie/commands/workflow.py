@@ -1072,7 +1072,7 @@ def _say_error(ctx, document, message, details=None):
         lines.append(f"  Code: {code}")
     if field := details.get("field"):
         lines.append(f"  Field: {field}")
-    if record := details.get("record"):
+    if record := details.get("record") or details.get("stale_reference"):
         lines.append(f"  Record: {record['kind']} {record['name']}")
     if why := version_text(details):
         lines.append(f"  The saved version of the workflow {why}")
@@ -1115,7 +1115,9 @@ def _command(fn, *, discovery=False, model=None):
                     info["unknown_fields"] = exc.unknown_fields
                 if exc.record is not None:
                     info["record"] = exc.record
-                causes = ("cannot_decide", "remedy", "version_because", "version_expired_at_ms", "detail_code")
+                causes = (
+                    "cannot_decide", "remedy", "stale_reference", "version_because", "version_expired_at_ms", "detail_code",
+                )
                 info.update({k: v for k in causes if (v := getattr(exc, k)) is not None})
                 if exc.hint is not None:
                     info["hint"] = exc.hint
