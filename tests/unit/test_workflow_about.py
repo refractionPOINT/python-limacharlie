@@ -285,6 +285,15 @@ def test_the_changes_of_a_run_and_of_the_runs_below_it(cli_sdk, send):  # noqa: 
     assert re.search(r"cases\.merge@2 +applied, maybe not made by this run +case 7 ", table.stdout), table.stdout
 
 
+@pytest.mark.parametrize("why, said", [
+    ("permission", "needs workflow.approve"), ("restricted_run", "hidden: an access tag (acl:) restricts the run"),
+])
+def test_why_a_target_is_not_shown(cli_sdk, send, why, said):  # noqa: F811
+    send.side_effect = pages(changes(change(targets_withheld=why)))
+    table = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", *CHANGES])
+    assert table.exit_code == 0 and said in table.stdout
+
+
 def test_a_list_that_may_miss_changes_says_so(cli_sdk, send):  # noqa: F811
     none = dict.fromkeys(COUNTS, 0)
     send.return_value = pages({**changes(complete=False), "counts": none})[0]

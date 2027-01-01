@@ -2699,7 +2699,15 @@ def _label_jobs(service, run_id, page):
     inside = {item["job_id"]: item for item in page["items"] if item["at"]["path"]}
     ids = list(inside)
     for start in range(0, len(ids), 100):
-        answer = service.get_item_labels(run_id=run_id, job_ids=ids[start:start + 100])
+        try:
+            answer = service.get_item_labels(run_id=run_id, job_ids=ids[start:start + 100])
+        except WorkflowsError as exc:
+            # The jobs were read, and are good without the keys.
+            page.failed = True
+            why = output.format_line_for_reading(exc.message or exc.reason_code or exc.error_code)
+            said = f"The keys of the items could not be read: {why}. Reading them needs workflow.evidence.get."
+            page.problem = "\n".join(filter(None, (page.problem, said)))
+            return ""
         if not answer["available"]:
             why = answer.get("reason", "no reason given")
             return f"The keys of the items are not there ({why}). {_NO_VALUES.get(why, '')}".rstrip()

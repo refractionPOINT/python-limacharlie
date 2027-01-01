@@ -251,6 +251,14 @@ def test_since_when_new_starts_use_a_release(cli_sdk, send):  # noqa: F811
     # A list has it in its rows.
     send.return_value = pages({"items": [status, {**status, "workflow": "zeta"}]})[0]
     assert "New starts" not in invoke("status", "list").stderr
+    # Of the releases of one workflow, one is live.
+    rows = [
+        {"release_sha256": release, "package_sha256": ID, "profile": "default", "selected_ms": 9, "author": "ana",
+         "policy": {"package_sha256": ID, "profile": "default"}, **more}
+        for release, more in ((ID, {"live": True, "live_since_ms": 1000}), (OTHER, {"live": False}))
+    ]
+    send.return_value = pages({"workflow": "contain", "items": rows})[0]
+    assert invoke("history", "contain").stderr == line
 
 
 def test_an_approval_that_would_send_nothing(cli_sdk, send):  # noqa: F811

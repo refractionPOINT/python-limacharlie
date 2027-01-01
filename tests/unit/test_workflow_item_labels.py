@@ -7,6 +7,7 @@ from click.testing import CliRunner
 
 from limacharlie.cli import cli
 from limacharlie.sdk.workflows import WorkflowsError
+from limacharlie.workflow.contract import canonical
 from tests.unit.test_workflow_waits import asked, invoke, pages
 from tests.unit.test_workflow_wave2 import ID, cli_sdk, sdk, send  # noqa: F401
 
@@ -68,6 +69,16 @@ def test_many_steps_are_asked_for_in_parts(cli_sdk, send):  # noqa: F811
     result = invoke("run", "jobs", "--run-id", ID, "--all", "--labels")
     assert result.exit_code == 0, result.stderr
     assert [item["item_labels"] for item in json.loads(result.stdout)["items"]] == [[f"host-{n}"] for n in range(1, 251)]
+
+
+def test_the_jobs_stay_when_the_keys_are_refused(cli_sdk, send):  # noqa: F811
+    first, second = job(1, ("each", "0a1b")), job(2, ("each", "4e5f"))
+    refused = 403, canonical({"error_code": "denied", "retryable": False})
+    send.side_effect = [*pages({"items": [first], "cursor": "c1"}, {"items": [second]}), refused]
+    shown = invoke("run", "jobs", "--run-id", ID, "--all", "--labels")
+    # Somebody asked for the keys, so without them the command did not do all of it.
+    assert shown.exit_code == 4 and json.loads(shown.stdout)["items"] == [first, second]
+    assert "The keys of the items could not be read: " in shown.stderr and "needs workflow.evidence.get" in shown.stderr
 
 
 @pytest.mark.parametrize("reason, said", [
