@@ -1205,6 +1205,7 @@ def test_since_when_and_for_what_a_run_waits(gateway):
     # Who decides the one of others, nobody can tell apart from the caller's own.
     ({"waits_for": ["approval_on_caller", "approval_on_others"], "deciders": ["ana@provider.example"]},
      "an approval that you can decide, an approval of others"),
+    ({"waits_for": ["approval"]}, "an approval (nobody can tell whether you can decide it)"),
     ({}, None),
 ])
 def test_what_each_run_waits_for(gateway, more, said):

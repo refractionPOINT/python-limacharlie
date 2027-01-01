@@ -1149,7 +1149,7 @@
           "items": {
             "$ref": "#/$defs/StartsWaitingForLimit"
           },
-          "maxItems": 8,
+          "maxItems": 10,
           "minItems": 1,
           "type": "array"
         },
@@ -1188,6 +1188,7 @@
         "waits_for": {
           "items": {
             "enum": [
+              "approval",
               "approval_on_caller",
               "approval_on_others",
               "answer",
@@ -6450,6 +6451,9 @@
           "minItems": 1,
           "type": "array"
         },
+        "needs_resolution": {
+          "$ref": "#/$defs/u"
+        },
         "oldest_pending_ms": {
           "$ref": "#/$defs/u"
         },
@@ -6524,7 +6528,7 @@
           "items": {
             "$ref": "#/$defs/StartsWaitingForLimit"
           },
-          "maxItems": 8,
+          "maxItems": 10,
           "minItems": 1,
           "type": "array"
         },
@@ -12114,6 +12118,9 @@
         "key": {
           "$ref": "#/$defs/runkey"
         },
+        "not_before_ms": {
+          "$ref": "#/$defs/u"
+        },
         "operation": {
           "$ref": "#/$defs/s"
         },
@@ -12123,6 +12130,9 @@
             "queued",
             "pending"
           ]
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
@@ -15497,6 +15507,12 @@
             "platform_delay"
           ]
         },
+        "scope": {
+          "enum": [
+            "workflow",
+            "organization"
+          ]
+        },
         "since_ms": {
           "$ref": "#/$defs/epoch"
         },
@@ -18052,6 +18068,7 @@
         "RUN_CANCELLED",
         "RUN_ENDED",
         "HISTORY_GONE",
+        "CONNECTION_CHANGED",
         "WORKFLOW_STOPPED",
         "NOT_SUPPORTED",
         "ACL_CONTENT_RESTRICTED"

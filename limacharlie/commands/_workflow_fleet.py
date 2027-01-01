@@ -269,7 +269,7 @@ def _fails(page, selected):
 # What a run waits for, in the words of waits_for of a row.
 _WAITS_FOR = {
     **cli._WAITS_FOR, "approval_on_caller": "an approval that you can decide", "approval_on_others": "an approval of others",
-    "answer": "an answer",
+    "answer": "an answer", "approval": "an approval (nobody can tell whether you can decide it)",
 }
 
 

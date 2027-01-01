@@ -73,7 +73,48 @@ def test_a_run_that_begins_later_says_why(cli_sdk, send, reason, why):  # noqa: 
 
 
 def test_every_cause_that_holds_alerts_has_words_and_advice():
-    assert set(workflow._START_LIMITS) == set(DEFS["StartsWaitingForLimit"]["properties"]["limit"]["enum"])
+    entry = DEFS["StartsWaitingForLimit"]["properties"]
+    assert {cause for cause in workflow._START_LIMITS if isinstance(cause, str)} == set(entry["limit"]["enum"])
+    scoped = [cause for cause in workflow._START_LIMITS if not isinstance(cause, str)]
+    assert set(scoped) == {(limit, scope) for limit in ("max_starts_per_hour", "run_budget") for scope in entry["scope"]["enum"]}
+
+
+def test_a_limit_of_the_organization_has_its_own_advice():
+    both = [{"limit": "max_starts_per_hour", "scope": scope, "waiting": 1} for scope in ("workflow", "organization")]
+    own, shared = (workflow._limit_lines([entry]) for entry in both)
+    assert "of the hourly limit of the workflow" in own and "Raise it in the policy" in own
+    assert "used up the starts that they share" in shared and "its own max_starts_per_hour" in shared
+    assert workflow._limit_lines(both) == f"{own} {shared}"
+    budgets = [{"limit": "run_budget", "scope": scope, "expired_last_hour": 1, "waiting": 0} for scope in ("workflow", "organization")]
+    own, shared = (workflow._limit_lines([entry]) for entry in budgets)
+    assert "budget set --workflow" in own and "budget of the organization" in shared
+    # A scope that this version does not know has the words of the limit.
+    assert "the runs of the month were used up" in workflow._limit_lines([{**budgets[0], "scope": "moon"}])
+
+
+@pytest.mark.parametrize("unclear, said", [(3, "3"), (1000, "at least 1000"), (0, None), (None, None)])
+def test_health_counts_the_runs_that_need_somebody_to_settle_an_action(cli_sdk, send, unclear, said):  # noqa: F811
+    health = {**HEALTH, **({} if unclear is None else {"needs_resolution": unclear})}
+    send.return_value = 200, canonical(health)
+    result = invoke("health", "get", "triage")
+    assert result.exit_code == 0 and json.loads(result.stdout) == health
+    line = f"nobody knows whether it was done: {said}. To see them: limacharlie workflow fleet attention --kind unclear --workflow triage"
+    assert (line in result.stderr) if said else "nobody knows" not in result.stderr
+
+
+@pytest.mark.parametrize("reason", ["start_pace", "delayed"])
+def test_a_start_says_until_when_the_run_waits_and_why(cli_sdk, send, tmp_path, reason):  # noqa: F811
+    inputs = tmp_path / "inputs.json"
+    inputs.write_text("{}")
+    receipt = {"state": "active", "revision": "1", "run_id": ID, "outcome": "started"}
+    start = ["run", "start", RUN["workflow"], "--input-file", str(inputs), "--idempotency-key", "k1"]
+    later = {**receipt, "not_before_ms": 4102444800000, "reason": reason}
+    send.return_value = 202, canonical(later)
+    result = invoke(*start)
+    assert result.exit_code == 0 and json.loads(result.stdout) == later
+    assert f"begins at 2100-01-01 00:00:00 UTC.{workflow._BEGINS_LATER[reason]}\n" in result.stderr
+    send.return_value = 202, canonical(receipt)
+    assert "begins at" not in invoke(*start).stderr
 
 
 def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send):  # noqa: F811

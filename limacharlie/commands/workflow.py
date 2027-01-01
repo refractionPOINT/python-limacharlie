@@ -277,8 +277,7 @@ def _about_lines(run):
         lines.append(f"The event had no value for these inputs that the rule names, so the run began without them: {_inputs_shown(missing)}")
     if run["state"] == "active" and run.get("reason") == "unknown":
         lines.append("A step got no clear answer to its last request. The service goes on with that step by itself.")
-    if at := _begins_later(run):
-        lines.append(f"The run was accepted, and begins at {at}.{_BEGINS_LATER.get(run.get('reason'), '')}")
+    lines.extend(_begins_lines(run))
     if "next_try_ms" in run:
         lines.append(f"A step did not work, and the service tries it again at {_utc(run['next_try_ms'])}.")
     if handled := run.get("handled_failures"):
@@ -304,6 +303,12 @@ def _begins_later(run):
     """When a run that was accepted for later begins, or nothing once that time is over"""
     at = run.get("not_before_ms", 0)
     return _utc(at) if run["state"] in ("active", "waiting") and at > time.time() * 1000 else ""
+
+
+def _begins_lines(run):
+    """When and why later, of a run or of the answer to a start"""
+    at = _begins_later(run)
+    return [f"The run was accepted, and begins at {at}.{_BEGINS_LATER.get(run.get('reason'), '')}"] if at else []
 
 
 # Why a connection cannot sign in. A later service may have more codes: they are shown as they are.
@@ -334,6 +339,13 @@ def _sign_in_shown(problems):
 _HOURLY = ("of an hourly limit of the policy", "Raise the limit, or make the rule more exact")
 _START_LIMITS = {
     "max_starts_per_hour": _HOURLY,
+    ("max_starts_per_hour", "workflow"): (
+        "of the hourly limit of the workflow", "Raise it in the policy, or make the rule more exact",
+    ),
+    ("max_starts_per_hour", "organization"): (
+        "the workflows without an hourly limit of their own used up the starts that they share",
+        "Give the workflow its own max_starts_per_hour, or find the one that used them up",
+    ),
     "max_events_per_hour": _HOURLY,
     "max_events_per_source_hour": _HOURLY,
     "start_pace": (
@@ -343,8 +355,23 @@ _START_LIMITS = {
     "max_active": ("as many runs as the policy allows at once were under way", "Raise max_active of the policy"),
     "queue_full": ("the queue for its keys was full", "Raise max_total or max_per_key of the queue of the policy"),
     "run_budget": ("the runs of the month were used up", "Raise the budget with limacharlie workflow budget set"),
-    "platform_delay": ("of a fault or a delay of the service, not of a limit", "There is nothing to change"),
+    ("run_budget", "workflow"): (
+        "the workflow used up its runs of the month", "Raise its budget with limacharlie workflow budget set --workflow",
+    ),
+    ("run_budget", "organization"): (
+        "the organization used up its runs of the month",
+        "Raise the budget of the organization with limacharlie workflow budget set",
+    ),
+    "platform_delay": (
+        "of a fault or a delay of the service, not of a limit",
+        "There is nothing to change in the workflow. To make up for a lost alert, start the workflow by hand",
+    ),
 }
+
+
+def _start_limit(entry):
+    """What held the alerts of one entry, and what to do, or nothing for a cause that this version does not know"""
+    return _START_LIMITS.get((entry["limit"], entry.get("scope"))) or _START_LIMITS.get(entry["limit"])
 
 
 def _limit_shown(entry):
@@ -358,14 +385,14 @@ def _limit_shown(entry):
         said.append(f"{waiting} waiting" + (f" since {_utc(entry['since_ms'])}" if "since_ms" in entry else ""))
     if lost:
         said.append(f"{lost} lost")
-    why = f"{_START_LIMITS[limit][0]} ({limit})" if limit in _START_LIMITS else f"of {limit}"
+    why = f"{known[0]} ({limit})" if (known := _start_limit(entry)) else f"of {limit}"
     return f"{', '.join(said)}, because {why}{over}"
 
 
 def _limit_lines(limits):
     """The same with what to do about each"""
     return " ".join(
-        f"{_limit_shown(entry)}." + (f" {_START_LIMITS[entry['limit']][1]}." if entry["limit"] in _START_LIMITS else "")
+        f"{_limit_shown(entry)}." + (f" {known[1]}." if (known := _start_limit(entry)) else "")
         for entry in limits
     )
 
@@ -401,6 +428,11 @@ def _health_lines(result):
     lines = []
     for health in result.get("items", [result]):
         of = f"{health['workflow']}: " if "items" in result else ""
+        if unclear := health.get("needs_resolution"):
+            lines.append(
+                f"{of}Runs with an action of which nobody knows whether it was done: {'at least ' if unclear >= 1000 else ''}{unclear}. "
+                f"To see them: limacharlie workflow fleet attention --kind unclear --workflow {health['workflow']}"
+            )
         # A number is not there when it is 0, or when the service does not know it yet.
         held, dropped = (health.get(f"starts_{what}_last_hour", "0") for what in ("held", "dropped"))
         if held != "0" or dropped != "0":
@@ -910,7 +942,7 @@ def _uses_lines(result):
     few = "at least " if result.get("incomplete") else ""
     lines = [
         f"Workflows that use it: {few}{result['affected_workflows']}. Their releases: {few}{result['affected_releases']}. "
-        f"Unfinished runs of these: {few}{result['active_runs']}."
+        f"Runs of these that can still go on: {few}{result['active_runs']}."
     ]
     if whys := dict.fromkeys(item["unusable_because"] for item in result["items"] if "unusable_because" in item):
         lines.append(
@@ -2655,6 +2687,8 @@ def _waited_run(ctx, service, receipt, wait):
         )
         return page
     run_id, look = receipt["run_id"], f"limacharlie workflow run get --run-id {receipt['run_id']}"
+    for line in _begins_lines(receipt):
+        note(ctx, line)
     told = False
     with _progress(ctx, "run") as show:
 
@@ -2970,6 +3004,9 @@ def _remote(op, path):
                     f"The answer lacks {output.format_line_for_reading(lacks)}. Only some paths of the flow read "
                     "that: a run that takes such a path can fail there (invalid_input)."
                 )
+            if op == "start_run" and not wait and (lines := _begins_lines(result)):
+                result = _Page(result)
+                result.more = "\n".join(lines)
             if op == "cancel_run":
                 result = _Page(result)
                 result.more = f"To see what it leaves behind: workflow run changes --run-id {data['run_id']}"
@@ -3125,7 +3162,8 @@ for _operation, _path in [
     elif _operation == "preview_revocation":
         _explain = (
             "Needs workflow.revoke. Changes nothing. Shows the releases that a revocation of --selector and "
-            "--value covers, also through a pinned child (via_child), and their unfinished runs. Pass "
+            "--value covers, also through a pinned child (via_child), and how many of their runs can still go on, also those "
+            "that wait for somebody to say what became of an action. Pass "
             "generation as --expected-generation to policy revoke, or with revocation_id to policy clear. "
             "With incomplete the totals are lower bounds. No revocation names a connection or a table: to stop one, disable "
             "its record. records uses shows what that stops."
@@ -3141,7 +3179,8 @@ for _operation, _path in [
     elif _operation == "list_record_uses":
         _explain = (
             "Needs workflow_policy.get. Changes nothing. Shows the releases that use a connection (--selector connection) or a "
-            "table (--selector table), also through a pinned child (via_child), with their unfinished runs. --value is the GUID "
+            "table (--selector table), also through a pinned child (via_child), and how many of their runs can still go on, also "
+            "those that wait for somebody to say what became of an action. --value is the GUID "
             "of its record: sys_mtd.guid of limacharlie hive get. Look at it before you change, disable or delete the record. "
             "unusable_because marks a release that cannot use the connection any more: changed (the connection changed after the "
             "release was made), recreated (it was deleted and made again) or secret_gone (its Secret cannot be used, or was made again). last_check "

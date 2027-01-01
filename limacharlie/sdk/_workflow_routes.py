@@ -1472,8 +1472,10 @@ class WorkflowRoutes:
         """List what uses a connection or a table with workflow_policy.get.
 
         The releases that use a connection or a table, also through a pinned child
-        (via_child), with their unfinished runs. unusable_because marks one that
-        cannot use the connection any more, and says why.
+        (via_child). active_runs are their runs that can still go on, also those
+        that wait for somebody to say what became of an action.
+        unusable_because marks a release that cannot use the connection any
+        more, and says why.
         last_check is what the last check_connection of the connection found. The
         totals are current on every page. With incomplete they are lower bounds.
 

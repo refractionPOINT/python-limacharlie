@@ -5,9 +5,16 @@
 - **Workflows: `workflow health get` and `workflow fleet attention --kind start_limit` say what holds every alert that waits to
   start a run, and why alerts were lost.** Besides the hourly limits, `starts_waiting_for_limit` can now name the part of the region that the
   organization has (`start_pace`), `max_active`, a full queue, the run budget and a delay of the service, with what to do about each.
-  `expired_last_hour` counts every alert that was lost, also when the last try to start its run failed.
+  `scope` says whether a limit is that of the workflow or that of the organization. `expired_last_hour` counts every alert that was
+  lost, also when the last try to start its run failed or a limit refused it at once.
+- Workflows: `workflow health get` says how many runs have an action of which nobody knows whether it was done (`needs_resolution`).
 - Workflows: a run that was accepted and begins later says why: the `reason` `start_pace` when its organization asks for more starts
-  than its part, and `delayed` when whoever started it asked for the delay.
+  than its part, and `delayed` when whoever started it asked for the delay. `workflow run start` says it too, from the answer
+  to the start (`reason`, `not_before_ms`).
+- Workflows: `active_runs` of `workflow policy preview-revocation` and `workflow records uses` now counts the runs that wait for
+  somebody to say what became of an action too, because they go on after that.
+- Workflows: an approval whose connection or Secret changed after the run began is refused with `CONNECTION_CHANGED`: only a
+  denial works. In `workflow fleet attention`, `waits_for` has `approval` when nobody can tell whether you can decide it.
 - Workflows: starts wait only when the whole organization asks for more than its part of the region. A few starts by hand begin at once,
   also then. That a workflow with up to 60 starts a minute never waits is no longer so.
 - Workflows: a step that the service is too slow to send tries again for 10 minutes, and no longer for 60 seconds.
