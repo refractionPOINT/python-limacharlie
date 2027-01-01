@@ -1641,7 +1641,8 @@ Without `remedy` the service cannot tell, or something else blocks the workflow:
 workflows whose policy expired, the last one first: `status list` alone does not have them. A workflow can take up
 to a minute to appear there after its policy expired; `status get` says it at once. `status get` and `status list` have
 these fields too. With `--health`, `last_reason` says why the last run ended as `last_state` says. `starts_last_day` and
-`failures_last_day` count from `day_counted_since_ms` on: this clock hour (UTC) and the 23 before it. Without them nobody counted, which is not 0.
+`failures_last_day` count from `day_counted_since_ms` on: this clock hour (UTC) and the 23 before it. Without them nobody counted, which is not 0. With `last_day_at_least` there may be
+more of both than they say, also where they say 0, and the table shows them as `1200+`: ask for fewer workflows at once, or use `health get`.
 
 With the reason `CANDIDATE_NOT_FOUND`, `version_because` says why the saved version of the workflow cannot be used: `turned_off` (its
 `workflow` record is disabled: enable it), or `expired` with the time in `version_expired_at_ms` (save it again with a later expiry, or with

@@ -5354,6 +5354,9 @@
         "health_withheld": {
           "$ref": "#/$defs/b"
         },
+        "last_day_at_least": {
+          "$ref": "#/$defs/b"
+        },
         "last_reason": {
           "$ref": "#/$defs/s"
         },

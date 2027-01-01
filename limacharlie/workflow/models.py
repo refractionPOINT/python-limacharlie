@@ -1426,6 +1426,7 @@ FleetActivation = TypedDict("FleetActivation", {
     'expires_at_ms': NotRequired['int'],
     'failures_last_day': NotRequired['int'],
     'health_withheld': NotRequired['bool'],
+    'last_day_at_least': NotRequired['bool'],
     'last_reason': NotRequired['str'],
     'last_run_ms': NotRequired['int'],
     'last_state': NotRequired['str'],

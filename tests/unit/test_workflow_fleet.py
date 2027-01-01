@@ -1678,6 +1678,7 @@ def test_the_last_run_and_the_stop_of_every_organization(gateway, monkeypatch, s
          "day_counted_since_ms": 1000, "starts_last_day": 41, "failures_last_day": 1},
         {**ready, "oid": org(2), "health_withheld": True, "stop": stop}, {"oid": org(3), "workflow": "contain", "state": "unknown", "reason": "SITE_UNAVAILABLE"},
         {**ready, "oid": org(4), "open_alerts": 0, "day_counted_since_ms": 1000, "starts_last_day": 1, "failures_last_day": 0},
+        {**ready, "oid": org(5), "day_counted_since_ms": 1000, "starts_last_day": 1200, "failures_last_day": 0, "last_day_at_least": True},
     ]
     monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": items}))
     result = run("status", "--workflow", "contain", "--health", output="table")
@@ -1685,7 +1686,7 @@ def test_the_last_run_and_the_stop_of_every_organization(gateway, monkeypatch, s
     assert gateway.calls[0][2] == {"workflow": "contain", "health": True}
     rows = [re.split(r" {2,}", line) for line in result.stdout.splitlines()]
     assert ["Tenant 1", "contain", "ready", "1970-01-01 00:00:01 failed", "41 starts, 1 failed", "2"] == rows[2][:6]
-    assert [row[4] for row in rows[3:6]] == ["-", "-", "1 start, 0 failed"]
+    assert [row[4] for row in rows[3:7]] == ["-", "-", "1 start, 0 failed", "1200+ starts, 0+ failed"]
     assert [row[3] for row in rows[3:6]] == ["needs workflow.run.get", "not known", "-"]
     assert result.stderr.count("is stopped") == 1
     assert "contain is stopped in 2 organizations since 1970-01-01 00:00:01 UTC by ana@provider.example: wrong\\U0000202E" in result.stderr
