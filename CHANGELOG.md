@@ -1,6 +1,6 @@
 # Changelog
 
-## NEXT
+## 5.41.0 - December 31, 2026
 
 - **Workflows: a run can begin when the event has no value for an input that a D&R rule names.** The input schema of the workflow
   decides. When it does not require the input, the run begins without it, and `workflow run get` names it (`inputs_missing`).
