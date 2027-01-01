@@ -1,6 +1,24 @@
 # Changelog
 
-## NEXT
+## 5.42.0 - January 1, 2027
+
+- **Workflows: a run that waits says for what, in every list.** `waits_for` is there for each run that has not ended, also in
+  `workflow run list` without a filter. It is empty when the run waits for no person. `workflow fleet attention` shows for each run what it waits
+  for, and who can decide an approval that you cannot.
+- **Workflows: `workflow run jobs --labels` names the items of a map by their own keys**, such as a host name, in place of a hash. The policy
+  has to let people see values, and the audit log has each request. `workflow run item-labels` returns only the keys
+  (`Workflows.get_item_labels`). It needs `workflow.evidence.get`.
+- **Workflows: `workflow status get` and `workflow fleet status` say when a workflow cannot start because its saved version is turned off or
+  expired** (`version_because`, `version_expired_at_ms`), and what to do. The refusal of a policy says it too. They also have
+  since when new starts use the release (`live_since_ms`), and `fleet status --health` has the starts and failures of the last day
+  (with a `+`, such as `1200+ starts, 0+ failed`, when there may be more).
+- Workflows: `workflow run approval` says when an approval would send nothing because of a value in the request (`cannot_send`).
+- **Breaking, Workflows: these fields of the JSON output and the SDK changed.** `failed_step` of a run and of `blocking_child` is now `failed_at`, with `step_id` and `use`.
+  `targets_withheld` says why: `permission` or `restricted_run`. `earlier_version` of `workflow records uses` is now
+  `unusable_because`: `changed`, `recreated` or `secret_gone`. `workflow run io` has the reason `inspection_no_time` when the
+  policy keeps values for 0 seconds.
+
+## 5.41.0 - December 31, 2026
 
 ### Endpoint Control replaces App Control and Network Control
 
@@ -40,7 +58,7 @@
   `pending_outcomes`, with the command that settles it. An approval that you cannot decide says who can (`deciders`).
 - Workflows: `workflow run approval` has `may_decide`, `cannot_decide` and `may_decide_from_ms` at the top and no longer in
   `deciders`, so it also says that you voted already when the policy names nobody.
-- Workflows: `workflow run jobs` says in `members` which parts of an open value an answer to `workflow run reconcile` must have, and
+- Workflows: `workflow run jobs` says in `members` which places below a field an answer to `workflow run reconcile` must have, and
   in `can_check_again` where the service can look again itself what became of an action (`--outcome lookup`).
   `can_go_on` says whether the run goes on once you settled the action. `workflow run get` says when it doesn't.
 - Workflows: `workflow fleet status --tag TAG` lists the workflows with a tag. `workflow fleet attention --longest-wait` has the run

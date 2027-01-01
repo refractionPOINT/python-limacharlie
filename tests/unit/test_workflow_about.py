@@ -42,7 +42,7 @@ def test_a_run_that_begins_later_and_one_that_handled_failures(cli_sdk, send):  
     later = {**RUN, "state": "active", "not_before_ms": 4102444800000}
     begun = {**RUN, "state": "active", "not_before_ms": 1000}
     handled = {**RUN, "handled_failures": {
-        "count": 2, "step_id": "enrich", "reason": "unknown", "status": 503, "detail_code": "service_error",
+        "count": 2, "step_id": "enrich", "use": "http.send@1", "reason": "unknown", "status": 503, "detail_code": "service_error",
     }}
     send.side_effect = pages(later)
     assert "The run was accepted, and begins at 2100-01-01 00:00:00 UTC." in invoke("run", "get", "--run-id", ID).stderr
@@ -272,7 +272,7 @@ def test_the_changes_of_a_run_and_of_the_runs_below_it(cli_sdk, send):  # noqa: 
 
     into_case = change(operation="cases.update@2", target_label="7")
     call = change(operation="extension.request@1", extension="ext-okta", action="suspend_user", target_label="ana")
-    send.side_effect = pages(changes(first, second, change(targets_withheld=True, by_person=True), into_case, call))
+    send.side_effect = pages(changes(first, second, change(targets_withheld="permission", by_person=True), into_case, call))
     table = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", *CHANGES])
     assert table.exit_code == 0 and "‮" not in table.stdout
     assert f"sensor {SID} (ws-14\\U0000202E)" in table.stdout and "needs workflow.approve" in table.stdout
@@ -283,6 +283,21 @@ def test_the_changes_of_a_run_and_of_the_runs_below_it(cli_sdk, send):  # noqa: 
     send.side_effect = pages(changes(change(operation="cases.merge@2", target_label="7", maker_unknown=True)))
     table = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", *CHANGES])
     assert re.search(r"cases\.merge@2 +applied, maybe not made by this run +case 7 ", table.stdout), table.stdout
+
+
+@pytest.mark.parametrize("why, said", [
+    ("permission", "needs workflow.approve"), ("restricted_run", "hidden: an access tag (acl:) restricts the run"),
+])
+def test_why_a_target_is_not_shown(cli_sdk, send, why, said):  # noqa: F811
+    send.side_effect = pages(changes(change(targets_withheld=why)))
+    table = CliRunner(mix_stderr=False).invoke(cli, ["-W", "--output", "table", "workflow", *CHANGES])
+    assert table.exit_code == 0 and said in table.stdout
+
+
+def test_a_cause_of_a_later_service_is_shown_as_it_is():
+    from limacharlie.commands import workflow
+
+    assert workflow._target_shown(change(targets_withheld="a_later_cause")) == "hidden (a_later_cause)"
 
 
 def test_a_list_that_may_miss_changes_says_so(cli_sdk, send):  # noqa: F811

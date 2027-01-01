@@ -42,6 +42,7 @@ from ._output_helpers import command_output, note, note_warnings
 from ._workflow_publish import publish as publish_content
 from ._workflow_review import (
     cannot_text, decides_text, expiry_lines, renewed_lines, renewed_release_lines, repair_lines, target_lines,
+    version_lines, version_text,
 )
 from ._workflow_review import utc as _utc
 
@@ -99,9 +100,13 @@ def restored_gap(restored):
     return f"between {_utc(restored['data_until_ms'])} and {_utc(restored['opened_ms'])}"
 
 
-def _step(at):
-    """A step as text, with the items of the maps around it"""
-    path = [f"{p['scope']}[{p['key']}]" if isinstance(p, dict) else p for p in at["path"]]
+def _step(at, labels=()):
+    """A step as text, with the items of the maps around it. labels are the author's own keys of these, where they were asked for"""
+    labels = [*labels, *[""] * (len(at["path"]) - len(labels))]
+    path = [
+        f"{p['scope']}[{output.format_line_for_reading(label) if label else p['key']}]" if isinstance(p, dict) else p
+        for p, label in zip(at["path"], labels)
+    ]
     return "/".join([*path, at["step_id"]])
 
 
@@ -121,8 +126,8 @@ def _to_enter(field):
     else:
         why = "optional: the flow has a default for it"
     if names := field.get("members"):
-        # The place takes any value, and the flow reads these below it without a default.
-        why += f". With {output.format_line_for_reading(', '.join(names))} in it, or the service refuses the answer"
+        # The flow reads these below the place without a default. They count from the start of the answer, as the pointer does.
+        why += f". The answer also needs {output.format_line_for_reading(', '.join(names))}, or the service refuses it"
     return f"{field['pointer'] or 'the whole answer'} ({why})"
 
 
@@ -148,7 +153,7 @@ def _output_steps(ctx, page):
     questions, held, unclear, sandbox, notes, lookups = [], [], [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
-        step = _step(at)
+        step = _step(at, item.get("item_labels", ()))
         ids = item.get("child_run_ids") or [i for i in (item.get("child_run_id"),) if i]
         state = item.get("state") or _counts(item["states"])
         if item.get("branches"):
@@ -222,6 +227,34 @@ def _about_shown(run):
     about = run.get("about", {})
     sensor = about.get("sensor", {})
     return output.format_line_for_reading(about.get("subject") or sensor.get("hostname") or sensor.get("sid") or "-")
+
+
+# What a run waits for a person with, in the words of waits_for.
+_WAITS_FOR = {
+    "approval": "an approval", "signal": "a signal", "outcome": "somebody who says what became of an action",
+    "unknown": "an approval or a signal",
+}
+
+
+def _waits_shown(kinds):
+    """waits_for in words. A word of a later service is shown as it is"""
+    return output.format_line_for_reading(", ".join(_WAITS_FOR.get(kind, kind) for kind in kinds))
+
+
+def _waits_untold(run):
+    """Whether the service could not tell if a run that waits needs a person, which does not mean no.
+    Of a run whose content the caller may not see it does not say it at all"""
+    return run["state"] in ("waiting", "needs_resolution") and "waits_for" not in run and not run.get("content_withheld")
+
+
+def _waits_lines(run):
+    """Whether a run waits for a person, and with what. One that is active can have a part that does"""
+    if _waits_untold(run):
+        return ["The service could not tell whether the run waits for a person."]
+    if not (kinds := run.get("waits_for")):
+        return ["The run waits for no person."] if kinds is not None and run["state"] == "waiting" else []
+    since = f", since {_utc(run['waiting_since_ms'])}" if "waiting_since_ms" in run else ""
+    return [f"The run waits for {_waits_shown(kinds)}{since}."]
 
 
 def _about_lines(run):
@@ -395,7 +428,8 @@ def _run_row(run):
     # A narrow table leaves out the last columns first, and those with an empty cell before them.
     return {
         "created (UTC)": _utc(run["created_ms"]).removesuffix(" UTC"),
-        "state": _state_shown(run) + (f", begins {at}" if (at := _begins_later(run)) else ""),
+        "state": _state_shown(run) + (f", begins {at}" if (at := _begins_later(run)) else "")
+        + (f", for {_waits_shown(kinds)}" if (kinds := run.get("waits_for")) else ""),
         "subject": _about_shown(run),
         "workflow": run["workflow"],
         "run_id": run["run_id"],
@@ -408,10 +442,14 @@ STAYS_DONE = (
 )
 
 
+# Why the target of an action is not shown.
+_TARGET_WITHHELD = {"permission": "needs workflow.approve", "restricted_run": "hidden: an access tag (acl:) restricts the run"}
+
+
 def _target_shown(change):
     """What a change was made to, as text: a sensor, or the name that the workflow gave"""
-    if change.get("targets_withheld"):
-        return "needs workflow.approve"
+    if why := change.get("targets_withheld"):
+        return _TARGET_WITHHELD.get(why, f"hidden ({why})")
     if "target_sensor" in change:
         return f"sensor {_sensor(change['target_sensor'])}"
     label = output.format_line_for_reading(change.get("target_label", change.get("connection", "")))
@@ -506,7 +544,7 @@ def _refused_step(service, run, job):
     """The ID of the step that a service or an extension refused. A job whose handler raised the failure again stands at the `raise`"""
     at = job["at"]
     if "parent_id" not in job and not at["path"]:
-        return run.get("failed_step") or at["step_id"]
+        return run.get("failed_at", at)["step_id"]
     # The run names only the map of an item. The build calls a `raise` after the step whose failure it is.
     step = at["step_id"].removesuffix("_raise")
     if step != at["step_id"]:
@@ -645,7 +683,7 @@ _ROWS = {"RunPage": _each(_run_row), "RunChanges": _each(_change_row), "EventPag
 
 def _output_shown(ctx, result):
     """Print the values that a person asked to see below the table, whole: a cell would only count or cut them"""
-    command_output(ctx, {k: v for k, v in result.items() if k not in ("fields", "reason", "deciders", "filled_headers")})
+    command_output(ctx, {k: v for k, v in result.items() if k not in ("fields", "reason", "deciders", "filled_headers", "cannot_send")})
     if not ctx.obj.quiet:
         if reason := result.get("reason"):
             click.echo(f"\nreason:\n  {output.format_line_for_reading(reason['text'])}")
@@ -702,13 +740,30 @@ def _outcome_lines(runs):
     return lines
 
 
+# What is wrong with the value of a request that the service would not send.
+_CANNOT_SEND = {
+    "empty": "is empty", "slash": "holds a slash or a backslash", "dots": "makes a part of the path . or ..",
+}
+
+
+def _cannot_send_lines(approval):
+    """That an approval would send nothing, and why"""
+    if (cannot := approval.get("cannot_send")) is None:
+        return []
+    why = ""
+    if "param" in cannot and cannot["why"] in _CANNOT_SEND:
+        why = f": the value of {output.format_line_for_reading(cannot['param'])} {_CANNOT_SEND[cannot['why']]}"
+    return [f"This request cannot be sent{why}. Once approved, the step ends with invalid_request, and nothing goes out."]
+
+
 def _decide_lines(result, run_id):
     """The next command for an approval that waits: look at it, and then decide it"""
     if "approval_id" in result:
         may = decides_text(result)
         if may and result.get("may_decide") is not True:
-            return [f"{may[0].upper()}{may[1:]}"]
+            return [*_cannot_send_lines(result), f"{may[0].upper()}{may[1:]}"]
         return [
+            *_cannot_send_lines(result),
             "To decide it: limacharlie workflow run decide "
             f"--run-id {run_id} --approval-id {result['approval_id']} --intent-sha256 {result['intent_sha256']} "
             "--decision approve (or deny)"
@@ -783,13 +838,32 @@ def _standing_lines(items):
     return lines
 
 
+def _live_lines(items):
+    """Since when new starts use the release of a workflow, which can be long after the policy was saved"""
+    # A list of workflows has it in its rows. Of a history, one release is live.
+    live = [item for item in items if "live_since_ms" in item and item.get("state", "ready") == "ready"]
+    if len(live) != 1 or len(items) > 1 and "workflow" in live[0]:
+        return []
+    return [f"New starts use release {live[0]['release_sha256']} since {_utc(live[0]['live_since_ms'])}"]
+
+
 # What stderr says about the items of an answer, or about the one item that the answer is.
 _SAID_OF_ITEMS = {
     **dict.fromkeys(
         ("get_activation_status", "list_activation_status"),
-        (_stop_lines, repair_lines, _standing_lines, renewed_lines, expiry_lines),
+        (_stop_lines, version_lines, repair_lines, _standing_lines, _live_lines, renewed_lines, expiry_lines),
     ),
-    **dict.fromkeys(("list_releases", "list_release_history"), (renewed_release_lines,)),
+    "list_releases": (renewed_release_lines,),
+    "list_release_history": (_live_lines, renewed_release_lines),
+}
+
+
+# Why a release cannot use a connection any more.
+_UNUSABLE = {
+    "changed": "changed: the connection changed after the release was made.",
+    "recreated": "recreated: the connection was deleted and made again after the release was made.",
+    "secret_gone": "secret_gone: the Secret that the connection names is missing, turned off or expired, has an access tag "
+    "(acl: or segment:), or was deleted and made again.",
 }
 
 
@@ -800,10 +874,10 @@ def _uses_lines(result):
         f"Workflows that use it: {few}{result['affected_workflows']}. Their releases: {few}{result['affected_releases']}. "
         f"Unfinished runs of these: {few}{result['active_runs']}."
     ]
-    if any(item.get("earlier_version") for item in result["items"]):
+    if whys := dict.fromkeys(item["unusable_because"] for item in result["items"] if "unusable_because" in item):
         lines.append(
-            "A release with earlier_version was made before the connection changed and cannot use it any more: each of its "
-            "unfinished runs ends blocked at its next call. New runs use a release that is made again after the change."
+            "A release with unusable_because cannot use the connection any more: each of its unfinished runs ends blocked at its "
+            "next call. " + " ".join(_UNUSABLE[why] for why in whys if why in _UNUSABLE)
         )
     if check := result.get("last_check"):
         found = "no problem found" if check["ok"] else f"it did not work ({check.get('code', 'no reason given')})"
@@ -930,6 +1004,8 @@ def _say_error(ctx, document, message, details=None):
         lines.append(f"  Field: {field}")
     if record := details.get("record"):
         lines.append(f"  Record: {record['kind']} {record['name']}")
+    if why := version_text(details):
+        lines.append(f"  The saved version of the workflow {why}")
     if remedy := details.get("remedy"):
         lines.append(f"  Remedy: {remedy}")
     if unknown := details.get("unknown_fields"):
@@ -969,7 +1045,8 @@ def _command(fn, *, discovery=False, model=None):
                     info["unknown_fields"] = exc.unknown_fields
                 if exc.record is not None:
                     info["record"] = exc.record
-                info.update({k: v for k in ("cannot_decide", "remedy", "detail_code") if (v := getattr(exc, k)) is not None})
+                causes = ("cannot_decide", "remedy", "version_because", "version_expired_at_ms", "detail_code")
+                info.update({k: v for k in causes if (v := getattr(exc, k)) is not None})
                 if exc.hint is not None:
                     info["hint"] = exc.hint
                 elif too_old(exc):
@@ -2032,6 +2109,7 @@ _COMMANDS = {
     "get_plan_view": "package plan",
     "get_run_graph": "run graph",
     "get_step_io": "run io",
+    "get_item_labels": "run item-labels",
     "search_records": "records search",
     "list_record_uses": "records uses",
     "check_connection": "connection check",
@@ -2135,7 +2213,8 @@ _RUNS_HELP = {
     "waits_for": "Only runs that wait for a person with this: an approval, a signal, or the outcome of an action. "
     "Sets --state needs_person.",
     "waits_on": "caller: leave out the approvals that you may not decide now. An approval of which the service cannot tell "
-    "stays. others: only runs that wait for an approval, and for none that you may decide. Sets --state needs_person.",
+    "stays. others: only runs that wait for an approval, and for none that you may decide. With --waits-for approval and "
+    "--waits-for outcome also those with an action to settle. Sets --state needs_person.",
     "order": "wait_oldest: the run that waits longest for a person first. wait_newest: the run that began to wait last "
     "first. Both set --state needs_person. created, the default: the newest run first.",
     "parent_run_id": "Only the runs that this run started itself, in the order of its history. Not with another filter.",
@@ -2151,6 +2230,10 @@ _HEALTH_HELP = {
 }
 _STEP_HELP = {
     "step_id": "Another step of the same job, instead of the job's current one.",
+}
+_LABELS_HELP = {
+    "run_id": "Required. The run.",
+    "job_ids": "Required. The ID of a job of the run, from run jobs. Repeatable, up to 100.",
 }
 _PREVIEW_HELP = {
     "selector": "Required. What the revocation would name.",
@@ -2402,7 +2485,7 @@ def _values_lines(run):
 
 def _told_of_run(service, run):
     return [
-        *_about_lines(run), *_run_lines(run), *_restored_lines(run, "get_run"), *_cause_lines(service, run),
+        *_about_lines(run), *_waits_lines(run), *_run_lines(run), *_restored_lines(run, "get_run"), *_cause_lines(service, run),
         *_isolated_lines(service, run), *_decide_lines(run, run["run_id"]), *_values_lines(run),
     ]
 
@@ -2411,6 +2494,8 @@ def _told_of_run(service, run):
 _NO_VALUES = {
     "inspection_disabled": "The policy did not let anybody see values when the run began. Set inspect_step_values: true and "
     "inspect_seconds (such as 86400, for a day) in the workflow_policy, and start another run.",
+    "inspection_no_time": "The policy let people see values when the run began, and kept them for no time: its inspect_seconds was 0. "
+    "Set it (such as 86400, for a day) in the workflow_policy, and start another run.",
     "inspection_expired": "The values were there for inspect_seconds of the policy, from the begin of the run, and that is over.",
 }
 
@@ -2442,6 +2527,8 @@ def _run_lines(result, counted=False):
             )
     elif counted and not getattr(result, "failed", False):
         lines.append("The service could not count the runs that wait this time. That changes nothing in the list.")
+    if untold := sum(map(_waits_untold, result["items"] if isinstance(result.get("items"), list) else ())):
+        lines.append(f"Runs of which the service could not tell whether they wait for a person: {untold}")
     if gone := result.get("not_kept"):
         lines.append(f"Child runs that are not in the list, because their record is no longer kept: {gone}")
     if result.get("changes_not_searched"):
@@ -2541,7 +2628,7 @@ def _waited_run(ctx, service, receipt, wait):
                 told = True
                 if show is not None:
                     click.echo(err=True)
-                for line in (f"The run waits for a person: {', '.join(run['waits_for'])}", *_run_lines(run), *_decide_lines(run, run_id)):
+                for line in (*_waits_lines(run), *_run_lines(run), *_decide_lines(run, run_id)):
                     note(ctx, line)
 
         try:
@@ -2609,6 +2696,31 @@ def _refused_help(op, exc):
 _FOLLOWED = {"list_jobs", "list_runs", "list_run_changes", "list_obligations"}
 
 
+def _label_jobs(service, run_id, page):
+    """Add the author's own keys of the map items to the jobs of a page, in item_labels"""
+    inside = {item["job_id"]: item for item in page["items"] if item["at"]["path"]}
+    ids = list(inside)
+    for start in range(0, len(ids), 100):
+        try:
+            answer = service.get_item_labels(run_id=run_id, job_ids=ids[start:start + 100])
+        except WorkflowsError as exc:
+            # The jobs were read, and are good without the keys.
+            page.failed = True
+            why = output.format_line_for_reading(exc.message or exc.reason_code or exc.error_code)
+            # What was read before stays.
+            said = f"{'Some' if start else 'The'} keys of the items could not be read: {why.rstrip('.')}."
+            if exc.status_code == 403:
+                said += " Reading them needs workflow.evidence.get."
+            page.problem = "\n".join(filter(None, (page.problem, said)))
+            return ""
+        if not answer["available"]:
+            why = answer.get("reason", "no reason given")
+            return f"The keys of the items are not there ({why}). {_NO_VALUES.get(why, '')}".rstrip()
+        for row in answer["items"]:
+            inside[row["job_id"]]["item_labels"] = row["labels"]
+    return ""
+
+
 def _remote(op, path):
     route = ROUTES[op]
     schema = DEFS[route["request"]]
@@ -2662,6 +2774,8 @@ def _remote(op, path):
             hint = _HEALTH_HELP.get(key, hint)
         elif op == "get_step_io":
             hint = _STEP_HELP.get(key, hint)
+        elif op == "get_item_labels":
+            hint = _LABELS_HELP.get(key, hint)
         hint = hint.strip()
         option = "--" + key.replace("_", "-")
         if key == "delay_seconds":
@@ -2681,6 +2795,9 @@ def _remote(op, path):
             allowed = field.get("enum") or ([field["const"]] if "const" in field else None)
             kind = click.Choice(allowed) if allowed else str
             params.append(click.Option([option], type=kind, help=hint))
+        elif key == "job_ids":
+            repeated.add(key)
+            params.append(click.Option(["--job-id", key], multiple=True, help=hint))
         elif field.get("type") == "array" and "enum" in field["items"]:
             repeated.add(key)
             params.append(
@@ -2706,13 +2823,18 @@ def _remote(op, path):
         params.append(click.Option(["--answer", "answer_json"], help="Like --answer-file, with the JSON itself."))
     if op in _FOLLOWED:
         params.append(click.Option(["--all", "all_pages"], is_flag=True, help="Follow every page."))
+    if op == "list_jobs":
+        params.append(click.Option(["--labels"], is_flag=True, help=(
+            "Name the items of maps by their own keys, such as a host name, in place of a hash. These are values of the run: that needs "
+            "workflow.evidence.get and a policy that lets people see values, and is in the audit log."
+        )))
     if op == "catalog":
         params.append(click.Option(["--offline"], is_flag=True, help="The catalog of this limacharlie. Never contacts the service."))
     params.append(
         click.Option(["--out"], required=private_slots, help="Write a private JSON response file.")
     )
 
-    def remote(ctx, file, out, wait=None, all_pages=False, step=None, answer_json=None, offline=False, **values):
+    def remote(ctx, file, out, wait=None, all_pages=False, step=None, answer_json=None, offline=False, labels=False, **values):
         if op == "catalog" and (offline or not _has_account(ctx)):
             if not offline:
                 note(ctx, "This is the catalog of this limacharlie. To see that of the service, log in and set an organization.")
@@ -2800,7 +2922,7 @@ def _remote(op, path):
                 if lines:
                     result = _Page(result)
                     result.more = "\n".join(lines)
-            if op == "get_step_io" and not result["available"] and result.get("reason") in _NO_VALUES:
+            if op in {"get_step_io", "get_item_labels"} and not result["available"] and result.get("reason") in _NO_VALUES:
                 result = _Page(result)
                 result.more = _NO_VALUES[result["reason"]]
             if op == "reconcile_run" and (missing := result.get("answer_missing")):
@@ -2857,6 +2979,8 @@ def _remote(op, path):
                     what = "The search has not read all runs yet" if data.get("find") else "There is more"
                     said = f"{what}: {follow} with --cursor={shlex.quote(result['cursor'])}"
                     result.more = "\n".join(filter(None, (result.more, said)))
+        if labels:
+            result.more = "\n".join(filter(None, (_label_jobs(service, data["run_id"], result), result.more)))
         if wait and op == "start_run":
             result = _waited_run(ctx, service, result, wait)
         elif wait:
@@ -2946,11 +3070,13 @@ for _operation, _path in [
             "workflow.approve approves it), save (save the policy again) or release (only a new release helps). With blocking_child it is about "
             "that child workflow, except with the remedy save_policy: that child was changed. remedy says what a person has to do, when the service can tell: restore_record or "
             "correct_record (the record in stale_reference), save_policy, publish_version, remove_access_tag (an acl: or "
-            "segment: tag on the workflow record), or fix_child (look at blocking_child first). stderr says it in words. review_note is why a reviewer denied or revoked the release. "
+            "segment: tag on the workflow record, or on its policy when the reason is NOT_ALLOWED), or fix_child (look at blocking_child first). stderr says it in words. review_note is why a reviewer denied or revoked the release. "
             "A revocation must be cleared first. While an update waits for its review, or after it "
             "was denied, new starts go on with the release before it, which is in standing. Without standing nothing "
             "starts until the approval. renewed names the records whose change made the service prepare the release that "
-            "waits: nobody saved the policy for it. expires_at_ms is when the policy expires: nothing starts from then on."
+            "waits: nobody saved the policy for it. expires_at_ms is when the policy expires: nothing starts from then on. "
+            "version_because says why the saved version of the workflow cannot be used: turned_off, or expired at "
+            "version_expired_at_ms. live_since_ms is since when new starts use the release."
         )
     elif _operation == "find_package":
         _explain = (
@@ -2966,12 +3092,21 @@ for _operation, _path in [
             "With incomplete the totals are lower bounds. No revocation names a connection or a table: to stop one, disable "
             "its record. records uses shows what that stops."
         )
+    elif _operation == "get_item_labels":
+        _explain = (
+            "Needs workflow.run.get and workflow.evidence.get. Shows the keys that the author of the workflow gave the items of a map, "
+            "such as a host name, for jobs that run jobs and the other commands show with a hash. A key is a value of the run, so "
+            "the policy has to let people see values (inspect_step_values and inspect_seconds), as for run io, and the audit log has each "
+            "request. labels has one for each item around the job, the outermost first, and is empty where there is no key. To see them in the "
+            "list of steps: limacharlie workflow run jobs --run-id ID --labels"
+        )
     elif _operation == "list_record_uses":
         _explain = (
             "Needs workflow_policy.get. Changes nothing. Shows the releases that use a connection (--selector connection) or a "
             "table (--selector table), also through a pinned child (via_child), with their unfinished runs. --value is the GUID "
             "of its record: sys_mtd.guid of limacharlie hive get. Look at it before you change, disable or delete the record. "
-            "earlier_version marks a release that was made before the connection changed and cannot use it any more. last_check "
+            "unusable_because marks a release that cannot use the connection any more: changed (the connection changed after the "
+            "release was made), recreated (it was deleted and made again) or secret_gone (its Secret cannot be used, or was made again). last_check "
             "is what the last connection check found, whoever ran it, in the last 30 days. With incomplete the totals are lower "
             "bounds."
         )

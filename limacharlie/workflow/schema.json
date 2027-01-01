@@ -50,6 +50,9 @@
         "lift": {
           "$ref": "#/$defs/release_lift"
         },
+        "live_since_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "package_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -96,6 +99,15 @@
         },
         "stop": {
           "$ref": "#/$defs/Stop"
+        },
+        "version_because": {
+          "enum": [
+            "turned_off",
+            "expired"
+          ]
+        },
+        "version_expired_at_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "waiting_since_ms": {
           "$ref": "#/$defs/epoch"
@@ -799,6 +811,9 @@
             "unnamed"
           ]
         },
+        "cannot_send": {
+          "$ref": "#/$defs/CannotSend"
+        },
         "deciders": {
           "$ref": "#/$defs/Deciders"
         },
@@ -1103,6 +1118,17 @@
         "at_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "deciders": {
+          "items": {
+            "$ref": "#/$defs/decider"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "type": "array"
+        },
+        "deciders_more": {
+          "$ref": "#/$defs/u"
+        },
         "detail_code": {
           "$ref": "#/$defs/s"
         },
@@ -1158,6 +1184,22 @@
         },
         "waiting_since_ms": {
           "$ref": "#/$defs/epoch"
+        },
+        "waits_for": {
+          "items": {
+            "enum": [
+              "approval_on_caller",
+              "approval_on_others",
+              "answer",
+              "signal",
+              "outcome",
+              "unknown"
+            ]
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
         },
         "workflow": {
           "$ref": "#/$defs/id"
@@ -1404,8 +1446,8 @@
     "BlockingChild": {
       "additionalProperties": false,
       "properties": {
-        "failed_step": {
-          "$ref": "#/$defs/id"
+        "failed_at": {
+          "$ref": "#/$defs/FailedAt"
         },
         "reason": {
           "$ref": "#/$defs/s"
@@ -1614,6 +1656,26 @@
       "required": [
         "run_id",
         "idempotency_key"
+      ],
+      "type": "object"
+    },
+    "CannotSend": {
+      "additionalProperties": false,
+      "properties": {
+        "param": {
+          "$ref": "#/$defs/s"
+        },
+        "why": {
+          "enum": [
+            "empty",
+            "slash",
+            "dots",
+            "other"
+          ]
+        }
+      },
+      "required": [
+        "why"
       ],
       "type": "object"
     },
@@ -4615,6 +4677,15 @@
         },
         "retryable": {
           "$ref": "#/$defs/b"
+        },
+        "version_because": {
+          "enum": [
+            "turned_off",
+            "expired"
+          ]
+        },
+        "version_expired_at_ms": {
+          "$ref": "#/$defs/epoch"
         }
       },
       "required": [
@@ -5059,6 +5130,22 @@
       "required": [],
       "type": "object"
     },
+    "FailedAt": {
+      "additionalProperties": false,
+      "properties": {
+        "step_id": {
+          "$ref": "#/$defs/id"
+        },
+        "use": {
+          "$ref": "#/$defs/s"
+        }
+      },
+      "required": [
+        "step_id",
+        "use"
+      ],
+      "type": "object"
+    },
     "FailedInput": {
       "additionalProperties": false,
       "properties": {
@@ -5241,6 +5328,9 @@
         "connection_problems": {
           "$ref": "#/$defs/ConnectionProblems"
         },
+        "day_counted_since_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "description": {
           "$ref": "#/$defs/s",
           "maxLength": 1024,
@@ -5258,7 +5348,13 @@
         "expires_at_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "failures_last_day": {
+          "$ref": "#/$defs/u"
+        },
         "health_withheld": {
+          "$ref": "#/$defs/b"
+        },
+        "last_day_at_least": {
           "$ref": "#/$defs/b"
         },
         "last_reason": {
@@ -5272,6 +5368,9 @@
         },
         "lift": {
           "$ref": "#/$defs/release_lift"
+        },
+        "live_since_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "oid": {
           "$ref": "#/$defs/oid"
@@ -5321,6 +5420,9 @@
         "standing": {
           "$ref": "#/$defs/StandingRelease"
         },
+        "starts_last_day": {
+          "$ref": "#/$defs/u"
+        },
         "state": {
           "enum": [
             "ready",
@@ -5346,6 +5448,15 @@
         },
         "tags_more": {
           "$ref": "#/$defs/b"
+        },
+        "version_because": {
+          "enum": [
+            "turned_off",
+            "expired"
+          ]
+        },
+        "version_expired_at_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "waiting_since_ms": {
           "$ref": "#/$defs/epoch"
@@ -5871,6 +5982,28 @@
       ],
       "type": "object"
     },
+    "GetItemLabelsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "job_ids": {
+          "items": {
+            "$ref": "#/$defs/hash"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "run_id": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "run_id",
+        "job_ids"
+      ],
+      "type": "object"
+    },
     "GetPackageRequest": {
       "additionalProperties": false,
       "properties": {
@@ -6209,11 +6342,15 @@
         },
         "step_id": {
           "$ref": "#/$defs/id"
+        },
+        "use": {
+          "$ref": "#/$defs/s"
         }
       },
       "required": [
         "count",
         "step_id",
+        "use",
         "reason"
       ],
       "type": "object"
@@ -6803,7 +6940,10 @@
           "$ref": "#/$defs/TargetSensor"
         },
         "targets_withheld": {
-          "$ref": "#/$defs/b"
+          "enum": [
+            "permission",
+            "restricted_run"
+          ]
         },
         "top_run_id": {
           "$ref": "#/$defs/hash"
@@ -7627,6 +7767,33 @@
       ],
       "type": "object"
     },
+    "ItemLabels": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "$ref": "#/$defs/b"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/JobLabels"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "run_id": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "run_id",
+        "available",
+        "items"
+      ],
+      "type": "object"
+    },
     "Job": {
       "additionalProperties": false,
       "properties": {
@@ -7853,6 +8020,26 @@
       },
       "required": [
         "summary"
+      ],
+      "type": "object"
+    },
+    "JobLabels": {
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "$ref": "#/$defs/hash"
+        },
+        "labels": {
+          "items": {
+            "$ref": "#/$defs/item_label"
+          },
+          "maxItems": 8,
+          "type": "array"
+        }
+      },
+      "required": [
+        "job_id",
+        "labels"
       ],
       "type": "object"
     },
@@ -12240,9 +12427,6 @@
         "active_runs": {
           "$ref": "#/$defs/u"
         },
-        "earlier_version": {
-          "$ref": "#/$defs/b"
-        },
         "release_sha256": {
           "$ref": "#/$defs/hash"
         },
@@ -12251,6 +12435,13 @@
         },
         "revision": {
           "$ref": "#/$defs/dec"
+        },
+        "unusable_because": {
+          "enum": [
+            "changed",
+            "recreated",
+            "secret_gone"
+          ]
         },
         "via_child": {
           "$ref": "#/$defs/s"
@@ -12612,6 +12803,9 @@
         },
         "live": {
           "$ref": "#/$defs/b"
+        },
+        "live_since_ms": {
+          "$ref": "#/$defs/epoch"
         },
         "package_sha256": {
           "$ref": "#/$defs/hash"
@@ -13615,8 +13809,8 @@
         "ends_with_parent": {
           "$ref": "#/$defs/b"
         },
-        "failed_step": {
-          "$ref": "#/$defs/id"
+        "failed_at": {
+          "$ref": "#/$defs/FailedAt"
         },
         "findings": {
           "$ref": "#/$defs/Findings"
@@ -13734,7 +13928,7 @@
             ]
           },
           "maxItems": 4,
-          "minItems": 1,
+          "minItems": 0,
           "type": "array",
           "uniqueItems": true
         },
@@ -13890,7 +14084,10 @@
           "$ref": "#/$defs/TargetSensor"
         },
         "targets_withheld": {
-          "$ref": "#/$defs/b"
+          "enum": [
+            "permission",
+            "restricted_run"
+          ]
         },
         "undo": {
           "$ref": "#/$defs/ChangeUndo"
@@ -16477,6 +16674,9 @@
         "on_others": {
           "$ref": "#/$defs/WaitCount"
         },
+        "on_others_or_outcome": {
+          "$ref": "#/$defs/WaitCount"
+        },
         "outcome": {
           "$ref": "#/$defs/WaitCount"
         },
@@ -16495,7 +16695,8 @@
         "unknown",
         "on_caller",
         "on_others",
-        "on_caller_or_outcome"
+        "on_caller_or_outcome",
+        "on_others_or_outcome"
       ],
       "type": "object"
     },
@@ -17416,6 +17617,10 @@
       "type": "string",
       "x-maxBytes": 120
     },
+    "item_label": {
+      "maxLength": 2048,
+      "type": "string"
+    },
     "json": {},
     "keep_releases_n": {
       "maximum": 100,
@@ -17790,6 +17995,7 @@
     "reason": {
       "enum": [
         "inspection_disabled",
+        "inspection_no_time",
         "inspection_expired",
         "authorization_revoked",
         "not_evaluated",

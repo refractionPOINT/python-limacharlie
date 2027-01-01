@@ -33,7 +33,7 @@ from ..workflow.contract import canonical, sha256, validate
 from ..workflow.toolchain import read_file, write_file
 from . import workflow as cli
 from ._output_helpers import note
-from ._workflow_review import expiry_lines, renewed_lines, repair_lines
+from ._workflow_review import expiry_lines, renewed_lines, repair_lines, version_lines
 
 # Organizations that are read or written at the same time.
 _AT_ONCE = 8
@@ -266,6 +266,23 @@ def _fails(page, selected):
     return page.get("asked") == 0 or selected and page.get("not_allowed_count", 0) > 0
 
 
+# What a run waits for, in the words of waits_for of a row.
+_WAITS_FOR = {
+    **cli._WAITS_FOR, "approval_on_caller": "an approval that you can decide", "approval_on_others": "an approval of others",
+    "answer": "an answer",
+}
+
+
+def _waits_for(row):
+    """All that a run waits for, and who decides an approval that the caller cannot"""
+    words = dict(_WAITS_FOR)
+    # With both kinds, nothing says of which one the deciders are.
+    if "approval_on_caller" not in row["waits_for"] and (deciders := row.get("deciders")):
+        more = f" and {row['deciders_more']} more" if row.get("deciders_more") else ""
+        words["approval_on_others"] = f"an approval of {' or '.join(deciders)}{more}"
+    return output.format_line_for_reading(", ".join(words.get(kind, kind) for kind in row["waits_for"]))
+
+
 def _attention_row(row, ends_first=False):
     if row["kind"] in _OF_WORKFLOWS:
         # It is about a workflow: there is no run.
@@ -276,6 +293,7 @@ def _attention_row(row, ends_first=False):
             "organization": _shown(row), "run_id": "-",
         }
     until = f" (until {cli._utc(row['expires_at_ms'])})" if "expires_at_ms" in row and not ends_first else ""
+    waits = f", for {_waits_for(row)}" if row.get("waits_for") else ""
     # at_ms of a run that waits is not when its wait began, which can be hours later.
     since = row.get("waiting_since_ms") if row["kind"] == "waiting" else row["at_ms"]
     return {
@@ -285,7 +303,7 @@ def _attention_row(row, ends_first=False):
         "since (UTC)": "-" if since is None else cli._utc(since).removesuffix(" UTC"),
         "subject": cli._about_shown(row),
         "workflow": row["workflow"],
-        "state": _ended(row, "state", "reason") + until,
+        "state": _ended(row, "state", "reason") + until + waits,
         "organization": _shown(row),
         "run_id": row["run_id"],
     }
@@ -535,6 +553,15 @@ def _ended(row, state, reason):
     return f"{row.get(state, '')}{why}"
 
 
+def _last_day_shown(row):
+    """The starts and failures of the last day. A + after a number says that there may be more than the service counted"""
+    if "starts_last_day" not in row or "failures_last_day" not in row:
+        return "-"
+    if row.get("last_day_at_least"):
+        return f"{row['starts_last_day']}+ starts, {row['failures_last_day']}+ failed"
+    return f"{_many(row['starts_last_day'], 'start')}, {row['failures_last_day']} failed"
+
+
 def _status_row(row):
     since = row.get("last_run_ms")
     marks = ["not approved"] * ("standing" in row) + ["behind"] * row.get("behind", False)
@@ -547,6 +574,7 @@ def _status_row(row):
                 "last run (UTC)": f"{cli._utc(since).removesuffix(' UTC')} {_ended(row, 'last_state', 'last_reason')}".rstrip()
                 if since else "needs workflow.run.get" if row.get("health_withheld")
                 else "not known" if row["state"] == "unknown" else "-",
+                "last day": _last_day_shown(row),
                 "alerts": row.get("open_alerts", "-"),
             }
             if "health" in row else {}
@@ -613,7 +641,11 @@ def _releases(page, workflow, expect, whole, named=None):
     help="The release that every organization should run. One on another is marked as behind. Needs --workflow.",
 )
 @_ORGS
-@click.option("--health", is_flag=True, help="Also the last run, the open alerts and connections that cannot sign in. Needs workflow.run.get too.")
+@click.option(
+    "--health", is_flag=True,
+    help="Also the last run, the starts and failures of the last day, the open alerts and connections that cannot sign in. "
+    "Needs workflow.run.get too.",
+)
 @click.option("--cursor")
 @click.option("--limit", type=click.IntRange(1, 2048), help="Orgs per page.")
 @click.option("--all", "all_pages", is_flag=True, help="Follow every page.")
@@ -676,7 +708,7 @@ def fleet_status(ctx, workflow, package_sha256, tag, expect, group_id, oids, oid
     shown = "connections" if any("connection_problems" in row for row in page["items"]) else "runs"
     page.rows = [_status_row({**row, "health": shown} if health else row) for row in page["items"]]
     lines = [
-        line for say in (cli._stop_lines, repair_lines, cli._standing_lines, renewed_lines, expiry_lines, _sign_in_lines)
+        line for say in (cli._stop_lines, version_lines, repair_lines, cli._standing_lines, renewed_lines, expiry_lines, _sign_in_lines)
         for line in say(page["items"])
     ]
     if not all_pages and "cursor" in page:

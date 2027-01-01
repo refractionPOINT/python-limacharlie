@@ -265,7 +265,7 @@ JOB = {
         {"pointer": "/json/id", "required": True, "schema": {"type": "string"}},
         {"pointer": "/json/url", "required": False, "some_paths": True, "schema": {"type": "string"}},
         {"pointer": "/status", "required": False, "schema": {"type": "integer"}},
-        {"pointer": "/headers", "required": True, "members": ["/etag", "/x\x1b"], "schema": {}},
+        {"pointer": "/headers", "required": True, "members": ["/headers/etag", "/headers/x\x1b"], "schema": {}},
     ],
 }
 
@@ -286,7 +286,7 @@ def test_cli_shows_what_to_enter(cli_sdk, send):  # noqa: F811
     some = "send_ticket  /json/url (only some paths read it; without it a run that takes such a path fails there)"
     assert shown.output.count(some) == 1
     assert shown.output.count("send_ticket  /status (optional: the flow has a default for it)") == 1
-    members = "send_ticket  /headers (required. With /etag, /x\\x1b in it, or the service refuses the answer)"
+    members = "send_ticket  /headers (required. The answer also needs /headers/etag, /headers/x\\x1b, or the service refuses it)"
     assert shown.output.count(members) == 1, shown.output
 
 

@@ -16,8 +16,8 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "322905c332ad8b1469bad16e81a317c0dd71e278177d47ea79af49141f256cb3",
-        "routes": "9f4c326947b95b39890daffbc92bd5eb03f9147681d94b42be43c24d2f0ae555",
+        "schema": "8c0f7b7bca506d37a23d57a450e4df657a046dee726ff2813ae600158b5f1907",
+        "routes": "5ed82acc11e2f7327e0a04a1da18f6db3200f0e47ca67dd4e98dcf96dbfcf10c",
         "vectors": "84d1028c9521fb6fad2a66a7ec823a342a8341f9e825a9618d2279a4f372eb74",
         "catalog": "9ce9fa591fcfe00a0a2d00daf0cae9c822ece325ed50cf09dbbe5ae12cf741ba",
     }.items():
