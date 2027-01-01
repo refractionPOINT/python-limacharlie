@@ -439,12 +439,16 @@ def test_a_refused_start_says_what_helps(sdk, cli_sdk, send, tmp_path):  # noqa:
     said = "The Secret `crm-key` was removed, was disabled or cannot be read. Restore it or enable it."
     send.return_value = refusal(
         409, "conflict", reason_code="STALE_REFERENCES", field="connections.crm", message=said, remedy="restore_record",
+        stale_reference={"kind": "secret", "name": "crm-key"},
     )
     (tmp_path / "input.json").write_text("{}")
     result = invoke("run", "start", "contain", "--input-file", str(tmp_path / "input.json"), "--idempotency-key", "k")
     error = json.loads(result.stderr.splitlines()[-1])
     assert result.exit_code == 4 and (error["remedy"], error["message"]) == ("restore_record", said)
-    assert "cannot_decide" not in error
+    assert "cannot_decide" not in error and error["stale_reference"] == {"kind": "secret", "name": "crm-key"}
+    with pytest.raises(WorkflowsError) as refused:
+        sdk.get_activation_status(workflow="contain")
+    assert refused.value.stale_reference == {"kind": "secret", "name": "crm-key"}
 
 
 def test_a_person_sees_the_remedy_of_a_refusal(capsys):
@@ -457,8 +461,10 @@ def test_a_person_sees_the_remedy_of_a_refusal(capsys):
     real, workflow._at_a_terminal = workflow._at_a_terminal, lambda: True
     try:
         workflow._say_error(Ctx, {}, "no", {"error_code": "conflict", "remedy": "fix_child"})
+        workflow._say_error(Ctx, {}, "no", {"remedy": "restore_record", "stale_reference": {"kind": "secret", "name": "crm-key"}})
         workflow._say_error(Ctx, {}, "no", {"error_code": "unprocessable", "version_because": "expired", "version_expired_at_ms": 1000})
     finally:
         workflow._at_a_terminal = real
     shown = capsys.readouterr().err
+    assert "  Record: secret crm-key\n  Remedy: restore_record\n" in shown
     assert "  Remedy: fix_child\n" in shown and "  The saved version of the workflow expired at 1970-01-01 00:00:01 UTC\n" in shown

@@ -9,8 +9,9 @@ from click.testing import CliRunner
 
 from limacharlie import output
 from limacharlie.cli import cli
+from limacharlie.commands import workflow
 from limacharlie.sdk.workflows import WorkflowsError, rollback_policy_document
-from limacharlie.workflow.contract import canonical, sha256
+from limacharlie.workflow.contract import DEFS, canonical, sha256
 from tests.unit.test_workflow_failed_step import LIVE, update  # noqa: F401
 from tests.unit.test_workflow_later_service import HEALTH
 from tests.unit.test_workflow_testing import PROJECTS
@@ -57,7 +58,63 @@ def test_a_run_that_begins_later_and_one_that_handled_failures(cli_sdk, send):  
     assert shown.count("begins") == 1 and "begins 2100-01-01" in shown
 
 
+@pytest.mark.parametrize("reason, why", [
+    ("start_pace", " It waits because the organization asks for more starts now than its part of the region."),
+    ("delayed", " Whoever started it asked for this delay."),
+    (None, ""),
+])
+def test_a_run_that_begins_later_says_why(cli_sdk, send, reason, why):  # noqa: F811
+    later = {**RUN, "state": "active", "not_before_ms": 4102444800000, **({"reason": reason} if reason else {})}
+    send.side_effect = pages(later)
+    assert f"The run was accepted, and begins at 2100-01-01 00:00:00 UTC.{why}\n" in invoke("run", "get", "--run-id", ID).stderr
+
+
 # ---- what is wrong with a workflow ----
+
+
+def test_every_cause_that_holds_alerts_has_words_and_advice():
+    entry = DEFS["StartsWaitingForLimit"]["properties"]
+    assert {cause for cause in workflow._START_LIMITS if isinstance(cause, str)} == set(entry["limit"]["enum"])
+    scoped = [cause for cause in workflow._START_LIMITS if not isinstance(cause, str)]
+    assert set(scoped) == {(limit, scope) for limit in ("max_starts_per_hour", "run_budget") for scope in entry["scope"]["enum"]}
+
+
+def test_a_limit_of_the_organization_has_its_own_advice():
+    both = [{"limit": "max_starts_per_hour", "scope": scope, "waiting": 1} for scope in ("workflow", "organization")]
+    own, shared = (workflow._limit_lines([entry]) for entry in both)
+    assert "of the hourly limit of the workflow" in own and "Raise it in the policy" in own
+    assert "used up the starts that they share" in shared and "its own max_starts_per_hour" in shared
+    assert workflow._limit_lines(both) == f"{own} {shared}"
+    budgets = [{"limit": "run_budget", "scope": scope, "expired_last_hour": 1, "waiting": 0} for scope in ("workflow", "organization")]
+    own, shared = (workflow._limit_lines([entry]) for entry in budgets)
+    assert "budget set --workflow" in own and "budget of the organization" in shared
+    # A scope that this version does not know has the words of the limit.
+    assert "the runs of the month were used up" in workflow._limit_lines([{**budgets[0], "scope": "moon"}])
+
+
+@pytest.mark.parametrize("unclear, said", [(3, "3"), (1000, "at least 1000"), (0, None), (None, None)])
+def test_health_counts_the_runs_that_need_somebody_to_settle_an_action(cli_sdk, send, unclear, said):  # noqa: F811
+    health = {**HEALTH, **({} if unclear is None else {"needs_resolution": unclear})}
+    send.return_value = 200, canonical(health)
+    result = invoke("health", "get", "triage")
+    assert result.exit_code == 0 and json.loads(result.stdout) == health
+    line = f"nobody knows whether it was done: {said}. To see them: limacharlie workflow fleet attention --kind unclear --workflow triage"
+    assert (line in result.stderr) if said else "nobody knows" not in result.stderr
+
+
+@pytest.mark.parametrize("reason", ["start_pace", "delayed"])
+def test_a_start_says_until_when_the_run_waits_and_why(cli_sdk, send, tmp_path, reason):  # noqa: F811
+    inputs = tmp_path / "inputs.json"
+    inputs.write_text("{}")
+    receipt = {"state": "active", "revision": "1", "run_id": ID, "outcome": "started"}
+    start = ["run", "start", RUN["workflow"], "--input-file", str(inputs), "--idempotency-key", "k1"]
+    later = {**receipt, "not_before_ms": 4102444800000, "reason": reason}
+    send.return_value = 202, canonical(later)
+    result = invoke(*start)
+    assert result.exit_code == 0 and json.loads(result.stdout) == later
+    assert f"begins at 2100-01-01 00:00:00 UTC.{workflow._BEGINS_LATER[reason]}\n" in result.stderr
+    send.return_value = 202, canonical(receipt)
+    assert "begins at" not in invoke(*start).stderr
 
 
 def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send):  # noqa: F811
@@ -82,9 +139,13 @@ def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send): 
     result = invoke("health", "get", "triage")
     assert json.loads(result.stdout)["starts_waiting_for_limit"] == limits
     assert result.stderr == (
-        "Alerts that wait for an hourly limit of the policy. max_starts_per_hour: 7 waiting since 2027-01-15 08:00:00 UTC, "
-        "2 expired; max_events_per_source_hour: 0 waiting, 1000+ source organizations over it\n"
+        "Alerts of D&R rules wait to start a run, or were lost in this clock hour or the one before. 7 waiting since 2027-01-15 "
+        "08:00:00 UTC, 2 lost, because of an hourly limit of the policy (max_starts_per_hour). Raise the limit, or make the rule "
+        "more exact. 0 waiting (max_events_per_source_hour), 1000+ source organizations over it. Raise the limit, or make the "
+        "rule more exact.\n"
     )
+    # A cause that this version does not know is shown by its name.
+    assert workflow._limit_lines([{"limit": "moon", "waiting": 0, "expired_last_hour": 4}]) == "4 lost, because of moon."
     faults = [
         {"reason": "input_missing", "last_hour": "41", "last_ms": 1_800_000_000_000, "rule": "general.to-triage",
          "inputs": ["host", "by\x1b[2J.id"]},

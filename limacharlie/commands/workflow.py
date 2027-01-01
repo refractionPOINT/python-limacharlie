@@ -277,8 +277,7 @@ def _about_lines(run):
         lines.append(f"The event had no value for these inputs that the rule names, so the run began without them: {_inputs_shown(missing)}")
     if run["state"] == "active" and run.get("reason") == "unknown":
         lines.append("A step got no clear answer to its last request. The service goes on with that step by itself.")
-    if at := _begins_later(run):
-        lines.append(f"The run was accepted, and begins at {at}.")
+    lines.extend(_begins_lines(run))
     if "next_try_ms" in run:
         lines.append(f"A step did not work, and the service tries it again at {_utc(run['next_try_ms'])}.")
     if handled := run.get("handled_failures"):
@@ -293,10 +292,23 @@ def _about_lines(run):
     return lines
 
 
+# Why an accepted run has not begun yet.
+_BEGINS_LATER = {
+    "delayed": " Whoever started it asked for this delay.",
+    "start_pace": " It waits because the organization asks for more starts now than its part of the region.",
+}
+
+
 def _begins_later(run):
     """When a run that was accepted for later begins, or nothing once that time is over"""
     at = run.get("not_before_ms", 0)
     return _utc(at) if run["state"] in ("active", "waiting") and at > time.time() * 1000 else ""
+
+
+def _begins_lines(run):
+    """When and why later, of a run or of the answer to a start"""
+    at = _begins_later(run)
+    return [f"The run was accepted, and begins at {at}.{_BEGINS_LATER.get(run.get('reason'), '')}"] if at else []
 
 
 # Why a connection cannot sign in. A later service may have more codes: they are shown as they are.
@@ -322,16 +334,67 @@ def _sign_in_shown(problems):
     return f"1 connection cannot sign in: {why}" if count == 1 else f"{count} connections cannot sign in. One of them: {why}"
 
 
+# What holds alerts of D&R rules, or held those that were lost, and what to do about it.
+# A later service may have more of these: they are shown as they are.
+_HOURLY = ("of an hourly limit of the policy", "Raise the limit, or make the rule more exact")
+_START_LIMITS = {
+    "max_starts_per_hour": _HOURLY,
+    ("max_starts_per_hour", "workflow"): (
+        "of the hourly limit of the workflow", "Raise it in the policy, or make the rule more exact",
+    ),
+    ("max_starts_per_hour", "organization"): (
+        "the workflows without an hourly limit of their own used up the starts that they share",
+        "Give the workflow its own max_starts_per_hour, or find the one that used them up",
+    ),
+    "max_events_per_hour": _HOURLY,
+    "max_events_per_source_hour": _HOURLY,
+    "start_pace": (
+        "the organization asks for more starts than its part of the region",
+        "Those that wait start later by themselves. To lose none, raise max_start_delay_seconds of the policy",
+    ),
+    "max_active": ("as many runs as the policy allows at once were under way", "Raise max_active of the policy"),
+    "queue_full": ("the queue for its keys was full", "Raise max_total or max_per_key of the queue of the policy"),
+    "run_budget": ("the runs of the month were used up", "Raise the budget with limacharlie workflow budget set"),
+    ("run_budget", "workflow"): (
+        "the workflow used up its runs of the month", "Raise its budget with limacharlie workflow budget set --workflow",
+    ),
+    ("run_budget", "organization"): (
+        "the organization used up its runs of the month",
+        "Raise the budget of the organization with limacharlie workflow budget set",
+    ),
+    "platform_delay": (
+        "of a fault or a delay of the service, not of a limit",
+        "There is nothing to change in the workflow. To make up for a lost alert, start the workflow by hand",
+    ),
+}
+
+
+def _start_limit(entry):
+    """What held the alerts of one entry, and what to do, or nothing for a cause that this version does not know"""
+    return _START_LIMITS.get((entry["limit"], entry.get("scope"))) or _START_LIMITS.get(entry["limit"])
+
+
 def _limit_shown(entry):
-    """The alerts that one hourly limit holds back, in words"""
-    said = [f"{entry['waiting']} waiting"]
-    if "since_ms" in entry:
-        said[0] += f" since {_utc(entry['since_ms'])}"
-    if expired := entry.get("expired_last_hour"):
-        said.append(f"{expired} expired")
-    if sources := entry.get("sources"):
-        said.append(f"{sources}{'+' if sources >= 1000 else ''} source organizations over it")
-    return f"{entry['limit']}: {', '.join(said)}"
+    """The alerts that wait to start a run or were lost, and what holds or held them, in words"""
+    waiting, lost, sources = entry["waiting"], entry.get("expired_last_hour"), entry.get("sources")
+    limit, said = entry["limit"], []
+    over = f", {sources}{'+' if sources >= 1000 else ''} source organizations over it" if sources else ""
+    if not waiting and not lost:
+        return f"0 waiting ({limit}){over}"
+    if waiting:
+        said.append(f"{waiting} waiting" + (f" since {_utc(entry['since_ms'])}" if "since_ms" in entry else ""))
+    if lost:
+        said.append(f"{lost} lost")
+    why = f"{known[0]} ({limit})" if (known := _start_limit(entry)) else f"of {limit}"
+    return f"{', '.join(said)}, because {why}{over}"
+
+
+def _limit_lines(limits):
+    """The same with what to do about each"""
+    return " ".join(
+        f"{_limit_shown(entry)}." + (f" {known[1]}." if (known := _start_limit(entry)) else "")
+        for entry in limits
+    )
 
 
 # Why a start of a D&R rule did not fit the workflow, with the names of the inputs and without: the service leaves out names
@@ -365,6 +428,11 @@ def _health_lines(result):
     lines = []
     for health in result.get("items", [result]):
         of = f"{health['workflow']}: " if "items" in result else ""
+        if unclear := health.get("needs_resolution"):
+            lines.append(
+                f"{of}Runs with an action of which nobody knows whether it was done: {'at least ' if unclear >= 1000 else ''}{unclear}. "
+                f"To see them: limacharlie workflow fleet attention --kind unclear --workflow {health['workflow']}"
+            )
         # A number is not there when it is 0, or when the service does not know it yet.
         held, dropped = (health.get(f"starts_{what}_last_hour", "0") for what in ("held", "dropped"))
         if held != "0" or dropped != "0":
@@ -373,7 +441,9 @@ def _health_lines(result):
                 f"{dropped} were dropped because they would have waited longer than max_start_delay_seconds of the policy."
             )
         if limits := health.get("starts_waiting_for_limit"):
-            lines.append(f"{of}Alerts that wait for an hourly limit of the policy. {'; '.join(map(_limit_shown, limits))}")
+            lines.append(
+                f"{of}Alerts of D&R rules wait to start a run, or were lost in this clock hour or the one before. {_limit_lines(limits)}"
+            )
         if faults := health.get("rule_faults"):
             lines.append(
                 f"{of}D&R rules matched, and what they handed over does not fit the workflow, in this clock hour and the one before. "
@@ -872,7 +942,7 @@ def _uses_lines(result):
     few = "at least " if result.get("incomplete") else ""
     lines = [
         f"Workflows that use it: {few}{result['affected_workflows']}. Their releases: {few}{result['affected_releases']}. "
-        f"Unfinished runs of these: {few}{result['active_runs']}."
+        f"Runs of these that can still go on: {few}{result['active_runs']}."
     ]
     if whys := dict.fromkeys(item["unusable_because"] for item in result["items"] if "unusable_because" in item):
         lines.append(
@@ -1002,7 +1072,7 @@ def _say_error(ctx, document, message, details=None):
         lines.append(f"  Code: {code}")
     if field := details.get("field"):
         lines.append(f"  Field: {field}")
-    if record := details.get("record"):
+    if record := details.get("record") or details.get("stale_reference"):
         lines.append(f"  Record: {record['kind']} {record['name']}")
     if why := version_text(details):
         lines.append(f"  The saved version of the workflow {why}")
@@ -1045,7 +1115,9 @@ def _command(fn, *, discovery=False, model=None):
                     info["unknown_fields"] = exc.unknown_fields
                 if exc.record is not None:
                     info["record"] = exc.record
-                causes = ("cannot_decide", "remedy", "version_because", "version_expired_at_ms", "detail_code")
+                causes = (
+                    "cannot_decide", "remedy", "stale_reference", "version_because", "version_expired_at_ms", "detail_code",
+                )
                 info.update({k: v for k in causes if (v := getattr(exc, k)) is not None})
                 if exc.hint is not None:
                     info["hint"] = exc.hint
@@ -2617,6 +2689,8 @@ def _waited_run(ctx, service, receipt, wait):
         )
         return page
     run_id, look = receipt["run_id"], f"limacharlie workflow run get --run-id {receipt['run_id']}"
+    for line in _begins_lines(receipt):
+        note(ctx, line)
     told = False
     with _progress(ctx, "run") as show:
 
@@ -2932,6 +3006,9 @@ def _remote(op, path):
                     f"The answer lacks {output.format_line_for_reading(lacks)}. Only some paths of the flow read "
                     "that: a run that takes such a path can fail there (invalid_input)."
                 )
+            if op == "start_run" and not wait and (lines := _begins_lines(result)):
+                result = _Page(result)
+                result.more = "\n".join(lines)
             if op == "cancel_run":
                 result = _Page(result)
                 result.more = f"To see what it leaves behind: workflow run changes --run-id {data['run_id']}"
@@ -3087,7 +3164,8 @@ for _operation, _path in [
     elif _operation == "preview_revocation":
         _explain = (
             "Needs workflow.revoke. Changes nothing. Shows the releases that a revocation of --selector and "
-            "--value covers, also through a pinned child (via_child), and their unfinished runs. Pass "
+            "--value covers, also through a pinned child (via_child), and how many of their runs can still go on, also those "
+            "that wait for somebody to say what became of an action. Pass "
             "generation as --expected-generation to policy revoke, or with revocation_id to policy clear. "
             "With incomplete the totals are lower bounds. No revocation names a connection or a table: to stop one, disable "
             "its record. records uses shows what that stops."
@@ -3103,7 +3181,8 @@ for _operation, _path in [
     elif _operation == "list_record_uses":
         _explain = (
             "Needs workflow_policy.get. Changes nothing. Shows the releases that use a connection (--selector connection) or a "
-            "table (--selector table), also through a pinned child (via_child), with their unfinished runs. --value is the GUID "
+            "table (--selector table), also through a pinned child (via_child), and how many of their runs can still go on, also "
+            "those that wait for somebody to say what became of an action. --value is the GUID "
             "of its record: sys_mtd.guid of limacharlie hive get. Look at it before you change, disable or delete the record. "
             "unusable_because marks a release that cannot use the connection any more: changed (the connection changed after the "
             "release was made), recreated (it was deleted and made again) or secret_gone (its Secret cannot be used, or was made again). last_check "

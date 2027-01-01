@@ -1245,7 +1245,8 @@ Reading a child run needs the same `workflow.run.get`.
 The items of a map are shown with a hash of their key, such as `each[3f2a]/close`. `run jobs --run-id ID --labels` shows the
 keys that the author of the workflow gave them, such as a host name, and has them in `item_labels`, the outermost map first. A key is a value
 of the run, so this needs `workflow.evidence.get` and a policy that lets people see values, as `run io` does, and the audit log has
-each request. When keys cannot be read, the jobs are still printed without them, stderr says why, and the exit status is 4.
+each request. When the keys are not there, the jobs are still printed without them, and stderr says why. The exit status is 4
+when the request for the keys was refused or failed, and 0 when the policy of the run keeps no values.
 `run item-labels --run-id ID --job-id JOB` returns only the keys, for up to 100 jobs.
 
 A job that waits for a child run, or ended with it, says in `blocking_child`
@@ -1441,7 +1442,8 @@ while events coalesce (`outcome: started`). When `max_active` is full the
 key waits for capacity (`outcome: pending`). `--flush` makes the start due
 now and wakes an owner. The flow drains the queue with `await
 w.collect(...)`. `queue list NAME` shows queue depths and pending keys and
-`health get NAME` the backlog, lag and refusals. It also has the starts and
+`health get NAME` the backlog, lag and refusals. `needs_resolution` counts the runs with an action of
+which nobody knows whether it was done, also those that ended, up to 1,000. It also has the starts and
 failures of the last day, the latest runs (`recent_runs`; for `health list` add
 `--recent-runs N`), what can start the workflow now (`triggers`) and
 `rebuild_required`: the release was built for a version that the region no longer
@@ -1479,34 +1481,61 @@ The policy's `max_start_delay_seconds` says how late a run may still begin: 7200
 
 #### Too many starts at once
 
-A region starts only so many runs a minute, and shares that between the organizations and between the workflows of each. A
-workflow with at most 60 starts a minute does not wait. Above that, a start of a D&R rule waits like a late start. A start
-of a webhook, a person or an API key is accepted, and `not_before_ms` of its run says when it begins: `run get` and
-`run list` show it. Schedules and child runs do not wait. No start waits longer than `max_start_delay_seconds`: a rule's
-start is dropped then, and the others are refused with `CAPACITY_BUSY`.
+A region starts only so many runs a minute, and each organization has a part of that. While an organization asks for no more
+than its part, nothing waits. Above it, its workflows share the part evenly. A workflow that asks for no more than its even
+share does not wait, so a noisy workflow does not hold back a quiet one. Many quiet workflows that together ask for more
+than the part do wait. The region grows with what is asked for, usually within a few minutes, and the part with it.
+
+- A start of a D&R rule waits like a late start. A rule's start that would wait longer than `max_start_delay_seconds` is lost.
+- A start of a webhook is accepted, and its run begins later: `not_before_ms` says when, and until then the `reason` of the
+  run is `start_pace`, also when it was started with a delay. `run get` and `run list` show it. When the run would have to wait longer than
+  `max_start_delay_seconds`, the start is refused with `CAPACITY_BUSY`.
+- A few starts by hand or with an API key begin at once, also then. Above a few a minute they wait like those of webhooks.
+  The answer to a start that waits has `not_before_ms` and the `reason` (`start_pace`, or `delayed` for `--delay`), and
+  `run start` says both on stderr.
+- Schedules and child runs do not wait.
 
 The event `workflow_starts_late` with the `reason` `start_pace` says it once for a burst: `count` runs began at least a
 minute late, `late_ms` is the longest of these waits, and `too_old` starts were dropped. `health get` has the numbers of the
 last hour, `starts_held_last_hour` and `starts_dropped_last_hour`, and `slow_handoffs_last_hour`: the steps that waited
-because the service was slow to send their request.
+because the service was slow to send their request. Such a step tries again for 10 minutes, or for its own time limit when
+that is longer, and then fails with `send_window_passed`: nothing was sent. So an action can go out some minutes late. A
+cancel, a stop, a revocation, or the end of its approval or of the run still keeps it from going out.
 
-#### Alerts above an hourly limit
+#### Alerts that wait to start a run
 
 When a workflow reaches `max_starts_per_hour`, `max_events_per_hour` or `max_events_per_source_hour` of its policy, further
 starts of D&R rules wait for a place in the next hours, up to `max_start_delay_seconds`. Then they expire. With 0 they are
 refused at once, as the starts of people, webhooks and API keys always are.
 
-`starts_waiting_for_limit` in `health get` and `health list` has one entry for each limit that holds alerts now or let some
-expire: `limit`, `waiting`, `since_ms`, `expired_last_hour` (this clock hour and the one before) and, for
-`max_events_per_source_hour`, `sources`, the source organizations that are over it (counting stops at 1,000). stderr says it in
-words. To let them in sooner, raise the limit for a while.
+`starts_waiting_for_limit` in `health get` and `health list` has one entry for each cause that holds alerts now, or held some
+that were lost: `limit`, `waiting`, `since_ms`, `expired_last_hour` (lost in this clock hour or the one before) and, for
+`max_events_per_source_hour`, `sources`, the source organizations that are over it (counting stops at 1,000). An alert is lost
+when it waited too long, when the last try to start its run failed, or when a limit refused it at once. `scope` says whose
+limit it was, for the two that the organization can have too. stderr says in words what holds them and what to do:
+
+| `limit` | What held the alerts | What to do |
+|---|---|---|
+| `max_starts_per_hour`, `scope: workflow` | the hourly limit of the workflow | raise it in the policy, or make the rule more exact |
+| `max_starts_per_hour`, `scope: organization` | the starts of an hour that the workflows without a limit of their own share | give the workflow its own `max_starts_per_hour`, or find the one that used them up |
+| `max_events_per_hour`, `max_events_per_source_hour` | an hourly limit of the policy | raise it, or make the rule more exact |
+| `start_pace` | the organization asks for more starts than its part | nothing, they start later; to lose none, raise `max_start_delay_seconds` |
+| `max_active` | as many runs as the policy allows at once were under way | raise it |
+| `queue_full` | the queue for the keys was full | raise `queue.max_total` or `queue.max_per_key` |
+| `run_budget`, `scope: workflow` | the workflow used up its runs of the month | raise the budget of the workflow (`budget set --workflow`) |
+| `run_budget`, `scope: organization` | the organization used up its runs of the month | raise the budget of the organization (`budget set`) |
+| `platform_delay` | no limit, but a fault or a delay of the service | nothing to change; to make up for a lost alert, start the workflow by hand |
+
+From `max_active` on, `waiting` is 0: the entry is only about alerts that were lost. The event of a lost alert is still stored
+with its sensor, and so is the detection when the rule reports one. Its values are the inputs for a start by hand.
 
 `state` is `alerting` from the first alert that has to wait because the limit is reached, as for every other limit. Alerts can
 also wait while the limit is not reached: after an outage, its places are kept for new alerts, and older ones take what is left.
 Then `state` stays `ok`, and becomes `alerting` once one of them expires.
 
 The event `workflow_limit_reached` has `starts_wait: true` when alerts wait and are not refused, and `workflow_starts_late` has
-the `reason` `start_limit` for them. `fleet attention --kind start_limit` lists such workflows of all organizations.
+the `reason` `start_limit` for them. `fleet attention --kind start_limit` lists the workflows with such an entry, of all
+organizations and for each cause.
 
 ### Starts that do not fit the workflow
 
@@ -1600,7 +1629,8 @@ to 4 tables atomically.
 ### History, rollback and fleet
 
 `history NAME` lists the releases the policy retains (`keep_releases`,
-default 10), newest first. `rollback NAME --back 1` (or `--to
+default 10), newest first, also when the policy or its saved version is turned off or has
+expired. `rollback NAME --back 1` (or `--to
 RELEASE_SHA256`) writes the policy once: the chosen release's package,
 profile and grants with today's live controls (`paused`, the `max_*` limits, `queue`,
 `source_orgs`, `keep_releases`, `max_start_delay_seconds`, `owner`, `monitor`, `approvers`), conditional on the live
@@ -1635,8 +1665,10 @@ it: look at that workflow next. With the reason `STALE_REFERENCES`, `stale_refer
 | `fix_child` | Look at the status of the workflow in `blocking_child` first, and at `allow_subflow` of its policy |
 | `remove_access_tag` | Remove the `acl:` or `segment:` tag from the `workflow` record itself, or from its policy when the reason is `NOT_ALLOWED`, or `NOT_FOUND` with the policy in `record`: with such a tag it cannot run |
 
-Without `remedy` the service cannot tell, or something else blocks the workflow: see `lift` and `reason`. A refused start has
-`remedy` in its error too. With the state `disabled`,
+Without `remedy` the service cannot tell, or something else blocks the workflow: see `lift` and `reason`. A refused start, and every other
+refusal that is about such a record, has `remedy` and `stale_reference` in its error too. `field` can have the name that the
+workflow gives the record, such as `connections.crm`. `stale_reference` is the record itself, and of a connection whose Secret
+cannot be used it is the Secret. With the state `disabled`,
 `disabled_because` is `turned_off`, or `expired` with the time in `expired_at_ms`. `status list --expired` lists the
 workflows whose policy expired, the last one first: `status list` alone does not have them. A workflow can take up
 to a minute to appear there after its policy expired; `status get` says it at once. `status get` and `status list` have
@@ -1720,7 +1752,7 @@ wait for an approval or an answer, and `unclear` those with a change of which no
 are listed however old they are. The table says since when a run waits, and `-` when the service cannot tell: that is
 `waiting_since_ms`, and `at_ms` can be hours earlier. Without an option below, the rows are in the order of `at_ms`. `waiting_for` in `orgs` counts
 what the runs wait for: an `approval` (split into `approval_on_caller`, those that you may decide or of which nobody can tell,
-and `approval_on_others`), an `answer` of a person, another `signal`, or `unknown`, which may need a person
+and `approval_on_others`; a row has `approval` when nobody can tell), an `answer` of a person, another `signal`, or `unknown`, which may need a person
 too. A run with two kinds of wait is in both. Each run in `waiting` and `unclear` has its own kinds in `waits_for`, the same words and
 `outcome`. Where you have `workflow.approve`, `deciders` names up to 5 who can decide its approval that ends first, and `deciders_more`
 says how many others can. `subject` says what the run is about: its subject, or else its host. `totals` has the
@@ -2018,14 +2050,17 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   `generation` as `--expected-generation` to `policy revoke`. A revocation takes
   nothing back: hosts that these runs isolated stay isolated until someone
   reconnects them. The totals are for
-  the whole scope on every page. With `incomplete` they are lower bounds. A run
-  that needs a resolution is not counted as unfinished.
+  the whole scope on every page. With `incomplete` they are lower bounds.
+  `active_runs` has the runs that can still go on, also those that wait for somebody
+  to say what became of an action, unless they have ended already.
 - `records uses --selector connection --value GUID` shows the releases that use a
-  `workflow_connection` record, also through a pinned child (`via_child`), with their
-  unfinished runs. `GUID` is `sys_mtd.guid` of the record. No revocation names a
+  `workflow_connection` record, also through a pinned child (`via_child`), and how
+  many of their runs can still go on (`active_runs`). `GUID` is `sys_mtd.guid` of the record. No revocation names a
   connection: to stop it, disable the record. Every later use is then refused, also in
   runs that have started. `unusable_because` marks a release that cannot use the
-  connection any more: each of its unfinished runs ends at its next call. It is `changed` (the
+  connection any more: each of its unfinished runs ends at its next call, and an approval that
+  waits for such a call can only be denied (`CONNECTION_CHANGED`): start the workflow again
+  if it is still needed. It is `changed` (the
   record changed after the release was made, such as its secret or host), `recreated` (the
   record was deleted and made again) or `secret_gone` (the Secret that the record names is
   missing, turned off or expired, has an access tag, or was deleted and made again).

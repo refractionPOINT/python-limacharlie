@@ -269,7 +269,7 @@ def _fails(page, selected):
 # What a run waits for, in the words of waits_for of a row.
 _WAITS_FOR = {
     **cli._WAITS_FOR, "approval_on_caller": "an approval that you can decide", "approval_on_others": "an approval of others",
-    "answer": "an answer",
+    "answer": "an answer", "approval": "an approval (nobody can tell whether you can decide it)",
 }
 
 
@@ -342,7 +342,7 @@ def _attention_lines(page, missing):
             "failed": f"failed since {cli._utc(page['since_ms'])}", "waiting": "waiting for a person",
             "unclear": "with an outcome that nobody knows",
             "waiting_for_sandbox": "waiting for a sandbox for more than 5 minutes",
-            "start_limit": "with alerts that wait for an hourly limit",
+            "start_limit": "with alerts that wait to start a run or were lost",
             "rule_fault": "that a D&R rule could not start",
         }
         # These count workflows, and the others count runs.
@@ -370,7 +370,7 @@ _OF_WORKFLOWS = (_START_LIMIT, _RULE_FAULT)
 # What an organization that is not whole has too many of, and what may be missing then, by the kinds that need no option.
 _PARTLY = {
     _SANDBOX: ("waiting steps", "a run that waits for a sandbox"),
-    _START_LIMIT: ("workflows with waiting alerts", "one of them"),
+    _START_LIMIT: ("workflows with waiting or lost alerts", "one of them"),
     _RULE_FAULT: ("workflows that a rule could not start", "one of them"),
 }
 
@@ -416,8 +416,9 @@ def attention(
     for an approval or an answer, and unclear those with a change of which
     nobody knows whether it happened, however old. waiting_for_sandbox are those
     with a Python step that has waited for a sandbox for more than 5 minutes.
-    start_limit are workflows, not runs: their alerts wait for a place in an
-    hourly limit of the policy, or expired while they waited. rule_fault are
+    start_limit are workflows, not runs: alerts of D&R rules wait to start a
+    run of them, or were lost in this clock hour or the one before, and the
+    row says why: for example an hourly limit of the policy. rule_fault are
     workflows too: a D&R rule matched, and what it handed over does not fit
     them, for example because the event has no value for an input that they
     require. No run began. These three are listed and counted only when --kind names them.
