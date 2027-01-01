@@ -288,6 +288,8 @@ def methods():
                     "",
                     "        Return the live policy and etag, even when paused or blocked. No frozen",
                     "        match returns not_found. A concurrent change can return conflict.",
+                    "        The answer describes the moment of the call: each start and each send",
+                    "        checks the release, its connections and its tables again.",
                     "        Use the returned release and binding digests as opaque identifiers.",
                 ]
             )

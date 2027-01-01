@@ -9,8 +9,9 @@ from click.testing import CliRunner
 
 from limacharlie import output
 from limacharlie.cli import cli
+from limacharlie.commands import workflow
 from limacharlie.sdk.workflows import WorkflowsError, rollback_policy_document
-from limacharlie.workflow.contract import canonical, sha256
+from limacharlie.workflow.contract import DEFS, canonical, sha256
 from tests.unit.test_workflow_failed_step import LIVE, update  # noqa: F401
 from tests.unit.test_workflow_later_service import HEALTH
 from tests.unit.test_workflow_testing import PROJECTS
@@ -57,7 +58,22 @@ def test_a_run_that_begins_later_and_one_that_handled_failures(cli_sdk, send):  
     assert shown.count("begins") == 1 and "begins 2100-01-01" in shown
 
 
+@pytest.mark.parametrize("reason, why", [
+    ("start_pace", " It waits because the organization asks for more starts now than its part of the region."),
+    ("delayed", " Whoever started it asked for this delay."),
+    (None, ""),
+])
+def test_a_run_that_begins_later_says_why(cli_sdk, send, reason, why):  # noqa: F811
+    later = {**RUN, "state": "active", "not_before_ms": 4102444800000, **({"reason": reason} if reason else {})}
+    send.side_effect = pages(later)
+    assert f"The run was accepted, and begins at 2100-01-01 00:00:00 UTC.{why}\n" in invoke("run", "get", "--run-id", ID).stderr
+
+
 # ---- what is wrong with a workflow ----
+
+
+def test_every_cause_that_holds_alerts_has_words_and_advice():
+    assert set(workflow._START_LIMITS) == set(DEFS["StartsWaitingForLimit"]["properties"]["limit"]["enum"])
 
 
 def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send):  # noqa: F811
@@ -82,9 +98,13 @@ def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send): 
     result = invoke("health", "get", "triage")
     assert json.loads(result.stdout)["starts_waiting_for_limit"] == limits
     assert result.stderr == (
-        "Alerts that wait for an hourly limit of the policy. max_starts_per_hour: 7 waiting since 2027-01-15 08:00:00 UTC, "
-        "2 expired; max_events_per_source_hour: 0 waiting, 1000+ source organizations over it\n"
+        "Alerts of D&R rules wait to start a run, or were lost in this clock hour or the one before. 7 waiting since 2027-01-15 "
+        "08:00:00 UTC, 2 lost, because of an hourly limit of the policy (max_starts_per_hour). Raise the limit, or make the rule "
+        "more exact. 0 waiting (max_events_per_source_hour), 1000+ source organizations over it. Raise the limit, or make the "
+        "rule more exact.\n"
     )
+    # A cause that this version does not know is shown by its name.
+    assert workflow._limit_lines([{"limit": "moon", "waiting": 0, "expired_last_hour": 4}]) == "4 lost, because of moon."
     faults = [
         {"reason": "input_missing", "last_hour": "41", "last_ms": 1_800_000_000_000, "rule": "general.to-triage",
          "inputs": ["host", "by\x1b[2J.id"]},

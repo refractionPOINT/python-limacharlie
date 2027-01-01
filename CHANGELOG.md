@@ -1,5 +1,17 @@
 # Changelog
 
+## NEXT
+
+- **Workflows: `workflow health get` and `workflow fleet attention --kind start_limit` say what holds every alert that waits to
+  start a run, and why alerts were lost.** Besides the hourly limits, `starts_waiting_for_limit` can now name the part of the region that the
+  organization has (`start_pace`), `max_active`, a full queue, the run budget and a delay of the service, with what to do about each.
+  `expired_last_hour` counts every alert that was lost, also when the last try to start its run failed.
+- Workflows: a run that was accepted and begins later says why: the `reason` `start_pace` when its organization asks for more starts
+  than its part, and `delayed` when whoever started it asked for the delay.
+- Workflows: starts wait only when the whole organization asks for more than its part of the region. A few starts by hand begin at once,
+  also then. That a workflow with up to 60 starts a minute never waits is no longer so.
+- Workflows: a step that the service is too slow to send tries again for 10 minutes, and no longer for 60 seconds.
+
 ## 5.42.0 - January 1, 2027
 
 - **Workflows: a run that waits says for what, in every list.** `waits_for` is there for each run that has not ended, also in

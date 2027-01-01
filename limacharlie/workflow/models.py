@@ -4136,7 +4136,7 @@ StarterProject = TypedDict("StarterProject", {
 
 StartsWaitingForLimit = TypedDict("StartsWaitingForLimit", {
     'expired_last_hour': NotRequired['int'],
-    'limit': "Literal['max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour']",
+    'limit': "Literal['max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'start_pace', 'max_active', 'queue_full', 'run_budget', 'platform_delay']",
     'since_ms': NotRequired['int'],
     'sources': NotRequired['int'],
     'waiting': 'int',

@@ -1479,34 +1479,54 @@ The policy's `max_start_delay_seconds` says how late a run may still begin: 7200
 
 #### Too many starts at once
 
-A region starts only so many runs a minute, and shares that between the organizations and between the workflows of each. A
-workflow with at most 60 starts a minute does not wait. Above that, a start of a D&R rule waits like a late start. A start
-of a webhook, a person or an API key is accepted, and `not_before_ms` of its run says when it begins: `run get` and
-`run list` show it. Schedules and child runs do not wait. No start waits longer than `max_start_delay_seconds`: a rule's
-start is dropped then, and the others are refused with `CAPACITY_BUSY`.
+A region starts only so many runs a minute, and each organization has a part of that. While an organization asks for no more
+than its part, nothing waits. Above it, its workflows share the part evenly. A workflow that asks for no more than its even
+share does not wait, so a noisy workflow does not hold back a quiet one. Many quiet workflows that together ask for more
+than the part do wait. The region grows with what is asked for, usually within a few minutes, and the part with it.
+
+- A start of a D&R rule waits like a late start. A rule's start that would wait longer than `max_start_delay_seconds` is lost.
+- A start of a webhook is accepted, and its run begins later: `not_before_ms` says when, and until then the `reason` of the
+  run is `start_pace`. `run get` and `run list` show it. When the run would have to wait longer than
+  `max_start_delay_seconds`, the start is refused with `CAPACITY_BUSY`.
+- A few starts by hand or with an API key begin at once, also then. Above a few a minute they wait like those of webhooks.
+- Schedules and child runs do not wait.
 
 The event `workflow_starts_late` with the `reason` `start_pace` says it once for a burst: `count` runs began at least a
 minute late, `late_ms` is the longest of these waits, and `too_old` starts were dropped. `health get` has the numbers of the
 last hour, `starts_held_last_hour` and `starts_dropped_last_hour`, and `slow_handoffs_last_hour`: the steps that waited
-because the service was slow to send their request.
+because the service was slow to send their request. Such a step tries again for 10 minutes, or for its own time limit when
+that is longer, and then fails with `send_window_passed`: nothing was sent. So an action can go out some minutes late. A
+cancel, a stop, a revocation, or the end of its approval or of the run still keeps it from going out.
 
-#### Alerts above an hourly limit
+#### Alerts that wait to start a run
 
 When a workflow reaches `max_starts_per_hour`, `max_events_per_hour` or `max_events_per_source_hour` of its policy, further
 starts of D&R rules wait for a place in the next hours, up to `max_start_delay_seconds`. Then they expire. With 0 they are
 refused at once, as the starts of people, webhooks and API keys always are.
 
-`starts_waiting_for_limit` in `health get` and `health list` has one entry for each limit that holds alerts now or let some
-expire: `limit`, `waiting`, `since_ms`, `expired_last_hour` (this clock hour and the one before) and, for
-`max_events_per_source_hour`, `sources`, the source organizations that are over it (counting stops at 1,000). stderr says it in
-words. To let them in sooner, raise the limit for a while.
+`starts_waiting_for_limit` in `health get` and `health list` has one entry for each cause that holds alerts now, or held some
+that were lost: `limit`, `waiting`, `since_ms`, `expired_last_hour` (lost in this clock hour or the one before) and, for
+`max_events_per_source_hour`, `sources`, the source organizations that are over it (counting stops at 1,000). An alert is lost
+when it waited too long, or when the last try to start its run failed. stderr says in words what holds them and what to do:
+
+| `limit` | What held the alerts | What to do |
+|---|---|---|
+| `max_starts_per_hour`, `max_events_per_hour`, `max_events_per_source_hour` | an hourly limit of the policy | raise it, or make the rule more exact |
+| `start_pace` | the organization asks for more starts than its part | nothing, they start later; to lose none, raise `max_start_delay_seconds` |
+| `max_active` | as many runs as the policy allows at once were under way | raise it |
+| `queue_full` | the queue for the keys was full | raise `queue.max_total` or `queue.max_per_key` |
+| `run_budget` | the runs of the month were used up | raise the budget (`budget set`) |
+| `platform_delay` | no limit, but a fault or a delay of the service | nothing |
+
+For the last four, `waiting` is 0: the entry is only about alerts that were lost.
 
 `state` is `alerting` from the first alert that has to wait because the limit is reached, as for every other limit. Alerts can
 also wait while the limit is not reached: after an outage, its places are kept for new alerts, and older ones take what is left.
 Then `state` stays `ok`, and becomes `alerting` once one of them expires.
 
 The event `workflow_limit_reached` has `starts_wait: true` when alerts wait and are not refused, and `workflow_starts_late` has
-the `reason` `start_limit` for them. `fleet attention --kind start_limit` lists such workflows of all organizations.
+the `reason` `start_limit` for them. `fleet attention --kind start_limit` lists the workflows with such an entry, of all
+organizations and for each cause.
 
 ### Starts that do not fit the workflow
 

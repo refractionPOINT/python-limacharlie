@@ -278,7 +278,7 @@ def _about_lines(run):
     if run["state"] == "active" and run.get("reason") == "unknown":
         lines.append("A step got no clear answer to its last request. The service goes on with that step by itself.")
     if at := _begins_later(run):
-        lines.append(f"The run was accepted, and begins at {at}.")
+        lines.append(f"The run was accepted, and begins at {at}.{_BEGINS_LATER.get(run.get('reason'), '')}")
     if "next_try_ms" in run:
         lines.append(f"A step did not work, and the service tries it again at {_utc(run['next_try_ms'])}.")
     if handled := run.get("handled_failures"):
@@ -291,6 +291,13 @@ def _about_lines(run):
             f"Failures that the flow handled: {handled['count']}. The first: step {handled['step_id']} ({', '.join(why)})"
         ))
     return lines
+
+
+# Why an accepted run has not begun yet.
+_BEGINS_LATER = {
+    "delayed": " Whoever started it asked for this delay.",
+    "start_pace": " It waits because the organization asks for more starts now than its part of the region.",
+}
 
 
 def _begins_later(run):
@@ -322,16 +329,45 @@ def _sign_in_shown(problems):
     return f"1 connection cannot sign in: {why}" if count == 1 else f"{count} connections cannot sign in. One of them: {why}"
 
 
+# What holds alerts of D&R rules, or held those that were lost, and what to do about it.
+# A later service may have more of these: they are shown as they are.
+_HOURLY = ("of an hourly limit of the policy", "Raise the limit, or make the rule more exact")
+_START_LIMITS = {
+    "max_starts_per_hour": _HOURLY,
+    "max_events_per_hour": _HOURLY,
+    "max_events_per_source_hour": _HOURLY,
+    "start_pace": (
+        "the organization asks for more starts than its part of the region",
+        "Those that wait start later by themselves. To lose none, raise max_start_delay_seconds of the policy",
+    ),
+    "max_active": ("as many runs as the policy allows at once were under way", "Raise max_active of the policy"),
+    "queue_full": ("the queue for its keys was full", "Raise max_total or max_per_key of the queue of the policy"),
+    "run_budget": ("the runs of the month were used up", "Raise the budget with limacharlie workflow budget set"),
+    "platform_delay": ("of a fault or a delay of the service, not of a limit", "There is nothing to change"),
+}
+
+
 def _limit_shown(entry):
-    """The alerts that one hourly limit holds back, in words"""
-    said = [f"{entry['waiting']} waiting"]
-    if "since_ms" in entry:
-        said[0] += f" since {_utc(entry['since_ms'])}"
-    if expired := entry.get("expired_last_hour"):
-        said.append(f"{expired} expired")
-    if sources := entry.get("sources"):
-        said.append(f"{sources}{'+' if sources >= 1000 else ''} source organizations over it")
-    return f"{entry['limit']}: {', '.join(said)}"
+    """The alerts that wait to start a run or were lost, and what holds or held them, in words"""
+    waiting, lost, sources = entry["waiting"], entry.get("expired_last_hour"), entry.get("sources")
+    limit, said = entry["limit"], []
+    over = f", {sources}{'+' if sources >= 1000 else ''} source organizations over it" if sources else ""
+    if not waiting and not lost:
+        return f"0 waiting ({limit}){over}"
+    if waiting:
+        said.append(f"{waiting} waiting" + (f" since {_utc(entry['since_ms'])}" if "since_ms" in entry else ""))
+    if lost:
+        said.append(f"{lost} lost")
+    why = f"{_START_LIMITS[limit][0]} ({limit})" if limit in _START_LIMITS else f"of {limit}"
+    return f"{', '.join(said)}, because {why}{over}"
+
+
+def _limit_lines(limits):
+    """The same with what to do about each"""
+    return " ".join(
+        f"{_limit_shown(entry)}." + (f" {_START_LIMITS[entry['limit']][1]}." if entry["limit"] in _START_LIMITS else "")
+        for entry in limits
+    )
 
 
 # Why a start of a D&R rule did not fit the workflow, with the names of the inputs and without: the service leaves out names
@@ -373,7 +409,9 @@ def _health_lines(result):
                 f"{dropped} were dropped because they would have waited longer than max_start_delay_seconds of the policy."
             )
         if limits := health.get("starts_waiting_for_limit"):
-            lines.append(f"{of}Alerts that wait for an hourly limit of the policy. {'; '.join(map(_limit_shown, limits))}")
+            lines.append(
+                f"{of}Alerts of D&R rules wait to start a run, or were lost in this clock hour or the one before. {_limit_lines(limits)}"
+            )
         if faults := health.get("rule_faults"):
             lines.append(
                 f"{of}D&R rules matched, and what they handed over does not fit the workflow, in this clock hour and the one before. "

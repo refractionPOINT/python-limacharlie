@@ -1149,7 +1149,7 @@
           "items": {
             "$ref": "#/$defs/StartsWaitingForLimit"
           },
-          "maxItems": 3,
+          "maxItems": 8,
           "minItems": 1,
           "type": "array"
         },
@@ -6524,7 +6524,7 @@
           "items": {
             "$ref": "#/$defs/StartsWaitingForLimit"
           },
-          "maxItems": 3,
+          "maxItems": 8,
           "minItems": 1,
           "type": "array"
         },
@@ -15489,7 +15489,12 @@
           "enum": [
             "max_starts_per_hour",
             "max_events_per_hour",
-            "max_events_per_source_hour"
+            "max_events_per_source_hour",
+            "start_pace",
+            "max_active",
+            "queue_full",
+            "run_budget",
+            "platform_delay"
           ]
         },
         "since_ms": {
