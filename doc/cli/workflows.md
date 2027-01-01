@@ -1031,7 +1031,7 @@ can be short or empty and still have a `cursor`: `--all` follows them.
 `waits_for` of each run says what it waits for: `approval`, `signal` or `outcome`, or several of them.
 `unknown` is an approval or a signal that began to wait before the service kept the kind. `run get` has
 the field too, and so has each run that has not ended in any other list. It is empty when the run
-waits for no person, but for a time, a sandbox or a service, and it is missing when the service could not tell. stderr says both in words.
+waits for no person, but for a time, a sandbox or a service, and it is missing when the service could not tell, such as for a run with more than 10,000 waits. stderr says both in words.
 A run whose content you may not see (`content_withheld`) has none. To list only some of them, and to count them all:
 
 ```bash
@@ -1836,7 +1836,8 @@ also be isolated in the organizations in `unknown`, whose region did not answer 
 is no failure, as above), and in `not_allowed`, where
 you lack `workflow.run.get` (exit 4). `not_allowed` ends at 1,000 organizations: `not_allowed_count` has the number
 of all of them, and with `asked: 0` nothing was asked. Without `workflow.approve` a change has `targets_withheld`,
-which says why its target is not there, as in `run changes`.
+which says why its target is not there, as in `run changes`. Here and in `held list` the target of a
+run that an access tag restricts is hidden from everybody, also from those whom the tag lets in.
 
 For a list to work through, write it as CSV:
 
