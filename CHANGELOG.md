@@ -1,24 +1,6 @@
 # Changelog
 
-## 5.42.0 - January 1, 2027
-
-- **Workflows: a run that waits says for what, in every list.** `waits_for` is there for each run that has not ended, also in
-  `workflow run list` without a filter. It is empty when the run waits for no person. `workflow fleet attention` shows for each run what it waits
-  for, and who can decide an approval that you cannot.
-- **Workflows: `workflow run jobs --labels` names the items of a map by their own keys**, such as a host name, in place of a hash. The policy
-  has to let people see values, and the audit log has each request. `workflow run item-labels` returns only the keys
-  (`Workflows.get_item_labels`). It needs `workflow.evidence.get`.
-- **Workflows: `workflow status get` and `workflow fleet status` say when a workflow cannot start because its saved version is turned off or
-  expired** (`version_because`, `version_expired_at_ms`), and what to do. The refusal of a policy says it too. They also have
-  since when new starts use the release (`live_since_ms`), and `fleet status --health` has the starts and failures of the last day
-  (with a `+`, such as `1200+ starts, 0+ failed`, when there may be more).
-- Workflows: `workflow run approval` says when an approval would send nothing because of a value in the request (`cannot_send`).
-- **Breaking, Workflows: these fields of the JSON output and the SDK changed.** `failed_step` of a run and of `blocking_child` is now `failed_at`, with `step_id` and `use`.
-  `targets_withheld` says why: `permission` or `restricted_run`. `earlier_version` of `workflow records uses` is now
-  `unusable_because`: `changed`, `recreated` or `secret_gone`. `workflow run io` has the reason `inspection_no_time` when the
-  policy keeps values for 0 seconds.
-
-## 5.41.0 - December 31, 2026
+## Unreleased
 
 ### Endpoint Control replaces App Control and Network Control
 
@@ -43,7 +25,25 @@
 - `endpoint-control policy set`, `delete` and `disable` also need `app_control.get` and `ext.request`, to count the machines.
   `endpoint-control check` needs the same two.
 
-### Workflows
+## 5.42.0 - January 1, 2027
+
+- **Workflows: a run that waits says for what, in every list.** `waits_for` is there for each run that has not ended, also in
+  `workflow run list` without a filter. It is empty when the run waits for no person. `workflow fleet attention` shows for each run what it waits
+  for, and who can decide an approval that you cannot.
+- **Workflows: `workflow run jobs --labels` names the items of a map by their own keys**, such as a host name, in place of a hash. The policy
+  has to let people see values, and the audit log has each request. `workflow run item-labels` returns only the keys
+  (`Workflows.get_item_labels`). It needs `workflow.evidence.get`.
+- **Workflows: `workflow status get` and `workflow fleet status` say when a workflow cannot start because its saved version is turned off or
+  expired** (`version_because`, `version_expired_at_ms`), and what to do. The refusal of a policy says it too. They also have
+  since when new starts use the release (`live_since_ms`), and `fleet status --health` has the starts and failures of the last day
+  (with a `+`, such as `1200+ starts, 0+ failed`, when there may be more).
+- Workflows: `workflow run approval` says when an approval would send nothing because of a value in the request (`cannot_send`).
+- **Breaking, Workflows: these fields of the JSON output and the SDK changed.** `failed_step` of a run and of `blocking_child` is now `failed_at`, with `step_id` and `use`.
+  `targets_withheld` says why: `permission` or `restricted_run`. `earlier_version` of `workflow records uses` is now
+  `unusable_because`: `changed`, `recreated` or `secret_gone`. `workflow run io` has the reason `inspection_no_time` when the
+  policy keeps values for 0 seconds.
+
+## 5.41.0 - December 31, 2026
 
 - **Workflows: a run can begin when the event has no value for an input that a D&R rule names.** The input schema of the workflow
   decides. When it does not require the input, the run begins without it, and `workflow run get` names it (`inputs_missing`).
