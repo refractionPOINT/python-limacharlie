@@ -1,6 +1,6 @@
 # Changelog
 
-## NEXT
+## 5.42.0 - January 1, 2027
 
 - **Workflows: a run that waits says for what, in every list.** `waits_for` is there for each run that has not ended, also in
   `workflow run list` without a filter. It is empty when the run waits for no person. `workflow fleet attention` shows for each run what it waits
@@ -10,9 +10,10 @@
   (`Workflows.get_item_labels`). It needs `workflow.evidence.get`.
 - **Workflows: `workflow status get` and `workflow fleet status` say when a workflow cannot start because its saved version is turned off or
   expired** (`version_because`, `version_expired_at_ms`), and what to do. The refusal of a policy says it too. They also have
-  since when new starts use the release (`live_since_ms`), and `fleet status --health` has the starts and failures of the last day.
+  since when new starts use the release (`live_since_ms`), and `fleet status --health` has the starts and failures of the last day
+  (with a `+`, such as `1200+ starts, 0+ failed`, when there may be more).
 - Workflows: `workflow run approval` says when an approval would send nothing because of a value in the request (`cannot_send`).
-- Workflows: these fields changed. `failed_step` of a run and of `blocking_child` is now `failed_at`, with `step_id` and `use`.
+- **Breaking, Workflows: these fields of the JSON output and the SDK changed.** `failed_step` of a run and of `blocking_child` is now `failed_at`, with `step_id` and `use`.
   `targets_withheld` says why: `permission` or `restricted_run`. `earlier_version` of `workflow records uses` is now
   `unusable_because`: `changed`, `recreated` or `secret_gone`. `workflow run io` has the reason `inspection_no_time` when the
   policy keeps values for 0 seconds.

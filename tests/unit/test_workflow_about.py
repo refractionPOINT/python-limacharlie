@@ -294,6 +294,12 @@ def test_why_a_target_is_not_shown(cli_sdk, send, why, said):  # noqa: F811
     assert table.exit_code == 0 and said in table.stdout
 
 
+def test_a_cause_of_a_later_service_is_shown_as_it_is():
+    from limacharlie.commands import workflow
+
+    assert workflow._target_shown(change(targets_withheld="a_later_cause")) == "hidden (a_later_cause)"
+
+
 def test_a_list_that_may_miss_changes_says_so(cli_sdk, send):  # noqa: F811
     none = dict.fromkeys(COUNTS, 0)
     send.return_value = pages({**changes(complete=False), "counts": none})[0]

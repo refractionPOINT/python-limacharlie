@@ -553,6 +553,15 @@ def _ended(row, state, reason):
     return f"{row.get(state, '')}{why}"
 
 
+def _last_day_shown(row):
+    """The starts and failures of the last day. A + after a number says that there may be more than the service counted"""
+    if "starts_last_day" not in row or "failures_last_day" not in row:
+        return "-"
+    if row.get("last_day_at_least"):
+        return f"{row['starts_last_day']}+ starts, {row['failures_last_day']}+ failed"
+    return f"{_many(row['starts_last_day'], 'start')}, {row['failures_last_day']} failed"
+
+
 def _status_row(row):
     since = row.get("last_run_ms")
     marks = ["not approved"] * ("standing" in row) + ["behind"] * row.get("behind", False)
@@ -565,8 +574,7 @@ def _status_row(row):
                 "last run (UTC)": f"{cli._utc(since).removesuffix(' UTC')} {_ended(row, 'last_state', 'last_reason')}".rstrip()
                 if since else "needs workflow.run.get" if row.get("health_withheld")
                 else "not known" if row["state"] == "unknown" else "-",
-                "last day": f"{_many(row['starts_last_day'], 'start')}, {row['failures_last_day']} failed"
-                if "starts_last_day" in row and "failures_last_day" in row else "-",
+                "last day": _last_day_shown(row),
                 "alerts": row.get("open_alerts", "-"),
             }
             if "health" in row else {}
