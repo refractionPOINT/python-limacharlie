@@ -98,8 +98,12 @@ def test_health_counts_the_runs_that_need_somebody_to_settle_an_action(cli_sdk, 
     send.return_value = 200, canonical(health)
     result = invoke("health", "get", "triage")
     assert result.exit_code == 0 and json.loads(result.stdout) == health
-    line = f"nobody knows whether it was done: {said}. To see them: limacharlie workflow fleet attention --kind unclear --workflow triage"
+    # fleet attention reads every organization without --oid, and the number is of this one.
+    look = f"workflow fleet attention --oid {cli_sdk.oid} --kind unclear --workflow triage"
+    line = f"nobody knows whether it was done: {said}. To see them: limacharlie {look}"
     assert (line in result.stderr) if said else "nobody knows" not in result.stderr
+    if said:
+        assert f"limacharlie --env exp {look}" in workflow._health_lines(health, cli_sdk.oid, "exp")[0]
 
 
 @pytest.mark.parametrize("reason", ["start_pace", "delayed"])
