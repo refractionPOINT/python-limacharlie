@@ -1519,7 +1519,7 @@ One with a `key` waits for `max_active` whoever sent it. For an hourly limit it 
 
 A start that waits begins as soon as a run ends or the limit has room again, the oldest first. Nobody has to do anything.
 The run has `late_ms`, how much later than asked it began. It waits up to `max_start_delay_seconds` of the policy, and then
-it is lost. With 0 it is refused at once. The answer to a webhook whose start waits has `outcome: pending` and no `run_id`,
+it is lost, as when the workflow is stopped or paused or its run budget is used up before. With 0 it is refused at once. The answer to a webhook whose start waits has `outcome: pending` and no `run_id`,
 because there is no run yet. Events of a key and starts without one that wait count together for `queue.max_total`.
 
 `starts_waiting_for_limit` in `health get` and `health list` has one entry for each cause that holds starts now, or held or ended
@@ -1804,7 +1804,7 @@ steps than a region reads is in `incomplete`, and the exit status is 4.
 `--kind start_limit` lists workflows, not runs: starts by D&R rules, webhooks or schedules wait, or were lost in this clock
 hour or the one before. See "Starts that wait for a limit". Such a row has `limits`,
 and no `run_id`, `release_sha256` or `state`. It too is in the list only when you ask for it. `start_limit_lost` in `totals`
-says how many of these workflows lost some. The others only have starts that wait, which still begin.
+says how many of these workflows lost some. The others only have starts that wait, which can still begin.
 
 `--kind rule_fault` lists workflows as well: a D&R rule matched, and what it handed over does not fit them, in this clock hour
 or the one before. See "Starts that do not fit the workflow". Such a row has `rule_faults` instead of `limits`, and is in the list only when you
