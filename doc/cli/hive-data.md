@@ -67,14 +67,14 @@ There is no dedicated command for Stories or ACL resources; to accept a partial 
 | `mailsec_provider` | Microsoft 365, Google Workspace and IMAP mail connections |
 | `mailsec_policy` | Email Security policies |
 | `dr-mail` | Email detection and verdict rules |
-| `app_control_policy` | Application Control policies |
-| `app_control_rule` | Application Control allow, deny and installer rules |
-| `network_control_policy` | Network Control policies (see [Application Control and Network Control](app-control.md)) |
-| `network_control_rule` | Network Control rules |
+| `endpoint_control_policy` | Endpoint Control policies (see [Endpoint Control](endpoint-control.md)) |
+| `endpoint_control_rule` | Endpoint Control rules |
+| `app_control_policy`, `app_control_rule` | App Control, replaced by Endpoint Control |
+| `network_control_policy`, `network_control_rule` | Network Control, replaced by Endpoint Control |
 | `mitigation` | Mitigation records (see [Mitigation](mitigation.md)) |
 | `host_posture_rule` | Host Posture rules (see [Host Posture](host-posture.md)) |
 
-Store provider credentials in `secret` records and reference them with `hive://secret/<key>`. Most hives default new records to disabled; `cloudsec_policy`, `acl`, `mitigation`, and the Application Control and Network Control hives default them to enabled. Pass `--enabled` or `--disabled` to be explicit. See the [Cloud Security](cloud-security.md) and [Email Security](email-security.md) onboarding guides before creating connections.
+Store provider credentials in `secret` records and reference them with `hive://secret/<key>`. Most hives default new records to disabled; `cloudsec_policy`, `acl`, `mitigation`, and the Endpoint Control hives (and the four that they replace) default them to enabled. Pass `--enabled` or `--disabled` to be explicit. See the [Cloud Security](cloud-security.md) and [Email Security](email-security.md) onboarding guides before creating connections.
 
 ### Metadata on `hive set`
 
@@ -210,13 +210,13 @@ limacharlie app set --key my-app --input-file app.yaml
 limacharlie app delete --key my-app --confirm
 ```
 
-### app-control and network-control
+### endpoint-control
 
-Application Control (`app_control_policy`, `app_control_rule`) and Network
-Control (`network_control_policy`, `network_control_rule`) have their
-own groups, `limacharlie app-control` and `limacharlie network-control`, with
-the usual hive verbs plus the Application Control extension's status and
-observations. See [Application Control and Network Control](app-control.md).
+Endpoint Control (`endpoint_control_policy`, `endpoint_control_rule`) has its
+own group, `limacharlie endpoint-control`, with the usual hive verbs, `check`,
+and the extension's status and observations. Before a policy is deleted,
+disabled or retargeted it shows how many machines lose protection, which
+`limacharlie hive` doesn't. See [Endpoint Control](endpoint-control.md).
 
 ## extension
 

@@ -166,36 +166,51 @@ mit.remove("my-mitigation", sids=[sid])
 
 `catalog()` and `catalog_status()` return lists. `install_catalog_record(id, replace_edited=False)` writes a catalog record into the org's `mitigation` hive the way the console does: a new record as a draft (create-only), an `update_available` one replaced conditionally on its etag while keeping its status and metadata, an `edited` one only with `replace_edited`; it returns the `outcome` (`installed`, `updated`, `current`, `exists` or `changed`). `set_record_status(id, "active" | "draft")` changes only a record's `data.status`, conditionally on its etag. Paged reads return `cursor` while more match: pass it back until it is absent. See the [Mitigation CLI reference](../cli/mitigation.md) for the permissions each call needs.
 
-## Application Control
+## Endpoint Control
 
-`AppControl` (`limacharlie.sdk.app_control`) wraps the user-facing requests of the `ext-app-control` extension. Policies and rules are Hive records (`app_control_policy`, `app_control_rule`, and `network_control_policy`, `network_control_rule`): use `Hive` or the `app-control` / `network-control` CLI groups. Network Control has no extension request of its own.
+`EndpointControl` (`limacharlie.sdk.endpoint_control`) wraps the user-facing requests of the `ext-app-control` extension. Policies and rules are Hive records (`endpoint_control_policy`, `endpoint_control_rule`): use `Hive` or the `endpoint-control` CLI group.
 
 ```python
-from limacharlie.sdk.app_control import AppControl, build_filters, build_selection
+from limacharlie.sdk.endpoint_control import POLICY_HIVE, EndpointControl, build_filters, build_selection
+from limacharlie.sdk.hive import Hive
 
-ac = AppControl(org)
-print(ac.get_status()["event_collection"])          # do sensors send the APP_CONTROL_* events?
-print(ac.get_observation_summary())
-page = ac.list_observations(filters=build_filters(status=["new"], disposition=["would_block"]),
+ec = EndpointControl(org)
+
+# What happens on a machine, and which policy and rule settle it.
+answer = ec.check("programs", sid=sid, app={"path": "/usr/bin/nc"})
+print(answer["decision"], answer["enforced"], answer["reason"])
+ec.check("network", platform="linux", tags=["servers"],
+         connection={"remote": "203.0.113.10", "port": 443, "protocol": "tcp"})
+
+# A deleted policy stops on the machines that no other policy covers. Count them first.
+impact = ec.impact("workstations", "delete")
+if impact["programs"]["losing"] == 0 and impact["network"]["losing"] == 0:
+    Hive(org, POLICY_HIVE).delete("workstations")
+
+print(ec.get_status()["event_collection"])          # do sensors send the APP_CONTROL_* events?
+print(ec.get_observation_summary())
+page = ec.list_observations(filters=build_filters(status=["new"], disposition=["would_block"]),
                             sort_by="hosts", limit=200)
 app_id = page["observations"][0]["app_id"]
-print(ac.get_observation(app_id), ac.list_observation_hosts(app_id))
-print(ac.get_readiness("workstations"), ac.list_signers(prefix="micro"))
+print(ec.get_observation(app_id), ec.list_observation_hosts(app_id))
+print(ec.get_readiness("workstations"), ec.list_signers(prefix="micro"))
 
 sel = build_selection(app_ids=[app_id])
-plan = ac.allow_observations(sel, dry_run=True)
-ac.allow_observations(sel, plan_digest=plan["plan_digest"])   # refused if the plan changed
+plan = ec.allow_observations(sel, dry_run=True)
+ec.allow_observations(sel, plan_digest=plan["plan_digest"])   # refused if the plan changed
 
 sel = build_selection(filter=build_filters(signer="Example Corp", status=["new"]))
 cursor = None
 while True:
-    r = ac.set_observation_status(sel, "ignored", cursor=cursor)
+    r = ec.set_observation_status(sel, "ignored", cursor=cursor)
     if r.get("done", True):
         break
     cursor = r["next_cursor"]
 ```
 
-`get_status()` runs with the extension's own key and needs `ext.request`. The observation calls are impersonated: reads need `app_control.get`, `set_observation_status()` and `allow_observations()` need `app_control.set`, all with `ext.request`. A selection takes explicit `app_ids` (at most 500) or a `filter` the extension resolves; `{}` as the filter selects every observed application. See the [Application Control CLI reference](../cli/app-control.md).
+`impact()` takes `delete`, `disable` or `update` (with the new policy in `data`) and raises `ApiError` when the extension doesn't answer with every count, so a missing count is never read as zero. `Hive` and `Configs` change a policy without counting.
+
+`get_status()` runs with the extension's own key and needs `ext.request`. The other calls are impersonated: reads, `check()` and `impact()` need `app_control.get`, `set_observation_status()` and `allow_observations()` need `app_control.set`, all with `ext.request`. A selection takes explicit `app_ids` (at most 500) or a `filter` the extension resolves; `{}` as the filter selects every observed application. See the [Endpoint Control CLI reference](../cli/endpoint-control.md).
 
 ## Pagination and filters
 

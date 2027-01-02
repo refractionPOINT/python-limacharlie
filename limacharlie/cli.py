@@ -120,7 +120,6 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "ai-skill": ("ai_skill", "group"),
     "api": ("api_cmd", "cmd"),
     "api-key": ("api_key", "group"),
-    "app-control": ("app_control", "group"),
     "app": ("app", "group"),
     "arl": ("arl", "group"),
     "artifact": ("artifact", "group"),
@@ -136,6 +135,7 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "detection": ("detection", "group"),
     "download": ("download", "group"),
     "dr": ("dr", "group"),
+    "endpoint-control": ("endpoint_control", "group"),
     "endpoint-policy": ("endpoint_policy", "group"),
     "event": ("event", "group"),
     "extension": ("extension", "group"),
@@ -153,7 +153,6 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "note": ("note", "group"),
     "mailsec": ("mailsec", "group"),
     "mitigation": ("mitigation", "group"),
-    "network-control": ("network_control", "group"),
     "org": ("org", "group"),
     "output": ("output_cmd", "group"),
     "payload": ("payload", "group"),
@@ -175,11 +174,23 @@ _COMMAND_MODULE_MAP: dict[str, tuple[str, str]] = {
     "workflow": ("workflow", "group"),  # Offline project tools and the Workflows API.
 }
 
-# Top-level commands that were removed together with the legacy services
-# ("replicants") they called. They are not registered, so they do not show in
-# help; typing one prints this message instead of click's bare "No such
-# command".
+# Top-level commands that were removed: with the legacy services
+# ("replicants") they called, or because another command took their place. They
+# are not registered, so they do not show in help; typing one prints this
+# message instead of click's bare "No such command".
 _REMOVED_COMMANDS: dict[str, str] = {
+    "app-control": (
+        "use 'limacharlie endpoint-control', which has the same subcommands. Its "
+        "policies and rules are new record types. Records of the old types stay "
+        "available with 'limacharlie hive' (--hive-name app_control_policy or "
+        "app_control_rule)."
+    ),
+    "network-control": (
+        "use 'limacharlie endpoint-control', whose policies and rules cover the "
+        "network too. They are new record types. Records of the old types stay "
+        "available with 'limacharlie hive' (--hive-name network_control_policy or "
+        "network_control_rule)."
+    ),
     "exfil": (
         "the legacy exfil service was retired. Use the ext-exfil extension "
         "('limacharlie extension subscribe --name ext-exfil'), or manage "

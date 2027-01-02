@@ -1249,8 +1249,10 @@ Features in the API gateway that are **NOT** in the current CLI and are **added 
 | `ai_skill` | Claude Code skill definitions | Reusable AI skill specs |
 | `ai_memory` | AI agent memories (partial-merge) | Per-agent memory store |
 | `external_adapter` | External adapter configs | Third-party integrations |
-| `app_control_policy` | Application Control policies | Endpoint application control |
-| `app_control_rule` | Application Control allow/deny rules | Endpoint application control |
+| `endpoint_control_policy` | Endpoint Control policies | Which programs run and what the network allows |
+| `endpoint_control_rule` | Endpoint Control rules, one per app or statement | Which programs run and what the network allows |
+| `app_control_policy`, `app_control_rule` | App Control | Replaced by Endpoint Control |
+| `network_control_policy`, `network_control_rule` | Network Control | Replaced by Endpoint Control |
 | `host_posture_rule` | Host Posture rules | Endpoint misconfiguration checks |
 | `sop` | Standard Operating Procedures | Runbooks |
 | `note` | Organization notes | Documentation |

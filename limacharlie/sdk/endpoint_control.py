@@ -1,9 +1,14 @@
-"""Application Control SDK for LimaCharlie v2.
+"""Endpoint Control SDK for LimaCharlie v2.
 
-Wraps the user-facing requests of the ``ext-app-control`` extension, which
-serves both Application Control and Network Control:
+Endpoint Control decides which programs may run on a machine and what the
+network allows. This module wraps the user-facing requests of the extension
+that delivers it, ``ext-app-control``:
 
-* ``get_status`` -- whether the org's sensors send the Application Control
+* ``check`` -- what happens when a program starts or connects on a machine,
+  and which policy and rule decide it.
+* ``impact`` -- how many machines a change to a policy touches, before it is
+  saved.
+* ``get_status`` -- whether the org's sensors send the ``APP_CONTROL_*``
   events that Observations, the alerts and the policy replies depend on.
 * Observations -- the applications sensors reported as blocked or
   would-block, or found already running when a policy landed: list, one
@@ -11,15 +16,14 @@ serves both Application Control and Network Control:
   observed signers, triage status and allow rules written from them.
 
 Policies and rules are hive records, not extension requests:
-``app_control_policy`` / ``app_control_rule`` for Application Control and
-``network_control_policy`` / ``network_control_rule`` for Network Control
-(``limacharlie app-control ...`` / ``limacharlie network-control ...``, or
-:class:`limacharlie.sdk.hive.Hive`). Network Control exposes no extension
-request of its own.
+``endpoint_control_policy`` and ``endpoint_control_rule``
+(``limacharlie endpoint-control policy`` / ``rule``, or
+:class:`limacharlie.sdk.hive.Hive`). Deleting or disabling a policy stops it
+on the machines that no other policy covers, so call ``impact`` first.
 
-The observation requests are impersonated: they run with the caller's own
-credential, and the extension checks ``app_control.get`` (reads) or
-``app_control.set`` (triage and allow) with it. ``get_status`` runs with the
+``check``, ``impact`` and the observation requests are impersonated: they run
+with the caller's own credential, and the extension checks ``app_control.get``
+(reads) or ``app_control.set`` (triage and allow) with it. ``get_status`` runs with the
 extension's own key. Observations need the extension's observations store;
 where it is not configured the extension answers that the action is unknown.
 The extension validates every request, so this client validates nothing
@@ -33,11 +37,20 @@ from typing import Any, TYPE_CHECKING
 if TYPE_CHECKING:
     from .organization import Organization
 
+from ..errors import ApiError
 from .extensions import Extensions
 
 EXTENSION_NAME = "ext-app-control"
+POLICY_HIVE = "endpoint_control_policy"
+RULE_HIVE = "endpoint_control_rule"
 
 PLATFORMS = ("windows", "macos", "linux")
+# What a policy covers. Each area is settled by its own policy.
+AREAS = ("programs", "network")
+PROTOCOLS = ("tcp", "udp", "icmp")
+DIRECTIONS = ("outbound", "inbound")
+POLICY_CHANGES = ("delete", "disable", "update")
+IMPACT_COUNTS = ("losing", "changing_policy", "gaining")
 # Triage statuses a caller may set; "allowed" is set only by allow_observations.
 TRIAGE_STATUSES = ("new", "ignored", "pending")
 OBSERVATION_STATUSES = ("new", "ignored", "pending", "allowed")
@@ -89,7 +102,7 @@ def build_filters(
         signer: Only applications of this signer (as ``list_signers`` spells it).
         signature_status: Sensor signature-status codes.
         vendor_trusted: 1 for OS-vendor-trusted applications, 0 for the others.
-        denied_by_rule: True: only applications a deny rule matched; False: only the others.
+        denied_by_rule: True: only applications a block rule matched; False: only the others.
         first_seen_from: Epoch milliseconds.
         first_seen_to: Epoch milliseconds.
         last_seen_from: Epoch milliseconds.
@@ -140,8 +153,12 @@ def build_selection(
     return out
 
 
-class AppControl:
-    """Application Control (``ext-app-control``) client for LimaCharlie."""
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+class EndpointControl:
+    """Endpoint Control (``ext-app-control``) client for LimaCharlie."""
 
     def __init__(self, org: Organization) -> None:
         self._org = org
@@ -155,8 +172,78 @@ class AppControl:
             EXTENSION_NAME, action, data=data or {}, is_impersonated=impersonated, unwrap=True,
         )
 
+    def check(
+        self,
+        area: str,
+        *,
+        sid: str | None = None,
+        platform: str | None = None,
+        tags: list[str] | None = None,
+        app: dict[str, str] | None = None,
+        connection: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Say what Endpoint Control does on a machine, and why. Changes nothing.
+
+        The machine is a sensor (``sid``), or one described by its platform
+        and tags.
+
+        Args:
+            area: programs (may this program run) or network (may this
+                connection happen).
+            sid: A sensor ID.
+            platform: windows, macos or linux, for a described machine.
+            tags: The tags of a described machine.
+            app: What is known about the program: any of ``path``,
+                ``signer``, ``signing_id``, ``signer_root`` and ``sha256``.
+            connection: For the network area: any of ``remote`` (an address),
+                ``domain``, ``port``, ``protocol`` (tcp, udp or icmp),
+                ``direction`` (outbound or inbound) and ``user``.
+
+        Returns:
+            dict: ``policy``, ``mode``, ``decision`` (allow, block, report or
+                none), ``enforced``, ``step`` (what settled it), ``rule``,
+                ``reason`` and ``warnings``.
+        """
+        data: dict[str, Any] = {"area": area}
+        _put(data, "sid", sid)
+        _put(data, "platform", platform)
+        _put(data, "tags", tags)
+        _put(data, "app", app)
+        _put(data, "connection", connection)
+        return self._request("check", data)
+
+    def impact(self, policy: str, change: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Count the machines that a change to a policy touches, before it is saved.
+
+        The extension counts every sensor of the organization.
+
+        Args:
+            policy: The policy name.
+            change: delete, disable or update.
+            data: For an update, the policy as it would be after the change.
+
+        Returns:
+            dict: ``total_sensors``, and for ``programs`` and ``network`` how
+                many sensors are ``losing`` their policy, ``changing_policy``
+                or ``gaining`` one.
+
+        Raises:
+            ApiError: When the extension does not answer with every count. A
+                count that is missing is never read as zero.
+        """
+        request: dict[str, Any] = {"policy": policy, "change": change}
+        _put(request, "data", data)
+        answer = self._request("impact", request)
+        if not (
+            isinstance(answer, dict) and _is_count(answer.get("total_sensors"))
+            and all(isinstance(answer.get(area), dict) and all(_is_count(answer[area].get(c)) for c in IMPACT_COUNTS)
+                    for area in AREAS)
+        ):
+            raise ApiError(f"{EXTENSION_NAME} did not say how many machines this change touches.")
+        return answer
+
     def get_status(self) -> dict[str, Any]:
-        """Report whether the org's sensors send the Application Control events.
+        """Report whether the org's sensors send the ``APP_CONTROL_*`` events.
 
         Returns:
             dict: ``event_collection``: ``state``, ``ok``, ``detail`` and, when
@@ -324,9 +411,9 @@ class AppControl:
         installers: dict[str, str] | None = None,
         plan_digest: str | None = None,
     ) -> dict[str, Any]:
-        """Write ``app_control_rule`` allow rules for observed applications.
+        """Write ``endpoint_control_rule`` allow rules for observed applications.
 
-        The extension picks each rule's kind (signer, signing id, signer root,
+        The extension picks how each rule names its application (signer, signing id, signer root,
         sha256 or path, in that order of preference; on Linux the exact path
         when only root can write there, else sha256) and refuses user-writable
         paths and invalid signatures. Review the plan with ``dry_run`` first,

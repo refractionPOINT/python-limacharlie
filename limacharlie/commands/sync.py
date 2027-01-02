@@ -59,8 +59,12 @@ _SYNC_FLAGS = [
     click.option("--hive-mailsec-provider", is_flag=True, default=False, help="Sync mailsec_provider records."),
     click.option("--hive-dr-mail", is_flag=True, default=False, help="Sync Email Security rules."),
     click.option("--hive-mailsec-policy", is_flag=True, default=False, help="Sync Email Security policy."),
-    click.option("--hive-app-control-policy", is_flag=True, default=False, help="Sync Application Control policies."),
-    click.option("--hive-app-control-rule", is_flag=True, default=False, help="Sync Application Control rules."),
+    click.option("--hive-endpoint-control-policy", is_flag=True, default=False, help="Sync Endpoint Control policies."),
+    click.option("--hive-endpoint-control-rule", is_flag=True, default=False, help="Sync Endpoint Control rules."),
+    click.option("--hive-app-control-policy", is_flag=True, default=False,
+                 help="Sync App Control policies (replaced by Endpoint Control)."),
+    click.option("--hive-app-control-rule", is_flag=True, default=False,
+                 help="Sync App Control rules (replaced by Endpoint Control)."),
     click.option("--hive-host-posture-rule", is_flag=True, default=False, help="Sync Host Posture rules."),
     click.option("--hive-acl", is_flag=True, default=False, help="Sync ACL scope membership (hive)."),
     click.option("--hive-dr-general", is_flag=True, default=False, help="Sync D&R rules (general hive)."),
@@ -101,6 +105,8 @@ _HIVE_FLAG_MAP = {
     "hive_dr_general": "dr-general",
     "hive_dr_mail": "dr-mail",
     "hive_mailsec_policy": "mailsec_policy",
+    "hive_endpoint_control_policy": "endpoint_control_policy",
+    "hive_endpoint_control_rule": "endpoint_control_rule",
     "hive_app_control_policy": "app_control_policy",
     "hive_app_control_rule": "app_control_rule",
     "hive_host_posture_rule": "host_posture_rule",
@@ -262,8 +268,10 @@ Hive flags (for syncing hive-based resources):
   --hive-acl             ACL scope membership
   --hive-dr-mail         Email Security rules
   --hive-mailsec-policy  Email Security policy
-  --hive-app-control-policy  Application Control policies
-  --hive-app-control-rule    Application Control rules
+  --hive-endpoint-control-policy  Endpoint Control policies
+  --hive-endpoint-control-rule    Endpoint Control rules
+  --hive-app-control-policy  App Control policies (replaced by Endpoint Control)
+  --hive-app-control-rule    App Control rules (replaced by Endpoint Control)
   --hive-host-posture-rule   Host Posture rules
   --hive-dr-general      D&R rules (general namespace)
   --hive-dr-managed      D&R rules (managed namespace)
@@ -318,6 +326,7 @@ def pull(ctx, config_file, all_available, sync_all, outputs, integrity,
          exfil, artifact, resources, extensions, org_values,
          installation_keys, yara,
          hive_dr_general, hive_dr_mail, hive_mailsec_policy,
+         hive_endpoint_control_policy, hive_endpoint_control_rule,
          hive_app_control_policy, hive_app_control_rule, hive_host_posture_rule, hive_dr_managed, hive_dr_service,
          hive_fp, hive_cloud_sensor, hive_extension_config,
          hive_yara, hive_lookup, hive_secret, hive_query,
@@ -348,6 +357,8 @@ def pull(ctx, config_file, all_available, sync_all, outputs, integrity,
         hive_dr_general=hive_dr_general,
         hive_dr_mail=hive_dr_mail,
         hive_mailsec_policy=hive_mailsec_policy,
+        hive_endpoint_control_policy=hive_endpoint_control_policy,
+        hive_endpoint_control_rule=hive_endpoint_control_rule,
         hive_app_control_policy=hive_app_control_policy,
         hive_app_control_rule=hive_app_control_rule,
         hive_host_posture_rule=hive_host_posture_rule,
@@ -440,6 +451,11 @@ shows which resources would be added, modified, or removed.
 Use --force to remove cloud resources not present in the local file.
 Without --force, push only adds or updates; it never removes.
 
+A push that removes, disables or retargets an Endpoint Control policy stops
+it on the machines that no other policy covers, and doesn't say how many.
+Look at --dry-run first. 'limacharlie endpoint-control policy delete' without
+--confirm shows the number for one policy.
+
 Workflows hives are opt-in. Publish the package first. --hive-workflow
 writes drafts with workflow.set. --hive-workflow-policy writes policies
 with workflow_policy.set. Writing an enabled policy activates it. If
@@ -476,6 +492,7 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
          integrity, exfil, artifact, resources, extensions, org_values,
          installation_keys, yara,
          hive_dr_general, hive_dr_mail, hive_mailsec_policy,
+         hive_endpoint_control_policy, hive_endpoint_control_rule,
          hive_app_control_policy, hive_app_control_rule, hive_host_posture_rule, hive_dr_managed, hive_dr_service,
          hive_fp, hive_cloud_sensor, hive_extension_config,
          hive_yara, hive_lookup, hive_secret, hive_query,
@@ -497,6 +514,8 @@ def push(ctx, config_file, force, dry_run, sync_all, outputs,
         hive_dr_general=hive_dr_general,
         hive_dr_mail=hive_dr_mail,
         hive_mailsec_policy=hive_mailsec_policy,
+        hive_endpoint_control_policy=hive_endpoint_control_policy,
+        hive_endpoint_control_rule=hive_endpoint_control_rule,
         hive_app_control_policy=hive_app_control_policy,
         hive_app_control_rule=hive_app_control_rule,
         hive_host_posture_rule=hive_host_posture_rule,

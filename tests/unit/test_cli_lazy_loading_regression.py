@@ -45,12 +45,12 @@ del _ctx, _name
 
 # Every top-level command/group that must be registered on cli.
 EXPECTED_TOP_LEVEL_COMMANDS = frozenset({
-    "ai", "ai-cost-model", "ai-memory", "ai-skill", "api", "api-key", "app", "app-control", "arl", "artifact",
+    "ai", "ai-cost-model", "ai-memory", "ai-skill", "api", "api-key", "app", "arl", "artifact",
     "audit", "auth", "billing", "case", "cloud-adapter", "cloudsec", "completion", "config",
-    "deception", "detection", "download", "dr", "endpoint-policy", "event",
+    "deception", "detection", "download", "dr", "endpoint-control", "endpoint-policy", "event",
     "extension", "external-adapter", "feedback", "fp", "group", "help", "hive", "host-posture",
     "ingestion-key", "installation-key", "ioc",
-    "lookup", "mailsec", "mitigation", "network-control", "note", "org", "output", "payload", "playbook", "pricing", "replay",
+    "lookup", "mailsec", "mitigation", "note", "org", "output", "payload", "playbook", "pricing", "replay",
     "schema", "search", "secret", "sensor", "sop", "stream",
     "sync", "tag", "task", "user", "usp", "vulnerability", "workflow",
 })
@@ -66,7 +66,6 @@ EXPECTED_MODULE_MAP = {
     "api_cmd": ("cmd", "api"),
     "api_key": ("group", "api-key"),
     "app": ("group", "app"),
-    "app_control": ("group", "app-control"),
     "arl": ("group", "arl"),
     "artifact": ("group", "artifact"),
     "audit": ("group", "audit"),
@@ -81,6 +80,7 @@ EXPECTED_MODULE_MAP = {
     "detection": ("group", "detection"),
     "download": ("group", "download"),
     "dr": ("group", "dr"),
+    "endpoint_control": ("group", "endpoint-control"),
     "endpoint_policy": ("group", "endpoint-policy"),
     "event": ("group", "event"),
     "extension": ("group", "extension"),
@@ -95,7 +95,6 @@ EXPECTED_MODULE_MAP = {
     "ioc": ("group", "ioc"),
     "mailsec": ("group", "mailsec"),
     "mitigation": ("group", "mitigation"),
-    "network_control": ("group", "network-control"),
     "lookup": ("group", "lookup"),
     "note": ("group", "note"),
     "org": ("group", "org"),
@@ -134,7 +133,7 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "ai-skill": frozenset({"delete", "disable", "enable", "get", "list", "set", "tag"}),
     "api-key": frozenset({"create", "delete", "list"}),
     "app": frozenset({"delete", "disable", "enable", "get", "list", "set", "tag"}),
-    "app-control": frozenset({"policy", "rule", "status", "readiness", "signers", "observations"}),
+    "endpoint-control": frozenset({"policy", "rule", "check", "status", "readiness", "signers", "observations"}),
     "arl": frozenset({"get"}),
     "artifact": frozenset({"download", "list", "upload"}),
     "audit": frozenset({"list"}),
@@ -209,7 +208,6 @@ EXPECTED_SUBCOMMANDS: dict[str, frozenset[str]] = {
         "group", "submission",
     }),
     "lookup": frozenset({"delete", "disable", "enable", "get", "list", "set", "tag"}),
-    "network-control": frozenset({"policy", "rule"}),
     "note": frozenset({"delete", "disable", "enable", "get", "list", "set", "tag"}),
     "org": frozenset({
         "check-name", "config-get", "config-set", "create", "delete",

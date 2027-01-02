@@ -84,6 +84,8 @@ def test_sensor_dump_requires_confirm():
     ("yara", "ext-yara"),
     ("job", "ext-"),
     ("spotcheck", "ioc search"),
+    ("app-control", "limacharlie endpoint-control"),
+    ("network-control", "limacharlie endpoint-control"),
 ])
 def test_removed_commands_explain_the_replacement(name, extension):
     result = CliRunner().invoke(cli, [name, "list"])
@@ -92,7 +94,8 @@ def test_removed_commands_explain_the_replacement(name, extension):
     assert extension in result.output
 
 
-@pytest.mark.parametrize("name", ["exfil", "integrity", "logging", "yara", "job", "spotcheck"])
+@pytest.mark.parametrize("name", [
+    "exfil", "integrity", "logging", "yara", "job", "spotcheck", "app-control", "network-control"])
 def test_removed_commands_are_not_listed(name):
     assert name not in cli.list_commands(click.Context(cli))
     result = CliRunner().invoke(cli, ["--help"])

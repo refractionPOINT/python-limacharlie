@@ -284,17 +284,14 @@ class TestMitigationCoverage:
         )
 
 
-class TestAppAndNetworkControlCoverage:
-    """Pin ``app-control`` and ``network-control`` coverage: both live in the ``app_control`` profile."""
+class TestEndpointControlCoverage:
+    """Pin ``endpoint-control`` coverage: it lives in the ``app_control`` profile."""
 
     @staticmethod
     def _paths() -> set[str]:
-        from limacharlie.commands.app_control import group as app_control_group
-        from limacharlie.commands.network_control import group as network_control_group
+        from limacharlie.commands.endpoint_control import group
 
-        return set(_leaf_paths(app_control_group, ["app-control"])) | set(
-            _leaf_paths(network_control_group, ["network-control"])
-        )
+        return set(_leaf_paths(group, ["endpoint-control"]))
 
     def test_every_command_is_in_the_app_control_profile(self):
         missing = self._paths() - set(PROFILES["app_control"]["commands"])
@@ -305,7 +302,7 @@ class TestAppAndNetworkControlCoverage:
             (name, cmd)
             for name, profile in PROFILES.items()
             for cmd in profile["commands"]
-            if cmd.split()[0] in ("app-control", "network-control")
+            if cmd.split()[0] == "endpoint-control"
         }
         assert {cmd for _name, cmd in listed} <= self._paths()
         # One profile, matching the MCP server's app_control tool profile.

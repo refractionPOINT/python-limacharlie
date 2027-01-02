@@ -33,9 +33,24 @@ def test_mail_rules_roundtrip(tmp_path, sync_transport, flags):
     assert actions == ["fetch", "push"]
 
 
-@pytest.mark.parametrize("flags", [["--hive-app-control-policy", "--hive-app-control-rule"], ["--all"]])
-def test_app_control_roundtrip(tmp_path, sync_transport, flags):
+@pytest.mark.parametrize("flags", [
+    ["--hive-endpoint-control-policy", "--hive-endpoint-control-rule",
+     "--hive-app-control-policy", "--hive-app-control-rule"],
+    ["--all"],
+])
+def test_endpoint_control_roundtrip_next_to_the_old_records(tmp_path, sync_transport, flags):
     config = {"version": 3, "hives": {
+        "endpoint_control_policy": {"workstations": {"data": {
+            "priority": 10, "platforms": ["windows", "macos"], "tags": ["lab"],
+            "programs": {"mode": "audit", "default": "block"},
+            "network": {"mode": "audit", "inbound": "block", "outbound": "allow"},
+        }, "usr_mtd": {"enabled": True}}},
+        "endpoint_control_rule": {"office-hours": {"data": {
+            "apps": [{"path": "/usr/bin/curl"}], "include_children": False,
+            "network": {"default": "block", "allow": [{"remote": ["*.example.com"], "ports": ["443"]}]},
+            "schedule": {"tz": "America/Vancouver", "windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}]},
+            "active_until": "2030-01-01T00:00:00Z",
+        }, "usr_mtd": {"enabled": True, "comment": "known good"}}},
         "app_control_policy": {"workstations": {"data": {
             "priority": 10, "platforms": ["windows", "macos"], "tags": ["lab"],
             "mode": "permissive", "stance": "allowlist", "trust_os_vendor": True,
@@ -48,8 +63,8 @@ def test_app_control_roundtrip(tmp_path, sync_transport, flags):
     def transport(*args, **kwargs):
         action, payload = decode_request(*args, **kwargs)
         actions.append(action)
-        assert payload["options"]["sync_hives"]["app_control_policy"] is True
-        assert payload["options"]["sync_hives"]["app_control_rule"] is True
+        for name in config["hives"]:
+            assert payload["options"]["sync_hives"][name] is True
         if action == "fetch":
             return {"data": {"org": copy.deepcopy(config)}}
         assert yaml.safe_load(payload["config"]) == config
@@ -63,17 +78,16 @@ def test_app_control_roundtrip(tmp_path, sync_transport, flags):
     assert yaml.safe_load(path.read_text()) == config
 
 
-def test_app_control_flags_select_only_their_hives(tmp_path, sync_transport):
+def test_endpoint_control_flags_select_only_their_hives(tmp_path, sync_transport):
     seen = {}
     def transport(*args, **kwargs):
         action, payload = decode_request(*args, **kwargs)
         seen.update(payload["options"]["sync_hives"])
         return {"data": {"org": {"version": 3, "hives": {}}}}
     sync_transport.side_effect = transport
-    result = CliRunner().invoke(cli, ["sync", "pull", "--config-file", str(tmp_path / "c.yaml"), "--hive-app-control-rule"])
+    result = CliRunner().invoke(cli, ["sync", "pull", "--config-file", str(tmp_path / "c.yaml"), "--hive-endpoint-control-rule"])
     assert result.exit_code == 0, result.output
-    assert seen.get("app_control_rule") is True
-    assert not seen.get("app_control_policy")
+    assert [name for name, on in seen.items() if on] == ["endpoint_control_rule"]
 
 
 def test_host_posture_rule_hive_is_synced_by_flag_and_by_all(tmp_path, sync_transport):
