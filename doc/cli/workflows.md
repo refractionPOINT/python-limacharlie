@@ -1091,9 +1091,9 @@ show it. A denial sends nothing out and does not need it.
 `empty`, `slash` (a slash or a backslash in the value), `dots` (a part of the path that is `.` or `..`) or `other`, and `param` names
 the value when the service can tell. Once approved, the step ends with `invalid_request`.
 
-`cannot_approve` says that nobody can approve this any more, and that it can only be denied. With `connection_changed`, the connection
-of the action or its Secret was changed, replaced, turned off or deleted after the run began, and an approval is refused with
-`CONNECTION_CHANGED`. `may_decide` then says whether you may deny it. If the action is still needed, start the workflow again.
+`cannot_approve` says that nobody can approve this as things are now, and that it can only be denied. With `connection_changed`, the
+connection of the action or its Secret was changed, replaced, turned off or deleted after the run began, or has expired, and an approval is
+refused with `CONNECTION_CHANGED`. Only when the same record is on again, unchanged, can it be approved again. `may_decide` then says whether you may deny it. If the action is still needed, start the workflow again.
 
 A denial can say why with `--note`, one line of at most 512 characters. `run events` shows it as
 `decision_note` beside `decided_by`, and so does `run jobs` until the workflow goes on after the denial. No workflow can read
@@ -1590,6 +1590,7 @@ It makes its call when it is its turn, for as long as the run has time. Nothing 
 | `history_reads_per_second` | reads of stored events and detections: `event.around@2`, `detection.get@1`, `ioc.prevalence@1`, `entity.activity@1` | 5 in a second |
 | `cases_busy` | those to Cases of all organizations in the region | 10 in a second, of which 3 are only for an organization's first call in the second |
 
+A `cases.create@2` that first asks for an approval takes one of the 15 places when it asks, and another one when it opens the case.
 The code of a Python step waits in the same way when it reads from LimaCharlie. When its time ends first, the read fails with
 `capacity_busy` and the same `detail_code`.
 

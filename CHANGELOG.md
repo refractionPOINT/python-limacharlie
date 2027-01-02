@@ -9,7 +9,7 @@
 - **Workflows: `workflow records uses --selector table` says how many records the table has** (`records`, or `records_at_least` from
   10,000 on), which are lost when it is deleted. They are on the first page only. Without a number it is not known, which
   does not mean 0.
-- Workflows: an approval that nobody can approve any more says so before somebody tries (`cannot_approve`), for example because its
+- Workflows: an approval that nobody can approve as things are now says so before somebody tries (`cannot_approve`), for example because its
   connection was changed after the run began. It can only be denied.
 - Workflows: `starts_waiting_for_limit` names the starts that wait for the review of an update of the policy (`review`).
 - Workflows: the calls of an organization's workflows to LimaCharlie have limits, such as 15 new cases in ten seconds. A step above one

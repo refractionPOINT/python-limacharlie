@@ -881,9 +881,9 @@ def _cannot_send_lines(approval):
     return [f"This request cannot be sent{why}. Once approved, the step ends with invalid_request, and nothing goes out."]
 
 
-# Why nobody can approve an approval any more. A later service may have more reasons: they are shown as they are.
+# Why nobody can approve an approval now. A later service may have more reasons: they are shown as they are.
 _CANNOT_APPROVE = {
-    "connection_changed": "the connection of the action, or its Secret, was changed, replaced, turned off or deleted after the run began",
+    "connection_changed": "the connection of the action, or its Secret, was changed, replaced, turned off or deleted after the run began, or has expired",
 }
 
 
@@ -891,7 +891,7 @@ def _decide_lines(result, run_id):
     """The next command for an approval that waits: look at it, and then decide it"""
     if why := result.get("cannot_approve"):
         # may_decide is about who may deny it.
-        lines = [f"Nobody can approve this any more: {_CANNOT_APPROVE.get(why) or output.format_line_for_reading(why)}. It can only be denied."]
+        lines = [f"Nobody can approve this as things are now: {_CANNOT_APPROVE.get(why) or output.format_line_for_reading(why)}. It can only be denied."]
         if (may := decides_text(result)) and result.get("may_decide") is not True:
             return [*lines, f"{may[0].upper()}{may[1:]}"]
         return [

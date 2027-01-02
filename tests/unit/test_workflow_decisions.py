@@ -287,14 +287,14 @@ def test_an_approval_that_can_only_be_denied(cli_sdk, send):  # noqa: F811
         send.return_value = pages(answer)[0]
         for shape in ("json", "table"):
             result = invoke(*look, output=shape)
-            assert "Nobody can approve this any more: the connection of the action, or its Secret, was changed" in result.stderr
+            assert "Nobody can approve this as things are now: the connection of the action, or its Secret, was changed" in result.stderr
             assert "It can only be denied." in result.stderr and said in result.stderr
             # No command that the service refuses.
             assert "--decision approve" not in result.stderr
             assert json.loads(result.stdout) == answer if shape == "json" else "cannot_approve" not in result.stdout
     # A reason of a later service is shown as it is.
     send.return_value = pages({**APPROVAL, "may_decide": True, "cannot_approve": "a_later_reason"})[0]
-    assert "Nobody can approve this any more: a_later_reason. It can only be denied." in invoke(*look).stderr
+    assert "Nobody can approve this as things are now: a_later_reason. It can only be denied." in invoke(*look).stderr
 
 
 def test_the_warnings_of_a_policy_in_force(cli_sdk, send):  # noqa: F811
