@@ -234,8 +234,17 @@ class HiveRecord:
             last_error_ts=sys_mtd.get("last_error_ts"),
         )
 
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize to a dict matching the API format."""
+    def to_dict(self, *, system: bool = False) -> dict[str, Any]:
+        """Serialize to a dict matching the API format.
+
+        Args:
+            system: Also give what the service says about the record: its
+                GUID, who made and changed it and when, and its last error.
+                A record that is written back needs only the etag.
+
+        Returns:
+            dict: ``data``, ``usr_mtd`` and ``sys_mtd``.
+        """
         result: dict[str, Any] = {"data": self.data, "usr_mtd": {}, "sys_mtd": {}}
         if self.expiry is not None:
             result["usr_mtd"]["expiry"] = self.expiry
@@ -249,6 +258,12 @@ class HiveRecord:
             result["usr_mtd"]["ui_actions"] = self.ui_actions
         if self.etag:
             result["sys_mtd"]["etag"] = self.etag
+        if system:
+            known = {
+                "guid": self.guid, "created_at": self.created_at, "created_by": self.created_by, "last_mod": self.last_modified,
+                "last_author": self.last_author, "last_error": self.last_error, "last_error_ts": self.last_error_ts,
+            }
+            result["sys_mtd"].update({k: v for k, v in known.items() if v})
         return result
 
 
