@@ -985,9 +985,10 @@ too many items how many there were. When your code raised, it also has the
 release review.
 
 When the last step of a run failed or was blocked, and is a read or Python, `run recover --run-id ID` tries it once more and the run
-goes on from there, up to 4 tries in all. The job has `can_recover` while the service takes that, and `run get` then prints the
-command. Without it the service would refuse it, for example because the workflow was stopped since, the policy no longer allows the
-step or the run has no time left, or it had no time to find out: `run recover --job-id JOB` asks it all the same. The command needs
+goes on from there, up to 4 tries in all, more for a step that polls. The job has `can_recover` while the service takes that, and
+`run get` then prints the command. The service can still refuse it when something changed since, or when the workflow has as many active
+runs as it may. Without `can_recover` it would refuse it, for example because the workflow was stopped since, the policy no longer allows
+the step or the run has no time left, or it had no time to find out: `run recover --run-id ID --job-id JOB` asks it all the same. The command needs
 `workflow.run.get`, `workflow.approve` and `workflow.exec`. It reads the job from the run, and prints what it sends on stderr:
 after an uncertain outcome send exactly that again with `--file`.
 
@@ -1584,10 +1585,10 @@ It makes its call when it is its turn, for as long as the run has time. Nothing 
 | `detail_code` | Calls | At most |
 |---|---|---|
 | `calls_per_second` | all to LimaCharlie, for each organization that they go to | 32 in a second |
-| `cases_calls_per_second` | all to Cases, also through its extension | 5 in a second |
+| `cases_calls_per_second` | all to Cases: `cases.*`, `jira.inspect@1`, `jira.sync@1`, and requests to its extension `ext-cases` | 5 in a second |
 | `new_cases_per_minute` | those that open a case | 15 in ten seconds, which is 90 in a minute |
 | `history_reads_per_second` | reads of stored events and detections: `event.around@2`, `detection.get@1`, `ioc.prevalence@1`, `entity.activity@1` | 5 in a second |
-| `cases_busy` | those to Cases of all organizations in the region | 10 in a second |
+| `cases_busy` | those to Cases of all organizations in the region | 10 in a second, of which 3 are only for an organization's first call in the second |
 
 The code of a Python step waits in the same way when it reads from LimaCharlie. When its time ends first, the read fails with
 `capacity_busy` and the same `detail_code`.

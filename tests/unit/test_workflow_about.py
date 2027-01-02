@@ -83,7 +83,12 @@ def test_starts_that_wait_for_a_review():
     for waiting, shown in ((3, "3 waiting"), (10000, "10000+ waiting")):
         said = workflow._limit_lines([{"limit": "review", "waiting": waiting, "since_ms": 1000}])
         assert said.startswith(f"{shown} since 1970-01-01 00:00:01 UTC, because only an update of the policy allows them")
-        assert "review list --state awaiting_review" in said
+        assert said.endswith("(limacharlie workflow review list --state awaiting_review).")
+    # The command reads the organization whose health it is.
+    health = {"workflow": "triage", "starts_waiting_for_limit": [{"limit": "review", "waiting": 3}]}
+    for environment, named in ((None, ""), ("exp", "--env exp ")):
+        line, = workflow._health_lines(health, "an-org", environment)
+        assert f"(limacharlie {named}--oid an-org workflow review list --state awaiting_review)" in line
     # The other limits are counted whole.
     assert "10000 waiting" in workflow._limit_lines([{"limit": "max_active", "waiting": 10000}])
 

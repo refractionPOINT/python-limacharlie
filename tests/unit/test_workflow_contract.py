@@ -98,14 +98,16 @@ def _with_later_values(s, inside=()):
     elif "oneOf" in s:
         for variant in s["oneOf"]:
             yield from (((ONE_OF, *at), v) for at, v in _with_later_values(variant, inside))
-    elif "enum" in s:
+    elif "enum" in s or isinstance(s.get("const"), str):
         yield (), LATER
     elif s.get("type") == "array":
         yield from (((*at, "[]"), [v]) for at, v in _with_later_values(s["items"], inside))
     elif s.get("type") == "object":
         least = _least(s)
         for key, sub in s.get("properties", {}).items():
-            yield from (((key, *at), {**least, key: v}) for at, v in _with_later_values(sub, inside))
+            # A single value that must be there tells alternatives apart. One that can be left out is a list of one.
+            apart = (ONE_OF,) if "const" in sub and key in s.get("required", ()) else ()
+            yield from (((key, *apart, *at), {**least, key: v}) for at, v in _with_later_values(sub, inside))
         if isinstance(extra := s.get("additionalProperties"), dict):
             key = _least(s.get("propertyNames", {"type": "string"}))
             yield from ((("*", *at), {**least, key: v}) for at, v in _with_later_values(extra, inside))

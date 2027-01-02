@@ -4,8 +4,8 @@
 
 - **Workflows: `workflow run recover --run-id ID` tries the step that ended a run once more, without a job ID.** It takes the last step
   when that failed or was blocked and is a read or Python. `workflow run jobs` marks such a step (`can_recover`), and
-  `workflow run get` prints the command. In the SDK, `Workflows.recoverable_job` finds it. Without `--job-id` the command also needs
-  `workflow.run.get`.
+  `workflow run get` prints the command. In the SDK, `Workflows.recoverable_job` finds it. The command needs the permissions that it
+  needed before: `workflow.run.get`, `workflow.approve` and `workflow.exec`.
 - **Workflows: `workflow records uses --selector table` says how many records the table has** (`records`, or `records_at_least` from
   10,000 on), which are lost when it is deleted. They are on the first page only. Without a number it is not known, which
   does not mean 0.

@@ -1213,7 +1213,7 @@ model, not the projection. Tables a test seeds must be declared under
 `trigger` takes `kind`, `source_oid`, `key`, `rule` (`kind: "dr"` only) and `late_ms`
 (`kind: "dr"` or `"schedule"`), which the flow sees, and
 `delay_seconds` or `start_at_ms` (at most 7 days) or `flush`, which say how long
-the start is held. An activity's output, real or
+the start is held. A test can't give a start by a webhook a `late_ms` yet: test that branch with `kind: "dr"`. An activity's output, real or
 faked, must match its output schema and stay within 128 KiB.
 
 `run.to_case` records reads, questions, effects, approvals, signals, references, claims, faked children, events, table seeds

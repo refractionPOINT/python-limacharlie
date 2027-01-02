@@ -269,7 +269,11 @@ def test_a_step_that_can_be_tried_once_more(cli_sdk, send):  # noqa: F811
     command = f"limacharlie workflow run recover --run-id {ID}"
     for more in ({"can_recover": True}, {}):
         send.side_effect = [*pages(run, {"items": [{**job, **more}]}), refused]
-        assert (command in invoke("run", "get", "--run-id", ID).stderr) is bool(more)
+        assert (f"To try the step enrich once more, and let the run go on from it: {command}" in invoke("run", "get", "--run-id", ID).stderr) is bool(more)
+        # The step that ended the run can be behind the few that are shown.
+        send.side_effect = [*pages(run, {"items": [other, {**job, **more}], "cursor": "next"}), refused]
+        said = invoke("run", "get", "--run-id", ID).stderr
+        assert command in said and ("this finds it" in said) is (not more) and ("the step enrich" in said) is bool(more)
         send.side_effect = pages({"items": [{**job, **more}]})
         shown = invoke("run", "jobs", "--run-id", ID, output="table").stdout
         assert ("The step can be tried once more now" in shown and f"enrich  --job-id {'a' * 64}" in shown) is bool(more)

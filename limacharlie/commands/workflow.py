@@ -150,7 +150,7 @@ def _below(ctx, column, title, values):
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
     rows, children, errors, answers, waits, polls, approvals, addresses = [], [], [], [], [], [], [], []
-    questions, held, unclear, sandbox, notes, lookups, again_now = [], [], [], [], [], [], []
+    questions, held, unclear, sandbox, notes, lookups, again_now, turns = [], [], [], [], [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         step = _step(at, item.get("item_labels", ()))
@@ -196,6 +196,8 @@ def _output_steps(ctx, page):
             again_now.append((step, f"--job-id {item['job_id']}"))
         if "sandbox_wait_since_ms" in item:
             sandbox.append((step, _utc(item["sandbox_wait_since_ms"])))
+        if item.get("reason") == "capacity" and "detail_code" in item:
+            turns.append((step, item["detail_code"]))
         if item.get("reason") == "not_ready" and "next_check_ms" in item:
             polls.append((step, f"{_utc(item['next_check_ms'])} (check {at['attempt']})"))
         if count := (item.get("branches") or {}).get("error"):
@@ -211,6 +213,7 @@ def _output_steps(ctx, page):
         ("reason", "Nothing was done yet. The service tries again at", waits),
         ("reason", "The answer was not ready. The step asks again at", polls),
         ("reason", "Waits for a sandbox, and goes on by itself, since", sandbox),
+        ("reason", "Waits for its turn, and goes on by itself, because of the limit", turns),
         ("reason", "May have been done before a restore. Waits for workflow held send or held drop until", held),
         ("reason", "Unclear since a restore: the action may have been done", unclear),
         ("state", "The service can look again whether it was done (run reconcile --outcome lookup --evidence-ref TICKET)", lookups),
@@ -362,7 +365,7 @@ _START_LIMITS = {
     ),
     "review": (
         "only an update of the policy allows them, and it waits for its review",
-        "Approve or deny the update: limacharlie workflow review list --state awaiting_review",
+        "Approve or deny the update ({command} review list --state awaiting_review)",
     ),
     "queue_full": (
         "the queue of the workflow, or of one of its keys, was full",
@@ -376,13 +379,12 @@ _START_LIMITS = {
         "the policy was paused while they waited",
         "End the pause, and start the workflow by hand for those that still matter",
     ),
-    "run_budget": ("the runs of the month were used up", "Raise the budget with limacharlie workflow budget set"),
+    "run_budget": ("the runs of the month were used up", "Raise the budget ({command} budget set)"),
     ("run_budget", "workflow"): (
-        "the workflow used up its runs of the month", "Raise its budget with limacharlie workflow budget set --workflow",
+        "the workflow used up its runs of the month", "Raise its budget ({command} budget set --workflow)",
     ),
     ("run_budget", "organization"): (
-        "the organization used up its runs of the month",
-        "Raise the budget of the organization with limacharlie workflow budget set",
+        "the organization used up its runs of the month", "Raise the budget of the organization ({command} budget set)",
     ),
     "platform_delay": (
         "of a fault or a delay of the service, not of a limit",
@@ -414,10 +416,10 @@ def _limit_shown(entry):
     return f"{', '.join(said)}, because {why}{over}"
 
 
-def _limit_lines(limits):
-    """The same with what to do about each"""
+def _limit_lines(limits, command="limacharlie workflow"):
+    """The same with what to do about each, in the organization that command names"""
     return " ".join(
-        f"{_limit_shown(entry)}." + (f" {known[1]}." if (known := _start_limit(entry)) else "")
+        f"{_limit_shown(entry)}." + (f" {known[1].replace('{command}', command)}." if (known := _start_limit(entry)) else "")
         for entry in limits
     )
 
@@ -450,13 +452,13 @@ def _rule_fault_shown(entry):
 
 def _health_lines(result, oid, environment=None):
     """What stderr says about the numbers of one workflow, or of a list of them, of one organization"""
-    lines = []
+    lines, named = [], ("--env", environment) if environment else ()
     for health in result.get("items", [result]):
         of = f"{health['workflow']}: " if "items" in result else ""
         if unclear := health.get("needs_resolution"):
             # Without --oid it reads every organization of the caller.
             look = shlex.join([
-                "limacharlie", *(("--env", environment) if environment else ()), "workflow", "fleet", "attention", "--oid", oid,
+                "limacharlie", *named, "workflow", "fleet", "attention", "--oid", oid,
                 "--kind", "unclear", "--workflow", health["workflow"],
             ])
             lines.append(
@@ -473,7 +475,7 @@ def _health_lines(result, oid, environment=None):
         if limits := health.get("starts_waiting_for_limit"):
             lines.append(
                 f"{of}Starts by D&R rules, webhooks or schedules wait, or were lost in this clock hour or the one before. "
-                f"{_limit_lines(limits)}"
+                f"{_limit_lines(limits, shlex.join(['limacharlie', *named, '--oid', oid, 'workflow']))}"
             )
         if faults := health.get("rule_faults"):
             lines.append(
@@ -718,11 +720,14 @@ def _cause_lines(service, run):
         return [*lines, f"The cause is in another state or in a child run. To see all steps: {look} --all"]
     if jobs.get("cursor"):
         lines.append(f"There can be more: {look} --state {state} --all")
-    if any(job.get("can_recover") for job in jobs["items"]):
-        lines.append(
-            f"To try this step once more, and let the run go on from it: limacharlie workflow run recover --run-id {run_id} "
-            "(needs workflow.run.get, workflow.approve and workflow.exec)"
-        )
+    recover = f"limacharlie workflow run recover --run-id {run_id} (needs workflow.run.get, workflow.approve and workflow.exec)"
+    if again := next((job for job in jobs["items"] if job.get("can_recover")), None):
+        lines.append(output.format_line_for_reading(
+            f"To try the step {_step(again['at'])} once more, and let the run go on from it: {recover}"
+        ))
+    elif jobs.get("cursor") and state in ("failed", "blocked"):
+        # They come in the order of their job IDs, so the last step of the run can be in a later page.
+        lines.append(f"If the step that ended the run can be tried once more, this finds it and does so: {recover}")
     if state == "needs_resolution" and any("effect_id" in job for job in jobs["items"]):
         lines.append(
             "Nobody knows whether this action happened. Look at its destination, then say what you found: limacharlie "
@@ -890,9 +895,8 @@ def _decide_lines(result, run_id):
         if (may := decides_text(result)) and result.get("may_decide") is not True:
             return [*lines, f"{may[0].upper()}{may[1:]}"]
         return [
-            *lines,
-            f"To deny it: limacharlie workflow run decide --run-id {run_id} --approval-id {result['approval_id']} --decision deny. "
-            "If the action is still needed, start the workflow again.",
+            f"{lines[0]} If the action is still needed, start the workflow again.",
+            f"To deny it: limacharlie workflow run decide --run-id {run_id} --approval-id {result['approval_id']} --decision deny",
         ]
     if "approval_id" in result:
         may = decides_text(result)
@@ -3306,9 +3310,10 @@ for _operation, _path in [
     elif _operation == "recover_run":
         _explain = (
             "Needs workflow.run.get, workflow.approve and workflow.exec. Tries the last step of a run that failed or was blocked once more, and "
-            "the run goes on from it. Only a read or a Python step can be tried again, 4 times in all. run jobs shows with can_recover which "
-            "step it is, and run get prints the command. The job, its step and its revision are read from the run: only --run-id is needed. "
-            "Without can_recover the service refuses it, or had no time to find out. A run from before a stop of the workflow never goes on."
+            "the run goes on from it. Only a read or a Python step can be tried again, 4 times in all, more for a step that polls. run jobs "
+            "shows with can_recover which step it is, and run get prints the command. The job, its step and its revision are read from the run: "
+            "only --run-id is needed. Without can_recover the service refuses it, or had no time to find out. With it the service can still refuse, "
+            "when something changed since or the workflow has as many active runs as it may. A run from before a stop of the workflow never goes on."
         )
     register_explain("workflow." + _path.replace(" ", "."), _explain)
 
