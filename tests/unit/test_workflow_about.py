@@ -59,7 +59,7 @@ def test_a_run_that_begins_later_and_one_that_handled_failures(cli_sdk, send):  
 
 
 @pytest.mark.parametrize("reason, why", [
-    ("start_pace", " It waits because the organization asks for more starts now than its part of the region."),
+    ("start_pace", " It waits because the organization asks for more starts now than its part of the region, and begins sooner when there is room."),
     ("delayed", " Whoever started it asked for this delay."),
     (None, ""),
 ])
@@ -90,6 +90,49 @@ def test_a_limit_of_the_organization_has_its_own_advice():
     assert "budget set --workflow" in own and "budget of the organization" in shared
     # A scope that this version does not know has the words of the limit.
     assert "the runs of the month were used up" in workflow._limit_lines([{**budgets[0], "scope": "moon"}])
+
+
+def stop(n, at, **more):
+    return {"stop_id": f"00000000-0000-4000-8000-00000000000{n}", "scope": "workflow", "workflow": "contain", "at_ms": at, **more}
+
+
+def test_every_stop_that_holds_a_workflow_is_told(cli_sdk, send):  # noqa: F811
+    status = {
+        "workflow": "contain", "state": "blocked", "reason": "STOPPED", "stop": stop(1, 3000, by_label="ana@provider.example"),
+        "other_stops": [stop(2, 2000, scope="everything", reason="bad\x9b2J release"), stop(3, 1000, via_child="isolate")],
+    }
+    send.return_value = 200, canonical({**status, "other_stops_more": 1})
+    result = invoke("status", "get", "contain")
+    assert json.loads(result.stdout)["other_stops"] == status["other_stops"]
+    said = result.stderr
+    assert "contain is stopped since 1970-01-01 00:00:03 UTC by ana@provider.example." in said
+    assert "Every workflow is stopped since 1970-01-01 00:00:02 UTC: bad\\x9b2J release" in said
+    assert "isolate, a child workflow of contain, is stopped since 1970-01-01 00:00:01 UTC." in said
+    for n in (1, 2, 3):
+        assert said.count(f"fleet lift --stop-id {stop(n, 0)['stop_id']} ") == 1
+    assert "1 more stop holds it." in said
+    send.return_value = 200, canonical(status)
+    assert "more stop" not in invoke("status", "get", "contain").stderr
+
+
+def test_what_earlier_stops_left_behind_can_be_looked_up(cli_sdk, send):  # noqa: F811
+    lifted = {"stop": stop(1, 3000), "lifted": {"at_ms": 4000, "by_label": "ana\x9b2J", "reason": "fixed"}}
+    earlier = [lifted, {"stop": stop(2, 2000), "lifted": {"at_ms": 2500}}, {"stop": stop(3, 1000)}, {"stop": stop(4, 500)}]
+    status = {"workflow": "contain", "state": "ready", "earlier_stops": earlier[:3]}
+    send.return_value = 200, canonical(status)
+    result = invoke("status", "get", "contain")
+    assert result.exit_code == 0 and json.loads(result.stdout) == status
+    first, _, second, _, third, last = result.stderr.splitlines()
+    assert first == (
+        "A stop of 1970-01-01 00:00:03 UTC ended runs of contain, and was lifted at 1970-01-01 00:00:04 UTC by ana\\x9b2J"
+    )
+    assert second.endswith("was lifted at 1970-01-01 00:00:02 UTC") and "is still in force" in third
+    assert f"fleet stop-changes --stop-id {stop(3, 0)['stop_id']}" in last and "is stopped" not in result.stderr
+    # stderr names a few. The document has the others, or says that it does not have all.
+    send.return_value = 200, canonical({**status, "earlier_stops": earlier})
+    assert invoke("status", "get", "contain").stderr.endswith("There are more of these stops than stderr shows: see earlier_stops\n")
+    send.return_value = 200, canonical({**status, "earlier_stops_more": True})
+    assert invoke("status", "get", "contain").stderr.endswith("see earlier_stops, which does not have all of them either\n")
 
 
 @pytest.mark.parametrize("unclear, said", [(3, "3"), (1000, "at least 1000"), (0, None), (None, None)])
@@ -136,15 +179,16 @@ def test_health_says_what_waited_and_which_channel_gets_nothing(cli_sdk, send): 
     said = invoke("health", "get", "triage").stderr
     assert "for more than 5 minutes: at least 3, the first since 2027-01-15 08:00:00 UTC. They go on by themselves" in said
     limits = [
-        {"limit": "max_starts_per_hour", "waiting": 7, "since_ms": 1_800_000_000_000, "expired_last_hour": 2},
+        {"limit": "max_starts_per_hour", "waiting": 7, "since_ms": 1_800_000_000_000, "expired_last_hour": 2,
+         "last_lost_ms": 1_800_000_001_000},
         {"limit": "max_events_per_source_hour", "waiting": 0, "sources": 1000},
     ]
     send.return_value = 200, canonical({**HEALTH, "starts_waiting_for_limit": limits})
     result = invoke("health", "get", "triage")
     assert json.loads(result.stdout)["starts_waiting_for_limit"] == limits
     assert result.stderr == (
-        "Alerts of D&R rules wait to start a run, or were lost in this clock hour or the one before. 7 waiting since 2027-01-15 "
-        "08:00:00 UTC, 2 lost, because of an hourly limit of the policy (max_starts_per_hour). Raise the limit, or make the rule "
+        "Starts by D&R rules, webhooks or schedules wait, or were lost in this clock hour or the one before. 7 waiting since 2027-01-15 "
+        "08:00:00 UTC, 2 lost (the last at 2027-01-15 08:00:01 UTC), because of an hourly limit of the policy (max_starts_per_hour). Raise the limit, or make the rule "
         "more exact. 0 waiting (max_events_per_source_hour), 1000+ source organizations over it. Raise the limit, or make the "
         "rule more exact.\n"
     )

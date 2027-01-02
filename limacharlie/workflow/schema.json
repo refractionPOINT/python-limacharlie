@@ -38,6 +38,17 @@
             "expired"
           ]
         },
+        "earlier_stops": {
+          "items": {
+            "$ref": "#/$defs/EarlierStop"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        },
+        "earlier_stops_more": {
+          "$ref": "#/$defs/b"
+        },
         "expired_at_ms": {
           "$ref": "#/$defs/epoch"
         },
@@ -52,6 +63,17 @@
         },
         "live_since_ms": {
           "$ref": "#/$defs/epoch"
+        },
+        "other_stops": {
+          "items": {
+            "$ref": "#/$defs/Stop"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        },
+        "other_stops_more": {
+          "$ref": "#/$defs/u"
         },
         "package_sha256": {
           "$ref": "#/$defs/hash"
@@ -1091,8 +1113,14 @@
         "start_limit": {
           "$ref": "#/$defs/u"
         },
+        "start_limit_lost": {
+          "$ref": "#/$defs/u"
+        },
         "unclear": {
           "$ref": "#/$defs/u"
+        },
+        "unclear_waiting_for": {
+          "$ref": "#/$defs/AttentionWaits"
         },
         "waiting": {
           "$ref": "#/$defs/u"
@@ -1135,6 +1163,9 @@
         "expires_at_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "failed_at": {
+          "$ref": "#/$defs/FailedAt"
+        },
         "kind": {
           "enum": [
             "failed",
@@ -1149,7 +1180,7 @@
           "items": {
             "$ref": "#/$defs/StartsWaitingForLimit"
           },
-          "maxItems": 10,
+          "maxItems": 12,
           "minItems": 1,
           "type": "array"
         },
@@ -3724,6 +3755,24 @@
       ],
       "type": "object"
     },
+    "DeniedStep": {
+      "additionalProperties": false,
+      "properties": {
+        "step_id": {
+          "$ref": "#/$defs/id"
+        },
+        "use": {
+          "$ref": "#/$defs/s"
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "step_id"
+      ],
+      "type": "object"
+    },
     "Detection": {
       "additionalProperties": false,
       "properties": {
@@ -3874,6 +3923,21 @@
         "consent",
         "expected_revision",
         "idempotency_key"
+      ],
+      "type": "object"
+    },
+    "EarlierStop": {
+      "additionalProperties": false,
+      "properties": {
+        "lifted": {
+          "$ref": "#/$defs/StopLift"
+        },
+        "stop": {
+          "$ref": "#/$defs/Stop"
+        }
+      },
+      "required": [
+        "stop"
       ],
       "type": "object"
     },
@@ -4782,6 +4846,9 @@
         },
         "state": {
           "$ref": "#/$defs/s"
+        },
+        "use": {
+          "$ref": "#/$defs/s"
         }
       },
       "required": [
@@ -5360,6 +5427,9 @@
         },
         "last_day_at_least": {
           "$ref": "#/$defs/b"
+        },
+        "last_failed_at": {
+          "$ref": "#/$defs/FailedAt"
         },
         "last_reason": {
           "$ref": "#/$defs/s"
@@ -6531,7 +6601,7 @@
           "items": {
             "$ref": "#/$defs/StartsWaitingForLimit"
           },
-          "maxItems": 10,
+          "maxItems": 12,
           "minItems": 1,
           "type": "array"
         },
@@ -12167,6 +12237,9 @@
         "created_ms": {
           "$ref": "#/$defs/u"
         },
+        "failed_at": {
+          "$ref": "#/$defs/FailedAt"
+        },
         "next_try_ms": {
           "$ref": "#/$defs/epoch"
         },
@@ -13802,6 +13875,9 @@
         },
         "deadline_ms": {
           "$ref": "#/$defs/u"
+        },
+        "denied_step": {
+          "$ref": "#/$defs/DeniedStep"
         },
         "detail_code": {
           "$ref": "#/$defs/s"
@@ -15498,6 +15574,9 @@
         "expired_last_hour": {
           "$ref": "#/$defs/u"
         },
+        "last_lost_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "limit": {
           "enum": [
             "max_starts_per_hour",
@@ -15507,7 +15586,9 @@
             "max_active",
             "queue_full",
             "run_budget",
-            "platform_delay"
+            "platform_delay",
+            "stopped",
+            "paused"
           ]
         },
         "scope": {

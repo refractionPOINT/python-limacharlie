@@ -183,9 +183,10 @@ class Fleet:
         then ``rule_fault``, each with the newest first. The last three are
         listed and counted only when you name them. A run that waits for a sandbox goes on by itself.
         It can be waiting or unclear too, and then has a row in both. A row of
-        ``start_limit`` is about a workflow and not a run: alerts wait for a
-        place in an hourly limit of its policy, or expired while they waited,
-        in this clock hour or the one before. It has ``limits``, and no
+        ``start_limit`` is about a workflow and not a run: starts by D&R rules,
+        webhooks or schedules wait for a limit, or were lost in this clock
+        hour or the one before. ``start_limit_lost`` in ``totals`` says how
+        many of these workflows lost some. It has ``limits``, and no
         ``run_id``, ``release_sha256`` or ``state``. A row of ``rule_fault`` is
         about a workflow too, with ``rule_faults`` instead: a D&R rule matched,
         and what it handed over does not fit the workflow, in the same time. No
