@@ -9,6 +9,27 @@ permissions:
   contents: read
 
 jobs:
+  # Every tag is published to PyPI as the latest version, so it must be on master.
+  on-master:
+    name: Release tag is on master
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require the tag to be on master
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git fetch --quiet --no-tags origin +refs/heads/master:refs/remotes/origin/master
+          commit=$(git rev-parse HEAD)
+          if ! git merge-base --is-ancestor "$commit" origin/master; then
+            echo "::error::$TAG ($commit) is not on master. Merge it first, then tag the merged commit."
+            exit 1
+          fi
+          echo "$TAG ($commit) is on master"
+
   test:
     name: Unit tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -45,7 +66,7 @@ jobs:
 
   build:
     name: Build distribution packages
-    needs: [test, toolchain]
+    needs: [on-master, test, toolchain]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
