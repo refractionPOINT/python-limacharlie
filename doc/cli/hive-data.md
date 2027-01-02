@@ -93,6 +93,12 @@ The shortcut commands below, and `dr set`, merge the same way for `--tag`, `--co
 and `--enabled/--disabled`, except that their `--tag` replaces the tag list rather than
 adding to it.
 
+### What the service says about a record
+
+`hive get` and `hive list` show in `sys_mtd` the etag and the `guid` of a record, who made and last changed it and when (`created_by`,
+`created_at`, `last_author`, `last_mod`), and the last error with it (`last_error`, `last_error_ts`). A write ignores all of these
+except the etag. `limacharlie workflow records uses` takes the `guid`.
+
 ### Conditional writes
 
 `hive get` shows the etag of a record. `hive set --etag ETAG` writes only if the record still has it, and so does a
