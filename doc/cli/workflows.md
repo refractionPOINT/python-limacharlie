@@ -984,6 +984,13 @@ too many items how many there were. When your code raised, it also has the
 `exception_type` and up to 8 of your own lines that led to it (`frames`). Run approvals and recovery are separate from
 release review.
 
+When the last step of a run failed or was blocked, and is a read or Python, `run recover --run-id ID` tries it once more and the run
+goes on from there, up to 4 tries in all. The job has `can_recover` while the service takes that, and `run get` then prints the
+command. Without it the service would refuse it, for example because the workflow was stopped since, the policy no longer allows the
+step or the run has no time left, or it had no time to find out: `run recover --job-id JOB` asks it all the same. The command needs
+`workflow.run.get`, `workflow.approve` and `workflow.exec`. It reads the job from the run, and prints what it sends on stderr:
+after an uncertain outcome send exactly that again with `--file`.
+
 When a flow waits in `w.signal`, answer it with `run signal --run-id ID --name
 NAME --value-file answer.json`. The run's next wait for that name gets the value.
 When no step waits for it yet, the run keeps the value: the receipt has
@@ -1082,6 +1089,10 @@ show it. A denial sends nothing out and does not need it.
 `cannot_send` says that an approval would send nothing, because the service does not take a value of the request. `why` is
 `empty`, `slash` (a slash or a backslash in the value), `dots` (a part of the path that is `.` or `..`) or `other`, and `param` names
 the value when the service can tell. Once approved, the step ends with `invalid_request`.
+
+`cannot_approve` says that nobody can approve this any more, and that it can only be denied. With `connection_changed`, the connection
+of the action or its Secret was changed, replaced, turned off or deleted after the run began, and an approval is refused with
+`CONNECTION_CHANGED`. `may_decide` then says whether you may deny it. If the action is still needed, start the workflow again.
 
 A denial can say why with `--note`, one line of at most 512 characters. `run events` shows it as
 `decision_note` beside `decided_by`, and so does `run jobs` until the workflow goes on after the denial. No workflow can read
@@ -1476,7 +1487,8 @@ which nobody can say it. An event `workflow_restored` with a `count` is about th
 
 When the workflow service of a region is away, the starts of D&R rules wait for it. A run that began
 later than its rule asked has `late_ms`, in milliseconds, and the flow reads it as `trigger["late_ms"]`.
-A scheduled run has it too: how much later than the time of its schedule it began.
+A scheduled run has it too: how much later than the time of its schedule it began. So has a run that a webhook started, when the
+start had to wait for a limit of the workflow.
 The policy's `max_start_delay_seconds` says how late a run may still begin: 7200 by default, at most
 21600, and 0 for never late. A value from 1 to 59 counts as 60. An older start does not run, and the events `workflow_starts_late`
 (`too_old`) and `workflow_trigger_refused` say so.
@@ -1522,7 +1534,9 @@ The run has `late_ms`, how much later than asked it began. It waits up to `max_s
 it is lost, as when the workflow is stopped or paused or its run budget is used up before. With 0 it is refused at once. The answer to a webhook whose start waits has `outcome: pending` and no `run_id`,
 because there is no run yet. Events of a key and starts without one that wait count together for `queue.max_total`.
 When only an update that waits for its review allows a start, the start waits for the review and the others go on without it. It
-begins up to about a minute after somebody approves the update, and it is dropped when somebody denies it.
+begins up to about a minute after somebody approves the update, and it is dropped when somebody denies it. Events with a `key` wait
+for a review in the same way, in the queue of their key. With `require_review` in the policy, no run gets an event that no approved
+policy allows: `w.collect` leaves it in the queue, and takes the allowed ones behind it.
 
 `starts_waiting_for_limit` in `health get` and `health list` has one entry for each cause that holds starts now, or held or ended
 some that were lost: `limit`, `waiting`, `since_ms`, `expired_last_hour` (lost in this clock hour or the one before), `last_lost_ms`
@@ -1539,6 +1553,7 @@ limit it was, for the two that the organization can have too. stderr says in wor
 | `max_events_per_hour`, `max_events_per_source_hour` | an hourly limit of the policy | raise it, or make the rule more exact |
 | `start_pace` | the organization asks for more starts than its part | nothing, they start later; to lose none, raise `max_start_delay_seconds` |
 | `max_active` | as many runs as the policy allows at once are or were under way | raise it, or make the runs shorter |
+| `review` | only an update of the policy allows them, and it waits for its review | approve or deny the update (`review list --state awaiting_review`) |
 | `queue_full` | the queue of the workflow, or of one of its keys, was full | raise `max_active`, `queue.max_total` or `queue.max_per_key` |
 | `run_budget`, `scope: workflow` | the workflow used up its runs of the month | raise the budget of the workflow (`budget set --workflow`) |
 | `run_budget`, `scope: organization` | the organization used up its runs of the month | raise the budget of the organization (`budget set`) |
@@ -1549,6 +1564,8 @@ limit it was, for the two that the organization can have too. stderr says in wor
 With `run_budget`, `platform_delay`, `stopped` and `paused`, `waiting` is 0: the entry is only about starts that were lost. The
 event of a lost alert is still stored
 with its sensor, and so is the detection when the rule reports one. Its values are the inputs for a start by hand.
+With `review`, `waiting` stops at 10,000. Of events with a `key`, `waiting` counts the key once, and not each event. An entry shows
+up to about 40 seconds after the first start began to wait, so a shorter wait may never be there.
 
 `state` is `alerting` from the first start that has to wait because the limit is reached, as for every other limit. Alerts can
 also wait while the limit is not reached: after an outage, its places are kept for new alerts, and older ones take what is left.
@@ -1557,6 +1574,23 @@ Then `state` stays `ok`, and becomes `alerting` once one of them expires.
 The event `workflow_limit_reached` has `starts_wait: true` when starts wait and are not refused, and `workflow_starts_late` has
 the `reason` `start_limit` for them. `fleet attention --kind start_limit` lists the workflows with such an entry, of all
 organizations and for each cause.
+
+#### Steps that wait for their turn
+
+The workflows of an organization make at most 32 calls to LimaCharlie in a second. Calls over HTTP are not among them: they have
+limits of their own. A step above a limit waits with the `reason` `capacity`, and its `detail_code` in `run jobs` says which one it is.
+It makes its call when it is its turn, for as long as the run has time. Nothing is lost, and there is nothing to do.
+
+| `detail_code` | Calls | At most |
+|---|---|---|
+| `calls_per_second` | all to LimaCharlie, for each organization that they go to | 32 in a second |
+| `cases_calls_per_second` | all to Cases, also through its extension | 5 in a second |
+| `new_cases_per_minute` | those that open a case | 15 in ten seconds, which is 90 in a minute |
+| `history_reads_per_second` | reads of stored events and detections: `event.around@2`, `detection.get@1`, `ioc.prevalence@1`, `entity.activity@1` | 5 in a second |
+| `cases_busy` | those to Cases of all organizations in the region | 10 in a second |
+
+The code of a Python step waits in the same way when it reads from LimaCharlie. When its time ends first, the read fails with
+`capacity_busy` and the same `detail_code`.
 
 ### Starts that do not fit the workflow
 
@@ -2089,7 +2123,7 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   connection: to stop it, disable the record. Every later use is then refused, also in
   runs that have started. `unusable_because` marks a release that cannot use the
   connection any more: each of its unfinished runs ends at its next call, and an approval that
-  waits for such a call can only be denied (`CONNECTION_CHANGED`): start the workflow again
+  waits for such a call can only be denied (`cannot_approve`): start the workflow again
   if it is still needed. It is `changed` (the
   record changed after the release was made, such as its secret or host), `recreated` (the
   record was deleted and made again) or `secret_gone` (the Secret that the record names is
@@ -2097,7 +2131,12 @@ revision conflict, incomplete result or unknown outcome. The SDK exposes
   `last_check` is what the last `connection check` found, whoever ran it. It is there
   for 30 days, until the record changes. The totals also count workflows that an access tag hides from you. `checked` says what it stands on: `signed_in` or `form_only`. It needs `workflow_policy.get`.
 - `records uses --selector table --value GUID` shows in the same way what uses a
-  `workflow_table` record.
+  `workflow_table` record. `records` on the first page is how many records the table has,
+  which are lost when it is deleted, also when no release uses it. Records whose time is over
+  do not count. With `records_at_least` it has at least so many: the service stops
+  counting at 10,000. Without `records` the number is not known, which does not mean that
+  the table is empty: they could not be counted, or the table is turned off, has expired, is gone or has
+  an access tag.
 - `policy revocations` lists the revocations in force, the latest change first,
   with who revoked, when and why. `--selector` and `--value` narrow it; `--value`
   needs `--selector`. `policy clear` takes the `revocation_id` and

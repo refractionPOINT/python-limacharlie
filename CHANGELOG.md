@@ -1,5 +1,22 @@
 # Changelog
 
+## NEXT
+
+- **Workflows: `workflow run recover --run-id ID` tries the step that ended a run once more, without a job ID.** It takes the last step
+  when that failed or was blocked and is a read or Python. `workflow run jobs` marks such a step (`can_recover`), and
+  `workflow run get` prints the command. In the SDK, `Workflows.recoverable_job` finds it. Without `--job-id` the command also needs
+  `workflow.run.get`.
+- **Workflows: `workflow records uses --selector table` says how many records the table has** (`records`, or `records_at_least` from
+  10,000 on), which are lost when it is deleted. They are on the first page only. Without a number it is not known, which
+  does not mean 0.
+- Workflows: an approval that nobody can approve any more says so before somebody tries (`cannot_approve`), for example because its
+  connection was changed after the run began. It can only be denied.
+- Workflows: `starts_waiting_for_limit` names the starts that wait for the review of an update of the policy (`review`).
+- Workflows: the calls of an organization's workflows to LimaCharlie have limits, such as 15 new cases in ten seconds. A step above one
+  waits for its turn, and its `detail_code` in `workflow run jobs` says which one it is: `calls_per_second`,
+  `cases_calls_per_second`, `new_cases_per_minute`, `history_reads_per_second` or `cases_busy`.
+- Workflows: a run that a webhook started has `late_ms` too, when the start had to wait for a limit of the workflow.
+
 ## 5.44.0 - January 2, 2027
 
 - Workflows: the command that `workflow health get` shows for the runs with an action of which nobody knows whether it was done

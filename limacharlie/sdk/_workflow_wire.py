@@ -621,6 +621,9 @@ def _verify(op, oid, req, out):
         _require((out["selector"], out["value"]) == (req["selector"], req["value"]))
         # Nobody checks a table, and it has no version of its own in a release.
         _require(req["selector"] == "connection" or "last_check" not in out and not any("unusable_because" in r for r in rows))
+        # Only a table has records, and "at least" says something of their number alone.
+        _require("records" not in out or req["selector"] == "table")
+        _require("records_at_least" not in out or "records" in out)
     if op == "list_revocations":
         for row in rows:
             _require(all(row[k] == req[k] for k in ("selector", "value") if k in req))

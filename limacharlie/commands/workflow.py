@@ -150,7 +150,7 @@ def _below(ctx, column, title, values):
 def _output_steps(ctx, page):
     """Print one row per step. What a narrow table would cut or drop goes below it"""
     rows, children, errors, answers, waits, polls, approvals, addresses = [], [], [], [], [], [], [], []
-    questions, held, unclear, sandbox, notes, lookups = [], [], [], [], [], []
+    questions, held, unclear, sandbox, notes, lookups, again_now = [], [], [], [], [], [], []
     for item in page["items"]:
         at = item.get("at") or {"step_id": item["step_id"], "path": item["scope"]}
         step = _step(at, item.get("item_labels", ()))
@@ -192,6 +192,8 @@ def _output_steps(ctx, page):
             unclear.append((step, "look at its target"))
         if item.get("can_check_again"):
             lookups.append((step, f"--job-id {item['job_id']}"))
+        if item.get("can_recover"):
+            again_now.append((step, f"--job-id {item['job_id']}"))
         if "sandbox_wait_since_ms" in item:
             sandbox.append((step, _utc(item["sandbox_wait_since_ms"])))
         if item.get("reason") == "not_ready" and "next_check_ms" in item:
@@ -212,6 +214,7 @@ def _output_steps(ctx, page):
         ("reason", "May have been done before a restore. Waits for workflow held send or held drop until", held),
         ("reason", "Unclear since a restore: the action may have been done", unclear),
         ("state", "The service can look again whether it was done (run reconcile --outcome lookup --evidence-ref TICKET)", lookups),
+        ("state", "The step can be tried once more now, and the run goes on from it (run recover)", again_now),
         ("state", "Last question of the step to an AI (run events has all of them)", questions),
     ):
         _below(ctx, column, title, values)
@@ -357,6 +360,10 @@ _START_LIMITS = {
         "as many runs as the policy allows at once are or were under way",
         "Raise max_active of the policy, or make the runs shorter",
     ),
+    "review": (
+        "only an update of the policy allows them, and it waits for its review",
+        "Approve or deny the update: limacharlie workflow review list --state awaiting_review",
+    ),
     "queue_full": (
         "the queue of the workflow, or of one of its keys, was full",
         "Raise max_active of the policy, or max_total or max_per_key of its queue",
@@ -397,7 +404,9 @@ def _limit_shown(entry):
     if not waiting and not lost:
         return f"0 waiting ({limit}){over}"
     if waiting:
-        said.append(f"{waiting} waiting" + (f" since {_utc(entry['since_ms'])}" if "since_ms" in entry else ""))
+        # The service stops counting there.
+        more = "+" if limit == "review" and waiting >= 10_000 else ""
+        said.append(f"{waiting}{more} waiting" + (f" since {_utc(entry['since_ms'])}" if "since_ms" in entry else ""))
     if lost:
         # Whether it goes on shows in when the last one was lost.
         said.append(f"{lost} lost" + (f" (the last at {_utc(entry['last_lost_ms'])})" if "last_lost_ms" in entry else ""))
@@ -709,6 +718,11 @@ def _cause_lines(service, run):
         return [*lines, f"The cause is in another state or in a child run. To see all steps: {look} --all"]
     if jobs.get("cursor"):
         lines.append(f"There can be more: {look} --state {state} --all")
+    if any(job.get("can_recover") for job in jobs["items"]):
+        lines.append(
+            f"To try this step once more, and let the run go on from it: limacharlie workflow run recover --run-id {run_id} "
+            "(needs workflow.run.get, workflow.approve and workflow.exec)"
+        )
     if state == "needs_resolution" and any("effect_id" in job for job in jobs["items"]):
         lines.append(
             "Nobody knows whether this action happened. Look at its destination, then say what you found: limacharlie "
@@ -789,7 +803,7 @@ _ROWS = {"RunPage": _each(_run_row), "RunChanges": _each(_change_row), "EventPag
 
 def _output_shown(ctx, result):
     """Print the values that a person asked to see below the table, whole: a cell would only count or cut them"""
-    command_output(ctx, {k: v for k, v in result.items() if k not in ("fields", "reason", "deciders", "filled_headers", "cannot_send")})
+    command_output(ctx, {k: v for k, v in result.items() if k not in ("fields", "reason", "deciders", "filled_headers", "cannot_send", "cannot_approve")})
     if not ctx.obj.quiet:
         if reason := result.get("reason"):
             click.echo(f"\nreason:\n  {output.format_line_for_reading(reason['text'])}")
@@ -862,8 +876,24 @@ def _cannot_send_lines(approval):
     return [f"This request cannot be sent{why}. Once approved, the step ends with invalid_request, and nothing goes out."]
 
 
+# Why nobody can approve an approval any more. A later service may have more reasons: they are shown as they are.
+_CANNOT_APPROVE = {
+    "connection_changed": "the connection of the action, or its Secret, was changed, replaced, turned off or deleted after the run began",
+}
+
+
 def _decide_lines(result, run_id):
     """The next command for an approval that waits: look at it, and then decide it"""
+    if why := result.get("cannot_approve"):
+        # may_decide is about who may deny it.
+        lines = [f"Nobody can approve this any more: {_CANNOT_APPROVE.get(why) or output.format_line_for_reading(why)}. It can only be denied."]
+        if (may := decides_text(result)) and result.get("may_decide") is not True:
+            return [*lines, f"{may[0].upper()}{may[1:]}"]
+        return [
+            *lines,
+            f"To deny it: limacharlie workflow run decide --run-id {run_id} --approval-id {result['approval_id']} --decision deny. "
+            "If the action is still needed, start the workflow again.",
+        ]
     if "approval_id" in result:
         may = decides_text(result)
         if may and result.get("may_decide") is not True:
@@ -999,13 +1029,22 @@ _UNUSABLE = {
 }
 
 
-def _uses_lines(result):
+def _uses_lines(result, first_page=True):
     """What a connection or a table is used by, what the last check of a connection found, and which releases lost it"""
     few = "at least " if result.get("incomplete") else ""
     lines = [
         f"Workflows that use it: {few}{result['affected_workflows']}. Their releases: {few}{result['affected_releases']}. "
         f"Runs of these that can still go on: {few}{result['active_runs']}."
     ]
+    if "records" in result:
+        most = "at least " if result.get("records_at_least") else ""
+        lines.append(f"Records in the table: {most}{result['records']}." + (" They are lost when it is deleted." if result["records"] else ""))
+    elif result["selector"] == "table" and first_page:
+        # No number is no 0.
+        lines.append(
+            "How many records the table has is not known: they could not be counted, or the table is turned off, has expired, is gone "
+            "or has an access tag."
+        )
     if whys := dict.fromkeys(item["unusable_because"] for item in result["items"] if "unusable_because" in item):
         lines.append(
             "A release with unusable_because cannot use the connection any more: each of its unfinished runs ends blocked at its "
@@ -2422,6 +2461,13 @@ _RECONCILE_HELP = {
     "outcome": "Required. applied: it happened, and the run goes on. not_applied: it did not, and the step fails. "
     "lookup: take the answer that came late. release_reservation: only free what the job holds.",
 }
+_RECOVER_HELP = {
+    "run_id": "Required. The run that ended at the step.",
+    "job_id": "The job that failed. Default: the one that run jobs shows with can_recover.",
+    "at": "The step of the job. Read from the run by default.",
+    "expected_revision": "Decimal revision of the job. Read from the run by default.",
+    "idempotency_key": _NEW_KEY,
+}
 _DECIDE_HELP = {
     "run_id": "Required. The run whose step waits. An approval of a child run names that run.",
     "approval_id": "Required. The approval that you looked at with run approval. run get lists those that wait.",
@@ -2486,11 +2532,11 @@ def _new_key(data):
 
 
 def _complete(ctx, op, data, step):
-    """Read from the run what a signal to one waiting step, a decision, or the outcome of an action needs about its job"""
+    """Read from the run what a signal to one waiting step, a decision, the outcome of an action, or another try needs about its job"""
     import uuid
 
-    signal, decides = op == "signal_run", op == "decide"
-    of_job = {"signal_run": (), "decide": ("intent_sha256",), "reconcile_run": ("effect_id",)}[op]
+    signal, decides, recovers = op == "signal_run", op == "decide", op == "recover_run"
+    of_job = {"decide": ("intent_sha256",), "reconcile_run": ("effect_id",)}.get(op, ())
     derived = {"job_id", "at", "expected_revision", *of_job}
     if "run_id" not in data:
         raise ValueError("--run-id is required")
@@ -2523,12 +2569,14 @@ def _complete(ctx, op, data, step):
         try:
             if decides:
                 found = service.waiting_approval(data["run_id"], data["approval_id"])
+            elif recovers:
+                found = service.recoverable_job(data["run_id"], job_id=data.get("job_id"))
             else:
                 find = service.waiting_signal if signal else service.unsettled_action
                 found = find(data["run_id"], step_id=step, job_id=data.get("job_id"))
         except ValueError as exc:
             if "idempotency_key" in data:
-                what = "signal" if signal else "decision" if decides else "outcome"
+                what = "signal" if signal else "decision" if decides else "request" if recovers else "outcome"
                 raise ValueError(f"{exc}. If you sent this {what} before, it may have arrived: see run events") from None
             raise
         if decides and data.get("intent_sha256", found["intent_sha256"]) != found["intent_sha256"]:
@@ -2541,7 +2589,7 @@ def _complete(ctx, op, data, step):
         # Shown before anything is sent. Only this exact request gets the first receipt again:
         # a new look at the run could find another wait.
         again = {k: data[k] for k in (*derived, "idempotency_key")}
-        instead = " and ".join(given) if decides else "--step, --job-id and --idempotency-key"
+        instead = " and ".join(given) if decides else f"{'' if recovers else '--step, '}--job-id and --idempotency-key"
         click.echo(
             f"Sending to the step {data['at']['step_id']}. To send it again, give this with --file"
             f"{f' in place of {instead}' if instead else ''}:", err=True,
@@ -2899,6 +2947,8 @@ def _remote(op, path):
             hint = _ANSWER_HELP.get(key, hint)
         elif op == "reconcile_run":
             hint = _RECONCILE_HELP.get(key, hint)
+        elif op == "recover_run":
+            hint = _RECOVER_HELP.get(key, hint)
         elif op == "decide":
             hint = _DECIDE_HELP.get(key, hint)
         elif op == "add_review":
@@ -3017,7 +3067,7 @@ def _remote(op, path):
             data.setdefault("top_level", True)
         if op == "decide" and "note" in data and data.get("decision") == "approve":
             raise ValueError("--note goes with --decision deny: an approval takes none")
-        if op in {"signal_run", "reconcile_run", "decide"}:
+        if op in {"signal_run", "reconcile_run", "recover_run", "decide"}:
             _complete(ctx, op, data, step)
         elif op == "answer":
             _new_key(data)
@@ -3080,7 +3130,7 @@ def _remote(op, path):
                 result.more = "\n".join(_change_lines(result))
             if op == "list_record_uses":
                 result = _Page(result)
-                result.more = "\n".join(_uses_lines(result))
+                result.more = "\n".join(_uses_lines(result, "cursor" not in data))
             if lines := _list_lines(op, result):
                 result = _Page(result)
                 result.more = "\n".join(lines)
@@ -3249,8 +3299,16 @@ for _operation, _path in [
             "of its record: sys_mtd.guid of limacharlie hive get. Look at it before you change, disable or delete the record. "
             "unusable_because marks a release that cannot use the connection any more: changed (the connection changed after the "
             "release was made), recreated (it was deleted and made again) or secret_gone (its Secret cannot be used, or was made again). last_check "
-            "is what the last connection check found, whoever ran it, in the last 30 days. With incomplete the totals are lower "
-            "bounds."
+            "is what the last connection check found, whoever ran it, in the last 30 days. For a table, records on the first page is how "
+            "many records it has (at least so many with records_at_least), which are lost when it is deleted. Without records the number is not "
+            "known, which does not mean that the table is empty. With incomplete the totals are lower bounds."
+        )
+    elif _operation == "recover_run":
+        _explain = (
+            "Needs workflow.run.get, workflow.approve and workflow.exec. Tries the last step of a run that failed or was blocked once more, and "
+            "the run goes on from it. Only a read or a Python step can be tried again, 4 times in all. run jobs shows with can_recover which "
+            "step it is, and run get prints the command. The job, its step and its revision are read from the run: only --run-id is needed. "
+            "Without can_recover the service refuses it, or had no time to find out. A run from before a stop of the workflow never goes on."
         )
     register_explain("workflow." + _path.replace(" ", "."), _explain)
 
