@@ -1,6 +1,6 @@
 # Changelog
 
-## NEXT
+## 5.45.0 - January 2, 2027
 
 - **Workflows: `workflow run recover --run-id ID` tries the step that ended a run once more, without a job ID.** It takes the last step
   when that failed or was blocked and is a read or Python. `workflow run jobs` marks such a step (`can_recover`), and
