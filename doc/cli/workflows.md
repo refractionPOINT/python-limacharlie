@@ -1521,6 +1521,8 @@ A start that waits begins as soon as a run ends or the limit has room again, the
 The run has `late_ms`, how much later than asked it began. It waits up to `max_start_delay_seconds` of the policy, and then
 it is lost, as when the workflow is stopped or paused or its run budget is used up before. With 0 it is refused at once. The answer to a webhook whose start waits has `outcome: pending` and no `run_id`,
 because there is no run yet. Events of a key and starts without one that wait count together for `queue.max_total`.
+When only an update that waits for its review allows a start, the start waits for the review and the others go on without it. It
+begins up to about a minute after somebody approves the update, and it is dropped when somebody denies it.
 
 `starts_waiting_for_limit` in `health get` and `health list` has one entry for each cause that holds starts now, or held or ended
 some that were lost: `limit`, `waiting`, `since_ms`, `expired_last_hour` (lost in this clock hour or the one before), `last_lost_ms`

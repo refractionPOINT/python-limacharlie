@@ -1,6 +1,6 @@
 # Changelog
 
-## NEXT
+## 5.44.0 - January 2, 2027
 
 - Workflows: the command that `workflow health get` shows for the runs with an action of which nobody knows whether it was done
   names the organization. Without that it listed the runs of every organization that you can read.
