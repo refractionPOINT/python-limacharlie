@@ -229,6 +229,7 @@ ApprovalDetail = TypedDict("ApprovalDetail", {
     'approvers': NotRequired['list[str]'],
     'arguments_sha256': 'str',
     'binding': 'str',
+    'cannot_approve': NotRequired["Literal['connection_changed']"],
     'cannot_decide': NotRequired["Literal['not_listed', 'not_yet', 'already_voted', 'unnamed']"],
     'cannot_send': NotRequired['CannotSend'],
     'deciders': NotRequired['Deciders'],
@@ -2073,6 +2074,7 @@ Job = TypedDict("Job", {
     'call': NotRequired['OutsideCall'],
     'can_check_again': NotRequired['bool'],
     'can_go_on': NotRequired['bool'],
+    'can_recover': NotRequired['bool'],
     'child_run_id': NotRequired['str'],
     'child_workflow': NotRequired['str'],
     'decided_by': NotRequired['str'],
@@ -3362,6 +3364,8 @@ RecordUses = TypedDict("RecordUses", {
     'incomplete': NotRequired['bool'],
     'items': 'list[RecordUse]',
     'last_check': NotRequired['ConnectionCheck'],
+    'records': NotRequired['int'],
+    'records_at_least': NotRequired['bool'],
     'selector': "Literal['connection', 'table']",
     'value': 'str',
 })
@@ -4163,7 +4167,7 @@ StarterProject = TypedDict("StarterProject", {
 StartsWaitingForLimit = TypedDict("StartsWaitingForLimit", {
     'expired_last_hour': NotRequired['int'],
     'last_lost_ms': NotRequired['int'],
-    'limit': "Literal['max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'start_pace', 'max_active', 'queue_full', 'run_budget', 'platform_delay', 'stopped', 'paused']",
+    'limit': "Literal['max_starts_per_hour', 'max_events_per_hour', 'max_events_per_source_hour', 'start_pace', 'max_active', 'review', 'queue_full', 'run_budget', 'platform_delay', 'stopped', 'paused']",
     'scope': NotRequired["Literal['workflow', 'organization']"],
     'since_ms': NotRequired['int'],
     'sources': NotRequired['int'],

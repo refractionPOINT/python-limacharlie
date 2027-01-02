@@ -79,6 +79,20 @@ def test_every_cause_that_holds_alerts_has_words_and_advice():
     assert set(scoped) == {(limit, scope) for limit in ("max_starts_per_hour", "run_budget") for scope in entry["scope"]["enum"]}
 
 
+def test_starts_that_wait_for_a_review():
+    for waiting, shown in ((3, "3 waiting"), (10000, "10000+ waiting")):
+        said = workflow._limit_lines([{"limit": "review", "waiting": waiting, "since_ms": 1000}])
+        assert said.startswith(f"{shown} since 1970-01-01 00:00:01 UTC, because only an update of the policy allows them")
+        assert said.endswith("(limacharlie workflow review list --state awaiting_review).")
+    # The command reads the organization whose health it is.
+    health = {"workflow": "triage", "starts_waiting_for_limit": [{"limit": "review", "waiting": 3}]}
+    for environment, named in ((None, ""), ("exp", "--env exp ")):
+        line, = workflow._health_lines(health, "an-org", environment)
+        assert f"(limacharlie {named}--oid an-org workflow review list --state awaiting_review)" in line
+    # The other limits are counted whole.
+    assert "10000 waiting" in workflow._limit_lines([{"limit": "max_active", "waiting": 10000}])
+
+
 def test_a_limit_of_the_organization_has_its_own_advice():
     both = [{"limit": "max_starts_per_hour", "scope": scope, "waiting": 1} for scope in ("workflow", "organization")]
     own, shared = (workflow._limit_lines([entry]) for entry in both)

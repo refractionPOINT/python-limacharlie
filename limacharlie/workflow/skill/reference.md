@@ -931,6 +931,9 @@ def activity(ctx, inputs):
 - `mode="all"`: a failed item fails the run. `"settled"` allows failed items and
   `"quorum"` with `quorum=N` needs N good ones. A denied item, or an effect whose
   outcome is unknown, ends the run in every mode (`blocked`, `needs_resolution`).
+- All runs of an organization share its calls to LimaCharlie: 32 in a second, of them 5 to Cases and 5 reads of stored
+  events and detections, and 15 new cases in ten seconds. A step above that waits for its turn and then goes on, so a map that
+  opens 200 cases needs more than two minutes: give it the `timeout_s` for that.
 - An item that failed has a `reason` and no `value`:
   `{"state": "failed", "reason": "user_error"}`. The state can also be
   `"timed_out"`: compare it with `"completed"`. With the reason `case_merged` it also has
@@ -1133,9 +1136,10 @@ successor started by leftover events) or `subflow`. `key`, `source_oid` and
 `rule` are set only when they apply: read them with `trigger.get("key", "")`
 and compare with `""`.
 
-`trigger["late_ms"]` is how many milliseconds later than its rule asked, or than the
+`trigger["late_ms"]` is how many milliseconds later than its rule or its webhook asked, or than the
 time of its schedule, the run began. It is always a number: 0 for a run on time, for
-every start that is neither a D&R start nor a scheduled one, and in a child run. With it a flow leaves out what nobody needs any more:
+one that a person or an API key started, for one of an event that waited in the queue of its key,
+and in a child run. With it a flow leaves out what nobody needs any more:
 
 ```python
 if w.branch("fresh", trigger["late_ms"] < 600000):
@@ -1209,7 +1213,7 @@ model, not the projection. Tables a test seeds must be declared under
 `trigger` takes `kind`, `source_oid`, `key`, `rule` (`kind: "dr"` only) and `late_ms`
 (`kind: "dr"` or `"schedule"`), which the flow sees, and
 `delay_seconds` or `start_at_ms` (at most 7 days) or `flush`, which say how long
-the start is held. An activity's output, real or
+the start is held. A test can't give a start by a webhook a `late_ms` yet: test that branch with `kind: "dr"`. An activity's output, real or
 faked, must match its output schema and stay within 128 KiB.
 
 `run.to_case` records reads, questions, effects, approvals, signals, references, claims, faked children, events, table seeds
@@ -1406,6 +1410,7 @@ workflow run decide --run-id ID --approval-id A --decision deny [--note WHY]
 workflow run list --find TEXT [--find-in case]            # by subject or a word of it, host, sensor, key, detection, case, rule, person
 workflow run changes --run-id ID [--hosts-isolated] [--all]   # what the run and its child runs changed, or only the hosts it left isolated
 workflow run jobs --run-id ID [--state failed] [--all]    # child_run_id is the run to open next
+workflow run recover --run-id ID                          # try the failed or blocked last step once more, a read or Python: run jobs says can_recover
 workflow run reconcile --run-id ID --outcome applied|not_applied|lookup --evidence-ref REF [--answer JSON] [--note TEXT]   # run jobs says in answer_fields what the answer needs, and in can_check_again where lookup works
 workflow held list [--workflow W] [--group G | --oid O ... | --all-orgs] [--all]   # actions that wait since the service was restored from a backup
 workflow held send|drop --run-id ID [--step S] [--job-id J] [--effect-id E] | --workflow W | --everything --reason R [--group G | --all-orgs] [--dry-run] [--yes]   # send: each may happen a second time

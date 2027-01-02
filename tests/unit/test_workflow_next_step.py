@@ -256,6 +256,55 @@ def test_a_failed_run_says_why(cli_sdk, send):  # noqa: F811
     assert json.loads(result.stdout) == run and f"To see why: limacharlie workflow run jobs --run-id {ID}" in result.stderr
 
 
+def recover(*more):
+    return invoke("run", "recover", "--run-id", ID, *more)
+
+
+def test_a_step_that_can_be_tried_once_more(cli_sdk, send):  # noqa: F811
+    at = {**AT, "step_id": "enrich"}
+    job = {"job_id": "a" * 64, "at": at, "state": "failed", "revision": "4", "reason": "http_refused"}
+    other = {**job, "job_id": "c" * 64, "at": {**AT, "step_id": "earlier"}}
+    run = {**RUN, "state": "failed"}
+    refused = 403, canonical({"error_code": "denied", "retryable": False})
+    command = f"limacharlie workflow run recover --run-id {ID}"
+    for more in ({"can_recover": True}, {}):
+        send.side_effect = [*pages(run, {"items": [{**job, **more}]}), refused]
+        assert (f"To try the step enrich once more, and let the run go on from it: {command}" in invoke("run", "get", "--run-id", ID).stderr) is bool(more)
+        # The step that ended the run can be behind the few that are shown.
+        send.side_effect = [*pages(run, {"items": [other, {**job, **more}], "cursor": "next"}), refused]
+        said = invoke("run", "get", "--run-id", ID).stderr
+        assert command in said and ("this finds it" in said) is (not more) and ("the step enrich" in said) is bool(more)
+        send.side_effect = pages({"items": [{**job, **more}]})
+        shown = invoke("run", "jobs", "--run-id", ID, output="table").stdout
+        assert ("The step can be tried once more now" in shown and f"enrich  --job-id {'a' * 64}" in shown) is bool(more)
+
+    # The command finds the step by itself, also in the second list, and says what it sends.
+    receipt = [(202, canonical({"state": "accepted", "revision": "5"}))]
+    send.reset_mock(side_effect=True)
+    send.side_effect = pages({"items": [other]}, {"items": [{**job, "state": "blocked", "can_recover": True}]}) + receipt
+    sent = recover()
+    assert sent.exit_code == 0, sent.output
+    failed, blocked, request = asked(send)
+    assert (failed["state"], blocked["state"]) == ("failed", "blocked")
+    assert {k: request[k] for k in ("job_id", "at", "expected_revision")} == {"job_id": "a" * 64, "at": at, "expected_revision": "4"}
+    assert "Sending to the step enrich. To send it again, give this with --file in place of --job-id and --idempotency-key:" in sent.stderr
+    again = next(line for line in sent.stderr.splitlines() if line.startswith("{"))
+    assert json.loads(again) == {k: v for k, v in request.items() if k != "run_id"}
+
+
+def test_a_step_that_cannot_be_tried_again_is_not_sent(cli_sdk, send):  # noqa: F811
+    job = {"job_id": "a" * 64, "at": AT, "state": "failed", "revision": "4"}
+    send.side_effect = pages({"items": [job]}, {"items": []})
+    result = recover()
+    assert result.exit_code != 0 and "no step of this run can be tried again now" in result.stderr and send.call_count == 2
+    send.side_effect = pages({"items": [job]}, {"items": []})
+    result = recover("--job-id", "c" * 64)
+    assert result.exit_code != 0 and "not among the failed and blocked ones" in result.stderr and send.call_count == 4
+    # The service could have had no time to find out: whoever names the job gets its answer.
+    send.side_effect = [*pages({"items": [job]}, {"items": []}), (202, canonical({"state": "accepted", "revision": "5"}))]
+    assert recover("--job-id", "a" * 64).exit_code == 0 and asked(send)[-1]["job_id"] == "a" * 64
+
+
 @pytest.mark.parametrize("reason, who", [("http_refused", "service"), ("extension_refused", "extension"), ("invalid_output", None)])
 def test_a_refused_step_names_the_command_that_shows_the_answer(cli_sdk, send, reason, who):  # noqa: F811
     job = {"job_id": "a" * 64, "state": "failed", "revision": "4", "reason": reason}

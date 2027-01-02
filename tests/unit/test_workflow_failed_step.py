@@ -320,6 +320,15 @@ def test_cli_shows_since_when_a_step_waits_for_a_sandbox(cli_sdk, send):  # noqa
     assert "goes on by itself, since:\n  send_ticket  2027-01-15 08:00:00 UTC" in shown.output
 
 
+def test_cli_shows_for_which_limit_a_step_waits(cli_sdk, send):  # noqa: F811
+    waits = {**JOB, "state": "ready", "reason": "capacity", "answer_fields": []}
+    for more, shows in (({"detail_code": "cases_busy"}, True), ({}, False)):
+        send.return_value = 200, canonical({"items": [{**waits, **more}]})
+        shown = CliRunner().invoke(cli, ["--output", "table", "workflow", "run", "jobs", "--run-id", "c" * 64])
+        assert shown.exit_code == 0, shown.output
+        assert ("because of the limit:\n  send_ticket  cases_busy\n" in shown.output) is shows
+
+
 def test_cli_lists_the_runs_behind_the_failure_counts(cli_sdk, send):  # noqa: F811
     send.return_value = 200, canonical({"items": []})
     result = invoke("run", "list", "--state", "failed_any", "--top-level", "--failed-from-ms", "5", "--failed-until-ms", "9")

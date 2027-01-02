@@ -277,6 +277,26 @@ def test_an_approval_that_would_send_nothing(cli_sdk, send):  # noqa: F811
             assert shape == "json" or "cannot_send" not in look.stdout
 
 
+def test_an_approval_that_can_only_be_denied(cli_sdk, send):  # noqa: F811
+    look = ("run", "approval", "--run-id", ID, "--approval-id", APPROVAL["approval_id"])
+    for may, said in (
+        ({"may_decide": True}, f"To deny it: limacharlie workflow run decide --run-id {ID} --approval-id {APPROVAL['approval_id']} --decision deny\n"),
+        ({"may_decide": False, "cannot_decide": "already_voted"}, "You cannot decide it: "),
+    ):
+        answer = {**APPROVAL, **may, "cannot_approve": "connection_changed"}
+        send.return_value = pages(answer)[0]
+        for shape in ("json", "table"):
+            result = invoke(*look, output=shape)
+            assert "Nobody can approve this as things are now: the connection of the action, or its Secret, was changed" in result.stderr
+            assert "It can only be denied." in result.stderr and said in result.stderr
+            # No command that the service refuses.
+            assert "--decision approve" not in result.stderr
+            assert json.loads(result.stdout) == answer if shape == "json" else "cannot_approve" not in result.stdout
+    # A reason of a later service is shown as it is.
+    send.return_value = pages({**APPROVAL, "may_decide": True, "cannot_approve": "a_later_reason"})[0]
+    assert "Nobody can approve this as things are now: a_later_reason. It can only be denied." in invoke(*look).stderr
+
+
 def test_the_warnings_of_a_policy_in_force(cli_sdk, send):  # noqa: F811
     warning = {"code": "secret_unreadable", "field": "secrets", "message": "secrets: crm-key cannot be read", "secrets": ["crm-key"]}
     status = {"workflow": "contain", "state": "ready", "warnings": [warning]}

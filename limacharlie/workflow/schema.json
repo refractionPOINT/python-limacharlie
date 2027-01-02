@@ -825,6 +825,9 @@
         "binding": {
           "$ref": "#/$defs/s"
         },
+        "cannot_approve": {
+          "const": "connection_changed"
+        },
         "cannot_decide": {
           "enum": [
             "not_listed",
@@ -1180,7 +1183,7 @@
           "items": {
             "$ref": "#/$defs/StartsWaitingForLimit"
           },
-          "maxItems": 12,
+          "maxItems": 13,
           "minItems": 1,
           "type": "array"
         },
@@ -6601,7 +6604,7 @@
           "items": {
             "$ref": "#/$defs/StartsWaitingForLimit"
           },
-          "maxItems": 12,
+          "maxItems": 13,
           "minItems": 1,
           "type": "array"
         },
@@ -7922,6 +7925,9 @@
           "$ref": "#/$defs/b"
         },
         "can_go_on": {
+          "$ref": "#/$defs/b"
+        },
+        "can_recover": {
           "$ref": "#/$defs/b"
         },
         "child_run_id": {
@@ -12570,6 +12576,12 @@
         "last_check": {
           "$ref": "#/$defs/ConnectionCheck"
         },
+        "records": {
+          "$ref": "#/$defs/u"
+        },
+        "records_at_least": {
+          "$ref": "#/$defs/b"
+        },
         "selector": {
           "enum": [
             "connection",
@@ -15584,6 +15596,7 @@
             "max_events_per_source_hour",
             "start_pace",
             "max_active",
+            "review",
             "queue_full",
             "run_budget",
             "platform_delay",
