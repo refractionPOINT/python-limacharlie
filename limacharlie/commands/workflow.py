@@ -295,7 +295,8 @@ def _about_lines(run):
 # Why an accepted run has not begun yet.
 _BEGINS_LATER = {
     "delayed": " Whoever started it asked for this delay.",
-    "start_pace": " It waits because the organization asks for more starts now than its part of the region.",
+    "start_pace": " It waits because the organization asks for more starts now than its part of the region, "
+                  "and begins sooner when there is room.",
 }
 
 
@@ -334,7 +335,7 @@ def _sign_in_shown(problems):
     return f"1 connection cannot sign in: {why}" if count == 1 else f"{count} connections cannot sign in. One of them: {why}"
 
 
-# What holds alerts of D&R rules, or held those that were lost, and what to do about it.
+# What holds starts by D&R rules, webhooks and schedules, or held or ended those that were lost, and what to do about it.
 # A later service may have more of these: they are shown as they are.
 _HOURLY = ("of an hourly limit of the policy", "Raise the limit, or make the rule more exact")
 _START_LIMITS = {
@@ -352,8 +353,22 @@ _START_LIMITS = {
         "the organization asks for more starts than its part of the region",
         "Those that wait start later by themselves. To lose none, raise max_start_delay_seconds of the policy",
     ),
-    "max_active": ("as many runs as the policy allows at once were under way", "Raise max_active of the policy"),
-    "queue_full": ("the queue for its keys was full", "Raise max_total or max_per_key of the queue of the policy"),
+    "max_active": (
+        "as many runs as the policy allows at once are or were under way",
+        "Raise max_active of the policy, or make the runs shorter",
+    ),
+    "queue_full": (
+        "the queue of the workflow, or of one of its keys, was full",
+        "Raise max_active of the policy, or max_total or max_per_key of its queue",
+    ),
+    "stopped": (
+        "a person stopped the workflow while they waited",
+        "Lift the stop, and start the workflow by hand for those that still matter",
+    ),
+    "paused": (
+        "the policy was paused while they waited",
+        "End the pause, and start the workflow by hand for those that still matter",
+    ),
     "run_budget": ("the runs of the month were used up", "Raise the budget with limacharlie workflow budget set"),
     ("run_budget", "workflow"): (
         "the workflow used up its runs of the month", "Raise its budget with limacharlie workflow budget set --workflow",
@@ -370,12 +385,12 @@ _START_LIMITS = {
 
 
 def _start_limit(entry):
-    """What held the alerts of one entry, and what to do, or nothing for a cause that this version does not know"""
+    """What held the starts of one entry, and what to do, or nothing for a cause that this version does not know"""
     return _START_LIMITS.get((entry["limit"], entry.get("scope"))) or _START_LIMITS.get(entry["limit"])
 
 
 def _limit_shown(entry):
-    """The alerts that wait to start a run or were lost, and what holds or held them, in words"""
+    """The starts that wait or were lost, and what holds or held them, in words"""
     waiting, lost, sources = entry["waiting"], entry.get("expired_last_hour"), entry.get("sources")
     limit, said = entry["limit"], []
     over = f", {sources}{'+' if sources >= 1000 else ''} source organizations over it" if sources else ""
@@ -384,7 +399,8 @@ def _limit_shown(entry):
     if waiting:
         said.append(f"{waiting} waiting" + (f" since {_utc(entry['since_ms'])}" if "since_ms" in entry else ""))
     if lost:
-        said.append(f"{lost} lost")
+        # Whether it goes on shows in when the last one was lost.
+        said.append(f"{lost} lost" + (f" (the last at {_utc(entry['last_lost_ms'])})" if "last_lost_ms" in entry else ""))
     why = f"{known[0]} ({limit})" if (known := _start_limit(entry)) else f"of {limit}"
     return f"{', '.join(said)}, because {why}{over}"
 
@@ -447,7 +463,8 @@ def _health_lines(result, oid, environment=None):
             )
         if limits := health.get("starts_waiting_for_limit"):
             lines.append(
-                f"{of}Alerts of D&R rules wait to start a run, or were lost in this clock hour or the one before. {_limit_lines(limits)}"
+                f"{of}Starts by D&R rules, webhooks or schedules wait, or were lost in this clock hour or the one before. "
+                f"{_limit_lines(limits)}"
             )
         if faults := health.get("rule_faults"):
             lines.append(
@@ -560,6 +577,8 @@ def _event_row(event):
         # Without the fraction of the second.
         "committed": re.sub(r"\.\d+", "", event["committed_at"]),
         "step": _step(event["at"]),
+        # What the step does. An event from before the service recorded it has none.
+        **({"use": event["use"]} if "use" in event else {}),
         "state": _state_shown(event),
         **{k: event[k] for k in ("detail", "failure", "decision_note") if k in event},
         **({"by": by} if (by := event.get("decided_by_label") or event.get("decided_by")) else {}),
@@ -645,13 +664,25 @@ def _missing_value(job):
     return f"It needs {value['pointer'] or 'all'} of {where}"
 
 
+def _denied_step(run):
+    """The step that the person denied. It can be in a map or in a child run, whose jobs the run does not list"""
+    if (step := run.get("denied_step")) is None:
+        return ""
+    use = f" ({step['use']})" if "use" in step else ""
+    child = f" of its child workflow {step['workflow']}" if "workflow" in step else ""
+    return output.format_line_for_reading(f", at step {step['step_id']}{use}{child}")
+
+
 def _cause_lines(service, run):
     """Why a run went wrong or stands still, step by step, and the command to go on with"""
     state, run_id = run["state"], run["run_id"]
     if state not in _WENT_WRONG:
         return []
     look = f"limacharlie workflow run jobs --run-id {run_id}"
-    lines = ["A person denied this run. That is no failure, so no count of failed runs has it."] if _denied(run) else []
+    lines = (
+        [f"A person denied this run{_denied_step(run)}. That is no failure, so no count of failed runs has it."]
+        if _denied(run) else []
+    )
     told = len(lines)
     try:
         jobs = service.list_jobs(run_id=run_id, state=state, limit=_CAUSES)
@@ -864,11 +895,12 @@ def _stop_lines(items):
     """One line for each stop that holds in a list of activations, with how to lift it"""
     stops = {}
     for item in items:
-        if isinstance(stop := item.get("stop"), dict):
-            stops.setdefault(stop["stop_id"], []).append(item)
+        # Only the answer about one workflow has the others that hold it too.
+        for stop in (item.get("stop"), *item.get("other_stops", ())):
+            if isinstance(stop, dict):
+                stops.setdefault(stop["stop_id"], (stop, []))[1].append(item)
     lines = []
-    for stop_id, held in stops.items():
-        stop = held[0]["stop"]
+    for stop_id, (stop, held) in stops.items():
         name = held[0].get("workflow", "a workflow")
         child = stop.get("via_child")
         target = child or stop.get("workflow") or name
@@ -885,6 +917,31 @@ def _stop_lines(items):
             f"{what} is stopped{where} since {_utc(stop['at_ms'])}{by}{why}\n"
             f"  Lift it with limacharlie workflow fleet lift --stop-id {stop_id} --reason WHY, and --oid or --group"
         )
+    if more := sum(item.get("other_stops_more", 0) for item in items):
+        lines.append(f"{more} more {'stop holds' if more == 1 else 'stops hold'} it. They show once those above are lifted")
+    return lines
+
+
+def _earlier_stop_lines(items):
+    """The stops that ended runs of a workflow and hold it no more, and how to see what these runs left behind"""
+    lines = []
+    for item in items:
+        earlier = item.get("earlier_stops", ())
+        for entry in earlier[:_CAUSES]:
+            stop, lift = entry["stop"], entry.get("lifted")
+            by = f" by {lift.get('by_label') or lift.get('by')}" if lift and (lift.get("by_label") or lift.get("by")) else ""
+            over = (
+                f"was lifted at {_utc(lift['at_ms'])}{by}" if lift
+                else "is still in force, for a version or a child workflow that is no longer in use here"
+            )
+            lines.append(
+                output.format_line_for_reading(f"A stop of {_utc(stop['at_ms'])} ended runs of {item.get('workflow', 'a workflow')}, and {over}") + "\n"
+                f"  To see what they left behind: limacharlie workflow fleet stop-changes --stop-id {stop['stop_id']}, and --oid or --group"
+            )
+        if len(earlier) > _CAUSES or item.get("earlier_stops_more"):
+            lines.append("There are more of these stops than stderr shows: see earlier_stops" + (
+                ", which does not have all of them either" if item.get("earlier_stops_more") else ""
+            ))
     return lines
 
 
@@ -926,7 +983,7 @@ def _live_lines(items):
 _SAID_OF_ITEMS = {
     **dict.fromkeys(
         ("get_activation_status", "list_activation_status"),
-        (_stop_lines, version_lines, repair_lines, _standing_lines, _live_lines, renewed_lines, expiry_lines),
+        (_stop_lines, _earlier_stop_lines, version_lines, repair_lines, _standing_lines, _live_lines, renewed_lines, expiry_lines),
     ),
     "list_releases": (renewed_release_lines,),
     "list_release_history": (_live_lines, renewed_release_lines),

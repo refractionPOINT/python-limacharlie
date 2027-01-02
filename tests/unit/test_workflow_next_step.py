@@ -307,7 +307,16 @@ def test_a_run_that_a_person_denied_is_no_failure(cli_sdk, send):  # noqa: F811
         assert workflow._run_row(run)["state"] == shown  # A narrow table cuts a long one.
         event = {"event_id": "1", "job_id": "a" * 64, "at": AT, "state": "blocked", "reason": reason,
                  "committed_at": "2026-12-30T15:00:00.5Z"}
-        assert workflow._event_row(event)["state"] == shown
+        assert workflow._event_row(event)["state"] == shown and "use" not in workflow._event_row(event)
+        assert workflow._event_row({**event, "use": "http.send@1"})["use"] == "http.send@1"
+    # The step that waited is one of the run, and the one that was denied can be in a child run.
+    for more, said in (
+        ({}, "at step isolate"), ({"use": "extension.call@1"}, "at step isolate (extension.call@1)"),
+        ({"use": "extension.call@1", "workflow": "contain"}, "at step isolate (extension.call@1) of its child workflow contain"),
+    ):
+        run = {**RUN, "state": "blocked", "reason": "denied", "denied_step": {"step_id": "isolate", **more}}
+        send.side_effect = pages(run, {"items": []}, none)
+        assert f"A person denied this run, {said}. That is no failure" in invoke("run", "get", "--run-id", ID).stderr
     # The run itself was read.
     refused = 403, canonical({"error_code": "denied", "retryable": False})
     send.side_effect = [*pages({**RUN, "state": "blocked", "reason": "denied"}), refused, refused]

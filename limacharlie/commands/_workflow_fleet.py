@@ -303,19 +303,19 @@ def _attention_row(row, ends_first=False):
         "since (UTC)": "-" if since is None else cli._utc(since).removesuffix(" UTC"),
         "subject": cli._about_shown(row),
         "workflow": row["workflow"],
-        "state": _ended(row, "state", "reason") + until + waits,
+        "state": _ended(row, "state", "reason", "failed_at") + until + waits,
         "organization": _shown(row),
         "run_id": row["run_id"],
     }
 
 
-def _waits_line(orgs, missing):
-    """What the runs that wait for a person wait for, or nothing where the service does not say it"""
-    waits = [org["waiting_for"] for org in orgs if "waiting_for" in org]
+def _waits_line(orgs, missing, kind, field, who):
+    """What the runs of a kind wait for, or nothing where the service does not say it"""
+    waits = [org[field] for org in orgs if field in org]
     if not waits:
         return None
     # An organization whose region does not say it yet has runs that are in none of these numbers.
-    short = missing or any(org.get("at_least") or org.get("waiting") and "waiting_for" not in org for org in orgs)
+    short = missing or any(org.get("at_least") or org.get(kind) and field not in org for org in orgs)
     others = sum(row.get("approval_on_others", 0) for row in waits)
     words = {
         "approval": "for an approval", "answer": "for an answer", "signal": "for a signal",
@@ -327,7 +327,17 @@ def _waits_line(orgs, missing):
     said = [f"{count} {words[kind]}" for kind, count in sums.items() if count]
     if not said:
         return None
-    return f"They wait{', at least' if short else ''}: {', '.join(said)}. A run can wait for more than one."
+    return f"{who}{', at least' if short else ''}: {', '.join(said)}. A run can wait for more than one."
+
+
+def _lost_line(orgs, missing):
+    """How many of the workflows with starts that wait or were lost did lose some. The others start them later"""
+    counted = [org for org in orgs if org.get(_START_LIMIT)]
+    known = [org["start_limit_lost"] for org in counted if "start_limit_lost" in org]
+    if not known:
+        return None
+    few = "at least " if missing or len(known) < len(counted) or any(org.get("at_least") for org in orgs) else ""
+    return f"Of the workflows with starts that wait or were lost, {few}{sum(known)} lost some. The others only have some that wait."
 
 
 def _attention_lines(page, missing):
@@ -342,15 +352,20 @@ def _attention_lines(page, missing):
             "failed": f"failed since {cli._utc(page['since_ms'])}", "waiting": "waiting for a person",
             "unclear": "with an outcome that nobody knows",
             "waiting_for_sandbox": "waiting for a sandbox for more than 5 minutes",
-            "start_limit": "with alerts that wait to start a run or were lost",
+            "start_limit": "with starts that wait or were lost",
             "rule_fault": "that a D&R rule could not start",
         }
         # These count workflows, and the others count runs.
         of = {kind: " workflow" if totals.get(kind) == 1 else " workflows" for kind in _OF_WORKFLOWS}
         if counted := [f"{few}{totals[kind]}{of.get(kind, '')} {said}" for kind, said in words.items() if kind in totals]:
             lines.append(", ".join(counted) + "." + _not_counted(missing))
-        if waits := _waits_line(page.get("orgs", ()), missing):
-            lines.append(waits)
+        orgs = page.get("orgs", ())
+        lines += filter(None, (
+            _waits_line(orgs, missing, "waiting", "waiting_for", "They wait"),
+            # No run is in both, so the two together say how many runs wait for an approval.
+            _waits_line(orgs, missing, "unclear", "unclear_waiting_for", "Those with an outcome that nobody knows wait too"),
+            _lost_line(orgs, missing),
+        ))
         if "workflows" in totals:
             few = "at least " if totals.get("workflows_at_least") or missing else ""
             lines.append(f"The failed runs are of {few}{_many(totals['workflows'], 'workflow')}, counted in each organization.")
@@ -370,7 +385,7 @@ _OF_WORKFLOWS = (_START_LIMIT, _RULE_FAULT)
 # What an organization that is not whole has too many of, and what may be missing then, by the kinds that need no option.
 _PARTLY = {
     _SANDBOX: ("waiting steps", "a run that waits for a sandbox"),
-    _START_LIMIT: ("workflows with waiting or lost alerts", "one of them"),
+    _START_LIMIT: ("workflows with starts that wait or were lost", "one of them"),
     _RULE_FAULT: ("workflows that a rule could not start", "one of them"),
 }
 
@@ -416,8 +431,8 @@ def attention(
     for an approval or an answer, and unclear those with a change of which
     nobody knows whether it happened, however old. waiting_for_sandbox are those
     with a Python step that has waited for a sandbox for more than 5 minutes.
-    start_limit are workflows, not runs: alerts of D&R rules wait to start a
-    run of them, or were lost in this clock hour or the one before, and the
+    start_limit are workflows, not runs: starts by D&R rules, webhooks or
+    schedules wait, or were lost in this clock hour or the one before, and the
     row says why: for example an hourly limit of the policy. rule_fault are
     workflows too: a D&R rule matched, and what it handed over does not fit
     them, for example because the event has no value for an input that they
@@ -548,10 +563,11 @@ def _sign_in_lines(items):
     return lines
 
 
-def _ended(row, state, reason):
-    """A state with its reason, as far as the row has them"""
+def _ended(row, state, reason, at=None):
+    """A state with its reason and the step where the run failed, as far as the row has them"""
     why = f" ({row[reason]})" if row.get(reason) else ""
-    return f"{row.get(state, '')}{why}"
+    step = f" at {row[at]['step_id']}" if at in row else ""
+    return f"{row.get(state, '')}{why}{step}"
 
 
 def _last_day_shown(row):
@@ -572,7 +588,8 @@ def _status_row(row):
         "state": _ended(row, "state", "reason"),
         **(
             {
-                "last run (UTC)": f"{cli._utc(since).removesuffix(' UTC')} {_ended(row, 'last_state', 'last_reason')}".rstrip()
+                "last run (UTC)":
+                f"{cli._utc(since).removesuffix(' UTC')} {_ended(row, 'last_state', 'last_reason', 'last_failed_at')}".rstrip()
                 if since else "needs workflow.run.get" if row.get("health_withheld")
                 else "not known" if row["state"] == "unknown" else "-",
                 "last day": _last_day_shown(row),

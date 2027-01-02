@@ -1033,8 +1033,10 @@ async def score(w: Flow, first: Inputs) -> Outputs:
   which entity and tenant it is batching.
 
 Policy controls: `queue: {max_per_key, max_total, ttl_seconds}`,
-`max_events_per_hour`, `max_events_per_source_hour`, `max_active`. Over a
-limit the start is refused (`QUEUE_FULL` for the queue, `LIMIT_REACHED` for the
+`max_events_per_hour`, `max_events_per_source_hour`, `max_active`. Over
+`max_active`, a start by a D&R rule, a webhook or a schedule waits, up to
+`max_start_delay_seconds`, and so does any start with a key. One of a D&R rule
+waits for the hourly limits too. Otherwise, over a limit the start is refused (`QUEUE_FULL` for the queue, `LIMIT_REACHED` for the
 others; the error names the policy field and its value) and a health event is
 emitted; nothing is dropped silently.
 

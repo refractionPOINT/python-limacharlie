@@ -5,6 +5,17 @@
 - Workflows: the command that `workflow health get` shows for the runs with an action of which nobody knows whether it was done
   names the organization. Without that it listed the runs of every organization that you can read.
 - Workflows: `workflow run start --wait` says only once when a run begins later.
+- **Workflows: starts by webhooks and schedules wait too when a limit is reached.** With `max_active` reached, a start by a D&R rule,
+  a webhook or a schedule waits for the end of a run, up to `max_start_delay_seconds`, and is not refused or lost at once. In
+  `starts_waiting_for_limit`, `last_lost_ms` says when the last start was lost, and `limit` can be `stopped` or `paused`: a stop or a
+  pause ended starts that waited.
+- **Workflows: `workflow status get` shows every stop that holds a workflow** (`other_stops`) and the stops that ended runs of it
+  before (`earlier_stops`), with the command that lists what these runs left behind.
+- Workflows: `workflow fleet status --health` and `workflow fleet attention` name the step where a run failed (`last_failed_at`,
+  `failed_at`), and `workflow run get` the step that a person denied (`denied_step`).
+- Workflows: `workflow fleet attention` says what the runs with an unclear outcome wait for beside it (`unclear_waiting_for`), and how
+  many of the workflows with starts that wait did lose some (`start_limit_lost`).
+- Workflows: `workflow run events` says what the step of each event does (`use`).
 
 ## 5.43.0 - January 1, 2027
 

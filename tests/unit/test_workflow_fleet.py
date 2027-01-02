@@ -1426,6 +1426,40 @@ def test_the_approvals_that_only_others_can_decide(gateway):
     assert "They wait: 5 for an approval (3 of them only others can decide)." in said
 
 
+def test_the_runs_with_an_unknown_outcome_can_wait_for_an_approval_too(gateway):
+    waits = {"approval": 1, "approval_on_caller": 1, "approval_on_others": 0, "answer": 0, "signal": 0}
+    counts = {"failed": 0, "waiting": 0, "unclear": 2}
+    orgs = [{"oid": org(1), **counts, "unclear_waiting_for": waits}]
+    gateway.attention = [look(orgs=orgs, totals={**counts, "at_least": False})]
+    said = run("attention", "--since-ms", "1000").stderr
+    assert "Those with an outcome that nobody knows wait too: 1 for an approval. A run can" in said and "They wait" not in said
+    # A region that does not say it yet.
+    orgs.append({"oid": org(2), **counts})
+    gateway.attention = [look(orgs=orgs, totals={**counts, "unclear": 4, "at_least": False})]
+    assert "nobody knows wait too, at least: 1 for an approval." in run("attention", "--since-ms", "1000").stderr
+
+
+@pytest.mark.parametrize("lost, said", [
+    ((1, 0), "Of the workflows with starts that wait or were lost, 1 lost some. The others only have some that wait."),
+    ((0, 0), "were lost, 0 lost some."), ((2, None), "were lost, at least 2 lost some."), ((None, None), None),
+])
+def test_how_many_workflows_lost_starts(gateway, lost, said):
+    counts = {"failed": 0, "waiting": 0, "unclear": 0, "start_limit": 2}
+    orgs = [{"oid": org(n), **counts, **({} if k is None else {"start_limit_lost": k})} for n, k in enumerate(lost, 1)]
+    gateway.attention = [look(orgs=orgs, totals={**counts, "start_limit": 4, "at_least": False})]
+    shown = run("attention", "--since-ms", "1000", "--kind", "start_limit").stderr
+    assert said in shown if said else "lost some" not in shown
+
+
+def test_a_list_says_at_which_step_a_run_failed(gateway, monkeypatch):
+    at = {"step_id": "isolate", "use": "extension.call@1"}
+    gateway.attention = [look(needs("failed", 1500, 1, reason="extension_refused", failed_at=at))]
+    assert "failed (extension_refused) at isolate" in run("attention", "--since-ms", "1000", output="table").stdout
+    row = {"oid": org(1), "workflow": "contain", "package_sha256": ID, "state": "ready", "last_run_ms": 1000, "last_state": "failed"}
+    monkeypatch.setattr(gateway, "answer", lambda path, form: (200, {"items": [{**row, "last_failed_at": at}]}))
+    assert "00:00:01 failed at isolate" in run("status", "--workflow", "contain", "--health", output="table").stdout
+
+
 def test_one_row_for_each_workflow_that_fails(gateway):
     totals = {"failed": 130, "waiting": 0, "unclear": 0, "at_least": False, "workflows": 2}
     gateway.attention = [
@@ -1561,8 +1595,8 @@ def test_workflows_whose_alerts_wait_for_a_limit_have_no_run(gateway, sdk):  # n
         {"since_ms": 1000, "kinds": [kind], "count_kinds": ["failed", "waiting", "unclear", kind]}
     ]
     assert result.exit_code == 4 and json.loads(result.stdout)["items"] == [over(9000, 1)]
-    assert "1 workflow with alerts that wait to start a run or were lost." in result.stderr
-    assert "1 organization has more workflows with waiting or lost alerts than one list reads, and one of them may be missing" in result.stderr
+    assert "1 workflow with starts that wait or were lost." in result.stderr
+    assert "1 organization has more workflows with starts that wait or were lost than one list reads, and one of them may be missing" in result.stderr
     table = run("attention", "--since-ms", "1000", "--kind", kind, output="table")
     assert "7 waiting since 1970-01-01 00:00:05 UTC, 2 lost" in " ".join(table.stdout.split())
     more = look(over(8000, 1), over(8000, 2), later=True)
@@ -1575,7 +1609,7 @@ def test_workflows_whose_alerts_wait_for_a_limit_have_no_run(gateway, sdk):  # n
     )]
     both = run("attention", "--since-ms", "1000", "--kind", kind, "--kind", "waiting_for_sandbox")
     assert gateway.sent("attention")[-1]["count_kinds"] == ["failed", "waiting", "unclear", "waiting_for_sandbox", kind]
-    assert "has more waiting steps or workflows with waiting or lost alerts than one list reads" in both.stderr
+    assert "has more waiting steps or workflows with starts that wait or were lost than one list reads" in both.stderr
 
 
 FAULTS = [
@@ -1603,9 +1637,9 @@ def test_workflows_that_a_rule_could_not_start_have_no_run(gateway, sdk):  # noq
     # The service lists the kinds in its own order, whatever the order of the options.
     assert result.exit_code == 4 and json.loads(result.stdout)["items"] == page[1]["items"]
     assert gateway.sent("attention")[0]["count_kinds"] == ["failed", "waiting", "unclear", "start_limit", kind]
-    assert "1 workflow with alerts that wait to start a run or were lost, 2 workflows that a D&R rule could not start." in result.stderr
+    assert "1 workflow with starts that wait or were lost, 2 workflows that a D&R rule could not start." in result.stderr
     assert (
-        "has more workflows with waiting or lost alerts or workflows that a rule could not start than one list reads, and one of them "
+        "has more workflows with starts that wait or were lost or workflows that a rule could not start than one list reads, and one of them "
         "may be missing"
     ) in result.stderr
     table = " ".join(run("attention", *named, output="table").stdout.split())
