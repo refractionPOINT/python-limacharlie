@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## NEXT
+
+- `hive get` and `hive list` show what their help promises in `sys_mtd`: the `guid` of a record, who made and last changed it and
+  when, and the last error with it. Until now they showed the etag alone, and the GUID that `workflow records uses` needs came
+  only from `limacharlie api`. `hive export` and the other commands stay as they were. In the SDK it is `HiveRecord.to_dict(system=True)`.
 
 ### Endpoint Control replaces App Control and Network Control
 
@@ -24,6 +28,62 @@
   the hives with a warning. Pushing needs `app_control.set`, and read access to each Lookup that a rule names.
 - `endpoint-control policy set`, `delete` and `disable` also need `app_control.get` and `ext.request`, to count the machines.
   `endpoint-control check` needs the same two.
+
+## 5.45.0 - January 2, 2027
+
+- **Workflows: `workflow run recover --run-id ID` tries the step that ended a run once more, without a job ID.** It takes the last step
+  when that failed or was blocked and is a read or Python. `workflow run jobs` marks such a step (`can_recover`), and
+  `workflow run get` prints the command. In the SDK, `Workflows.recoverable_job` finds it. The command needs the permissions that it
+  needed before: `workflow.run.get`, `workflow.approve` and `workflow.exec`.
+- **Workflows: `workflow records uses --selector table` says how many records the table has** (`records`, or `records_at_least` from
+  10,000 on), which are lost when it is deleted. They are on the first page only. Without a number it is not known, which
+  does not mean 0.
+- Workflows: an approval that nobody can approve as things are now says so before somebody tries (`cannot_approve`), for example because its
+  connection was changed after the run began. It can only be denied.
+- Workflows: `starts_waiting_for_limit` names the starts that wait for the review of an update of the policy (`review`).
+- Workflows: the calls of an organization's workflows to LimaCharlie have limits, such as 15 new cases in ten seconds. A step above one
+  waits for its turn, and its `detail_code` in `workflow run jobs` says which one it is: `calls_per_second`,
+  `cases_calls_per_second`, `new_cases_per_minute`, `history_reads_per_second` or `cases_busy`.
+- Workflows: a run that a webhook started has `late_ms` too, when the start had to wait for a limit of the workflow.
+
+## 5.44.0 - January 2, 2027
+
+- Workflows: the command that `workflow health get` shows for the runs with an action of which nobody knows whether it was done
+  names the organization. Without that it listed the runs of every organization that you can read.
+- Workflows: `workflow run start --wait` says only once when a run begins later.
+- **Workflows: starts by webhooks and schedules wait too when a limit is reached.** With `max_active` reached, a start by a D&R rule,
+  a webhook or a schedule waits for the end of a run, up to `max_start_delay_seconds`, and is not refused or lost at once. In
+  `starts_waiting_for_limit`, `last_lost_ms` says when the last start was lost, and `limit` can be `stopped` or `paused`: a stop or a
+  pause ended starts that waited.
+- **Workflows: `workflow status get` shows every stop that holds a workflow** (`other_stops`) and the stops that ended runs of it
+  before (`earlier_stops`), with the command that lists what these runs left behind.
+- Workflows: `workflow fleet status --health` and `workflow fleet attention` name the step where a run failed (`last_failed_at`,
+  `failed_at`), and `workflow run get` the step that a person denied (`denied_step`).
+- Workflows: `workflow fleet attention` says what the runs with an unclear outcome wait for beside it (`unclear_waiting_for`), and how
+  many of the workflows with starts that wait did lose some (`start_limit_lost`).
+- Workflows: `workflow run events` says what the step of each event does (`use`).
+
+## 5.43.0 - January 1, 2027
+
+- **Workflows: `workflow health get` and `workflow fleet attention --kind start_limit` say what holds every alert that waits to
+  start a run, and why alerts were lost.** Besides the hourly limits, `starts_waiting_for_limit` can now name the part of the region that the
+  organization has (`start_pace`), `max_active`, a full queue, the run budget and a delay of the service, with what to do about each.
+  `scope` says whether a limit is that of the workflow or that of the organization. `expired_last_hour` counts every alert that was
+  lost, also when the last try to start its run failed or a limit refused it at once.
+- Workflows: `workflow health get` says how many runs have an action of which nobody knows whether it was done (`needs_resolution`).
+- Workflows: a run that was accepted and begins later says why: the `reason` `start_pace` when its organization asks for more starts
+  than its part, and `delayed` when whoever started it asked for the delay. `workflow run start` says it too, from the answer
+  to the start (`reason`, `not_before_ms`).
+- Workflows: `active_runs` of `workflow policy preview-revocation` and `workflow records uses` now counts the runs that wait for
+  somebody to say what became of an action too, because they go on after that.
+- Workflows: when a connection or its Secret was changed, replaced, turned off or deleted after the run began, a step that uses it
+  cannot go on, and the service says `CONNECTION_CHANGED`. An approval that waits for such a step can only be denied.
+- Workflows: in `workflow fleet attention`, `waits_for` has `approval` when nobody can tell whether you can decide it.
+- Workflows: a refusal that is about a record that changed names it in `stale_reference` (`kind` and `name`), beside `remedy`.
+  `WorkflowsError` has it too.
+- Workflows: starts wait only when the whole organization asks for more than its part of the region. A few starts by hand begin at once,
+  also then. That a workflow with up to 60 starts a minute never waits is no longer so.
+- Workflows: a step that the service is too slow to send tries again for 10 minutes, and no longer for 60 seconds.
 
 ## 5.42.0 - January 1, 2027
 

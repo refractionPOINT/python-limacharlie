@@ -1174,6 +1174,41 @@ class Workflows(Fleet, Packages):
         )
         return {**_job_ref(found[0]), "effect_id": found[0]["effect_id"]}
 
+    def recoverable_job(self, run_id: str, *, job_id: str | None = None) -> dict[str, Any]:
+        """Find the step at which a run ended and that can be tried once more, with workflow.run.get.
+
+        The result completes a call of recover_run, after which the run goes
+        on from that step::
+
+            service.recover_run(run_id=run_id, idempotency_key=key, **service.recoverable_job(run_id))
+
+        Keep the result, and send the same request again after an uncertain
+        outcome.
+
+        Args:
+            run_id: The run that ended at the step.
+            job_id: This job, also when the service does not say that it can
+                be tried again: it says so only when it could find out in time.
+
+        Returns:
+            dict: ``job_id``, ``at`` and ``expected_revision``.
+
+        Raises:
+            ValueError: No step can be tried again, or the job did not fail.
+            WorkflowsError: Access refused, or an incomplete listing.
+        """
+        found = [
+            job for state in ("failed", "blocked") for job in self._jobs_in(run_id, state, None, job_id)
+            if job_id is not None or job.get("can_recover")
+        ]
+        _require(
+            bool(found),
+            "no step of this run can be tried again now, or the service had no time to find out: see can_recover in run jobs. "
+            "To try a step all the same, name its job ID" if job_id is None
+            else "this job is not among the failed and blocked ones of the run: see run jobs",
+        )
+        return _job_ref(found[0])
+
     def waiting_approval(self, run_id: str, approval_id: str) -> dict[str, Any]:
         """Find the step of a run that waits for one approval now, with workflow.run.get.
 

@@ -256,6 +256,55 @@ def test_a_failed_run_says_why(cli_sdk, send):  # noqa: F811
     assert json.loads(result.stdout) == run and f"To see why: limacharlie workflow run jobs --run-id {ID}" in result.stderr
 
 
+def recover(*more):
+    return invoke("run", "recover", "--run-id", ID, *more)
+
+
+def test_a_step_that_can_be_tried_once_more(cli_sdk, send):  # noqa: F811
+    at = {**AT, "step_id": "enrich"}
+    job = {"job_id": "a" * 64, "at": at, "state": "failed", "revision": "4", "reason": "http_refused"}
+    other = {**job, "job_id": "c" * 64, "at": {**AT, "step_id": "earlier"}}
+    run = {**RUN, "state": "failed"}
+    refused = 403, canonical({"error_code": "denied", "retryable": False})
+    command = f"limacharlie workflow run recover --run-id {ID}"
+    for more in ({"can_recover": True}, {}):
+        send.side_effect = [*pages(run, {"items": [{**job, **more}]}), refused]
+        assert (f"To try the step enrich once more, and let the run go on from it: {command}" in invoke("run", "get", "--run-id", ID).stderr) is bool(more)
+        # The step that ended the run can be behind the few that are shown.
+        send.side_effect = [*pages(run, {"items": [other, {**job, **more}], "cursor": "next"}), refused]
+        said = invoke("run", "get", "--run-id", ID).stderr
+        assert command in said and ("this finds it" in said) is (not more) and ("the step enrich" in said) is bool(more)
+        send.side_effect = pages({"items": [{**job, **more}]})
+        shown = invoke("run", "jobs", "--run-id", ID, output="table").stdout
+        assert ("The step can be tried once more now" in shown and f"enrich  --job-id {'a' * 64}" in shown) is bool(more)
+
+    # The command finds the step by itself, also in the second list, and says what it sends.
+    receipt = [(202, canonical({"state": "accepted", "revision": "5"}))]
+    send.reset_mock(side_effect=True)
+    send.side_effect = pages({"items": [other]}, {"items": [{**job, "state": "blocked", "can_recover": True}]}) + receipt
+    sent = recover()
+    assert sent.exit_code == 0, sent.output
+    failed, blocked, request = asked(send)
+    assert (failed["state"], blocked["state"]) == ("failed", "blocked")
+    assert {k: request[k] for k in ("job_id", "at", "expected_revision")} == {"job_id": "a" * 64, "at": at, "expected_revision": "4"}
+    assert "Sending to the step enrich. To send it again, give this with --file in place of --job-id and --idempotency-key:" in sent.stderr
+    again = next(line for line in sent.stderr.splitlines() if line.startswith("{"))
+    assert json.loads(again) == {k: v for k, v in request.items() if k != "run_id"}
+
+
+def test_a_step_that_cannot_be_tried_again_is_not_sent(cli_sdk, send):  # noqa: F811
+    job = {"job_id": "a" * 64, "at": AT, "state": "failed", "revision": "4"}
+    send.side_effect = pages({"items": [job]}, {"items": []})
+    result = recover()
+    assert result.exit_code != 0 and "no step of this run can be tried again now" in result.stderr and send.call_count == 2
+    send.side_effect = pages({"items": [job]}, {"items": []})
+    result = recover("--job-id", "c" * 64)
+    assert result.exit_code != 0 and "not among the failed and blocked ones" in result.stderr and send.call_count == 4
+    # The service could have had no time to find out: whoever names the job gets its answer.
+    send.side_effect = [*pages({"items": [job]}, {"items": []}), (202, canonical({"state": "accepted", "revision": "5"}))]
+    assert recover("--job-id", "a" * 64).exit_code == 0 and asked(send)[-1]["job_id"] == "a" * 64
+
+
 @pytest.mark.parametrize("reason, who", [("http_refused", "service"), ("extension_refused", "extension"), ("invalid_output", None)])
 def test_a_refused_step_names_the_command_that_shows_the_answer(cli_sdk, send, reason, who):  # noqa: F811
     job = {"job_id": "a" * 64, "state": "failed", "revision": "4", "reason": reason}
@@ -307,7 +356,16 @@ def test_a_run_that_a_person_denied_is_no_failure(cli_sdk, send):  # noqa: F811
         assert workflow._run_row(run)["state"] == shown  # A narrow table cuts a long one.
         event = {"event_id": "1", "job_id": "a" * 64, "at": AT, "state": "blocked", "reason": reason,
                  "committed_at": "2026-12-30T15:00:00.5Z"}
-        assert workflow._event_row(event)["state"] == shown
+        assert workflow._event_row(event)["state"] == shown and "use" not in workflow._event_row(event)
+        assert workflow._event_row({**event, "use": "http.send@1"})["use"] == "http.send@1"
+    # The step that waited is one of the run, and the one that was denied can be in a child run.
+    for more, said in (
+        ({}, "at step isolate"), ({"use": "extension.call@1"}, "at step isolate (extension.call@1)"),
+        ({"use": "extension.call@1", "workflow": "contain"}, "at step isolate (extension.call@1) of its child workflow contain"),
+    ):
+        run = {**RUN, "state": "blocked", "reason": "denied", "denied_step": {"step_id": "isolate", **more}}
+        send.side_effect = pages(run, {"items": []}, none)
+        assert f"A person denied this run, {said}. That is no failure" in invoke("run", "get", "--run-id", ID).stderr
     # The run itself was read.
     refused = 403, canonical({"error_code": "denied", "retryable": False})
     send.side_effect = [*pages({**RUN, "state": "blocked", "reason": "denied"}), refused, refused]
@@ -479,6 +537,15 @@ def test_a_start_whose_run_fails(cli_sdk, send, pauses, tmp_path):  # noqa: F811
     done, answer = start(tmp_path, "--wait", "60")
     assert done.exit_code == 4 and answer["ok"] is False and answer["state"] == "failed" and "wait" not in answer
     assert "Step ask failed: user_error" in done.stderr
+
+
+def test_a_wait_that_ends_before_the_run_begins_says_once_when_it_does(cli_sdk, send, pauses, tmp_path):  # noqa: F811
+    later = {"state": "active", "reason": "start_pace", "not_before_ms": 4102444800000}
+    accepted = {**{key: value for key, value in RUN.items() if key != "ended_ms"}, **later}
+    send.side_effect = lambda *args, **kwargs: (200, canonical(accepted)) if send.call_count > 1 else (202, canonical({**STARTED, **later}))
+    done, answer = start(tmp_path, "--wait", "60")
+    assert done.exit_code == 4 and answer["wait"] == "wait_timeout"
+    assert done.stderr.count("begins at 2100-01-01 00:00:00 UTC") == 1
 
 
 def test_a_wait_goes_on_while_a_person_decides(cli_sdk, send, pauses, tmp_path):  # noqa: F811

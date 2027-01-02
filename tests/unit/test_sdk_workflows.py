@@ -1444,7 +1444,7 @@ def test_what_uses_a_record(sdk, send, monkeypatch):
     send.return_value = 200, canonical(_uses(cursor="next", incomplete=True))
     result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
     assert result.exit_code == 0 and loads(result.stdout) == _uses(cursor="next", incomplete=True)
-    assert "Workflows that use it: at least 1. Their releases: at least 2. Unfinished runs of these: at least 3." in result.stderr
+    assert "Workflows that use it: at least 1. Their releases: at least 2. Runs of these that can still go on: at least 3." in result.stderr
     assert "A release with unusable_because cannot use the connection any more" in result.stderr
     assert "Last checked at 2026-12-30 08:00:00 UTC: it did not work (token_refused)." in result.stderr
     assert "--cursor=next" in result.stderr
@@ -1463,7 +1463,20 @@ def test_what_uses_a_record(sdk, send, monkeypatch):
     send.return_value = 200, canonical(table)
     result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "table"])
     assert result.exit_code == 0 and loads(result.stdout) == table
-    assert result.stderr == "Workflows that use it: 1. Their releases: 2. Unfinished runs of these: 3.\n"
+    used = "Workflows that use it: 1. Their releases: 2. Runs of these that can still go on: 3.\n"
+    # No number is not 0.
+    assert result.stderr.startswith(f"{used}How many records the table has is not known:") and result.stderr.count("\n") == 2
+    for count, said in (
+        ({"records": 0}, "Records in the table: 0.\n"),
+        ({"records": 12}, "Records in the table: 12. They are lost when it is deleted.\n"),
+        ({"records": 10000, "records_at_least": True}, "Records in the table: at least 10000. They are lost when it is deleted.\n"),
+    ):
+        send.return_value = 200, canonical({**table, **count})
+        result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "table"])
+        assert loads(result.stdout) == {**table, **count} and result.stderr == used + said
+    # Only the first page has the number, so a later one says nothing about it.
+    send.return_value = 200, canonical(table)
+    assert CliRunner(mix_stderr=False).invoke(cli, [*ask, "table", "--cursor", "next"]).stderr == used
 
     send.return_value = 200, canonical(_uses(last_check=None, items=[]))
     result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
@@ -1471,7 +1484,7 @@ def test_what_uses_a_record(sdk, send, monkeypatch):
 
     send.return_value = 200, canonical(_uses(last_check=None, items=[], affected_workflows=0, affected_releases=0, active_runs=0))
     result = CliRunner(mix_stderr=False).invoke(cli, [*ask, "connection"])
-    assert result.stderr == "Workflows that use it: 0. Their releases: 0. Unfinished runs of these: 0.\n"
+    assert result.stderr == "Workflows that use it: 0. Their releases: 0. Runs of these that can still go on: 0.\n"
 
 
 @pytest.mark.parametrize("why, said", [
@@ -1492,6 +1505,8 @@ def test_why_a_release_cannot_use_a_connection(sdk, send, monkeypatch, why, said
 @pytest.mark.parametrize("selector, answer", [
     ("connection", {"value": "other"}), ("connection", {"selector": "table", "last_check": None}),
     ("table", {"selector": "table"}), ("table", {"selector": "table", "last_check": None}),
+    ("connection", {"records": 3}),
+    ("table", {"selector": "table", "last_check": None, "items": [], "records_at_least": True}),
 ])
 def test_the_uses_of_another_record_are_refused(sdk, send, selector, answer):
     send.return_value = 200, canonical(_uses(**answer))

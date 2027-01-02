@@ -204,8 +204,8 @@ Each record returned contains:
   usr_mtd  - User metadata: enabled (bool), expiry (epoch MILLISECONDS, 0=never;
              the --expiry flag takes seconds and converts),
              tags (list of strings), comment (string)
-  sys_mtd  - System metadata: etag (concurrency token), guid, created/updated
-             timestamps, author
+  sys_mtd  - System metadata: etag (concurrency token), guid, created_at,
+             created_by, last_mod, last_author, last_error, last_error_ts
 
 Use --output json to get the full record data for export or backup.
 
@@ -236,7 +236,7 @@ def list_records(ctx, hive_name, metadata_only, limit, cursor, max_bytes, tag_pr
     org = _get_org(ctx)
     hive = Hive(org, hive_name)
     records, next_cursor, paged = list_hive_records(hive, metadata_only, limit, cursor, max_bytes, tag_prefix)
-    data = {name: rec.to_dict() for name, rec in records.items()}
+    data = {name: rec.to_dict(system=True) for name, rec in records.items()}
     output_listing(ctx, data, next_cursor, paged)
 
 
@@ -257,8 +257,9 @@ including:
   sys_mtd  - System metadata:
                etag: concurrency token for optimistic locking
                guid: globally unique record ID
-               created_at / updated_at: timestamps
-               created_by / updated_by: author identity
+               created_at / last_mod: timestamps
+               created_by / last_author: author identity
+               last_error / last_error_ts: the last error with this record
 
 Use the etag value in a subsequent "set" call to do compare-and-swap
 updates, preventing concurrent modification conflicts.
@@ -274,7 +275,7 @@ def get(ctx, hive_name, key) -> None:
     org = _get_org(ctx)
     hive = Hive(org, hive_name)
     record = hive.get(key)
-    _output(ctx, record.to_dict())
+    _output(ctx, record.to_dict(system=True))
 
 
 # ---------------------------------------------------------------------------
@@ -859,7 +860,6 @@ Each record is exported with its full structure:
         comment: ""
       sys_mtd:
         etag: "..."
-        guid: "..."
 
 The output can be saved to a file and later imported with
 'limacharlie hive import'.  Use --partition-key to export from a

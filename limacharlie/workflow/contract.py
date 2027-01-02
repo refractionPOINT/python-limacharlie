@@ -274,7 +274,9 @@ def _shape(s, value, path, later=False, defs=DEFS):
         if matches == 1:
             return
     elif "const" in s:
-        if type(value) is type(s["const"]) and value == s["const"]:
+        # One text is a closed list of one. Where it must be there, it tells alternatives apart: _prune refuses another.
+        known = s["const"]
+        if type(value) is type(known) and (value == known or later and isinstance(known, str) and _LATER_VALUE.fullmatch(value)):
             return
     elif "enum" in s:
         if value in s["enum"] or later and isinstance(value, str) and _LATER_VALUE.fullmatch(value):

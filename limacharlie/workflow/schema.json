@@ -38,6 +38,17 @@
             "expired"
           ]
         },
+        "earlier_stops": {
+          "items": {
+            "$ref": "#/$defs/EarlierStop"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        },
+        "earlier_stops_more": {
+          "$ref": "#/$defs/b"
+        },
         "expired_at_ms": {
           "$ref": "#/$defs/epoch"
         },
@@ -52,6 +63,17 @@
         },
         "live_since_ms": {
           "$ref": "#/$defs/epoch"
+        },
+        "other_stops": {
+          "items": {
+            "$ref": "#/$defs/Stop"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        },
+        "other_stops_more": {
+          "$ref": "#/$defs/u"
         },
         "package_sha256": {
           "$ref": "#/$defs/hash"
@@ -803,6 +825,9 @@
         "binding": {
           "$ref": "#/$defs/s"
         },
+        "cannot_approve": {
+          "const": "connection_changed"
+        },
         "cannot_decide": {
           "enum": [
             "not_listed",
@@ -1091,8 +1116,14 @@
         "start_limit": {
           "$ref": "#/$defs/u"
         },
+        "start_limit_lost": {
+          "$ref": "#/$defs/u"
+        },
         "unclear": {
           "$ref": "#/$defs/u"
+        },
+        "unclear_waiting_for": {
+          "$ref": "#/$defs/AttentionWaits"
         },
         "waiting": {
           "$ref": "#/$defs/u"
@@ -1135,6 +1166,9 @@
         "expires_at_ms": {
           "$ref": "#/$defs/epoch"
         },
+        "failed_at": {
+          "$ref": "#/$defs/FailedAt"
+        },
         "kind": {
           "enum": [
             "failed",
@@ -1149,7 +1183,7 @@
           "items": {
             "$ref": "#/$defs/StartsWaitingForLimit"
           },
-          "maxItems": 3,
+          "maxItems": 13,
           "minItems": 1,
           "type": "array"
         },
@@ -1188,6 +1222,7 @@
         "waits_for": {
           "items": {
             "enum": [
+              "approval",
               "approval_on_caller",
               "approval_on_others",
               "answer",
@@ -3723,6 +3758,24 @@
       ],
       "type": "object"
     },
+    "DeniedStep": {
+      "additionalProperties": false,
+      "properties": {
+        "step_id": {
+          "$ref": "#/$defs/id"
+        },
+        "use": {
+          "$ref": "#/$defs/s"
+        },
+        "workflow": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "step_id"
+      ],
+      "type": "object"
+    },
     "Detection": {
       "additionalProperties": false,
       "properties": {
@@ -3873,6 +3926,21 @@
         "consent",
         "expected_revision",
         "idempotency_key"
+      ],
+      "type": "object"
+    },
+    "EarlierStop": {
+      "additionalProperties": false,
+      "properties": {
+        "lifted": {
+          "$ref": "#/$defs/StopLift"
+        },
+        "stop": {
+          "$ref": "#/$defs/Stop"
+        }
+      },
+      "required": [
+        "stop"
       ],
       "type": "object"
     },
@@ -4678,6 +4746,9 @@
         "retryable": {
           "$ref": "#/$defs/b"
         },
+        "stale_reference": {
+          "$ref": "#/$defs/StaleReference"
+        },
         "version_because": {
           "enum": [
             "turned_off",
@@ -4777,6 +4848,9 @@
           "$ref": "#/$defs/dec"
         },
         "state": {
+          "$ref": "#/$defs/s"
+        },
+        "use": {
           "$ref": "#/$defs/s"
         }
       },
@@ -5356,6 +5430,9 @@
         },
         "last_day_at_least": {
           "$ref": "#/$defs/b"
+        },
+        "last_failed_at": {
+          "$ref": "#/$defs/FailedAt"
         },
         "last_reason": {
           "$ref": "#/$defs/s"
@@ -6450,6 +6527,9 @@
           "minItems": 1,
           "type": "array"
         },
+        "needs_resolution": {
+          "$ref": "#/$defs/u"
+        },
         "oldest_pending_ms": {
           "$ref": "#/$defs/u"
         },
@@ -6524,7 +6604,7 @@
           "items": {
             "$ref": "#/$defs/StartsWaitingForLimit"
           },
-          "maxItems": 3,
+          "maxItems": 13,
           "minItems": 1,
           "type": "array"
         },
@@ -7845,6 +7925,9 @@
           "$ref": "#/$defs/b"
         },
         "can_go_on": {
+          "$ref": "#/$defs/b"
+        },
+        "can_recover": {
           "$ref": "#/$defs/b"
         },
         "child_run_id": {
@@ -12114,6 +12197,9 @@
         "key": {
           "$ref": "#/$defs/runkey"
         },
+        "not_before_ms": {
+          "$ref": "#/$defs/u"
+        },
         "operation": {
           "$ref": "#/$defs/s"
         },
@@ -12123,6 +12209,9 @@
             "queued",
             "pending"
           ]
+        },
+        "reason": {
+          "$ref": "#/$defs/s"
         },
         "release_sha256": {
           "$ref": "#/$defs/hash"
@@ -12153,6 +12242,9 @@
       "properties": {
         "created_ms": {
           "$ref": "#/$defs/u"
+        },
+        "failed_at": {
+          "$ref": "#/$defs/FailedAt"
         },
         "next_try_ms": {
           "$ref": "#/$defs/epoch"
@@ -12483,6 +12575,12 @@
         },
         "last_check": {
           "$ref": "#/$defs/ConnectionCheck"
+        },
+        "records": {
+          "$ref": "#/$defs/u"
+        },
+        "records_at_least": {
+          "$ref": "#/$defs/b"
         },
         "selector": {
           "enum": [
@@ -13789,6 +13887,9 @@
         },
         "deadline_ms": {
           "$ref": "#/$defs/u"
+        },
+        "denied_step": {
+          "$ref": "#/$defs/DeniedStep"
         },
         "detail_code": {
           "$ref": "#/$defs/s"
@@ -15485,11 +15586,28 @@
         "expired_last_hour": {
           "$ref": "#/$defs/u"
         },
+        "last_lost_ms": {
+          "$ref": "#/$defs/epoch"
+        },
         "limit": {
           "enum": [
             "max_starts_per_hour",
             "max_events_per_hour",
-            "max_events_per_source_hour"
+            "max_events_per_source_hour",
+            "start_pace",
+            "max_active",
+            "review",
+            "queue_full",
+            "run_budget",
+            "platform_delay",
+            "stopped",
+            "paused"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "workflow",
+            "organization"
           ]
         },
         "since_ms": {
@@ -18047,6 +18165,7 @@
         "RUN_CANCELLED",
         "RUN_ENDED",
         "HISTORY_GONE",
+        "CONNECTION_CHANGED",
         "WORKFLOW_STOPPED",
         "NOT_SUPPORTED",
         "ACL_CONTENT_RESTRICTED"

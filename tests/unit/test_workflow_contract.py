@@ -16,7 +16,7 @@ VECTORS = json.loads((DIR / "vectors.json").read_bytes())
 
 def test_contract_provenance():
     for name, digest in {
-        "schema": "8c0f7b7bca506d37a23d57a450e4df657a046dee726ff2813ae600158b5f1907",
+        "schema": "6d0b99eac7eed945e1a23198302424c5089df0b37d648cefbc13c2f9ee5d56b9",
         "routes": "5ed82acc11e2f7327e0a04a1da18f6db3200f0e47ca67dd4e98dcf96dbfcf10c",
         "vectors": "84d1028c9521fb6fad2a66a7ec823a342a8341f9e825a9618d2279a4f372eb74",
         "catalog": "9ce9fa591fcfe00a0a2d00daf0cae9c822ece325ed50cf09dbbe5ae12cf741ba",
@@ -98,14 +98,16 @@ def _with_later_values(s, inside=()):
     elif "oneOf" in s:
         for variant in s["oneOf"]:
             yield from (((ONE_OF, *at), v) for at, v in _with_later_values(variant, inside))
-    elif "enum" in s:
+    elif "enum" in s or isinstance(s.get("const"), str):
         yield (), LATER
     elif s.get("type") == "array":
         yield from (((*at, "[]"), [v]) for at, v in _with_later_values(s["items"], inside))
     elif s.get("type") == "object":
         least = _least(s)
         for key, sub in s.get("properties", {}).items():
-            yield from (((key, *at), {**least, key: v}) for at, v in _with_later_values(sub, inside))
+            # A single value that must be there tells alternatives apart. One that can be left out is a list of one.
+            apart = (ONE_OF,) if "const" in sub and key in s.get("required", ()) else ()
+            yield from (((key, *apart, *at), {**least, key: v}) for at, v in _with_later_values(sub, inside))
         if isinstance(extra := s.get("additionalProperties"), dict):
             key = _least(s.get("propertyNames", {"type": "string"}))
             yield from ((("*", *at), {**least, key: v}) for at, v in _with_later_values(extra, inside))

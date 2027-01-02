@@ -277,6 +277,26 @@ def test_an_approval_that_would_send_nothing(cli_sdk, send):  # noqa: F811
             assert shape == "json" or "cannot_send" not in look.stdout
 
 
+def test_an_approval_that_can_only_be_denied(cli_sdk, send):  # noqa: F811
+    look = ("run", "approval", "--run-id", ID, "--approval-id", APPROVAL["approval_id"])
+    for may, said in (
+        ({"may_decide": True}, f"To deny it: limacharlie workflow run decide --run-id {ID} --approval-id {APPROVAL['approval_id']} --decision deny\n"),
+        ({"may_decide": False, "cannot_decide": "already_voted"}, "You cannot decide it: "),
+    ):
+        answer = {**APPROVAL, **may, "cannot_approve": "connection_changed"}
+        send.return_value = pages(answer)[0]
+        for shape in ("json", "table"):
+            result = invoke(*look, output=shape)
+            assert "Nobody can approve this as things are now: the connection of the action, or its Secret, was changed" in result.stderr
+            assert "It can only be denied." in result.stderr and said in result.stderr
+            # No command that the service refuses.
+            assert "--decision approve" not in result.stderr
+            assert json.loads(result.stdout) == answer if shape == "json" else "cannot_approve" not in result.stdout
+    # A reason of a later service is shown as it is.
+    send.return_value = pages({**APPROVAL, "may_decide": True, "cannot_approve": "a_later_reason"})[0]
+    assert "Nobody can approve this as things are now: a_later_reason. It can only be denied." in invoke(*look).stderr
+
+
 def test_the_warnings_of_a_policy_in_force(cli_sdk, send):  # noqa: F811
     warning = {"code": "secret_unreadable", "field": "secrets", "message": "secrets: crm-key cannot be read", "secrets": ["crm-key"]}
     status = {"workflow": "contain", "state": "ready", "warnings": [warning]}
@@ -439,12 +459,16 @@ def test_a_refused_start_says_what_helps(sdk, cli_sdk, send, tmp_path):  # noqa:
     said = "The Secret `crm-key` was removed, was disabled or cannot be read. Restore it or enable it."
     send.return_value = refusal(
         409, "conflict", reason_code="STALE_REFERENCES", field="connections.crm", message=said, remedy="restore_record",
+        stale_reference={"kind": "secret", "name": "crm-key"},
     )
     (tmp_path / "input.json").write_text("{}")
     result = invoke("run", "start", "contain", "--input-file", str(tmp_path / "input.json"), "--idempotency-key", "k")
     error = json.loads(result.stderr.splitlines()[-1])
     assert result.exit_code == 4 and (error["remedy"], error["message"]) == ("restore_record", said)
-    assert "cannot_decide" not in error
+    assert "cannot_decide" not in error and error["stale_reference"] == {"kind": "secret", "name": "crm-key"}
+    with pytest.raises(WorkflowsError) as refused:
+        sdk.get_activation_status(workflow="contain")
+    assert refused.value.stale_reference == {"kind": "secret", "name": "crm-key"}
 
 
 def test_a_person_sees_the_remedy_of_a_refusal(capsys):
@@ -457,8 +481,10 @@ def test_a_person_sees_the_remedy_of_a_refusal(capsys):
     real, workflow._at_a_terminal = workflow._at_a_terminal, lambda: True
     try:
         workflow._say_error(Ctx, {}, "no", {"error_code": "conflict", "remedy": "fix_child"})
+        workflow._say_error(Ctx, {}, "no", {"remedy": "restore_record", "stale_reference": {"kind": "secret", "name": "crm-key"}})
         workflow._say_error(Ctx, {}, "no", {"error_code": "unprocessable", "version_because": "expired", "version_expired_at_ms": 1000})
     finally:
         workflow._at_a_terminal = real
     shown = capsys.readouterr().err
+    assert "  Record: secret crm-key\n  Remedy: restore_record\n" in shown
     assert "  Remedy: fix_child\n" in shown and "  The saved version of the workflow expired at 1970-01-01 00:00:01 UTC\n" in shown
